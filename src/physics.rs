@@ -1174,4 +1174,6 @@ pub fn check_canonical_result_pin(
     ))
 }
 
-pub(crate) use unified::{FeedbackMode, FeedbackPlant, FeedbackProfile};
+pub(crate) use unified::{
+    BranchRead, FeedbackMode, FeedbackPlant, FeedbackProfile, FeedbackSensor,
+};

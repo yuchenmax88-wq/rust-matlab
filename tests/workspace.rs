@@ -356,3 +356,158 @@ fn native_reduction_final_range_is_not_the_range_of_an_intermediate_sum() {
         assert_eq!(w.encode(), before);
     }
 }
+
+#[test]
+fn explicit_reduction_dimensions_preserve_shape_and_exact_lanes() {
+    let w = ws(
+        "A=[1e16 1 -1e16;2 3 4];s1=sum(A,1);s2=sum(A,2);m1=mean(A,1);m2=mean(A,2);r=sum([1 2 3],1);c=mean([1;2;3],2);q=sum(-0,2);",
+    );
+    let exact = |name, dims, expected: &[f64]| {
+        let m = w.get(name).unwrap();
+        assert_eq!(m.dims(), dims);
+        assert_eq!(
+            m.values().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            expected.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            "{name}",
+        );
+    };
+    exact("s1", (1, 3), &[1e16 + 2., 4., -1e16 + 4.]);
+    exact("s2", (2, 1), &[1., 9.]);
+    exact("m1", (1, 3), &[(1e16 + 2.) / 2., 2., (-1e16 + 4.) / 2.]);
+    exact("m2", (2, 1), &[1. / 3., 3.]);
+    exact("r", (1, 3), &[1., 2., 3.]);
+    exact("c", (3, 1), &[1., 2., 3.]);
+    exact("q", (1, 1), &[-0.]);
+    let restored = Workspace::parse(&w.encode()).unwrap();
+    assert_eq!(restored.json(), w.json());
+}
+
+#[test]
+fn explicit_reductions_complex_planes_and_range_are_transactional() {
+    let mx = f64::MAX;
+    let mut w = ws(&format!(
+        "keep=17;z=complex([1e16 1 -1e16;-0 -0 -0],[-1e16 2 1e16;0 -0 0]);s=sum(z,2);m=mean(z,2);v=mean([{mx:e} {mx:e};-{mx:e} -{mx:e}],2);"
+    ));
+    let check_plane = |name, real: &[f64], imag: &[f64]| {
+        let v = w.numeric(name).unwrap();
+        assert_eq!(v.dims(), (2, 1));
+        assert_eq!(
+            v.real()
+                .values()
+                .iter()
+                .map(|x| x.to_bits())
+                .collect::<Vec<_>>(),
+            real.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            v.imaginary()
+                .unwrap()
+                .values()
+                .iter()
+                .map(|x| x.to_bits())
+                .collect::<Vec<_>>(),
+            imag.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+        );
+    };
+    check_plane("s", &[1., -0.], &[2., 0.]);
+    check_plane("m", &[1. / 3., -0.], &[2. / 3., 0.]);
+    assert_eq!(w.get("v").unwrap().values(), &[mx, -mx]);
+    let before = w.encode();
+    for bad in [
+        format!("keep=0;bad=sum([{mx:e} 1;0 0],2);"),
+        "keep=0;bad=mean(complex([2 2],[0 5e-324]),2);".into(),
+        "keep=0;bad=sum([1 2],0);".into(),
+        "keep=0;bad=sum([1 2],3);".into(),
+        "keep=0;bad=sum([1 2],1.5);".into(),
+        "keep=0;bad=sum([1 2],[1 2]);".into(),
+        "keep=0;bad=mean([1 2],complex(1,0));".into(),
+        "keep=0;bad=mean([1 2],2,1);".into(),
+    ] {
+        assert!(w.eval(&bad).is_err(), "{bad}");
+        assert_eq!(w.encode(), before, "{bad}");
+    }
+}
+
+#[test]
+fn explicit_reduction_names_do_not_override_variable_indexing() {
+    let w = ws("sum=[11 12;13 14];mean=[21 22;23 24];v=sum(2,1);u=mean(1,2);");
+    assert_eq!(w.get("v").unwrap().values(), &[13.]);
+    assert_eq!(w.get("u").unwrap().values(), &[22.]);
+}
+
+#[test]
+fn explicit_reduction_independent_fraction_reference_bits() {
+    let mx = f64::MAX;
+    let w = ws(&format!(
+        "A=[2 -5 9;7 11 -3;-6 1 8;1 2 0];a=sum(A,1);b=mean(A,1);c=sum(A,2);d=mean(A,2);M=[{mx:e} {mx:e} -{mx:e};-{mx:e} -{mx:e} {mx:e};1e16 -1e16 5];e=sum(M,2);f=mean(M,2);Z=[-0 -0 -0;-0 0 -0;2 -2 -0];g=sum(Z,2);h=mean(Z,2);i1=sum(Z,1);i2=mean(Z,1);T=[5e-324 1e-323 1.5e-323;5e-324 5e-324 0;0 1e-323 2e-323];j=sum(T,2);k=mean(T,2);l=sum(T,1);m=mean(T,1);n=mean([5e-324 0;1.5e-323 0],1);p=sum(complex([1 2;3 4],0),2);"
+    ));
+    let bits = |name, expected: &[u64]| {
+        assert_eq!(
+            w.get(name)
+                .unwrap()
+                .values()
+                .iter()
+                .map(|v| v.to_bits())
+                .collect::<Vec<_>>(),
+            expected,
+            "{name}",
+        );
+    };
+    bits(
+        "a",
+        &[0x4010000000000000, 0x4022000000000000, 0x402c000000000000],
+    );
+    bits(
+        "b",
+        &[0x3ff0000000000000, 0x4002000000000000, 0x400c000000000000],
+    );
+    bits(
+        "c",
+        &[
+            0x4018000000000000,
+            0x402e000000000000,
+            0x4008000000000000,
+            0x4008000000000000,
+        ],
+    );
+    bits(
+        "d",
+        &[
+            0x4000000000000000,
+            0x4014000000000000,
+            0x3ff0000000000000,
+            0x3ff0000000000000,
+        ],
+    );
+    bits(
+        "e",
+        &[0x7fefffffffffffff, 0xffefffffffffffff, 0x4014000000000000],
+    );
+    bits(
+        "f",
+        &[0x7fd5555555555555, 0xffd5555555555555, 0x3ffaaaaaaaaaaaab],
+    );
+    bits("g", &[0x8000000000000000, 0, 0]);
+    bits("h", &[0x8000000000000000, 0, 0]);
+    bits(
+        "i1",
+        &[0x4000000000000000, 0xc000000000000000, 0x8000000000000000],
+    );
+    bits(
+        "i2",
+        &[0x3fe5555555555555, 0xbfe5555555555555, 0x8000000000000000],
+    );
+    bits("j", &[6, 2, 6]);
+    bits("k", &[2, 1, 2]);
+    bits("l", &[2, 5, 7]);
+    bits("m", &[1, 2, 2]);
+    bits("n", &[2, 0]);
+    assert_eq!(
+        w.numeric("p").unwrap().imaginary().unwrap().values(),
+        &[0., 0.]
+    );
+    let mut w = w;
+    let before = w.encode();
+    assert!(w.eval("a=0;bad=mean([5e-324 0;1.5e-323 0],2);").is_err());
+    assert_eq!(w.encode(), before);
+}

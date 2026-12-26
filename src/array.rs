@@ -98,6 +98,43 @@ pub(crate) fn real_function(name: &str, mut args: Vec<Matrix>) -> Result<Matrix>
     }
 }
 
+/// Explicit 2D axis selection; the one-argument reduction retains its old
+/// first-nonsingleton behavior. Never transposes or changes the stored lanes.
+#[derive(Clone, Copy)]
+pub(crate) enum ReductionAxis {
+    Rows,
+    Columns,
+}
+impl ReductionAxis {
+    pub(crate) fn from_scalar(value: f64) -> Result<Self> {
+        match value {
+            1. => Ok(Self::Rows),
+            2. => Ok(Self::Columns),
+            _ => Err("reduction dimension must be real scalar 1 or 2".into()),
+        }
+    }
+}
+pub(crate) fn reduce_axis(m: &Matrix, mean: bool, axis: ReductionAxis) -> Result<Matrix> {
+    let (r, c) = m.dims();
+    match axis {
+        ReductionAxis::Rows => Matrix::new(
+            1,
+            c,
+            (0..c)
+                .map(|j| reduce((0..r).map(|i| m[(i, j)]), mean))
+                .collect::<Result<_>>()?,
+        ),
+        ReductionAxis::Columns => Matrix::new(
+            r,
+            1,
+            m.values()
+                .chunks_exact(c)
+                .map(|lane| reduce(lane.iter().copied(), mean))
+                .collect::<Result<_>>()?,
+        ),
+    }
+}
+
 // Row vectors reduce to a scalar; each column of a multirow matrix shares
 // this same value operation, including the two planes of a complex matrix.
 fn reduce(mut lane: impl ExactSizeIterator<Item = f64>, mean: bool) -> Result<f64> {

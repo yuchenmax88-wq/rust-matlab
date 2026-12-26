@@ -214,6 +214,13 @@ impl Numeric {
             _ => Err(format!("unsupported complex operation {name}")),
         }
     }
+    pub(crate) fn reduce_axis(self, mean: bool, axis: crate::array::ReductionAxis) -> Result<Self> {
+        let re = crate::array::reduce_axis(&self.re, mean, axis)?;
+        match self.im {
+            Some(im) => Self::complex(re, crate::array::reduce_axis(&im, mean, axis)?),
+            None => Ok(re.into()),
+        }
+    }
     pub fn binary(self, op: &str, rhs: Self) -> Result<Self> {
         if self.im.is_none() && rhs.im.is_none() {
             return Ok(self.re.binary(op, rhs.re)?.into());

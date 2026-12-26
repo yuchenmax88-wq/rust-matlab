@@ -58,6 +58,70 @@ impl FeedbackProfile {
     }
 }
 
+/// Typed projection of the native accepted branch ledger, shared by graph
+/// capture and sampled feedback. Eligibility is a separate profile admission.
+#[derive(Clone, Copy)]
+pub(crate) enum BranchRead {
+    Voltage,
+    Current,
+    AbsorbedPower,
+}
+impl BranchRead {
+    fn unit(self) -> &'static str {
+        match self {
+            Self::Voltage => "V",
+            Self::Current => "A",
+            Self::AbsorbedPower => "W",
+        }
+    }
+    fn value(self, reading: Reading) -> f64 {
+        match self {
+            Self::Voltage => reading.v,
+            Self::Current => reading.i,
+            Self::AbsorbedPower => reading.p,
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub(crate) enum FeedbackSensor {
+    Storage(FeedbackProfile),
+    Branch(BranchRead),
+}
+impl FeedbackSensor {
+    pub(crate) fn unit(self) -> &'static str {
+        match self {
+            Self::Storage(p) => p.unit(),
+            Self::Branch(r) => r.unit(),
+        }
+    }
+    fn accepts(self, device: Device, admission: BranchAdmission) -> bool {
+        match self {
+            Self::Storage(p) => p.accepts(device),
+            Self::Branch(r) => admission.accepts(r, device),
+        }
+    }
+}
+#[derive(Clone, Copy)]
+enum BranchAdmission {
+    Deny,
+    ResistorCurrent,
+}
+impl BranchAdmission {
+    fn allows(self) -> bool {
+        !matches!(self, Self::Deny)
+    }
+    fn accepts(self, read: BranchRead, device: Device) -> bool {
+        matches!(
+            (self, read, device),
+            (
+                Self::ResistorCurrent,
+                BranchRead::Current,
+                Device::Resistor(_)
+            )
+        )
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeedbackMode {
     Single,
@@ -66,6 +130,7 @@ pub(crate) enum FeedbackMode {
     Scheduled,
     MultiRate,
     HybridMultirate,
+    HybridBranchReadings,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ClockPolicy {
@@ -96,6 +161,7 @@ struct FeedbackCapabilities {
     bank: bool,
     switches: Admission,
     diodes: Admission,
+    branch_sensors: BranchAdmission,
 }
 impl FeedbackMode {
     fn capabilities(self) -> FeedbackCapabilities {
@@ -107,13 +173,20 @@ impl FeedbackMode {
             Self::Shockley => (Fixed, true, Deny, Required),
             Self::Scheduled => (Merged, true, Required, Deny),
             Self::MultiRate => (ClockPolicy::MultiRate, true, Optional, Deny),
-            Self::HybridMultirate => (ClockPolicy::MultiRate, true, Required, Required),
+            Self::HybridMultirate | Self::HybridBranchReadings => {
+                (ClockPolicy::MultiRate, true, Required, Required)
+            }
         };
         FeedbackCapabilities {
             clock,
             bank,
             switches,
             diodes,
+            branch_sensors: if self == Self::HybridBranchReadings {
+                BranchAdmission::ResistorCurrent
+            } else {
+                BranchAdmission::Deny
+            },
         }
     }
 }
@@ -146,7 +219,7 @@ pub(crate) struct FeedbackPlant<'a> {
     multirate: bool,
     diodes: Vec<usize>,
     switches: Vec<usize>,
-    pins: Vec<(usize, FeedbackProfile)>,
+    pins: Vec<(usize, FeedbackSensor)>,
     sources: Vec<usize>,
     companion: Option<usize>,
     stores: Vec<usize>,
@@ -165,7 +238,7 @@ impl<'a> FeedbackPlant<'a> {
     ) -> Result<Self> {
         Self::new_ports(
             model,
-            &[(sense, quantity)],
+            &[(sense, FeedbackSensor::Storage(quantity))],
             &[drive],
             period,
             FeedbackMode::Single,
@@ -173,13 +246,16 @@ impl<'a> FeedbackPlant<'a> {
     }
     pub(crate) fn new_ports(
         model: &'a Physics,
-        inputs: &[([&str; 3], FeedbackProfile)],
+        inputs: &[([&str; 3], FeedbackSensor)],
         outputs: &[[&str; 3]],
         period: f64,
         mode: FeedbackMode,
     ) -> Result<Self> {
         let policy = mode.capabilities();
-        let hybrid = mode == FeedbackMode::HybridMultirate;
+        let hybrid = matches!(
+            mode,
+            FeedbackMode::HybridMultirate | FeedbackMode::HybridBranchReadings
+        );
         let multirate = policy.clock == ClockPolicy::MultiRate;
         let scheduled = policy.switches.allows();
         let nonlinear = policy.diodes.allows();
@@ -188,7 +264,32 @@ impl<'a> FeedbackPlant<'a> {
         if inputs.is_empty() || outputs.is_empty() {
             return Err("C14_PORT empty port bank".into());
         }
-        let (sense, quantity) = inputs[0];
+        let (sense, quantity) = if policy.branch_sensors.allows() {
+            if !inputs
+                .iter()
+                .any(|(_, r)| matches!(r, FeedbackSensor::Branch(_)))
+                || inputs
+                    .iter()
+                    .any(|(_, r)| matches!(r, FeedbackSensor::Storage(p) if !p.multi()))
+            {
+                return Err("C80_BRANCH_SCOPE requires a native branch measurement and storage sensor in the bank".into());
+            }
+            inputs.iter().find_map(|&(names, r)| match r {
+                FeedbackSensor::Storage(p) => Some((names,p)),
+                FeedbackSensor::Branch(_) => None,
+            }).ok_or("C80_BRANCH_SCOPE requires a native branch measurement and storage sensor in the bank")?
+        } else {
+            if inputs
+                .iter()
+                .any(|(_, r)| matches!(r, FeedbackSensor::Branch(_)))
+            {
+                return Err("C14_PORT unsupported sensor quantity".into());
+            }
+            let (names, FeedbackSensor::Storage(p)) = inputs[0] else {
+                return Err("C14_PORT unsupported sensor quantity".into());
+            };
+            (names, p)
+        };
         let drive = outputs[0];
         let c = Circuit::new(model)?;
         let mut switches = Vec::new();
@@ -317,7 +418,7 @@ impl<'a> FeedbackPlant<'a> {
             .iter()
             .map(|(names, k)| {
                 let i = resolve(*names)?;
-                if !k.accepts(c.slots[i].device) {
+                if !k.accepts(c.slots[i].device, policy.branch_sensors) {
                     return Err("C14_PORT sensor type differs from physical branch".into());
                 }
                 Ok((i, *k))
@@ -653,7 +754,15 @@ impl<'a> FeedbackPlant<'a> {
                     sampled = self
                         .pins
                         .iter()
-                        .map(|&(idx, q)| self.sensed_at(&x, idx, q))
+                        .map(|&(idx, read)| match read {
+                            FeedbackSensor::Storage(q) => self.sensed_at(&x, idx, q),
+                            FeedbackSensor::Branch(read) => {
+                                let left = multi_left
+                                    .as_ref()
+                                    .ok_or("C80_BRANCH_SCOPE missing accepted left native point")?;
+                                Ok(read.value(left.readings[idx]))
+                            }
+                        })
                         .collect::<Result<_>>()?;
                     let cmds = controller.tick_ports(t, &sampled)?;
                     if cmds.len() != self.sources.len() {

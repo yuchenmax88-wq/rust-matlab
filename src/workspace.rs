@@ -202,6 +202,12 @@ fn literal(raw: &str) -> Result<Matrix> {
     Matrix::new(rows, cols.unwrap_or(0), v)
 }
 fn function(name: &str, mut args: Vec<Numeric>) -> Result<Numeric> {
+    if matches!(name, "sum" | "mean") && args.len() == 2 {
+        let dim = args.pop().expect("dimension");
+        let axis = crate::array::ReductionAxis::from_scalar(dim.scalar()?)?;
+        return args.pop().expect("array").reduce_axis(name == "mean", axis);
+    }
+
     if name == "complex" && args.len() == 2 {
         let mut a = args[0].as_real()?.clone();
         let mut b = args[1].as_real()?.clone();
@@ -432,6 +438,9 @@ impl Parser<'_> {
                     m.selection(&resolved)?
                 } else {
                     match (key, args.as_slice()) {
+                        ("sum" | "mean", [m, _]) => {
+                            self.charge(m.storage() as u64)?;
+                        }
                         ("inv", [m]) => {
                             let n = m.dims().0 as u64;
                             self.charge(2 * n * n * n)?

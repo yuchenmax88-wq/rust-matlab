@@ -6,9 +6,7 @@ use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
 enum Read {
-    V(usize),
-    I(usize),
-    P(usize),
+    Branch(usize, BranchRead),
     Input(usize),
     Command(usize),
     Source,
@@ -80,9 +78,14 @@ impl Recorder {
                     return Err("C18_DIRECTION does not match locked terminal pair".into());
                 }
                 let (read, unit) = match *role {
-                    "voltage" => (Read::V(idx), "V"),
-                    "current" => (Read::I(idx), "A"),
-                    "absorbed-power" => (Read::P(idx), "W"),
+                    "voltage" | "current" | "absorbed-power" => {
+                        let read = match *role {
+                            "voltage" => BranchRead::Voltage,
+                            "current" => BranchRead::Current,
+                            _ => BranchRead::AbsorbedPower,
+                        };
+                        (Read::Branch(idx, read), read.unit())
+                    }
                     "sampled-input" if end => {
                         let (j, (_, q)) = p
                             .pins
@@ -144,9 +147,7 @@ impl Recorder {
         for c in &mut self.columns {
             let point = if c.end { right } else { left };
             let v = match c.read {
-                Read::V(i) => point.readings[i].v,
-                Read::I(i) => point.readings[i].i,
-                Read::P(i) => point.readings[i].p,
+                Read::Branch(i, read) => read.value(point.readings[i]),
                 Read::Input(j) => *inputs.get(j).ok_or("C18_PORT missing native observation")?,
                 Read::Command(j) => *drives.get(j).ok_or("C18_PORT missing native command")?,
                 Read::Source => point.source_delivered,

@@ -7,7 +7,7 @@ use super::{
 use crate::{
     Database, Result,
     graph::{Graph, SampledController},
-    physics::{FeedbackMode, FeedbackPlant, FeedbackProfile},
+    physics::{BranchRead, FeedbackMode, FeedbackPlant, FeedbackProfile, FeedbackSensor},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -62,6 +62,9 @@ impl<'a> ClosedProject<'a> {
         }
         if let Some(s) = self.bindings.strip_prefix(composition::HYBRID_PREFIX) {
             return composition::compile(self, s, composition::Mode::Hybrid);
+        }
+        if let Some(s) = self.bindings.strip_prefix(composition::BRANCH_PREFIX) {
+            return composition::compile(self, s, composition::Mode::BranchReadings);
         }
         let current_pi = self.bindings.starts_with(CURRENT_PI_PROFILE);
         let pi = current_pi || self.bindings.starts_with(PI_PROFILE);

@@ -9,7 +9,9 @@ pub(super) const DIODE_PREFIX: &str = "ruat-feedback-bindings 9\nprofile sampled
 pub(super) const SCHEDULED_PREFIX: &str = "ruat-feedback-bindings 10\nprofile sampled-scheduled-multiport\nsolver native-unified-dense-be-zoh-1\nclock merged-calendar-read-left-commit-right\nexternal-observation read-only\n";
 pub(super) const RATES_PREFIX: &str = "ruat-feedback-bindings 11\nprofile sampled-native-multirate\nsolver native-unified-dense-be-zoh-1\nclock phase-zero-native-holds-merged-events\nexternal-observation read-only\n";
 pub(super) const HYBRID_PREFIX: &str = "ruat-feedback-bindings 12\nprofile sampled-native-hybrid-multirate\nsolver native-unified-dense-be-zoh-1\nclock phase-zero-native-holds-merged-events\nexternal-observation read-only\n";
+pub(super) const BRANCH_PREFIX: &str = "ruat-feedback-bindings 13\nprofile sampled-native-hybrid-branch-readings\nsolver native-unified-dense-be-zoh-1\nclock phase-zero-native-holds-merged-events\nexternal-observation read-only\n";
 pub(super) enum Mode {
+    BranchReadings,
     Hybrid,
     MultiRate,
     Scheduled,
@@ -35,7 +37,8 @@ pub(super) fn compile<'a>(
             .split(' ')
             .collect())
     };
-    let hybrid = matches!(mode, Mode::Hybrid);
+    let branch_readings = matches!(mode, Mode::BranchReadings);
+    let hybrid = branch_readings || matches!(mode, Mode::Hybrid);
     let diode = hybrid || matches!(mode, Mode::Diode);
     let rates = hybrid || matches!(mode, Mode::MultiRate);
     let switches = hybrid || matches!(mode, Mode::Scheduled);
@@ -48,7 +51,9 @@ pub(super) fn compile<'a>(
         if words()?.as_slice()
             != [
                 "plant",
-                if hybrid {
+                if branch_readings {
+                    "hybrid-timed-branch-readings"
+                } else if hybrid {
                     "hybrid-timed-holds"
                 } else if rates {
                     "timed-holds"
@@ -62,6 +67,11 @@ pub(super) fn compile<'a>(
                 "multiport",
             ]
         {
+            if branch_readings {
+                return Err(
+                    "C80_BRANCH_SCOPE expected hybrid-timed-branch-readings multiport".into(),
+                );
+            }
             if hybrid {
                 return Err("C79_HYBRID_PLANT expected hybrid-timed-holds multiport".into());
             }
@@ -78,8 +88,15 @@ pub(super) fn compile<'a>(
             match row.as_slice() {
                 ["sense", unit, sb, sp, sn, "->", sg] if sensors.len() < 4 => {
                     let k = match *unit {
-                        "capacitor-voltage" => FeedbackProfile::LinearVoltage,
-                        "inductor-current" => FeedbackProfile::LinearCurrent,
+                        "capacitor-voltage" => {
+                            FeedbackSensor::Storage(FeedbackProfile::LinearVoltage)
+                        }
+                        "inductor-current" => {
+                            FeedbackSensor::Storage(FeedbackProfile::LinearCurrent)
+                        }
+                        "resistor-current" if branch_readings => {
+                            FeedbackSensor::Branch(BranchRead::Current)
+                        }
                         _ => return Err("C14_PORT unsupported sensor quantity".into()),
                     };
                     sensors.push(([*sb, *sp, *sn], *sg, k));
@@ -126,7 +143,7 @@ pub(super) fn compile<'a>(
             return Err("C12_CLOCK missing period revision".into());
         };
         period_id = *id;
-        sensors.push(([*sb, *sp, *sn], *sg, kind));
+        sensors.push(([*sb, *sp, *sn], *sg, FeedbackSensor::Storage(kind)));
         drives.push(([*dbi, *dp, *dn], *dg));
     }
     let mut used = BTreeSet::new();
@@ -195,7 +212,9 @@ pub(super) fn compile<'a>(
         &phys,
         &source,
         period,
-        if hybrid {
+        if branch_readings {
+            FeedbackMode::HybridBranchReadings
+        } else if hybrid {
             FeedbackMode::HybridMultirate
         } else if rates {
             FeedbackMode::MultiRate

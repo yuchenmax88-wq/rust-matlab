@@ -109,6 +109,14 @@ fn main() {
                 "new",
             ],
         );
+        run(
+            "node",
+            &[
+                "validation/check_offline_axis_reduction.mjs",
+                "target/RUAT.html",
+                &binary,
+            ],
+        );
     }
     for name in ["report.html", "waveforms.csv", "result.json"] {
         fs::remove_file(output.join(name)).unwrap()

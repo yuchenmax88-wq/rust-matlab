@@ -4392,4 +4392,6 @@ mod native_sparse_backend_trial {
 }
 
 mod feedback;
-pub(crate) use feedback::{FeedbackMode, FeedbackPlant, FeedbackProfile};
+pub(crate) use feedback::{
+    BranchRead, FeedbackMode, FeedbackPlant, FeedbackProfile, FeedbackSensor,
+};
