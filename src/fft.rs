@@ -18,10 +18,13 @@ impl I {
         Some(Self([g; 2]))
     }
     fn add(self, b: Self) -> Option<Self> {
-        Some(Self([self.0[0].add(b.0[0])?, self.0[1].add(b.0[1])?]))
+        let Self([a0, a1]) = self;
+        let Self([b0, b1]) = b;
+        Some(Self([a0.add(b0)?, a1.add(b1)?]))
     }
     fn neg(self) -> Self {
-        Self([self.0[1].minus(), self.0[0].minus()])
+        let Self([lo, hi]) = self;
+        Self([hi.minus(), lo.minus()])
     }
     fn mul(self, b: [i128; 2]) -> Option<Self> {
         if b.iter().any(|&x| !(-S..=S).contains(&x)) {
@@ -56,8 +59,8 @@ impl I {
         } else {
             (b[1], b[1])
         };
-        let low = l.mul_coeff_bounds(cl)?[0];
-        let high = h.mul_coeff_bounds(ch)?[1];
+        let [low, _] = l.mul_coeff_bounds(cl)?;
+        let [_, high] = h.mul_coeff_bounds(ch)?;
         Some(Self([low, high]))
     }
     fn mul_direct(self, b: [i128; 2]) -> Option<Self> {
@@ -79,27 +82,31 @@ impl I {
 }
 impl C {
     fn add(self, b: Self) -> Option<Self> {
-        Some(Self([self.0[0].add(b.0[0])?, self.0[1].add(b.0[1])?]))
+        let Self([a0, a1]) = self;
+        let Self([b0, b1]) = b;
+        Some(Self([a0.add(b0)?, a1.add(b1)?]))
     }
     fn neg(self) -> Self {
         Self(self.0.map(I::neg))
     }
     fn mul(self, w: Root) -> Option<Self> {
-        let [a, b] = self.0;
         // Exact unit roots only. Signed endpoint permutation is identical
         // to directed products by 0 and ±1, including canonical grid zero.
         if w == [[S, S], [0, 0]] {
             return Some(self);
         }
         if w == [[0, 0], [S, S]] {
+            let Self([a, b]) = self;
             return Some(Self([b.neg(), a]));
         }
         if w == [[-S, -S], [0, 0]] {
             return Some(self.neg());
         }
         if w == [[0, 0], [-S, -S]] {
+            let Self([a, b]) = self;
             return Some(Self([b, a.neg()]));
         }
+        let Self([a, b]) = self;
         let [c, d] = w;
         Some(Self([
             a.mul(c)?.add(b.mul(d)?.neg())?,
@@ -407,5 +414,22 @@ mod shortcut_tests {
             nonaxis += 1;
         }
         assert_eq!((axes, nonaxis), (4, 1020));
+    }
+    #[test]
+    fn owned_grid_addition_independent_integer_edges() {
+        let mut n = 0;
+        for line in include_str!("../validation/fft-copy-avoidance/addition.tsv").lines() {
+            let f = line.split('\t').collect::<Vec<_>>();
+            let a = read(f[0]);
+            let b = read(f[1]);
+            let got = a.add(b);
+            if f[2] == "ERR" {
+                assert!(got.is_none(), "case {n}");
+            } else {
+                assert_eq!(got, Some(read(f[2])), "case {n}");
+            }
+            n += 1;
+        }
+        assert_eq!(n, 272);
     }
 }

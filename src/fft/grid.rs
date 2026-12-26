@@ -49,10 +49,12 @@ impl Grid {
         self.canonical()
     }
     pub(super) fn add(self, b: Self) -> Option<Self> {
-        let (words, neg) = if self.neg == b.neg {
-            let mut w = self.words;
+        let Self { neg: an, words: aw } = self;
+        let Self { neg: bn, words: bw } = b;
+        let (words, neg) = if an == bn {
+            let mut w = aw;
             let mut carry = false;
-            for (x, y) in w.iter_mut().zip(b.words) {
+            for (x, y) in w.iter_mut().zip(bw) {
                 let (v, c) = x.overflowing_add(y);
                 let (v, d) = v.overflowing_add(u64::from(carry));
                 *x = v;
@@ -61,13 +63,13 @@ impl Grid {
             if carry {
                 return None;
             }
-            (w, self.neg)
+            (w, an)
         } else {
-            let cmp = self.words.iter().rev().cmp(b.words.iter().rev());
+            let cmp = aw.iter().rev().cmp(bw.iter().rev());
             let (mut w, z, neg) = if cmp.is_lt() {
-                (b.words, self.words, b.neg)
+                (bw, aw, bn)
             } else {
-                (self.words, b.words, self.neg)
+                (aw, bw, an)
             };
             let mut borrow = false;
             for (x, y) in w.iter_mut().zip(z) {
