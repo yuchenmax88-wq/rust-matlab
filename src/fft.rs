@@ -132,7 +132,8 @@ fn finish(a: I, count: u64, zero: bool) -> Option<f64> {
     if zero {
         return (lo.sign() != Ordering::Greater && hi.sign() != Ordering::Less).then_some(0.);
     }
-    if lo.sign() == Ordering::Equal || lo.sign() != hi.sign() {
+    let lo_sign = lo.sign();
+    if lo_sign == Ordering::Equal || lo_sign != hi.sign() {
         return None;
     }
     let a = round(lo, count)?;
@@ -161,7 +162,7 @@ fn memory(n: usize) -> Option<usize> {
     .checked_add(1024 * std::mem::size_of::<Root>())?
     .checked_add(65536)
 }
-fn fft(re: &[f64], im: &[f64], inv: bool, work: &mut u64) -> Option<Vec<(f64, f64)>> {
+fn fft(re: &[f64], im: &[f64], inv: bool, work: &mut u64) -> Option<(Vec<f64>, Vec<f64>)> {
     let n = re.len();
     if im.len() != n {
         return None;
@@ -204,11 +205,17 @@ fn fft(re: &[f64], im: &[f64], inv: bool, work: &mut u64) -> Option<Vec<(f64, f6
         m *= 2;
     }
     let count = if inv { n as u64 } else { 1 };
-    let mut out = Vec::with_capacity(n);
-    for (x, z) in a.into_iter().zip(zeros) {
-        out.push((finish(x.0[0], count, z[0])?, finish(x.0[1], count, z[1])?));
+    // Preallocate the two final planes directly. Both values are certified
+    // in the same order as before; neither plane escapes on a refusal.
+    let mut re_out = Vec::with_capacity(n);
+    let mut im_out = Vec::with_capacity(n);
+    for (C([r, i]), [zr, zi]) in a.into_iter().zip(zeros) {
+        let re = finish(r, count, zr)?;
+        let im = finish(i, count, zi)?;
+        re_out.push(re);
+        im_out.push(im);
     }
-    Some(out)
+    Some((re_out, im_out))
 }
 
 // Script parser reserves this deterministic logical work before any kernel
@@ -235,10 +242,9 @@ pub(crate) fn transform(a: Numeric, inv: bool) -> Result<Numeric> {
         zeros = vec![0.; r * c];
         &zeros
     };
-    let output = fft(a.real().values(), im, inv, &mut reserved)
+    let (re, im) = fft(a.real().values(), im, inv, &mut reserved)
         .ok_or("fft cannot certify every finite nonzero component or exact zero")?;
     debug_assert_eq!(reserved, 0);
-    let (re, im): (Vec<_>, Vec<_>) = output.into_iter().unzip();
     Numeric::complex(Matrix::new(r, c, re)?, Matrix::new(r, c, im)?)
 }
 

@@ -131,14 +131,12 @@ pub(super) fn grouped_flags(
             }
         }
     }
-    Some(
-        (0..n)
-            .map(|k| {
-                let (order, slot) = class_index(n, k);
-                flags[order][slot]
-            })
-            .collect(),
-    )
+    let mut mapped = Vec::with_capacity(n);
+    for k in 0..n {
+        let (order, slot) = class_index(n, k);
+        mapped.push(flags[order][slot]);
+    }
+    Some(mapped)
 }
 
 #[cfg(test)]
