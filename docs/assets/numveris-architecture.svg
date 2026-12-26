@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="388" viewBox="0 0 1160 388" role="img" aria-labelledby="title desc">
+ <title id="title">Numveris architecture overview</title>
+ <desc id="desc">Conceptual architecture, not a screenshot: native command line, Windows workbench and offline WASM page use the Rust core, engineering records, and explicit result exports. Separate format adapters are optional and scope-limited.</desc>
+ <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#4d8186"/></marker></defs>
+ <rect width="1160" height="388" rx="20" fill="#f3f7f8"/>
+ <g font-family="Arial,Helvetica,sans-serif">
+ <text x="32" y="39" fill="#13333e" font-size="23" font-weight="700">Architecture overview / 架构概览</text>
+ <text x="32" y="62" fill="#55717a" font-size="13">Conceptual diagram · 概念示意（非程序截图）</text>
+ <g fill="#fff" stroke="#a4c4c7" stroke-width="1.5">
+  <rect x="34" y="89" width="338" height="66" rx="12"/>
+  <rect x="411" y="89" width="338" height="66" rx="12"/>
+  <rect x="788" y="89" width="338" height="66" rx="12"/>
+ </g>
+ <g text-anchor="middle" fill="#153a46" font-size="18" font-weight="700">
+  <text x="203" y="117">Native CLI</text><text x="580" y="117">Windows Workbench</text><text x="957" y="117">Offline WebAssembly</text>
+ </g>
+ <g text-anchor="middle" fill="#58717c" font-size="13"><text x="203" y="139">原生命令行</text><text x="580" y="139">Windows 工作台</text><text x="957" y="139">离线浏览器工作区</text></g>
+ <g fill="none" stroke="#4d8186" stroke-width="2" marker-end="url(#arrow)"><path d="M203 156V181H580V201"/><path d="M580 156V201"/><path d="M957 156V181H580V201"/></g>
+ <rect x="34" y="204" width="1092" height="74" rx="15" fill="#133d46"/>
+ <text x="580" y="235" text-anchor="middle" fill="#d8fff1" font-size="23" font-weight="700">Rust numerical core / Rust 数值内核</text>
+ <text x="580" y="258" text-anchor="middle" fill="#b6dde0" font-size="14">Workspace · numerical algorithms · control &amp; physical models · diagnostics</text>
+ <g fill="none" stroke="#4d8186" stroke-width="2" marker-end="url(#arrow)"><path d="M203 278V305"/><path d="M580 278V305"/><path d="M957 278V305"/></g>
+ <g fill="#fff" stroke="#a4c4c7" stroke-width="1.5"><rect x="34" y="308" width="338" height="55" rx="11"/><rect x="411" y="308" width="338" height="55" rx="11"/><rect x="788" y="308" width="338" height="55" rx="11"/></g>
+ <g text-anchor="middle" fill="#153a46" font-size="16" font-weight="700"><text x="203" y="331">Engineering records / 工程数据</text><text x="580" y="331">Results &amp; evidence / 结果与核验</text><text x="957" y="331">Format exchange / 文件交换</text></g>
+ <g text-anchor="middle" fill="#58717c" font-size="12"><text x="203" y="350">Units · provenance · revisions</text><text x="580" y="350">CSV · JSON · waveforms</text><text x="957" y="350">Bounded, optional adapters</text></g>
+ </g>
+</svg>

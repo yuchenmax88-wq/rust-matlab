@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="280" viewBox="0 0 1200 280" role="img" aria-labelledby="title desc">
+  <title id="title">Numveris — offline scientific computing</title>
+  <desc id="desc">Brand illustration with a mathematical waveform, a sparse matrix pattern, and the Numveris wordmark. Not a product screenshot.</desc>
+  <defs>
+    <linearGradient id="back" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#101c31"/><stop offset="1" stop-color="#143b46"/></linearGradient>
+    <linearGradient id="line" x1="0" x2="1"><stop stop-color="#69e5cf"/><stop offset="1" stop-color="#b9f3d0"/></linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#88c5c6" stroke-opacity=".11"/></pattern>
+  </defs>
+  <rect width="1200" height="280" rx="24" fill="url(#back)"/>
+  <rect x="670" y="0" width="530" height="280" fill="url(#grid)"/>
+  <path d="M675 222H1150M710 44V240" stroke="#87b4c4" stroke-opacity=".35" stroke-width="2"/>
+  <path d="M676 192 C708 192 713 79 749 79 S790 211 826 211 S865 109 902 109 S940 184 977 184 S1015 128 1050 128 S1092 166 1150 166" fill="none" stroke="#86d9d0" opacity=".22" stroke-width="14"/>
+  <path d="M676 192 C708 192 713 79 749 79 S790 211 826 211 S865 109 902 109 S940 184 977 184 S1015 128 1050 128 S1092 166 1150 166" fill="none" stroke="url(#line)" stroke-width="5" stroke-linecap="round"/>
+  <g fill="#a5f3d3"><circle cx="749" cy="79" r="5"/><circle cx="826" cy="211" r="5"/><circle cx="902" cy="109" r="5"/><circle cx="977" cy="184" r="5"/></g>
+  <g transform="translate(55 53)">
+    <rect width="72" height="72" rx="17" fill="#0b2e38" stroke="#69e5cf" stroke-width="2"/>
+    <path d="M14 47 L27 24 L38 47 L49 24 L60 47" fill="none" stroke="#92edcf" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="150" y="103" font-size="57" font-weight="700" fill="#f4f7fb" font-family="Arial,Helvetica,sans-serif" letter-spacing="-1">Numveris</text>
+  <text x="58" y="153" font-size="23" fill="#a3ecda" font-family="Arial,Helvetica,sans-serif" font-weight="600">Scientific computing · Engineering simulation</text>
+  <text x="58" y="190" font-size="19" fill="#d2e1e6" font-family="Arial,Helvetica,sans-serif">Offline by design. Rust at the core. Evidence over claims.</text>
+  <g font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="600">
+    <rect x="58" y="219" width="108" height="34" rx="17" fill="#203d4e"/><text x="112" y="241" fill="#d4fff0" text-anchor="middle">OFFLINE</text>
+    <rect x="176" y="219" width="112" height="34" rx="17" fill="#203d4e"/><text x="232" y="241" fill="#d4fff0" text-anchor="middle">RUST CORE</text>
+    <rect x="298" y="219" width="100" height="34" rx="17" fill="#203d4e"/><text x="348" y="241" fill="#d4fff0" text-anchor="middle">MIT</text>
+  </g>
+</svg>

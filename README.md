@@ -1,29 +1,141 @@
-# Numveris · 1.0.0-rc.1
+<p align="center">
+  <img src="docs/assets/numveris-banner.svg" alt="Numveris: offline scientific computing and engineering simulation, Rust core" width="100%">
+</p>
 
-**An offline scientific-computing and engineering workbench, built around a Rust numerical core.**
+<h1 align="center">Numveris <sub>· formerly RUAT</sub></h1>
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [Releases](https://github.com/yuchenmax88-wq/rust-matlab/releases) · [Roadmap](docs/ROADMAP.md)
+<p align="center">
+  <strong>Open-source, offline scientific computing and engineering simulation.</strong><br>
+  A Rust numerical core, a reproducible engineering workspace, and a path toward an independent MATLAB-like environment.
+</p>
 
-> Release candidate, not a stable release. Numveris is the preview name of RUAT/rust-matlab. Existing repository and CLI names remain unchanged. The RC label applies to the distribution; packaged executables retain compiled version 1.0.0.
-> Development source after rc.1 may contain independently validated new capabilities; the downloadable rc.1 binaries remain unchanged. See [post-RC development](docs/POST_RC_DEVELOPMENT.md) for scope and verification.
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1">Download RC</a> ·
+  <a href="docs/demo/README.md">Interactive demo</a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
+  <a href="LICENSE">MIT license</a>
+</p>
 
+> **Release candidate: v1.0.0-rc.1.** Numveris (数理求真) is the new project identity; the repository and executable name `ruat` remain unchanged. The distributed RC is not a stable release and is not the same as the continually updated `main` branch. New development features do not retroactively change the RC binaries.
 
-## What you can do
+## Why Numveris?
 
-- Run bounded native numerical scripts, real/complex matrix calculations and supported control models offline.
-- Inspect supported circuit and signal-flow models, plots and revision-aware engineering data.
-- Use the Windows native Compact Workbench or Linux native CLI. Both Linux distributions include the shared Compact Rust/WASM offline page.
+Engineering calculations should be editable, inspectable, reproducible and usable without a hosted service. Numveris is an independent scientific-computing project that brings numerical scripts, control and physical models, engineering data, plotting and validation into one workflow.
 
-## Verified scope
+The long-term ambition is a credible, open alternative for MATLAB, Simulink and Simscape engineering workflows. We build that capability incrementally, with a Rust core and independent numerical checks rather than relying on a proprietary runtime. The goal is not achieved merely by recognizing a file format, implementing a function name, or publishing a version number.
 
-| Target | Verified candidate |
-|---|---|
-| Linux x86-64 GNU | Compact and Speed native CLI. Default: 623 passed, 0 failed, 2 ignored; 49/49 independent numerical acceptance checks. The separate optional MAT5 build: 627/0/2. Original identical native payloads passed 24 same-host relocation calls. Actual 22 fixed Node/WASM checks passed; real-browser validation remains outstanding. |
-| Windows x64 | Compact CLI and Workbench. Original 12 native portable test suites passed. Two independent cold builds and official ZIP assemblies were byte-identical on the same host. The real 5 V RC workflow displayed 501 points and approximately 4.96631 V at 5 ms; the Workbench reported point checks passed, pinned reference unchecked. |
+- **Offline by design:** local computation, project data and results; no account or cloud runtime required for the supported workflows.
+- **Rust numerical core:** native computation and a shared WebAssembly core; the core currently has no external Cargo dependencies and forbids unsafe Rust.
+- **Evidence-first:** explicitly bounded models, numerical diagnostics, raw outputs, reference checks and reproducible build records.
+- **Engineering data matters:** versioned parameters, units, provenance, reviews and result export support repeatable calculations.
 
-Download the matching archive from Releases, verify SHA-256, extract, and follow the bundled README. Windows users open RUAT.Workbench.exe. Speed is an alternative build profile, not a measured speed advantage.
+## See it in action
 
-## Limits
-Native scripts are a bounded subset, not a general MATLAB interpreter. Default MAT4 covers finite dense two-dimensional real/complex binary64 arrays; default MAT5 is limited to uncompressed finite real double data. Separate extended MAT5 and limited compressed MAT7/SLX/FIG/MLX adapters are not bundled. Matrix, workspace, solver and viewer limits are distinct; current 10M-row stress test remains ignored. MATLAB same-device performance remains unmeasured. No full MATLAB/Simulink/Simscape equivalence or speed advantage is claimed.
+These are **genuine historical screenshots of the public v0.8.0 offline browser workspace**, preserved to demonstrate the existing workflow. They are not mockups, native Windows screenshots, or new RC interface captures.
 
-See [Workspace](docs/WORKSPACE.md), [Roadmap](docs/ROADMAP.md) and [LICENSE](LICENSE). MIT and applicable third-party notices bundled. This RC retains the verified original A78 runtime payloads; the separately compiled new app-icon variant is not part of these packages.
+| RC charging circuit · time-domain simulation | RC low-pass filter · frequency response |
+| :---: | :---: |
+| [![Public v0.8.0 browser workspace displaying a 501-point RC simulation](docs/demo/assets/workbench.jpg)](docs/demo/assets/workbench.jpg) | [![Public v0.8.0 browser workspace displaying a 101-point frequency response](docs/demo/assets/rc-frequency.jpg)](docs/demo/assets/rc-frequency.jpg) |
+| 501 samples, 5 ms, final capacitor voltage ≈ 4.96631 V. | 101 frequency samples with a complex transfer function and gain plot. |
+
+**[Launch the historical demo offline](docs/demo/README.md)** or [download its single-file HTML](docs/demo/RUAT.html?raw=1) and open it locally. [Screenshot provenance](docs/demo/PROVENANCE.md) identifies the exact public source and demonstration artifact. Get the RC distribution from Releases for the newer build.
+
+## What the project covers
+
+| Area | Current implemented scope (see linked contracts) |
+| --- | --- |
+| Numerical workspace | Finite real and complex matrices, indexing, arithmetic, linear solves, QR least squares, selected elementary functions, script evaluation and transactional workspace data. [Workspace](docs/WORKSPACE.md) |
+| Signal and data analysis | Selected statistics, time-series/CSV inspection, interpolation, waveform exports, frequency response; post-RC source adds a bounded certified FFT/IFFT and explicit directional reductions. [Post-RC development](docs/POST_RC_DEVELOPMENT.md) |
+| Control and signal graphs | Supported state-space/control calculations and typed, validated signal-flow graph models; bounded graph scheduling and native canvas. [Graph](docs/GRAPH.md) · [Native canvas](docs/NATIVE-CANVAS.md) |
+| Physical circuits | Supported RLC, sources, selected controlled and nonlinear components and physical-model workflows using explicit equations and guarded MNA/DAE paths. Sparse paths are experimental and their covered cases remain explicitly bounded. [Physical model specification](docs/FORMAT.md) · [Sparse MNA research](docs/PHYSICS-SPARSE-FULL-MNA-P0.md) |
+| Projects and engineering data | Parameter catalogs and revisions, units, source/review records, packaged projects, checks and machine-readable output. [Projects](docs/PROJECT.md) · [Foundation](docs/FOUNDATION.md) |
+| File interoperability | Native MAT4 and limited MAT5/MDL/PRJ operations with separate opt-in adapters for specified MATLAB-related formats. Exchange is range- and format-limited, not general project execution. [Exchange](exchange/README.md) |
+| Interfaces | Native CLI, Windows Compact Workbench, offline HTML with embedded Rust/WASM; plotting and result inspection on supported paths. [Windows packaging](docs/PORTABLE-WINDOWS.md) |
+
+## Architecture
+
+![Conceptual overview: CLI, Windows workbench and offline WASM over the Rust numerical core, engineering records, outputs and separate bounded exchange](docs/assets/numveris-architecture.svg)
+
+The numerical core is separated from the interfaces. Model and workspace formats have explicit contracts, limits and diagnostics; optional file-exchange adapters are isolated. The diagram is a conceptual overview, not a promise that every subsystem or front-end feature has complete parity.
+
+## Getting started
+
+### 1. Download a portable build
+
+Open **[v1.0.0-rc.1 on GitHub Releases](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)**. Choose the appropriate archive, verify its SHA-256 against the supplied checksums, extract it and read the bundled instructions.
+
+| Distribution | How to start |
+| --- | --- |
+| Windows x64 Compact | Open `RUAT.Workbench.exe`, or use the included native CLI. |
+| Linux x86-64 GNU Compact | Use the native `ruat` CLI, or open the bundled offline page. |
+| Linux x86-64 GNU Speed | Alternative native optimization profile, with the same Compact offline page. “Speed” is a configuration name, not a measured comparison against MATLAB. |
+
+### 2. Build from source
+
+With a Rust toolchain supporting edition 2024, run from the repository root:
+
+```sh
+cargo build --locked --offline --release --bin ruat
+cargo test --locked --offline
+```
+
+To build the standalone offline workbench, install the WASM target once (the target download may require a connection), then:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo run --locked --offline --example offline
+```
+
+Open `target/RUAT.html`. The built file can be used offline.
+
+### 3. Try two reproducible examples
+
+```sh
+# Complex RC frequency response and its workspace variables
+./target/release/ruat calc examples/frequency.m
+
+# Run a packaged RC project with its engineering checks
+./target/release/ruat project projects/filter.ruat
+```
+
+On Windows, the native executable is `target\release\ruat.exe`. For a circuit text example, see the [public RLC demonstration](docs/demo/README.md#2-复算串联-rlc).
+
+The repository also includes [examples](examples/), [sample projects](projects/), [format documentation](docs/FORMAT.md) and [validation fixtures](validation/).
+
+## Verification, not marketing claims
+
+| Evidence | Result |
+| --- | --- |
+| **Published RC: Linux x86-64** | Default 623 passed, 0 failed, 2 ignored; 49/49 independent numerical acceptance checks. Separate opt-in MAT5 build 627/0/2. Original same-host relocation calls passed; 22 fixed Node/WASM checks passed. |
+| **Published RC: Windows x64** | Original 12 native portable suites passed; two independent cold builds and ZIP assemblies on the same host were byte-identical. Actual 5 V RC workflow displayed 501 points and ≈ 4.96631 V after 5 ms; workbench point checks passed, pinned reference unchecked. |
+| **Post-RC main (2026-12-26)** | Verified source checkpoint [`833ce37`](https://github.com/yuchenmax88-wq/rust-matlab/commit/833ce376e4fa6edceb5907c3e425c7581f369a9a): Linux full quality gate 662 passed, 0 failed, 2 ignored; 49/49 independent acceptance checks; six Windows/Linux CI jobs passed. The actual embedded WASM/Node comparison included 17 FFT cases, 8,074 bitwise components and 7 refusals. |
+
+[Release evidence](docs/RELEASE-1.0.0-rc.1.md) · [Acceptance criteria](docs/ACCEPTANCE.md) · [Development progress](docs/PROGRESS.md) · [Post-RC changes](docs/POST_RC_DEVELOPMENT.md)
+
+The complete quality gate can be run with the required build tools and WASM target installed:
+
+```sh
+cargo run --locked --offline --example quality -- --full --no-bench
+```
+
+### Where we are not yet
+
+- Native scripts and exchange formats cover declared subsets, not arbitrary MATLAB programs or universal Simulink/Simscape projects.
+- The default native MAT4 path supports finite dense two-dimensional real/complex binary64 arrays; default native MAT5 supports uncompressed finite real double data. Separate extended MAT5 and bounded MAT7/SLX/FIG/MLX adapters are not included in the RC packages.
+- Resource limits differ by matrix, workspace, solver and viewer. The 10-million-row stress case remains ignored; do not infer unlimited system size from selected scale experiments.
+- Current RC real-browser qualification, a distributable current Windows screenshot, broad cross-platform desktop parity and same-device MATLAB performance comparisons remain outstanding.
+- No full MATLAB/Simulink/Simscape replacement or speed advantage is claimed.
+
+## Roadmap and contributing
+
+The project is evolving from a verified numerical and engineering foundation toward more general solvers, richer native language/types, reusable block and physical models, broader interoperability, cross-platform interfaces and measured performance at scale. Release gates follow independent engineering scenarios and verifiable numerical outputs, not the number of functions or diagrams.
+
+- [Long-term roadmap](docs/ROADMAP.md)
+- [Replacement goals and acceptance gates](docs/REPLACEMENT-ROADMAP.md)
+- [MATLAB coverage inventory](docs/MATLAB-COVERAGE.md)
+- [Open an issue](https://github.com/yuchenmax88-wq/rust-matlab/issues) with a minimal reproducible example, expected result, platform and source/release version.
+
+## License
+
+[MIT](LICENSE). Applicable third-party notices are included with distributed packages. Numveris is an independent project and is not affiliated with MathWorks. MATLAB, Simulink and Simscape are mentioned solely as interoperability and capability references.
