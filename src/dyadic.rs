@@ -346,3 +346,511 @@ impl Trapezoids {
         self.bins.rounded(1, 1075)
     }
 }
+
+// Small exact terms use the same integer grid as Bins, but need not materialize
+// empty words. A None result means exact larger-grid arithmetic is needed.
+fn compact_term_sum<const M: usize>(
+    mut terms: [(bool, u128, usize); M],
+) -> Option<(std::cmp::Ordering, u128, usize)> {
+    let mut base = usize::MAX;
+    for (_, m, e) in &mut terms {
+        if *m == 0 {
+            continue;
+        }
+        let low = m.trailing_zeros() as usize;
+        *m >>= low;
+        *e = e.checked_add(low)?;
+        base = base.min(*e);
+    }
+    if base == usize::MAX {
+        return Some((std::cmp::Ordering::Equal, 0, 0));
+    }
+    let (mut pos, mut neg) = (0u128, 0u128);
+    for (sign, m, e) in terms {
+        if m == 0 {
+            continue;
+        }
+        let shift = e.checked_sub(base)?;
+        let v = exact_shift_u128(m, shift)?;
+        if sign {
+            neg = neg.checked_add(v)?;
+        } else {
+            pos = pos.checked_add(v)?;
+        }
+    }
+    let sign = pos.cmp(&neg);
+    let mag = pos.abs_diff(neg);
+    if mag == 0 {
+        return Some((sign, 0, 0));
+    }
+    let low = mag.trailing_zeros() as usize;
+    Some((sign, mag >> low, base.checked_add(low)?))
+}
+fn compact_linear_terms(
+    t0: f64,
+    t: f64,
+    t1: f64,
+    y0: f64,
+    y1: f64,
+) -> Option<Result<f64, RoundingError>> {
+    let terms = [
+        (t1, y0, false),
+        (t, y0, true),
+        (t, y1, false),
+        (t0, y1, true),
+    ]
+    .map(|(a, b, flip)| {
+        let (na, ma, ea) = parts(a);
+        let (nb, mb, eb) = parts(b);
+        (na ^ nb ^ flip, u128::from(ma) * u128::from(mb), ea + eb)
+    });
+    let (sign, ns, nt) = compact_term_sum(terms)?;
+    if ns == 0 {
+        return Some(Ok(
+            if y0.to_bits() == 1u64 << 63 && y1.to_bits() == 1u64 << 63 {
+                -0.
+            } else {
+                0.
+            },
+        ));
+    }
+    let dt = [(t1, false), (t0, true)].map(|(v, flip)| {
+        let (neg, m, e) = parts(v);
+        (neg ^ flip, u128::from(m), e)
+    });
+    let (dsign, ds, dt) = compact_term_sum(dt)?;
+    if !dsign.is_gt() {
+        return None;
+    }
+    compact_grid_ratio_parts(sign, ns, nt, ds, dt)
+}
+
+/// Exact, correctly rounded interpolation of two finite binary64 samples.
+/// The numerator is four signed products on the 2^-2148 grid and the
+/// positive denominator is a difference on the 2^-1074 grid. The existing
+/// finite interval and legacy arithmetic guard are applied by the caller.
+pub(crate) fn interpolate_linear(
+    t0: f64,
+    t: f64,
+    t1: f64,
+    y0: f64,
+    y1: f64,
+) -> Result<f64, RoundingError> {
+    debug_assert!(t0.is_finite() && t1.is_finite() && t.is_finite() && t0 < t && t < t1);
+    debug_assert!(y0.is_finite() && y1.is_finite());
+    if let Some(exact) = compact_linear_terms(t0, t, t1, y0, y1) {
+        return exact;
+    }
+    let mut numerator = Bins::<67>::default();
+    // (t1-t)*y0 + (t-t0)*y1. Keep every signed term before rounding.
+    for (a, b, negate) in [
+        (t1, y0, false),
+        (t, y0, true),
+        (t, y1, false),
+        (t0, y1, true),
+    ] {
+        let (na, ma, ea) = parts(a);
+        let (nb, mb, eb) = parts(b);
+        add_product(
+            numerator.side(na ^ nb ^ negate),
+            ea + eb,
+            u128::from(ma) * u128::from(mb),
+        );
+    }
+    let (sign, mag) = numerator.sign_magnitude();
+    if sign.is_eq() {
+        return Ok(
+            if y0.to_bits() == 1u64 << 63 && y1.to_bits() == 1u64 << 63 {
+                -0.
+            } else {
+                0.
+            },
+        );
+    }
+    let mut denominator = Bins::<67>::default();
+    for (v, negate) in [(t1, false), (t0, true)] {
+        let (neg, m, e) = parts(v);
+        add_product(denominator.side(neg ^ negate), e, u128::from(m));
+    }
+    let (dsign, den) = denominator.sign_magnitude();
+    debug_assert!(dsign.is_gt());
+    round_grid_ratio(sign, mag, den)
+}
+
+fn highest_bit(a: &[u64; 67]) -> Option<usize> {
+    a.iter()
+        .rposition(|&w| w != 0)
+        .map(|i| i * 64 + 63 - a[i].leading_zeros() as usize)
+}
+
+fn shift_ratio_words(a: &[u64; 67], shift: usize) -> Result<[u64; 67], RoundingError> {
+    if let Some(last) = highest_bit(a)
+        && last.checked_add(shift).is_none_or(|k| k >= 67 * 64)
+    {
+        return Err(RoundingError::AboveRange);
+    }
+    let mut out = [0u64; 67];
+    let words = shift / 64;
+    let bits = shift % 64;
+    for (i, &w) in a.iter().enumerate().filter(|(_, w)| **w != 0) {
+        out[i + words] |= w << bits;
+        if bits != 0 && w >> (64 - bits) != 0 {
+            out[i + words + 1] |= w >> (64 - bits);
+        }
+    }
+    Ok(out)
+}
+
+fn cmp_ratio_words(a: &[u64; 67], b: &[u64; 67]) -> std::cmp::Ordering {
+    a.iter().rev().cmp(b.iter().rev())
+}
+
+fn subtract_ratio_words(a: &mut [u64; 67], b: &[u64; 67]) {
+    let mut borrow = false;
+    for (x, &y) in a.iter_mut().zip(b) {
+        let (p, b0) = x.overflowing_sub(y);
+        let (r, b1) = p.overflowing_sub(u64::from(borrow));
+        *x = r;
+        borrow = b0 || b1;
+    }
+    debug_assert!(!borrow)
+}
+
+/// Compact exact unsigned significand, with its original low-bit position.
+/// At most three physical words are read when a 128-bit value crosses words.
+fn compact_ratio_words(a: &[u64; 67]) -> Option<(u128, usize)> {
+    let high = highest_bit(a)?;
+    let word = a.iter().position(|&w| w != 0)?;
+    let bit = a[word].trailing_zeros() as usize;
+    let trailing = 64 * word + bit;
+    if high - trailing >= 128 {
+        return None;
+    }
+    let get = |i| a.get(i).copied().unwrap_or(0);
+    let low = if bit == 0 {
+        get(word)
+    } else {
+        get(word) >> bit | get(word + 1) << (64 - bit)
+    };
+    let high = if bit == 0 {
+        get(word + 1)
+    } else {
+        get(word + 1) >> bit | get(word + 2) << (64 - bit)
+    };
+    Some((u128::from(low) | (u128::from(high) << 64), trailing))
+}
+fn ratio_bitlen(a: u128) -> usize {
+    128 - a.leading_zeros() as usize
+}
+fn exact_shift_u128(a: u128, k: usize) -> Option<u128> {
+    (ratio_bitlen(a).checked_add(k)? <= 128 && k < 128).then(|| a << k)
+}
+/// If the exact normalized ratio can be scaled inside u128, avoid the
+/// fixed-array division. None means use the identical exact wider method.
+fn compact_grid_ratio(
+    sign: std::cmp::Ordering,
+    num: &[u64; 67],
+    den: &[u64; 67],
+) -> Option<Result<f64, RoundingError>> {
+    let (ns, nt) = compact_ratio_words(num)?;
+    let (ds, dt) = compact_ratio_words(den)?;
+    compact_grid_ratio_parts(sign, ns, nt, ds, dt)
+}
+fn compact_grid_ratio_parts(
+    sign: std::cmp::Ordering,
+    ns: u128,
+    nt: usize,
+    ds: u128,
+    dt: usize,
+) -> Option<Result<f64, RoundingError>> {
+    let l = ratio_bitlen(ns) as i32 - ratio_bitlen(ds) as i32;
+    let smaller = if l >= 0 {
+        ns < exact_shift_u128(ds, l as usize)?
+    } else {
+        exact_shift_u128(ns, (-l) as usize)? < ds
+    };
+    let e = l - i32::from(smaller) + nt as i32 - dt as i32;
+    // These are integer minsub units, not physical exponents.
+    let shift = (e - 52).max(0) as usize;
+    let k = nt as i32 - dt as i32 - shift as i32;
+    let (a, b) = if k >= 0 {
+        (exact_shift_u128(ns, k as usize)?, ds)
+    } else {
+        (ns, exact_shift_u128(ds, (-k) as usize)?)
+    };
+    let mut q = a / b;
+    let r = a % b;
+    let half = r.cmp(&(b - r));
+    q += u128::from(half.is_gt() || half.is_eq() && q & 1 != 0);
+    if q == 0 {
+        return Some(Err(RoundingError::BelowRange));
+    }
+    let mut exponent = shift + 1;
+    if q == 1 << 53 {
+        q >>= 1;
+        exponent += 1;
+    }
+    debug_assert!(q < 1 << 53);
+    let raw = if q < 1 << 52 {
+        debug_assert_eq!(shift, 0);
+        q as u64
+    } else {
+        if exponent >= 0x7ff {
+            return Some(Err(RoundingError::AboveRange));
+        }
+        ((exponent as u64) << 52) | ((q as u64) & ((1 << 52) - 1))
+    };
+    Some(Ok(f64::from_bits(raw | (u64::from(sign.is_lt()) << 63))))
+}
+
+/// Round a nonzero magnitude ratio in binary64 subnormal units. Only 53 bits
+/// of the scaled quotient are necessary; the remainder gives the exact tie.
+fn round_grid_ratio(
+    sign: std::cmp::Ordering,
+    mut num: [u64; 67],
+    den: [u64; 67],
+) -> Result<f64, RoundingError> {
+    if let Some(exact) = compact_grid_ratio(sign, &num, &den) {
+        return exact;
+    }
+    let nh = highest_bit(&num).expect("nonzero numerator");
+    let dh = highest_bit(&den).expect("positive denominator");
+
+    // Most regular sample clocks have a denominator that is one small integer
+    // times a binary power. Reuse the previous proven u64-divisor core.
+    let low = den
+        .iter()
+        .position(|&w| w != 0)
+        .expect("positive denominator");
+    let trailing = low * 64 + den[low].trailing_zeros() as usize;
+    if dh - trailing < 64 {
+        let bit = trailing % 64;
+        let mut count = den[low] >> bit;
+        if bit != 0 && low + 1 < 67 {
+            count |= den[low + 1] << (64 - bit);
+        }
+        return Bins::<67>::round_magnitude(sign, num, count, trailing);
+    }
+
+    let log2 = if nh >= dh {
+        let diff = nh - dh;
+        if cmp_ratio_words(&num, &shift_ratio_words(&den, diff)?).is_lt() {
+            diff.saturating_sub(1)
+        } else {
+            diff
+        }
+    } else {
+        0
+    };
+    let shift = log2.saturating_sub(52);
+    let divisor = shift_ratio_words(&den, shift)?;
+    let mut q = 0u64;
+    for k in (0..53).rev() {
+        let d = shift_ratio_words(&divisor, k)?;
+        if !cmp_ratio_words(&num, &d).is_lt() {
+            subtract_ratio_words(&mut num, &d);
+            q |= 1u64 << k;
+        }
+    }
+    debug_assert!(cmp_ratio_words(&num, &divisor).is_lt());
+    let twice = shift_ratio_words(&num, 1)?;
+    let half = cmp_ratio_words(&twice, &divisor);
+    q += u64::from(half.is_gt() || half.is_eq() && q & 1 != 0);
+    if q == 0 {
+        return Err(RoundingError::BelowRange);
+    }
+    let mut exponent = shift + 1;
+    if q == 1 << 53 {
+        q >>= 1;
+        exponent += 1;
+    }
+    let raw = if q < 1 << 52 {
+        debug_assert_eq!(shift, 0);
+        q
+    } else {
+        if exponent >= 0x7ff {
+            return Err(RoundingError::AboveRange);
+        }
+        ((exponent as u64) << 52) | (q & ((1u64 << 52) - 1))
+    };
+    Ok(f64::from_bits(raw | (u64::from(sign.is_lt()) << 63)))
+}
+
+#[cfg(test)]
+mod compact_ratio_boundary_contract {
+    use super::*;
+    fn bits_set(positions: &[usize]) -> [u64; 67] {
+        let mut out = [0; 67];
+        for &i in positions {
+            out[i / 64] |= 1u64 << (i % 64);
+        }
+        out
+    }
+    fn odd(k: usize, shift: usize) -> [u64; 67] {
+        bits_set(&[k - 1 + shift, shift])
+    }
+    fn small(v: u128) -> [u64; 67] {
+        let mut a = [0; 67];
+        a[0] = v as u64;
+        a[1] = (v >> 64) as u64;
+        a
+    }
+    #[test]
+    fn compact_admission_and_fallback_keep_exact_bits() {
+        for (n, d, admitted, want) in [
+            (
+                odd(128, 63),
+                bits_set(&[63]),
+                true,
+                Some(0x04c0000000000000),
+            ),
+            (
+                odd(129, 63),
+                bits_set(&[63]),
+                false,
+                Some(0x04d0000000000000),
+            ),
+            (odd(127, 62), odd(127, 63), true, None),
+            (odd(128, 62), odd(128, 63), false, None),
+            (odd(127, 63), odd(127, 62), true, Some(2)),
+            (odd(128, 63), odd(128, 62), false, Some(2)),
+            (small(1u128 << 127), small(u128::MAX), true, Some(1)),
+            (small((1u128 << 127) - 1), small(u128::MAX), true, None),
+            (
+                small((1u128 << 53) - 1),
+                small(2),
+                true,
+                Some(0x0010000000000000),
+            ),
+            (
+                small((1u128 << 54) - 1),
+                small(2),
+                true,
+                Some(0x0020000000000000),
+            ),
+        ] {
+            for sign in [std::cmp::Ordering::Greater, std::cmp::Ordering::Less] {
+                let check = |result: Result<f64, RoundingError>| match want {
+                    Some(x) => assert_eq!(
+                        result.ok().unwrap().to_bits(),
+                        x | if sign.is_lt() { 1 << 63 } else { 0 }
+                    ),
+                    None => assert!(matches!(result, Err(RoundingError::BelowRange))),
+                };
+                let compact = compact_grid_ratio(sign, &n, &d);
+                assert_eq!(compact.is_some(), admitted);
+                if let Some(result) = compact {
+                    check(result);
+                }
+                check(round_grid_ratio(sign, n, d));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod compact_term_boundary_contract {
+    use super::*;
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    #[test]
+    fn exact_signed_term_admission_and_checked_fallback() {
+        assert_eq!(
+            compact_term_sum([(false, 0, usize::MAX), (true, 0, usize::MAX)]),
+            Some((Equal, 0, 0))
+        );
+        assert_eq!(
+            compact_term_sum([(false, 1, 200), (true, 1, 200)]),
+            Some((Equal, 0, 0))
+        );
+        assert_eq!(
+            compact_term_sum([(false, 4, 60), (true, 1, 61)]),
+            Some((Greater, 1, 61))
+        );
+        assert_eq!(
+            compact_term_sum([(true, 4, 60), (false, 1, 61)]),
+            Some((Less, 1, 61))
+        );
+        assert!(compact_term_sum([(false, u128::MAX, 0), (false, 1, 0)]).is_none());
+        assert!(compact_term_sum([(true, u128::MAX, 0), (true, 1, 0)]).is_none());
+        assert_eq!(
+            compact_term_sum([(false, (1 << 127) - 1, 0), (false, 1 << 127, 0)]),
+            Some((Greater, u128::MAX, 0))
+        );
+        assert_eq!(
+            compact_term_sum([(false, 1, 127), (true, 1, 0)]),
+            Some((Greater, (1u128 << 127) - 1, 0))
+        );
+        assert!(compact_term_sum([(false, 1, 128), (true, 1, 0)]).is_none());
+        assert!(
+            compact_term_sum([(false, u128::MAX, 0), (false, 1, 0), (true, u128::MAX, 0)])
+                .is_none()
+        );
+        assert!(compact_term_sum([(false, 2, usize::MAX)]).is_none());
+        for (t0, t, t1, y0, y1, expected) in [
+            (-2f64.powi(54), 0., 1., 2f64.powi(54), 0., 1f64.to_bits()),
+            (-3., -2., -1., 1., 3., 2f64.to_bits()),
+            (0., 1., 2., -0., -0., 1u64 << 63),
+        ] {
+            assert_eq!(
+                compact_linear_terms(t0, t, t1, y0, y1)
+                    .unwrap()
+                    .ok()
+                    .unwrap()
+                    .to_bits(),
+                expected
+            );
+            assert_eq!(
+                interpolate_linear(t0, t, t1, y0, y1)
+                    .ok()
+                    .unwrap()
+                    .to_bits(),
+                expected
+            );
+        }
+        let a = -f64::MAX / 2.;
+        let b = f64::MAX / 2.;
+        let t = f64::from_bits(1);
+        assert!(compact_linear_terms(a, t, b, 1., -1.).is_none());
+        assert!(matches!(
+            interpolate_linear(a, t, b, 1., -1.),
+            Err(RoundingError::BelowRange)
+        ));
+    }
+    #[test]
+    fn physical_alignment_and_sum_overflow_use_the_exact_wider_path() {
+        let end = f64::from_bits(0x3fffffffffffffff);
+        let t = f64::from_bits(0x3ffffffffffffffd);
+        for (a, admitted) in [
+            (0x3eafffffffffffff, true),
+            (0x3e9fffffffffffff, false),
+            (0x3e8fffffffffffff, false),
+        ] {
+            let a = f64::from_bits(a);
+            let compact = compact_linear_terms(a, t, end, end, end);
+            assert_eq!(compact.is_some(), admitted);
+            if let Some(result) = compact {
+                assert_eq!(result.ok().unwrap().to_bits(), end.to_bits());
+            }
+            assert_eq!(
+                interpolate_linear(a, t, end, end, end)
+                    .ok()
+                    .unwrap()
+                    .to_bits(),
+                end.to_bits()
+            );
+        }
+        let t = 2f64.next_down();
+        assert_eq!(
+            interpolate_linear(0., t, 2., t, 0.).ok().unwrap().to_bits(),
+            0x3cafffffffffffff
+        );
+        let tiny = f64::from_bits(1);
+        assert_eq!(
+            interpolate_linear(0., tiny, 2. * tiny, 0., 3. * tiny)
+                .ok()
+                .unwrap()
+                .to_bits(),
+            2
+        );
+    }
+}

@@ -42,7 +42,11 @@ impl<'a> Signal<'a> {
         if !value.is_finite() {
             return Err("interpolation overflow".into());
         }
-        Ok(value)
+        crate::dyadic::interpolate_linear(self.time[i], t, self.time[i + 1], y[i], y[i + 1])
+            .map_err(|e| match e {
+                crate::dyadic::RoundingError::AboveRange => "interpolation overflow".into(),
+                crate::dyadic::RoundingError::BelowRange => "interpolation underflow".into(),
+            })
     }
     pub fn resample(&self, times: &[f64], method: Interpolation) -> Result<Vec<f64>> {
         validate_times(times)?;

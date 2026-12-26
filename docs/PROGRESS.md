@@ -1,5 +1,9 @@
 # RUAT 当前进度与交接记录
 
+## 2026-12-26：线性波形插值的精确有理数内核
+
+`src/signal.rs` 原线性计算在冻结258组参考中94处不符；`src/dyadic.rs` 新实现使用精确乘积、时间差与整数比值最近偶数舍入。255有效位值和3下溢拒绝均吻合，保持原端点、Hold、时间/有限守卫和样本容量。补充负零、64/65及128/129分母、紧凑路径和宽路径、批量事务与 CLI 验证。先后通过紧凑除法和项归一化减少常见输入开销，同一100001点单次观测精确版88.8/130.5ms改善到12.0/10.8ms（旧2.4/0.75ms但宽输入错误全零）。参考生成器 `tools/signal-interpolation/fraction_reference.py`；原258行冻结fixture保持不变。Linux `cargo run --locked --offline --example quality -- --full --no-bench` 实际649/0/2、49/49、Node/WASM原门禁通过；首次全门Clippy样式拒绝，等价let-chain修正后通过。下一步跨平台CI，FFT另行实测。
+
 ## 2026-12-26：Windows 稀疏 CLI 测试隔离
 
 提交 dab49b8 的 Windows 默认任务 160494257906 在已有测试 `v10_sparse_experimental_cli` 创建临时目录时触发 OS 183 AlreadyExists；同提交 Linux 默认和可选特性/交换双平台均通过。只修测试目录预留，新增16个并发相同时钟值的独立所有权检查，`cargo test --offline --locked --test v10_sparse_experimental_cli` 实跑5/5。原数值断言、求解器和发布包保持不变；下一步核验修复后全套 CI。

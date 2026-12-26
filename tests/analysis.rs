@@ -101,7 +101,19 @@ fn cli_comparison_and_sampling() {
     );
     cli(&["verify", "actual.csv", "expected.csv", "-1", "0"], 2);
     cli(&["sample", "actual.csv", "x", "linear", "2.1"], 2);
-    for x in ["expected.csv", "actual.csv"] {
+    std::fs::write(
+        dir.join("edge.csv"),
+        "time_s,x_V\n-18014398509481984,18014398509481984\n1,0\n",
+    )
+    .unwrap();
+    assert!(cli(&["sample", "edge.csv", "x", "linear", "0"], 0).contains("\"value\":1}"));
+    assert!(
+        cli(&["sample", "edge.csv", "x", "hold", "0"], 0).contains("\"value\":18014398509481984}")
+    );
+    std::fs::write(dir.join("tiny.csv"), "time_s,x_V\n0,0\n2,5e-324\n").unwrap();
+    let tiny = cli(&["sample", "tiny.csv", "x", "linear", "1"], 2);
+    assert!(tiny.contains("interpolation underflow") && !tiny.contains("\"value\""));
+    for x in ["expected.csv", "actual.csv", "edge.csv", "tiny.csv"] {
         std::fs::remove_file(dir.join(x)).unwrap()
     }
     std::fs::remove_dir(dir).unwrap();
@@ -275,6 +287,211 @@ fn signal_integral_preserves_the_legacy_range_guard_and_exact_prefix_bounds() {
                 .unwrap()
                 .to_bits(),
             tiny.to_bits()
+        );
+    }
+}
+
+#[test]
+fn signal_linear_interpolation_matches_frozen_rational_reference() {
+    fn word(s: &str) -> f64 {
+        f64::from_bits(u64::from_str_radix(s, 16).unwrap())
+    }
+    let mut failures = Vec::new();
+    for line in include_str!("fixtures/signal-interpolation-fraction-v1.txt").lines() {
+        let p: Vec<_> = line.split('|').collect();
+        assert_eq!(p.len(), 7);
+        let w = Waveforms::new(
+            vec![word(p[1]), word(p[2])],
+            vec![ruat::Trace {
+                name: "x".into(),
+                unit: "V".into(),
+                values: vec![word(p[4]), word(p[5])],
+            }],
+        )
+        .unwrap();
+        let got = w.signal("x").unwrap().sample(word(p[3]), Linear);
+        let actual = match got {
+            Ok(x) => format!("{:016x}", x.to_bits()),
+            Err(m) => m,
+        };
+        let expected = match p[6] {
+            "underflow" => "interpolation underflow",
+            "overflow" => "interpolation overflow",
+            other => other,
+        };
+        if actual != expected {
+            failures.push(format!("{} expected {expected}, found {actual}", p[0]));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} mismatches: {:?}",
+        failures.len(),
+        failures
+    );
+}
+
+#[test]
+fn signal_linear_interpolation_preserves_signed_ties_range_and_batch_contract() {
+    let max = f64::MAX;
+    let tiny = f64::from_bits(1);
+    let wave = |a, b, u, v| {
+        Waveforms::new(
+            vec![a, b],
+            vec![ruat::Trace {
+                name: "x".into(),
+                unit: "V".into(),
+                values: vec![u, v],
+            }],
+        )
+        .unwrap()
+    };
+    let cases = [
+        (
+            -2f64.powi(54),
+            1.,
+            2f64.powi(54),
+            1.,
+            -1.,
+            0xbc90000000000000,
+        ),
+        (
+            -2f64.powi(54),
+            0.,
+            1.,
+            2f64.powi(54),
+            0.,
+            0x3ff0000000000000,
+        ),
+        (0., tiny, max, 0., max, 1),
+        (0., 1., 2., 0., 3. * tiny, 2),
+        (0., 1., 2., 0., 5. * tiny, 2),
+        (0., 1., 2., 0., -3. * tiny, 0x8000000000000002),
+        (
+            0.,
+            1.,
+            2.,
+            f64::from_bits(0x3fffffffffffffff),
+            2.,
+            0x4000000000000000,
+        ),
+        (
+            0.,
+            1.,
+            2.,
+            f64::from_bits(0x000fffffffffffff),
+            f64::MIN_POSITIVE,
+            0x0010000000000000,
+        ),
+        (0., 1f64.next_up(), 2., 0., tiny, 1),
+        (-max / 2., 0., max / 2., max, max, max.to_bits()),
+        (0., 1., 3., 0., 1., 0x3fd5555555555555),
+    ];
+    for (a, t, b, u, v, want) in cases {
+        assert_eq!(
+            wave(a, b, u, v)
+                .signal("x")
+                .unwrap()
+                .sample(t, Linear)
+                .unwrap()
+                .to_bits(),
+            want
+        );
+    }
+    for s in [tiny, -tiny] {
+        let w = wave(0., 2., 0., s);
+        let v = w.signal("x").unwrap();
+        for t in [1., 1f64.next_down()] {
+            assert_eq!(v.sample(t, Linear).unwrap_err(), "interpolation underflow");
+        }
+        assert_eq!(
+            v.resample(&[0., 1., 2.], Linear).unwrap_err(),
+            "interpolation underflow"
+        );
+        assert_eq!(v.sample(1., Hold).unwrap().to_bits(), 0);
+        assert_eq!(v.sample(2., Linear).unwrap().to_bits(), s.to_bits());
+    }
+    let w = wave(0., 2., -0., -0.);
+    let v = w.signal("x").unwrap();
+    assert_eq!(v.sample(1., Linear).unwrap().to_bits(), 1 << 63);
+    assert_eq!(v.sample(1., Hold).unwrap().to_bits(), 1 << 63);
+    assert_eq!(v.sample(0., Linear).unwrap().to_bits(), 1 << 63);
+    assert!(v.sample(f64::NAN, Linear).is_err());
+    assert!(v.sample(-1., Linear).is_err());
+    assert!(v.resample(&[1., 1.], Linear).is_err());
+}
+
+#[test]
+fn signal_linear_interpolation_exact_64_and_65_bit_divisors() {
+    let tiny = f64::from_bits(1);
+    for n in [63, 64] {
+        let end = 2f64.powi(n);
+        for sign in [1., -1.] {
+            let wave = Waveforms::new(
+                vec![-1., end],
+                vec![ruat::Trace {
+                    name: "x".into(),
+                    unit: "V".into(),
+                    values: vec![-sign * tiny, sign * end * tiny],
+                }],
+            )
+            .unwrap();
+            let v = wave.signal("x").unwrap();
+            for (t, want) in [
+                (0., Some(0)),
+                (0.5, None),
+                (0.5f64.next_down(), None),
+                (0.5f64.next_up(), Some(1)),
+                (1.5, Some(2)),
+                (2.5, Some(2)),
+            ] {
+                let got = v.sample(t, Linear);
+                if let Some(bits) = want {
+                    assert_eq!(
+                        got.unwrap().to_bits(),
+                        bits | if bits != 0 && sign < 0. { 1 << 63 } else { 0 }
+                    );
+                } else {
+                    assert_eq!(got.unwrap_err(), "interpolation underflow");
+                }
+            }
+            let wave = Waveforms::new(
+                vec![-1., end],
+                vec![ruat::Trace {
+                    name: "x".into(),
+                    unit: "V".into(),
+                    values: vec![-sign, sign * end],
+                }],
+            )
+            .unwrap();
+            let v = wave.signal("x").unwrap();
+            for t in [0., 0.5, 0.5f64.next_up(), 0.5f64.next_down(), 1.5, 2.5] {
+                let expected = if t == 0. { 0. } else { sign * t };
+                assert_eq!(v.sample(t, Linear).unwrap().to_bits(), expected.to_bits());
+            }
+        }
+    }
+}
+
+#[test]
+fn signal_linear_interpolation_exact_128_and_129_bit_duration() {
+    let tiny = f64::from_bits(1);
+    for n in [127, 128] {
+        let end = 2f64.powi(n);
+        let w = Waveforms::new(
+            vec![-1., end],
+            vec![ruat::Trace {
+                name: "x".into(),
+                unit: "V".into(),
+                values: vec![-tiny, end * tiny],
+            }],
+        )
+        .unwrap();
+        let s = w.signal("x").unwrap();
+        assert_eq!(s.sample(1., Linear).unwrap().to_bits(), 1);
+        assert_eq!(
+            s.sample(0.5, Linear).unwrap_err(),
+            "interpolation underflow"
         );
     }
 }
