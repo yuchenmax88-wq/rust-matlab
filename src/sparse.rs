@@ -73,6 +73,12 @@ impl CsrMatrix {
         a.values.shrink_to_fit();
         Ok(a)
     }
+    // Research adapter exposes canonical coordinates without a dense copy.
+    #[cfg(any(test, feature = "runtime-foundation-experimental"))]
+    pub(crate) fn entries_for_value(&self) -> impl Iterator<Item = (usize, usize, f64)> + '_ {
+        (0..self.dims().0)
+            .flat_map(move |i| self.range(i).map(move |k| (i, self.col[k], self.values[k])))
+    }
     pub fn dims(&self) -> (usize, usize) {
         (self.row.len() - 1, self.cols)
     }

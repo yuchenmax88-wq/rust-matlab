@@ -1,6 +1,10 @@
 //! Finite real matrices. Script indexing is 1-based and follows column order.
 //! Row-major internal storage allows contiguous row operations.
 mod contraction;
+#[cfg(test)]
+mod f3_backend;
+#[cfg(any(test, feature = "runtime-foundation-experimental"))]
+pub(crate) mod f3_ordinary;
 mod guarded;
 mod projection;
 use crate::limits::LINEAR_WORK as WORK;

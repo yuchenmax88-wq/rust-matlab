@@ -74,6 +74,8 @@ src/mat4_cli.rs
 src/mat5_cli.rs
 src/matrix.rs
 src/matrix/contraction.rs
+src/matrix/f3_backend.rs
+src/matrix/f3_ordinary.rs
 src/matrix/guarded.rs
 src/matrix/projection.rs
 src/model.rs
@@ -110,11 +112,18 @@ src/portable_float.rs
 src/prj_cli.rs
 src/project.rs
 src/report.rs
+src/runtime_experimental.rs
+src/runtime_experimental_cli.rs
+src/runtime_foundation.rs
+src/runtime_foundation/control.rs
+src/runtime_foundation/views_runtime.rs
 src/signal.rs
 src/solver.rs
 src/sparse.rs
 src/units.rs
 src/validation.rs
+src/value_foundation.rs
+src/value_views.rs
 src/workbench_canvas.rs
 src/workbench_cli.rs
 src/workbench_contour.rs

@@ -1,0 +1,34 @@
+//! Opt-in bounded experimental dense runtime. No file or network access.
+//! This is not the existing Workspace language or a certified result API.
+use std::sync::atomic::AtomicBool;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub code: &'static str,
+    pub start: usize,
+    pub end: usize,
+    pub kernels_started: usize,
+}
+impl Diagnostic {
+    /// One complete diagnostic record; no source text, paths or partial result.
+    pub fn json(&self) -> String {
+        format!(
+            r#"{{"schema":1,"status":"error","scope":"dense-runtime-experimental","code":{},"start":{},"end":{},"kernels_started":{}}}"#,
+            crate::report::quote(self.code),
+            self.start,
+            self.end,
+            self.kernels_started
+        )
+    }
+}
+/// Execute one bounded ASCII script in a fresh session using the explicit
+/// ordinary-f64-v1 plan. Return one complete JSON record with a named dense
+/// result encoded as column-major IEEE-754 binary64 hex words. Success means
+/// computed, not independently verified. Cancel is cooperative between kernels.
+pub fn run_ordinary_json(
+    source: &str,
+    result: &str,
+    cancel: &AtomicBool,
+) -> std::result::Result<String, Diagnostic> {
+    crate::runtime_foundation::run_ordinary_result(source, result, cancel)
+}

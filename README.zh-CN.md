@@ -53,6 +53,17 @@
 | 文件交换 | 原生 MAT4、有限 MAT5/MDL/PRJ 操作，以及针对指定 MATLAB 相关格式的独立可选适配器。文件交换有范围和格式限制，并非通用工程执行。 [文件交换](exchange/README.md) |
 | 使用界面 | 原生命令行、Windows Compact 工作台、嵌入 Rust/WASM 的离线 HTML；在已支持路径中绘图、检查结果。 [Windows 打包](docs/PORTABLE-WINDOWS.md) |
 
+## 新一代实验运行时（开发源码）
+
+新的 Rust 编译/执行链已将列优先共享稠密数据、受检视图和普通 F64 矩阵后端接通。此命令必须显式启用，不替换原有 `calc` 或公开 RC 发行包。
+
+```sh
+cargo build --locked --offline --release --features runtime-foundation-experimental --bin ruat
+./target/release/ruat runtime-experimental --profile ordinary-f64-v1 examples/runtime_ordinary.rscript --result P
+```
+
+合成算例返回带类型、形状与原始 binary64 位值的列优先结果，以及限定范围的计算收据。[实验运行时说明](docs/runtime-foundation-experimental.md) · [独立 CLI 验收](validation/runtime-foundation-experimental.py)。这是有限原生语法的预览，不代表任意 MATLAB 脚本兼容、速度优势或稳定 API。
+
 ## 技术架构
 
 ![Numveris 架构概念示意：原生命令行、Windows 工作台和离线 WASM，Rust 数值内核、工程数据、结果和独立限定交换](docs/assets/numveris-architecture.svg)

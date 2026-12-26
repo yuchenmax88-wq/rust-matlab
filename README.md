@@ -53,6 +53,17 @@ These are **genuine historical screenshots of the public v0.8.0 offline browser 
 | File interoperability | Native MAT4 and limited MAT5/MDL/PRJ operations with separate opt-in adapters for specified MATLAB-related formats. Exchange is range- and format-limited, not general project execution. [Exchange](exchange/README.md) |
 | Interfaces | Native CLI, Windows Compact Workbench, offline HTML with embedded Rust/WASM; plotting and result inspection on supported paths. [Windows packaging](docs/PORTABLE-WINDOWS.md) |
 
+## New experimental native runtime (development source)
+
+An explicitly enabled Rust compiler/VM path now connects shared column-major dense values, checked views and the ordinary F64 matrix backend. The experimental command does not replace `calc` or the published RC.
+
+```sh
+cargo build --locked --offline --release --features runtime-foundation-experimental --bin ruat
+./target/release/ruat runtime-experimental --profile ordinary-f64-v1 examples/runtime_ordinary.rscript --result P
+```
+
+The example returns a typed, column-major result with exact raw binary64 words and a scoped computation receipt. [Experimental runtime guide](docs/runtime-foundation-experimental.md) · [Independent CLI validation](validation/runtime-foundation-experimental.py). This is a limited native-language preview, not arbitrary MATLAB execution, a speed benchmark, or a stable runtime API.
+
 ## Architecture
 
 ![Conceptual overview: CLI, Windows workbench and offline WASM over the Rust numerical core, engineering records, outputs and separate bounded exchange](docs/assets/numveris-architecture.svg)

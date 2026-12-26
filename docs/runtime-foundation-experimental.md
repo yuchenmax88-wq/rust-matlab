@@ -1,0 +1,84 @@
+# Experimental dense runtime / 实验性稠密运行时
+
+This is an explicitly selected **development-source** frontend to the verified
+register-plan prototype, not the default `calc`, the published RC binary, or
+MATLAB-language compatibility. It creates a fresh session from one bounded
+ASCII source file. There is no network access, external script evaluation,
+workspace merge, implicit backend fallback, or foreign file import in this
+profile.
+
+这是明确启用的开发源码实验入口；不替换默认 `calc`、已发行 RC 或 MATLAB
+兼容路径。每次由一个有界 ASCII 源文件创建独立会话，不隐式回退到旧解释器。
+
+## Build and run / 构建与运行
+
+With the supported Rust toolchain and source available locally:
+
+```sh
+cargo build --locked --offline --release --features runtime-foundation-experimental --bin ruat
+./target/release/ruat runtime-experimental --profile ordinary-f64-v1 examples/runtime_ordinary.rscript --result P
+```
+
+The synthetic example computes `Y=[58 64;139 154]` and selects `P=Y(:)`.
+The expected shape is `[4,1]`, column-major, with exact hexadecimal binary64
+words `404d000000000000`, `4061600000000000`, `4050000000000000`,
+`4063400000000000`. The example also exercises a column view and another
+matrix multiplication. Select `Z` to inspect that result instead.
+
+合成算例中，`P` 为列优先 4×1 向量 [58,139,64,154]；也可用
+`--result Z` 选择列视图参与的第二次矩阵乘法。此算例是自编数据，不是
+MATLAB 生成样本。
+
+## Admitted semantics / 适用范围
+
+- The feature exposes only the dense ordinary profile: finite real binary64
+  rank-2 values, literals, names, supported indexing/column/flatten operations
+  and explicit `gemm_f64(A,B)`. Sparse execution, arbitrary MATLAB syntax,
+  user-defined functions, foreign runtime calls and file I/O inside scripts
+  are not admitted. Unsupported operations are refusals, not fallbacks.
+- A bounded source is at most 128 KiB. Existing typed value, work, payload
+  and retained dense backing limits are enforced before execution; a view
+  is not automatically a materialized or sparse-to-dense matrix.
+- Ordinary GEMM uses separate binary64 multiplication and addition under
+  round-to-nearest, ties-to-even and gradual underflow. Finite rounded
+  results, including underflow to zero and finite rounded MAX, are allowed;
+  nonfinite output refuses the transaction. Zero results are canonical +0
+  for GEMM. The profile's absolute error model is conditional on this
+  floating-point environment, not exact arithmetic, correct relative digits
+  or proof of exact mathematical finite range. For a dot of k terms the
+  declared conservative bound is |computed − exact| ≤ 4 k u Σ|aᵢbᵢ| + 4 k η,
+  where u = 2⁻⁵³ and η = 2⁻¹⁰⁷⁵. Large cancellation may lose all relative
+  digits; choose an appropriate separately certified path for workloads
+  requiring that guarantee. Raw selected output bits are
+  reported without decimal rounding.
+- The CLI does not currently wire a cancellation signal or import a typed
+  snapshot. Legacy `calc` and existing workspace/exchange formats keep
+  their own semantics.
+
+实验范围限于实数、有限 binary64 的二维稠密值，支持明确限定的索引、列视图、
+展平及显式 `gemm_f64`。普通舍入允许有限近似及舍入到零，不宣称逐点认证
+或精确数学范围；非有限输出整体拒绝。脚本中不支持任意 MATLAB 语法、稀疏
+运算、文件 I/O、外部运行时或隐式类型转换。
+
+## Machine-readable result / 结果协议
+
+Success writes one JSON record and exits 0; `status: "computed"` means
+computation completed, not independently verified. Schema 1 identifies the
+`dense-runtime-experimental` scope, `ordinary-f64-v1` profile, plan version 4
+and source SHA-256. The selected `result` includes name, dtype, shape,
+`order: "column-major"`, `encoding: "ieee754-binary64-hex-word"`, raw
+little-endian SHA-256 and an array of lowercase 16-hex-digit binary64 words.
+The `receipt` reports estimates and scoped storage/GEMM counters; these
+are logical accounting of this execution, not measured RSS, hardware
+memory traffic, CPU time, or a performance comparison.
+
+Refusal exits 2 with a single JSON error record (schema, status, scope,
+code, start, end, kernels_started). Source spans are zero-based half-open
+byte offsets; 0..0 may represent a whole-request/unknown position. No
+selected result is returned on error. A failed operating-system stdout
+write cannot guarantee atomic stream delivery.
+
+成功返回一个 JSON 记录并退出 0，表示已完成计算而非已通过独立验收；拒绝
+返回一个结构化错误并退出 2，不输出部分计算结果。资源字段为该次运行的逻辑
+计数与估算，不是实际峰值内存、硬件复制次数或速度实测。版本、平台及性能
+资格必须由独立门禁另行确认。

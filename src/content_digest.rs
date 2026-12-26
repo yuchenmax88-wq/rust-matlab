@@ -13,7 +13,7 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     digest_blocks(padded.as_chunks::<64>().0.iter())
 }
 
-/// Low-temporary-memory digest for canonical physics raw receipt fields only.
+/// Low-temporary-memory digest for canonical physics/runtime raw receipts.
 /// Preserve the public padded allocation used by older exchange resource contracts.
 pub(crate) fn sha256_direct(data: &[u8]) -> [u8; 32] {
     let bit_count = (data.len() as u64) * 8;

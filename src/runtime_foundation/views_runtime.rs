@@ -1,0 +1,1190 @@
+//! Private R3 linear verified VM using immutable shared dense views.
+//! R1/R2 remain copy-mode and never admit View inputs.
+use super::*;
+use crate::value_foundation::DenseBacking;
+use std::sync::atomic::{AtomicBool, Ordering};
+#[derive(Clone, Copy, Debug)]
+struct ViewLimits {
+    legacy: Limits,
+    resident: u64,
+}
+impl Default for ViewLimits {
+    fn default() -> Self {
+        Self {
+            legacy: Limits::default(),
+            resident: 8 * 1024 * 1024,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct InputGuard {
+    name: String,
+    desc: Desc,
+    backing: Option<DenseBacking>,
+}
+#[derive(Clone, Debug)]
+struct ViewPlan {
+    version: u32,
+    linear: Plan,
+    guards: Vec<InputGuard>,
+    seal: [u8; 32],
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ViewEstimate {
+    legacy: Estimate,
+    retained_dense_bound: u64,
+    adapter_peak: u64,
+    work: u64,
+    payload: u64,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct StorageReceipt {
+    view_ops: usize,
+    view_numeric_bytes_copied: u64,
+    created_dense_buffers: usize,
+    created_dense_capacity: u64,
+    view_adapter_calls: usize,
+    view_adapter_bytes: u64,
+    gemm_calls: usize,
+    gemm_work: u64,
+    gemm_borrowed_bytes: u64,
+    gemm_input_copy_bytes: u64,
+    gemm_scratch_heap_peak: u64,
+    gemm_output_bytes: u64,
+    gemm_adopted_buffers: usize,
+    gemm_coeff_sum: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ViewReceipt {
+    legacy: Receipt,
+    estimate: ViewEstimate,
+    storage: StorageReceipt,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Point {
+    Entry,
+    Kernel,
+    BeforeCommit,
+}
+fn failure(kind: &'static str, s: Span, k: usize) -> Failure {
+    Failure {
+        kind,
+        span: s,
+        kernels_started: k,
+    }
+}
+fn inspect(v: &Value, l: Limits, s: Span) -> R<(Desc, Option<DenseBacking>)> {
+    let d = match v {
+        Value::DenseView(view) if view.dtype() == DType::F64 && view.finite_policy() => {
+            let shape = v.shape();
+            if shape.axes().len() != 2 || shape.logical() == 0 {
+                return Err(err("R3_VALUE_SHAPE", s));
+            }
+            Desc {
+                kind: Kind::DenseF64,
+                shape,
+                nnz: 0,
+            }
+        }
+        _ => desc(v, s)?,
+    };
+    d.quote(l.value, s)?;
+    if d.kind == Kind::CscF64 {
+        return Ok((d, None));
+    }
+    let b = v
+        .dense_backing_info(l.value)
+        .map_err(|_| err("R3_VIEW_LAYOUT", s))?;
+    let [rows, _] = d.shape.axes() else {
+        return Err(err("R3_VALUE_SHAPE", s));
+    };
+    let mut strides = [0i64; 8];
+    strides[0] = 1;
+    strides[1] = i64::try_from(*rows).map_err(|_| err("R3_VIEW_LAYOUT", s))?;
+    if b.shape != d.shape
+        || b.strides != strides
+        || b.backing_shape.axes().len() != 2
+        || b.backing_shape.logical() == 0
+        || checked_add(b.offset, b.shape.logical(), s)? > b.backing_shape.logical()
+        || b.capacity < checked_mul(b.backing_shape.logical(), 8, s)?
+    {
+        return Err(err("R3_VIEW_LAYOUT", s));
+    }
+    Ok((d, Some(b)))
+}
+fn guards(base: &Session, l: Limits) -> R<Vec<InputGuard>> {
+    base.bindings
+        .iter()
+        .map(|(name, v)| {
+            let (desc, backing) = inspect(v, l, ROOT)?;
+            Ok(InputGuard {
+                name: name.clone(),
+                desc,
+                backing,
+            })
+        })
+        .collect()
+}
+fn signatures(g: &[InputGuard]) -> Vec<(String, Desc)> {
+    g.iter().map(|g| (g.name.clone(), g.desc)).collect()
+}
+fn seal(p: &ViewPlan) -> [u8; 32] {
+    crate::content_digest::sha256(format!("{:?}", (p.version, p.linear.seal, &p.guards)).as_bytes())
+}
+fn verify_views(p: &ViewPlan, base: &Session, l: ViewLimits) -> R<(ViewEstimate, Vec<u64>)> {
+    let q = &p.linear;
+    if !matches!((p.version, q.version), (3, 1) | (4, 4))
+        || p.seal != seal(p)
+        || q.source.len() > 128 * 1024
+        || !q.source.is_ascii()
+        || q.inst
+            .iter()
+            .any(|i| i.span.start > i.span.end || i.span.end > q.source.len())
+    {
+        return Err(err("R3_IDENTITY", ROOT));
+    }
+    let actual = guards(base, l.legacy)?;
+    if actual != p.guards {
+        return Err(err("R3_BACKING_SIGNATURE", ROOT));
+    }
+    let old = verify_signature_version(q, &signatures(&actual), l.legacy, q.version)?;
+    let mut retained = 0u64;
+    let mut adapter_peak = 0u64;
+    let mut extra_work = 0u64;
+    let mut bounds = Vec::with_capacity(q.inst.len());
+    for g in &actual {
+        if let Some(b) = g.backing {
+            retained = checked_add(retained, b.capacity, ROOT)?;
+        }
+    }
+    for ins in &q.inst {
+        let s = ins.span;
+        let cap = match &ins.op {
+            Op::Input(i) => actual
+                .get(*i)
+                .ok_or(err("R_IR_INPUT", s))?
+                .backing
+                .map_or(0, |b| b.capacity),
+            Op::Flatten(i) | Op::Column(i, _) => {
+                extra_work = checked_add(extra_work, 8, s)?;
+                *bounds.get(*i).ok_or(err("R_IR_REGISTER", s))?
+            }
+            Op::Literal { .. } | Op::Scalar(..) | Op::Spmv { .. } | Op::GemmF64 { .. } => {
+                let n = checked_mul(ins.desc.shape.logical(), 8, s)?;
+                retained = checked_add(retained, n, s)?;
+                n
+            }
+            Op::MakeCsc { .. } => 0,
+        };
+        match &ins.op {
+            Op::MakeCsc { source, .. } | Op::Spmv { rhs: source, .. } => {
+                let n = reg(&q.inst, *source, s)?.desc.shape.logical();
+                adapter_peak = adapter_peak.max(checked_mul(n, 8, s)?);
+                extra_work = checked_add(extra_work, checked_mul(n, 2, s)?, s)?;
+            }
+            _ => {}
+        }
+        bounds.push(cap);
+    }
+    if checked_add(retained, adapter_peak, ROOT)? > l.resident {
+        return Err(err("R3_RESIDENT_LIMIT", ROOT));
+    }
+    let payload = checked_add(
+        checked_add(old.payload, retained, ROOT)?,
+        adapter_peak,
+        ROOT,
+    )?;
+    let work = checked_add(old.work, extra_work, ROOT)?;
+    if work > l.legacy.work {
+        return Err(err("R_WORK_LIMIT", ROOT));
+    }
+    if payload > l.legacy.payload {
+        return Err(err("R_PAYLOAD_LIMIT", ROOT));
+    }
+    Ok((
+        ViewEstimate {
+            legacy: old,
+            retained_dense_bound: retained,
+            adapter_peak,
+            work,
+            payload,
+        },
+        bounds,
+    ))
+}
+#[cfg(test)]
+fn compile_views(source: &str, base: &Session, l: ViewLimits) -> R<ViewPlan> {
+    compile_views_version(source, base, l, 3)
+}
+fn compile_ordinary_views(source: &str, base: &Session, l: ViewLimits) -> R<ViewPlan> {
+    compile_views_version(source, base, l, 4)
+}
+fn compile_views_version(source: &str, base: &Session, l: ViewLimits, version: u32) -> R<ViewPlan> {
+    if !matches!(version, 3 | 4) {
+        return Err(err("R3_IDENTITY", ROOT));
+    }
+    let guards = guards(base, l.legacy)?;
+    let linear = if version == 3 {
+        compile_signature(source, signatures(&guards), l.legacy)?
+    } else {
+        compile_signature_version(source, signatures(&guards), l.legacy, 4)?
+    };
+    let mut p = ViewPlan {
+        version,
+        linear,
+        guards,
+        seal: [0; 32],
+    };
+    p.seal = seal(&p);
+    verify_views(&p, base, l)?;
+    Ok(p)
+}
+pub(super) struct EvalState {
+    bounds: Vec<u64>,
+    resident: u64,
+    storage: StorageReceipt,
+}
+impl EvalState {
+    pub(super) fn resident(&self) -> u64 {
+        self.resident
+    }
+    pub(super) fn gemm(
+        &mut self,
+        (at, left, right): (usize, usize, usize),
+        (a, b): (&Value, &Value),
+        l: Limits,
+        (s, k): (Span, usize),
+    ) -> R<Value> {
+        (|| -> R<Value> {
+            let (ad, ab) = inspect(a, l, s)?;
+            let (bd, bb) = inspect(b, l, s)?;
+            let ab = ab.ok_or(err("R4_GEMM_TYPE", s))?;
+            let bb = bb.ok_or(err("R4_GEMM_TYPE", s))?;
+            if ab.capacity > self.bounds[left] || bb.capacity > self.bounds[right] {
+                return Err(err("R3_BACKING_BOUND", s));
+            }
+            let (d, q) = gemm_quote(ad, bd, l.value, s)?;
+            if q.output_bytes as u64 != self.bounds[at] {
+                return Err(err("R4_GEMM_RESOURCE", s));
+            }
+            let ar = a
+                .dense_canonical_bytes(l.value, self.bounds[left])
+                .map_err(|_| err("R4_GEMM_LAYOUT", s))?;
+            let br = b
+                .dense_canonical_bytes(l.value, self.bounds[right])
+                .map_err(|_| err("R4_GEMM_LAYOUT", s))?;
+            if ar.as_ptr()
+                != a.dense_word(&[0, 0], 0)
+                    .map_err(|_| err("R4_GEMM_LAYOUT", s))?
+                    .as_ptr()
+                || br.as_ptr()
+                    != b.dense_word(&[0, 0], 0)
+                        .map_err(|_| err("R4_GEMM_LAYOUT", s))?
+                        .as_ptr()
+                || ar.len() as u64 != checked_mul(ad.shape.logical(), 8, s)?
+                || br.len() as u64 != checked_mul(bd.shape.logical(), 8, s)?
+                || ar.len().checked_add(br.len()) != Some(q.borrowed_input_bytes)
+            {
+                return Err(err("R4_GEMM_LAYOUT", s));
+            }
+            let actual = ordinary::ordinary_f64_v1(
+                ordinary_dims(ad, s)?,
+                ar,
+                ordinary_dims(bd, s)?,
+                br,
+                usize::try_from(l.work).unwrap_or(usize::MAX),
+                usize::try_from(self.bounds[at]).map_err(|_| err("R4_GEMM_RESOURCE", s))?,
+            )
+            .map_err(|e| gemm_failure(e, s, k))?;
+            let coeff = q.inner.checked_mul(4).ok_or(err("R4_GEMM_RESOURCE", s))?;
+            if actual.quote != q
+                || actual.scratch_heap_bytes != 0
+                || actual.copied_input_bytes != 0
+                || actual.output.len() != q.output_bytes
+                || actual.output.capacity() != q.output_bytes
+                || actual.scale_multiplier_2pow_minus53 != coeff
+                || actual.additive_multiplier_2pow_minus1075 != coeff
+            {
+                return Err(err("R4_GEMM_RECEIPT", s));
+            }
+            let ptr = actual.output.as_ptr();
+            let result = Value::from_owned_dense_wire(d.shape, DType::F64, actual.output, l.value)
+                .map_err(|_| err("R4_GEMM_ADOPT", s))?;
+            let borrowed = result
+                .dense_canonical_bytes(l.value, self.bounds[at])
+                .map_err(|_| err("R4_GEMM_ADOPT", s))?;
+            if borrowed.as_ptr() != ptr || borrowed.len() != q.output_bytes {
+                return Err(err("R4_GEMM_ADOPT", s));
+            }
+            self.storage.gemm_calls += 1;
+            self.storage.gemm_adopted_buffers += 1;
+            self.storage.gemm_work = checked_add(self.storage.gemm_work, q.work as u64, s)?;
+            self.storage.gemm_borrowed_bytes = checked_add(
+                self.storage.gemm_borrowed_bytes,
+                q.borrowed_input_bytes as u64,
+                s,
+            )?;
+            self.storage.gemm_input_copy_bytes = checked_add(
+                self.storage.gemm_input_copy_bytes,
+                actual.copied_input_bytes as u64,
+                s,
+            )?;
+            self.storage.gemm_scratch_heap_peak = self
+                .storage
+                .gemm_scratch_heap_peak
+                .max(actual.scratch_heap_bytes as u64);
+            self.storage.gemm_output_bytes =
+                checked_add(self.storage.gemm_output_bytes, q.output_bytes as u64, s)?;
+            self.storage.gemm_coeff_sum =
+                checked_add(self.storage.gemm_coeff_sum, coeff as u64, s)?;
+            Ok(result)
+        })()
+        .map_err(|mut f| {
+            f.kernels_started = k;
+            f
+        })
+    }
+    pub(super) fn numeric(
+        &mut self,
+        i: usize,
+        v: &Value,
+        l: Limits,
+        s: Span,
+        k: usize,
+        kind: &'static str,
+    ) -> R<Numeric> {
+        let (_, b) = inspect(v, l, s).map_err(|mut f| {
+            f.kernels_started = k;
+            f
+        })?;
+        let b = b.ok_or(failure(kind, s, k))?;
+        if b.capacity > self.bounds[i] {
+            return Err(failure("R3_BACKING_BOUND", s, k));
+        }
+        let (n, bytes) = v
+            .view_to_numeric_checked(l.value, self.bounds[i])
+            .map_err(|_| failure(kind, s, k))?;
+        if bytes != checked_mul(b.shape.logical(), 8, s)? {
+            return Err(failure("R3_ADAPTER_BYTES", s, k));
+        }
+        if matches!(v, Value::DenseView(_)) {
+            self.storage.view_adapter_calls += 1;
+            self.storage.view_adapter_bytes =
+                checked_add(self.storage.view_adapter_bytes, bytes, s)?;
+        }
+        Ok(n)
+    }
+    pub(super) fn observe(
+        &mut self,
+        at: usize,
+        ins: &Inst,
+        regs: &[Arc<Value>],
+        value: &Value,
+        l: Limits,
+        k: usize,
+    ) -> R<Desc> {
+        let s = ins.span;
+        let (d, b) = inspect(value, l, s).map_err(|mut f| {
+            f.kernels_started = k;
+            f
+        })?;
+        if b.map_or(0, |x| x.capacity) > self.bounds[at] {
+            return Err(failure("R3_BACKING_BOUND", s, k));
+        }
+        match &ins.op {
+            Op::Flatten(i) | Op::Column(i, _) => {
+                let b = b.ok_or(failure("R3_VIEW_LAYOUT", s, k))?;
+                let (_, old) = inspect(&regs[*i], l, s).map_err(|mut f| {
+                    f.kernels_started = k;
+                    f
+                })?;
+                let old = old.ok_or(failure("R3_VIEW_LAYOUT", s, k))?;
+                let expected_offset = match &ins.op {
+                    Op::Column(_, col) => {
+                        checked_add(old.offset, checked_mul(old.shape.axes()[0], *col, s)?, s)?
+                    }
+                    _ => old.offset,
+                };
+                if !matches!(value, Value::DenseView(_))
+                    || !value.shares_dense_backing(&regs[*i])
+                    || b.capacity != old.capacity
+                    || b.backing_shape != old.backing_shape
+                    || b.offset != expected_offset
+                {
+                    return Err(failure("R3_VIEW_NOT_SHARED", s, k));
+                }
+                self.storage.view_ops += 1;
+            }
+            Op::Literal { .. } | Op::Scalar(..) | Op::Spmv { .. } | Op::GemmF64 { .. } => {
+                let b = b.ok_or(failure("R3_BACKING_BOUND", s, k))?;
+                if !matches!(value, Value::Dense(_)) {
+                    return Err(failure("R3_BACKING_BOUND", s, k));
+                }
+                self.storage.created_dense_buffers += 1;
+                self.storage.created_dense_capacity =
+                    checked_add(self.storage.created_dense_capacity, b.capacity, s)?;
+            }
+            _ => {}
+        }
+        Ok(d)
+    }
+}
+fn execute_views_with_probe(
+    p: &ViewPlan,
+    base: &mut Session,
+    l: ViewLimits,
+    probe: &mut impl FnMut(Point, usize) -> bool,
+) -> R<ViewReceipt> {
+    if probe(Point::Entry, 0) {
+        return Err(failure("R_CANCELLED", ROOT, 0));
+    }
+    let (estimate, bounds) = verify_views(p, base, l)?;
+    let mut state = EvalState {
+        bounds,
+        resident: l.resident,
+        storage: StorageReceipt::default(),
+    };
+    let (regs, legacy) = eval_verified_mode(
+        &p.linear,
+        base,
+        l.legacy,
+        estimate.legacy,
+        &mut |s, k| {
+            if probe(Point::Kernel, k) {
+                Err(failure("R_CANCELLED", s, k))
+            } else {
+                Ok(())
+            }
+        },
+        Some(&mut state),
+    )?;
+    if probe(Point::BeforeCommit, legacy.kernels) {
+        return Err(failure("R_CANCELLED", ROOT, legacy.kernels));
+    }
+    for (n, r) in &p.linear.binds {
+        base.bindings.insert(n.clone(), regs[*r].clone());
+    }
+    Ok(ViewReceipt {
+        legacy,
+        estimate,
+        storage: state.storage,
+    })
+}
+fn execute_views(
+    p: &ViewPlan,
+    base: &mut Session,
+    l: ViewLimits,
+    cancel: &AtomicBool,
+) -> R<ViewReceipt> {
+    execute_views_with_probe(p, base, l, &mut |_, _| cancel.load(Ordering::Acquire))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Matrix;
+    fn dense(rows: usize, cols: usize, v: Vec<f64>, l: Limits) -> Arc<Value> {
+        Arc::new(Value::dense(
+            Dense::from_legacy_numeric(
+                &Numeric::from(Matrix::new(rows, cols, v).unwrap()),
+                l.value,
+            )
+            .unwrap(),
+        ))
+    }
+    fn num(s: &Session, n: &str, l: Limits) -> Numeric {
+        s.bindings[n].to_numeric(l.value).unwrap()
+    }
+    fn bits(s: &Session, n: &str) -> Vec<u64> {
+        let v = &s.bindings[n];
+        let shape = v.shape();
+        let [r, c] = shape.axes() else { panic!() };
+        let mut out = vec![];
+        for j in 0..*c {
+            for i in 0..*r {
+                out.push(u64::from_le_bytes(
+                    v.dense_word(&[i, j], 0).unwrap().try_into().unwrap(),
+                ));
+            }
+        }
+        out
+    }
+    fn unchanged(s: &Session, b: &BTreeMap<String, Arc<Value>>) {
+        assert!(s.bindings.keys().eq(b.keys()));
+        for (n, v) in b {
+            assert!(Arc::ptr_eq(v, &s.bindings[n]));
+        }
+    }
+    #[test]
+    fn runtime_r3_vm_views_and_legacy_adapter_exact() {
+        let l = ViewLimits::default();
+        let mut base = Session::default();
+        base.bindings
+            .insert("A".into(), dense(2, 2, vec![1., 3., 2., 4.], l.legacy));
+        let a = base.bindings["A"].clone();
+        let old_info = a.dense_backing_info(l.legacy.value).unwrap();
+        let source =
+            "B=A(:); C=A(:,end); D=B(4); T=[1 1 2;2 2 3]; S=sparse(T,2,2); Y=spmv(S,C); Alias=C;";
+        let mut legacy = Session {
+            bindings: base.bindings.clone(),
+        };
+        let q = compile(source, &legacy, l.legacy).unwrap();
+        execute(&q, &mut legacy, l.legacy).unwrap();
+        let p = compile_views(source, &base, l).unwrap();
+        let r = execute_views(&p, &mut base, l, &AtomicBool::new(false)).unwrap();
+        for (name, want) in [
+            ("B", vec![1., 2., 3., 4.]),
+            ("C", vec![3., 4.]),
+            ("D", vec![4.]),
+            ("Y", vec![6., 12.]),
+        ] {
+            assert_eq!(num(&base, name, l.legacy).real().values(), want.as_slice());
+            assert_eq!(num(&base, name, l.legacy), num(&legacy, name, l.legacy));
+        }
+        assert_eq!(base.bindings["B"].shape().axes(), &[4, 1]);
+        assert_eq!(base.bindings["C"].shape().axes(), &[2, 1]);
+        for n in ["B", "C"] {
+            assert!(matches!(base.bindings[n].as_ref(), Value::DenseView(_)));
+            assert!(a.shares_dense_backing(&base.bindings[n]));
+            assert_eq!(
+                base.bindings[n]
+                    .dense_backing_info(l.legacy.value)
+                    .unwrap()
+                    .capacity,
+                old_info.capacity
+            );
+            assert!(!a.shares_dense_backing(&legacy.bindings[n]));
+        }
+        assert_eq!(
+            base.bindings["B"].dense_word(&[2, 0], 0).unwrap().as_ptr(),
+            a.dense_word(&[0, 1], 0).unwrap().as_ptr()
+        );
+        assert_eq!(
+            base.bindings["C"].dense_word(&[1, 0], 0).unwrap().as_ptr(),
+            a.dense_word(&[1, 1], 0).unwrap().as_ptr()
+        );
+        assert_eq!(
+            base.bindings["C"]
+                .dense_backing_info(l.legacy.value)
+                .unwrap()
+                .offset,
+            2
+        );
+        assert!(Arc::ptr_eq(&base.bindings["C"], &base.bindings["Alias"]));
+        assert_eq!(a.dense_backing_info(l.legacy.value).unwrap(), old_info);
+        assert_eq!(
+            (
+                r.storage.view_ops,
+                r.storage.view_numeric_bytes_copied,
+                r.storage.view_adapter_calls,
+                r.storage.view_adapter_bytes
+            ),
+            (2, 0, 1, 16)
+        );
+        assert_eq!(
+            (
+                r.legacy.constructors,
+                r.legacy.csr_adapter_builds,
+                r.legacy.products
+            ),
+            (1, 1, 1)
+        );
+        assert_eq!(r.storage.created_dense_buffers, 3);
+        assert_eq!(bits(&base, "A"), bits(&legacy, "A"));
+        println!(
+            "RUNTIME_R3 two actual VM views share original backing/word addresses; old copy mode independent equality; one view→legacy adapter16B and sparse result[6,12]: {r:?}"
+        );
+    }
+    #[test]
+    fn runtime_r3_nested_view_bit_identity() {
+        let l = ViewLimits::default();
+        let mut base = Session::default();
+        let words = [0u64, (-0.0f64).to_bits(), 1, f64::MAX.to_bits()];
+        let raw: Vec<u8> = words.iter().flat_map(|x| x.to_le_bytes()).collect();
+        base.bindings.insert(
+            "A".into(),
+            Arc::new(Value::dense(
+                Dense::from_wire(
+                    Shape::new(&[2, 2], l.legacy.value).unwrap(),
+                    DType::F64,
+                    &raw,
+                    Endian::Little,
+                    FloatPolicy::Finite,
+                    l.legacy.value,
+                )
+                .unwrap(),
+            )),
+        );
+        let a = base.bindings["A"].clone();
+        let p = compile_views("B=A(:); C=A(:,end); D=C(:); E=B(2);", &base, l).unwrap();
+        let r = execute_views(&p, &mut base, l, &AtomicBool::new(false)).unwrap();
+        assert_eq!(bits(&base, "B"), words);
+        assert_eq!(bits(&base, "C"), words[2..]);
+        assert_eq!(bits(&base, "D"), words[2..]);
+        assert_eq!(bits(&base, "E"), words[1..2]);
+        for n in ["B", "C", "D"] {
+            assert!(a.shares_dense_backing(&base.bindings[n]));
+        }
+        assert_eq!(
+            base.bindings["D"].dense_word(&[0, 0], 0).unwrap().as_ptr(),
+            a.dense_word(&[0, 1], 0).unwrap().as_ptr()
+        );
+        assert_eq!(
+            (
+                r.storage.view_ops,
+                r.storage.view_numeric_bytes_copied,
+                r.storage.created_dense_buffers,
+                r.storage.view_adapter_calls
+            ),
+            (3, 0, 1, 0)
+        );
+        println!(
+            "RUNTIME_R3 nested nonzero-offset view, signed zero, smallest subnormal and MAX preserve raw bits; scalar explicitly copies8B"
+        );
+    }
+    #[test]
+    fn runtime_r3_backing_guard_large_retained_small_view() {
+        let l = ViewLimits::default();
+        let mut base = Session::default();
+        base.bindings
+            .insert("A".into(), dense(1000, 100, vec![1.; 100000], l.legacy));
+        let a = base.bindings["A"].clone();
+        let p = compile_views("C=A(:,end); A=1;", &base, l).unwrap();
+        execute_views(&p, &mut base, l, &AtomicBool::new(false)).unwrap();
+        let c = base.bindings["C"].clone();
+        assert!(a.shares_dense_backing(&c));
+        assert!(!a.shares_dense_backing(&base.bindings["A"]));
+        let info = c.dense_backing_info(l.legacy.value).unwrap();
+        assert_eq!(
+            (
+                info.shape.logical(),
+                info.backing_shape.logical(),
+                info.offset
+            ),
+            (1000, 100000, 99000)
+        );
+        assert!(info.capacity >= 800000);
+        drop(a);
+        let mut replay = Session::default();
+        replay.bindings.insert("C".into(), c.clone());
+        let before = replay.bindings.clone();
+        let p = compile_views("D=C;", &replay, l).unwrap();
+        let exact = ViewLimits {
+            resident: info.capacity,
+            ..l
+        };
+        let (e, _) = verify_views(&p, &replay, exact).unwrap();
+        assert_eq!(e.retained_dense_bound, info.capacity);
+        let f = execute_views(
+            &p,
+            &mut replay,
+            ViewLimits {
+                resident: info.capacity - 1,
+                ..l
+            },
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
+        assert_eq!((f.kind, f.kernels_started), ("R3_RESIDENT_LIMIT", 0));
+        unchanged(&replay, &before);
+        assert_eq!(
+            compile("D=C;", &replay, l.legacy).unwrap_err().kind,
+            "R_VALUE_TYPE"
+        );
+        let r = execute_views(&p, &mut replay, exact, &AtomicBool::new(false)).unwrap();
+        assert_eq!(r.legacy.kernels, 0);
+        assert!(Arc::ptr_eq(&replay.bindings["D"], &c));
+        println!(
+            "RUNTIME_R3 visible1000 retains100000 backing words, exact capacity{} passes, one-short refuses before kernels",
+            info.capacity
+        );
+    }
+    #[test]
+    fn runtime_r3_resealed_guards_budgets_and_failure_rollback() {
+        let l = ViewLimits::default();
+        let mut base = Session::default();
+        base.bindings
+            .insert("A".into(), dense(2, 2, vec![1., 3., 2., 4.], l.legacy));
+        base.bindings
+            .insert("T".into(), dense(1, 3, vec![0., 1., 2.], l.legacy));
+        let before = base.bindings.clone();
+        let cancel = AtomicBool::new(false);
+        assert_eq!(
+            compile_views("C=A(:,3);", &base, l).unwrap_err().kind,
+            "R_INDEX"
+        );
+        let p = compile_views("B=A(:); C=A(:,end);", &base, l).unwrap();
+        let mut wrong = p.clone();
+        wrong.guards[0].backing.as_mut().unwrap().offset += 1;
+        wrong.seal = seal(&wrong);
+        assert_eq!(
+            execute_views(&wrong, &mut base, l, &cancel)
+                .unwrap_err()
+                .kind,
+            "R3_BACKING_SIGNATURE"
+        );
+        let mut wrong = p.clone();
+        let i = wrong
+            .linear
+            .inst
+            .iter()
+            .position(|i| matches!(&i.op, Op::Flatten(_)))
+            .unwrap();
+        wrong.linear.inst[i].op = Op::Flatten(usize::MAX);
+        wrong.linear.seal = fingerprint(&wrong.linear);
+        wrong.seal = seal(&wrong);
+        assert_eq!(
+            execute_views(&wrong, &mut base, l, &cancel)
+                .unwrap_err()
+                .kind,
+            "R_IR_REGISTER"
+        );
+        let (e, _) = verify_views(&p, &base, l).unwrap();
+        for (tight, kind) in [
+            (
+                ViewLimits {
+                    legacy: Limits {
+                        work: e.work - 1,
+                        ..l.legacy
+                    },
+                    ..l
+                },
+                "R_WORK_LIMIT",
+            ),
+            (
+                ViewLimits {
+                    legacy: Limits {
+                        payload: e.payload - 1,
+                        ..l.legacy
+                    },
+                    ..l
+                },
+                "R_PAYLOAD_LIMIT",
+            ),
+        ] {
+            let f = execute_views(&p, &mut base, tight, &cancel).unwrap_err();
+            assert_eq!((f.kind, f.kernels_started), (kind, 0));
+        }
+        for point in [Point::Entry, Point::Kernel, Point::BeforeCommit] {
+            let f = execute_views_with_probe(&p, &mut base, l, &mut |c, k| {
+                c == point && (c != Point::Kernel || k >= 1)
+            })
+            .unwrap_err();
+            assert_eq!(f.kind, "R_CANCELLED");
+            unchanged(&base, &before);
+        }
+        let late = compile_views("B=A(:); C=A(:,end); S=sparse(T,1,1);", &base, l).unwrap();
+        let f = execute_views(&late, &mut base, l, &cancel).unwrap_err();
+        assert_eq!((f.kind, f.kernels_started), ("R_TRIPLET_INDEX", 3));
+        unchanged(&base, &before);
+        println!(
+            "RUNTIME_R3 static malformed refs/guard and aggregate one-short refuse; staged views discarded on cancellation/late triplet failure with original Arc identities"
+        );
+    }
+
+    #[test]
+    fn runtime_r4_ordinary_gemm_borrow_and_adopt_in_vm() {
+        let l = ViewLimits::default();
+        let mut s = Session::default();
+        s.bindings.insert(
+            "A".into(),
+            dense(2, 3, vec![1., 2., 3., 4., 5., 6.], l.legacy),
+        );
+        s.bindings.insert(
+            "B".into(),
+            dense(3, 2, vec![7., 8., 9., 10., 11., 12.], l.legacy),
+        );
+        s.bindings
+            .insert("D".into(), dense(1, 2, vec![2., -1.], l.legacy));
+        let a = s.bindings["A"].clone();
+        let b = s.bindings["B"].clone();
+        let d = s.bindings["D"].clone();
+        let source = "Y=gemm_f64(A,B); C=A(:,end); Z=gemm_f64(C,D); P=Y(:);";
+        assert_eq!(
+            compile(source, &s, l.legacy).unwrap_err().kind,
+            "R_UNSUPPORTED_CALL"
+        );
+        assert_eq!(
+            compile_views(source, &s, l).unwrap_err().kind,
+            "R_UNSUPPORTED_CALL"
+        );
+        let p = compile_ordinary_views(source, &s, l).unwrap();
+        assert_eq!((p.version, p.linear.version), (4, 4));
+        let r = execute_views(&p, &mut s, l, &AtomicBool::new(false)).unwrap();
+        assert_eq!(
+            num(&s, "Y", l.legacy).real().values(),
+            &[58., 64., 139., 154.]
+        );
+        assert_eq!(num(&s, "Z", l.legacy).real().values(), &[6., -3., 12., -6.]);
+        assert_eq!(
+            num(&s, "P", l.legacy).real().values(),
+            &[58., 139., 64., 154.]
+        );
+        assert!(a.shares_dense_backing(&s.bindings["C"]));
+        assert!(s.bindings["Y"].shares_dense_backing(&s.bindings["P"]));
+        assert_eq!(
+            s.bindings["P"].dense_word(&[2, 0], 0).unwrap().as_ptr(),
+            s.bindings["Y"].dense_word(&[0, 1], 0).unwrap().as_ptr()
+        );
+        for (n, x) in [("A", a), ("B", b), ("D", d)] {
+            assert!(Arc::ptr_eq(&s.bindings[n], &x));
+        }
+        assert_eq!(
+            (
+                r.storage.gemm_calls,
+                r.storage.gemm_work,
+                r.storage.gemm_borrowed_bytes,
+                r.storage.gemm_output_bytes
+            ),
+            (2, 56, 128, 64)
+        );
+        assert_eq!(
+            (
+                r.storage.gemm_input_copy_bytes,
+                r.storage.gemm_scratch_heap_peak,
+                r.storage.gemm_adopted_buffers,
+                r.storage.gemm_coeff_sum
+            ),
+            (0, 0, 2, 16)
+        );
+        assert_eq!(
+            (
+                r.storage.view_ops,
+                r.storage.view_adapter_calls,
+                r.storage.created_dense_buffers,
+                r.legacy.products
+            ),
+            (2, 0, 2, 0)
+        );
+        println!(
+            "RUNTIME_R4 ordinary two GEMMs with owning and true view operands, zero actual packing/copy scratch, adopted output Vec, independent exact integer dots: {r:?}"
+        );
+    }
+    #[test]
+    fn runtime_r4_ordinary_semantics_no_reference_fallback_and_alias() {
+        let l = ViewLimits::default();
+        let mut s = Session::default();
+        s.bindings
+            .insert("A".into(), dense(1, 3, vec![1e16, 1., -1e16], l.legacy));
+        s.bindings
+            .insert("B".into(), dense(3, 1, vec![1., 1., 1.], l.legacy));
+        let p = compile_ordinary_views("Y=gemm_f64(A,B);", &s, l).unwrap();
+        let r = execute_views(&p, &mut s, l, &AtomicBool::new(false)).unwrap();
+        let av = num(&s, "A", l.legacy);
+        let bv = num(&s, "B", l.legacy);
+        let terms: Vec<i128> = av
+            .real()
+            .values()
+            .iter()
+            .zip(bv.real().values())
+            .map(|(&a, &b)| {
+                assert!(a.fract() == 0. && b.fract() == 0.);
+                (a as i128) * (b as i128)
+            })
+            .collect();
+        let exact = terms.iter().sum::<i128>();
+        let magnitude = terms.iter().map(|v| v.unsigned_abs()).sum::<u128>();
+        assert_eq!(exact, 1);
+        assert_eq!(bits(&s, "Y"), vec![0]);
+        assert!(u128::from(r.storage.gemm_coeff_sum) * magnitude >= (exact.unsigned_abs() << 53));
+        assert_eq!((r.storage.gemm_calls, r.storage.gemm_coeff_sum), (1, 12));
+        let mut alias = Session::default();
+        alias
+            .bindings
+            .insert("A".into(), dense(2, 2, vec![1., 2., 3., 4.], l.legacy));
+        let a = alias.bindings["A"].clone();
+        let p = compile_ordinary_views("Y=gemm_f64(A,A);", &alias, l).unwrap();
+        let r = execute_views(&p, &mut alias, l, &AtomicBool::new(false)).unwrap();
+        assert_eq!(
+            num(&alias, "Y", l.legacy).real().values(),
+            &[7., 10., 15., 22.]
+        );
+        assert!(Arc::ptr_eq(&a, &alias.bindings["A"]));
+        assert_eq!(
+            (
+                r.storage.gemm_borrowed_bytes,
+                r.storage.gemm_input_copy_bytes,
+                r.storage.gemm_adopted_buffers
+            ),
+            (64, 0, 1)
+        );
+        println!(
+            "RUNTIME_R4 explicit ordinary ordered result0 vs independent exact1, absolute profile bound includes error; no reference fallback; alias input borrowed twice"
+        );
+    }
+    #[test]
+    fn runtime_r4_verified_profile_resources_cancel_and_refusal_rollback() {
+        let l = ViewLimits::default();
+        let mut s = Session::default();
+        s.bindings
+            .insert("A".into(), dense(2, 2, vec![1., 2., 3., 4.], l.legacy));
+        let before = s.bindings.clone();
+        let cancel = AtomicBool::new(false);
+        assert_eq!(
+            compile_ordinary_views("Y=gemm_f64(A,[1 2 3]);", &s, l)
+                .unwrap_err()
+                .kind,
+            "R4_GEMM_SHAPE"
+        );
+        assert_eq!(
+            compile_ordinary_views("S=sparse([1 1 2],1,1);Y=gemm_f64(S,[2]);", &s, l)
+                .unwrap_err()
+                .kind,
+            "R4_GEMM_TYPE"
+        );
+        let mut too = Session::default();
+        too.bindings
+            .insert("X".into(), dense(1000, 1, vec![1.; 1000], l.legacy));
+        too.bindings
+            .insert("Z".into(), dense(1, 1000, vec![1.; 1000], l.legacy));
+        assert_eq!(
+            compile_ordinary_views("Y=gemm_f64(X,Z);", &too, l)
+                .unwrap_err()
+                .kind,
+            "R4_GEMM_RESOURCE"
+        );
+        let p = compile_ordinary_views("Y=gemm_f64(A,A);", &s, l).unwrap();
+        let (e, _) = verify_views(&p, &s, l).unwrap();
+        let mut forged = p.clone();
+        forged.version = 3;
+        forged.linear.version = 1;
+        forged.linear.seal = fingerprint(&forged.linear);
+        forged.seal = seal(&forged);
+        let f = execute_views(&forged, &mut s, l, &cancel).unwrap_err();
+        assert_eq!((f.kind, f.kernels_started), ("R_PLAN_PROFILE", 0));
+        assert_eq!(
+            execute(&forged.linear, &mut s, l.legacy).unwrap_err().kind,
+            "R_PLAN_PROFILE"
+        );
+        for (tight, kind) in [
+            (
+                ViewLimits {
+                    legacy: Limits {
+                        work: e.work - 1,
+                        ..l.legacy
+                    },
+                    ..l
+                },
+                "R_WORK_LIMIT",
+            ),
+            (
+                ViewLimits {
+                    legacy: Limits {
+                        payload: e.payload - 1,
+                        ..l.legacy
+                    },
+                    ..l
+                },
+                "R_PAYLOAD_LIMIT",
+            ),
+            (
+                ViewLimits {
+                    resident: e.retained_dense_bound + e.adapter_peak - 1,
+                    ..l
+                },
+                "R3_RESIDENT_LIMIT",
+            ),
+        ] {
+            let f = execute_views(&p, &mut s, tight, &cancel).unwrap_err();
+            assert_eq!((f.kind, f.kernels_started), (kind, 0));
+            unchanged(&s, &before);
+        }
+        for point in [Point::Entry, Point::Kernel, Point::BeforeCommit] {
+            let f = execute_views_with_probe(&p, &mut s, l, &mut |c, k| {
+                c == point && (c != Point::Kernel || k >= 1)
+            })
+            .unwrap_err();
+            assert_eq!(f.kind, "R_CANCELLED");
+            if point != Point::Entry {
+                assert_eq!(f.kernels_started, 1);
+            }
+            unchanged(&s, &before);
+        }
+        let mut bad = Session::default();
+        bad.bindings
+            .insert("A".into(), dense(1, 1, vec![f64::MAX], l.legacy));
+        bad.bindings
+            .insert("B".into(), dense(1, 1, vec![2.], l.legacy));
+        let before = bad.bindings.clone();
+        let p = compile_ordinary_views("C=A(:); Y=gemm_f64(C,B);", &bad, l).unwrap();
+        let f = execute_views(&p, &mut bad, l, &cancel).unwrap_err();
+        assert_eq!((f.kind, f.kernels_started), ("R4_GEMM_NONFINITE_OUTPUT", 2));
+        unchanged(&bad, &before);
+        println!(
+            "RUNTIME_R4 type/shape/output-size, forged old profile, one-short work/payload/resident refuse, cancellation/finite-output overflow rollback entire staged workspace"
+        );
+    }
+}
+
+#[cfg(feature = "runtime-foundation-experimental")]
+mod public_api {
+    use super::*;
+    use crate::runtime_experimental::Diagnostic;
+    use std::fmt::{self, Write};
+    type Out<T> = std::result::Result<T, Diagnostic>;
+    const MAX_RESPONSE: usize = 2 * 1024 * 1024;
+    fn diag(code: &'static str, s: Span, kernels_started: usize) -> Diagnostic {
+        Diagnostic {
+            code,
+            start: s.start,
+            end: s.end,
+            kernels_started,
+        }
+    }
+    fn from_failure(f: Failure) -> Diagnostic {
+        diag(f.kind, f.span, f.kernels_started)
+    }
+    struct BoundedJson {
+        text: String,
+        bound: usize,
+    }
+    impl BoundedJson {
+        fn new(bound: usize, k: usize) -> Out<Self> {
+            let fail = || diag("R5_RESPONSE_RESOURCE", ROOT, k);
+            if bound > MAX_RESPONSE {
+                return Err(fail());
+            }
+            let mut text = String::new();
+            text.try_reserve_exact(bound).map_err(|_| fail())?;
+            if text.capacity() < bound || text.capacity() > MAX_RESPONSE {
+                return Err(fail());
+            }
+            Ok(Self { text, bound })
+        }
+    }
+    impl Write for BoundedJson {
+        fn write_str(&mut self, s: &str) -> fmt::Result {
+            if self
+                .text
+                .len()
+                .checked_add(s.len())
+                .is_none_or(|n| n > self.bound)
+            {
+                return Err(fmt::Error);
+            }
+            self.text.push_str(s);
+            Ok(())
+        }
+    }
+    fn hex(j: &mut BoundedJson, digest: [u8; 32]) -> fmt::Result {
+        for b in digest {
+            write!(j, "{b:02x}")?;
+        }
+        Ok(())
+    }
+    fn serialize(
+        p: &ViewPlan,
+        name: &str,
+        shape: Shape,
+        raw: &[u8],
+        r: ViewReceipt,
+        cancel: &AtomicBool,
+    ) -> Out<String> {
+        let k = r.legacy.kernels;
+        let fail = || diag("R5_RESPONSE_RESOURCE", ROOT, k);
+        let [rows, cols] = shape.axes() else {
+            return Err(diag("R5_RESULT_TYPE", ROOT, k));
+        };
+        let n = usize::try_from(shape.logical()).map_err(|_| fail())?;
+        if n == 0 || n.checked_mul(8) != Some(raw.len()) {
+            return Err(diag("R5_RESULT_ENCODING", ROOT, k));
+        }
+        let bound = n
+            .checked_mul(19)
+            .and_then(|x| x.checked_add(4096))
+            .ok_or_else(fail)?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(diag("R_CANCELLED", ROOT, k));
+        }
+        let mut j = BoundedJson::new(bound, k)?;
+        j.write_str(r#"{"schema":1,"status":"computed","scope":"dense-runtime-experimental","profile":"ordinary-f64-v1","plan_version":4,"source_sha256":""#).map_err(|_|fail())?;
+        hex(&mut j, p.linear.source_digest).map_err(|_| fail())?;
+        write!(&mut j,r#"","result":{{"name":"{name}","dtype":"f64","shape":[{rows},{cols}],"order":"column-major","encoding":"ieee754-binary64-hex-word","raw_le_sha256":""#).map_err(|_|fail())?;
+        hex(&mut j, crate::content_digest::sha256_direct(raw)).map_err(|_| fail())?;
+        j.write_str(r#"","bits":["#).map_err(|_| fail())?;
+        for (i, word) in raw.as_chunks::<8>().0.iter().enumerate() {
+            if i.is_multiple_of(1024) && cancel.load(Ordering::Acquire) {
+                return Err(diag("R_CANCELLED", ROOT, k));
+            }
+            let bits = u64::from_le_bytes(*word);
+            if !f64::from_bits(bits).is_finite() {
+                return Err(diag("R5_RESULT_ENCODING", ROOT, k));
+            }
+            if i != 0 {
+                j.write_char(',').map_err(|_| fail())?;
+            }
+            write!(&mut j, "\"{bits:016x}\"").map_err(|_| fail())?;
+        }
+        let st = r.storage;
+        let e = r.estimate;
+        write!(&mut j,r#"]}},"receipt":{{"kernels_started":{},"gemm_calls":{},"gemm_work":{},"gemm_borrowed_bytes":{},"gemm_input_copy_bytes":{},"gemm_scratch_heap_peak":{},"gemm_output_bytes":{},"gemm_adopted_buffers":{},"view_ops":{},"view_numeric_bytes_copied":{},"created_dense_buffers":{},"created_dense_capacity":{},"estimated_work":{},"estimated_payload":{},"retained_dense_backing_bound":{},"adapter_input_peak":{},"response_bound_bytes":{}"#,
+            k,st.gemm_calls,st.gemm_work,st.gemm_borrowed_bytes,st.gemm_input_copy_bytes,st.gemm_scratch_heap_peak,st.gemm_output_bytes,st.gemm_adopted_buffers,st.view_ops,st.view_numeric_bytes_copied,st.created_dense_buffers,st.created_dense_capacity,e.work,e.payload,e.retained_dense_bound,e.adapter_peak,bound).map_err(|_|fail())?;
+        j.write_str("}}").map_err(|_| fail())?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(diag("R_CANCELLED", ROOT, k));
+        }
+        Ok(j.text)
+    }
+    pub(crate) fn run_ordinary_result(
+        source: &str,
+        result: &str,
+        cancel: &AtomicBool,
+    ) -> Out<String> {
+        if cancel.load(Ordering::Acquire) {
+            return Err(diag("R_CANCELLED", ROOT, 0));
+        }
+        if !crate::identifier(result) {
+            return Err(diag("R5_RESULT_NAME", ROOT, 0));
+        }
+        let l = ViewLimits::default();
+        let mut base = Session::default();
+        let p = compile_ordinary_views(source, &base, l).map_err(from_failure)?;
+        if let Some(i) = p.linear.inst.iter().find(|i| {
+            !matches!(
+                &i.op,
+                Op::Input(_)
+                    | Op::Literal { .. }
+                    | Op::Flatten(_)
+                    | Op::Column(..)
+                    | Op::Scalar(..)
+                    | Op::GemmF64 { .. }
+            )
+        }) {
+            return Err(diag("R5_SCOPE", i.span, 0));
+        }
+        let reg_index = p
+            .linear
+            .binds
+            .iter()
+            .rev()
+            .find(|(name, _)| name == result)
+            .map(|(_, r)| *r)
+            .ok_or_else(|| diag("R5_RESULT_NAME", ROOT, 0))?;
+        let selected = reg(&p.linear.inst, reg_index, ROOT).map_err(from_failure)?;
+        let shape = selected.desc.shape;
+        let s = selected.span;
+        if selected.desc.kind != Kind::DenseF64 || shape.axes().len() != 2 || shape.logical() == 0 {
+            return Err(diag("R5_RESULT_TYPE", s, 0));
+        }
+        let r = execute_views(&p, &mut base, l, cancel).map_err(from_failure)?;
+        let k = r.legacy.kernels;
+        let v = base
+            .bindings
+            .get(result)
+            .ok_or_else(|| diag("R5_RESULT_NAME", s, k))?;
+        let (d, b) = inspect(v, l.legacy, s).map_err(|f| diag(f.kind, f.span, k))?;
+        let b = b.ok_or_else(|| diag("R5_RESULT_TYPE", s, k))?;
+        if d != selected.desc
+            || v.quote()
+                != d.quote(l.legacy.value, s)
+                    .map_err(|f| diag(f.kind, f.span, k))?
+        {
+            return Err(diag("R5_RESULT_TYPE", s, k));
+        }
+        let raw = v
+            .dense_canonical_bytes(l.legacy.value, b.capacity)
+            .map_err(|_| diag("R5_RESULT_ENCODING", s, k))?;
+        serialize(&p, result, shape, raw, r, cancel)
+    }
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+pub(crate) use public_api::run_ordinary_result;

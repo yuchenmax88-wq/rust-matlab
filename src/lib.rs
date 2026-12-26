@@ -73,3 +73,14 @@ fn number_prefix(src: &str) -> (&str, &str) {
     }
     src.split_at(n)
 }
+
+// Typed foundation is private to tests and the explicit experimental runtime.
+// The existing public Numeric, Workspace, exchange and engineering interfaces are unchanged.
+#[cfg(any(test, feature = "runtime-foundation-experimental"))]
+mod value_foundation;
+
+#[cfg(any(test, feature = "runtime-foundation-experimental"))]
+mod runtime_foundation;
+
+#[cfg(feature = "runtime-foundation-experimental")]
+pub mod runtime_experimental;
