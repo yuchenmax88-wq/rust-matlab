@@ -5,6 +5,8 @@
 [English](README.md) · [简体中文](README.zh-CN.md) · [Releases](https://github.com/yuchenmax88-wq/rust-matlab/releases) · [Roadmap](docs/ROADMAP.md)
 
 > Release candidate, not a stable release. Numveris is the preview name of RUAT/rust-matlab. Existing repository and CLI names remain unchanged. The RC label applies to the distribution; packaged executables retain compiled version 1.0.0.
+> Development source after rc.1 may contain independently validated new capabilities; the downloadable rc.1 binaries remain unchanged. See [post-RC development](docs/POST_RC_DEVELOPMENT.md) for scope and verification.
+
 
 ## What you can do
 

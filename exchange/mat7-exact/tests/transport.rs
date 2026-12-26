@@ -1,6 +1,6 @@
 //! Independent synthetic RFC1950 + Level5 transport fixtures, not MATLAB exports.
-use ruat::exchange::mat5::Mat5;
-use ruat_mat7_exact::decode;
+use ruat::{Matrix, Workspace, exchange::mat5::Mat5};
+use ruat_mat7_exact::{decode, encode};
 use std::{
     fs,
     path::PathBuf,
@@ -187,4 +187,164 @@ fn real_cli_atomic_and_data_only() {
     );
     assert!(!t.0.join("discard.ruws").exists());
     assert_eq!(fs::read(t.0.join("src.mat")).unwrap(), x);
+}
+
+#[test]
+fn export_exact_real_complex_selected_roundtrip_and_determinism() {
+    let source = Workspace::parse(concat!(
+        "ruat-workspace 2\n",
+        "var\tA\t2\t3\t1,-0,5e-324,1.7976931348623157e308,-2,2.2250738585072014e-308\n",
+        "complex\tLong_name\t2\t2\t1,2,-0,-4\t-0,0,5e-324,-3\n",
+        "var\tZ\t1\t1\t9\n",
+        "history\tnever_evaluate_this()\n"
+    ))
+    .unwrap();
+    let out = encode(&source, &["Long_name", "A"]).unwrap();
+    assert_eq!(out.selection.selected, ["A", "Long_name"]);
+    assert_eq!(out.selection.excluded, ["Z"]);
+    assert_eq!(out.history_entries_omitted, 1);
+    assert!(out.total_prepaid_work <= 48 * 1024 * 1024);
+    assert_eq!(
+        out.total_prepaid_work,
+        out.writer_prepaid_work + out.verification_prepaid_work
+    );
+    assert_eq!(
+        out.bytes,
+        encode(&source, &["A", "Long_name"]).unwrap().bytes
+    );
+    // Direct wire framing: two regular top-level tags without guessed padding.
+    let n = u32::from_le_bytes(out.bytes[132..136].try_into().unwrap()) as usize;
+    let second = 136 + n;
+    assert_eq!(
+        u32::from_le_bytes(out.bytes[second..second + 4].try_into().unwrap()),
+        15
+    );
+    let read = decode(&out.bytes).unwrap();
+    assert_eq!(read.members[1].header, second);
+    let recovered = read.import(&[]).unwrap().workspace;
+    assert!(recovered.history().is_empty());
+    assert!(recovered.numeric("Z").is_err());
+    for name in ["A", "Long_name"] {
+        let expected = source.numeric(name).unwrap();
+        let actual = recovered.numeric(name).unwrap();
+        assert_eq!(actual.dims(), expected.dims());
+        for (a, b) in std::iter::once(actual.real())
+            .chain(actual.imaginary())
+            .zip(std::iter::once(expected.real()).chain(expected.imaginary()))
+        {
+            assert_eq!(
+                a.values().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.values().iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+        }
+    }
+    assert!(
+        encode(&source, &["A", "A"])
+            .unwrap_err()
+            .contains("P_MAT5_SELECTION")
+    );
+    assert!(
+        encode(&source, &["Missing"])
+            .unwrap_err()
+            .contains("P_MAT5_SELECTION")
+    );
+    assert!(
+        encode(&Workspace::default(), &[])
+            .unwrap_err()
+            .contains("P_MAT5_SELECTION")
+    );
+}
+
+#[test]
+fn export_real_multi_block_matrix() {
+    let mut ws = Workspace::default();
+    let vals: Vec<f64> = (0..9000).map(|i| (i as f64 - 5000.) / 256.).collect();
+    ws.insert("A", Matrix::new(1, vals.len(), vals.clone()).unwrap())
+        .unwrap();
+    let out = encode(&ws, &[]).unwrap();
+    let n = u32::from_le_bytes(out.bytes[132..136].try_into().unwrap()) as usize;
+    let member = &out.bytes[136..136 + n];
+    assert_eq!(&member[..3], &[0x78, 1, 0]); // first stored block not last
+    assert_eq!(member[2 + 5 + 65535], 1);
+    let w = decode(&out.bytes).unwrap().import(&[]).unwrap().workspace;
+    assert_eq!(w.get("A").unwrap().values(), vals);
+}
+
+#[test]
+fn actual_export_cli_new_only_source_unchanged_and_history_not_executed() {
+    let t = Temp::new();
+    let raw = b"ruat-workspace 2\nvar\tA\t1\t2\t-0,1\ncomplex\tB\t1\t2\t3,4\t-0,5\nhistory\tunknown_function()\n";
+    fs::write(t.0.join("input.ruws"), raw).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ruat-mat7-exact"))
+            .current_dir(&t.0)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let success = run(&["export", "input.ruws", "new.mat", "B", "A"]);
+    assert!(
+        success.status.success(),
+        "{}",
+        String::from_utf8_lossy(&success.stdout)
+    );
+    assert!(String::from_utf8_lossy(&success.stdout).contains(r#""history_entries_omitted":1"#));
+    assert!(success.stderr.is_empty());
+    let bytes = fs::read(t.0.join("new.mat")).unwrap();
+    assert!(run(&["inspect", "new.mat"]).status.success());
+    assert!(
+        run(&["import", "new.mat", "recovered.ruws"])
+            .status
+            .success()
+    );
+    let recovered = fs::read_to_string(t.0.join("recovered.ruws")).unwrap();
+    assert!(!recovered.contains("history"));
+    assert_eq!(
+        run(&["export", "input.ruws", "new.mat"]).status.code(),
+        Some(2)
+    );
+    assert_eq!(fs::read(t.0.join("new.mat")).unwrap(), bytes);
+    assert_eq!(
+        run(&["export", "input.ruws", "bad.mat", "Missing"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert!(!t.0.join("bad.mat").exists());
+    assert_eq!(fs::read(t.0.join("input.ruws")).unwrap(), raw);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(t.0.join("input.ruws"), t.0.join("link.ruws")).unwrap();
+        assert_eq!(
+            run(&["export", "link.ruws", "link.mat"]).status.code(),
+            Some(2)
+        );
+        assert!(!t.0.join("link.mat").exists());
+    }
+    assert!(fs::read_dir(&t.0).unwrap().all(|e| {
+        !e.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".ruat-stage-")
+    }));
+}
+
+#[test]
+fn export_combined_work_ceiling_is_not_relaxed_at_native_scalar_limit() {
+    let mut ws = Workspace::default();
+    let values: Vec<f64> = (0..100_000).map(|i| (i % 17) as f64 - 8.).collect();
+    ws.insert("A", Matrix::new(1, values.len(), values.clone()).unwrap())
+        .unwrap();
+    let ok = encode(&ws, &[]).unwrap();
+    assert!(ok.total_prepaid_work <= 48 * 1024 * 1024);
+    assert_eq!(decode(&ok.bytes).unwrap().mat.components, 100_000);
+    let real = Matrix::new(1, values.len(), values.clone()).unwrap();
+    let imaginary = Matrix::new(1, values.len(), values).unwrap();
+    ws.insert_numeric("A", ruat::Numeric::complex(real, imaginary).unwrap())
+        .unwrap();
+    let err = encode(&ws, &[]).unwrap_err();
+    assert!(
+        err.contains("P_MAT7_EXPORT_VERIFY") && err.contains("WorkLimit"),
+        "{err}"
+    );
 }

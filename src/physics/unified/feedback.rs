@@ -58,12 +58,64 @@ impl FeedbackProfile {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeedbackMode {
     Single,
     Bank,
     Shockley,
     Scheduled,
     MultiRate,
+    HybridMultirate,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClockPolicy {
+    Fixed,
+    Merged,
+    MultiRate,
+}
+#[derive(Clone, Copy)]
+enum Admission {
+    Deny,
+    Optional,
+    Required,
+}
+impl Admission {
+    fn allows(self) -> bool {
+        !matches!(self, Self::Deny)
+    }
+    fn count_ok(self, n: usize) -> bool {
+        match self {
+            Self::Deny => n == 0,
+            Self::Optional => n <= 8,
+            Self::Required => (1..=8).contains(&n),
+        }
+    }
+}
+struct FeedbackCapabilities {
+    clock: ClockPolicy,
+    bank: bool,
+    switches: Admission,
+    diodes: Admission,
+}
+impl FeedbackMode {
+    fn capabilities(self) -> FeedbackCapabilities {
+        use Admission::{Deny, Optional, Required};
+        use ClockPolicy::{Fixed, Merged};
+        let (clock, bank, switches, diodes) = match self {
+            Self::Single => (Fixed, false, Deny, Deny),
+            Self::Bank => (Fixed, true, Deny, Deny),
+            Self::Shockley => (Fixed, true, Deny, Required),
+            Self::Scheduled => (Merged, true, Required, Deny),
+            Self::MultiRate => (ClockPolicy::MultiRate, true, Optional, Deny),
+            Self::HybridMultirate => (ClockPolicy::MultiRate, true, Required, Required),
+        };
+        FeedbackCapabilities {
+            clock,
+            bank,
+            switches,
+            diodes,
+        }
+    }
 }
 enum Calendar {
     Fixed {
@@ -126,16 +178,13 @@ impl<'a> FeedbackPlant<'a> {
         period: f64,
         mode: FeedbackMode,
     ) -> Result<Self> {
-        let multirate = matches!(mode, FeedbackMode::MultiRate);
-        let scheduled = multirate || matches!(mode, FeedbackMode::Scheduled);
-        let bank = matches!(
-            mode,
-            FeedbackMode::Bank
-                | FeedbackMode::Shockley
-                | FeedbackMode::Scheduled
-                | FeedbackMode::MultiRate
-        );
-        let nonlinear = matches!(mode, FeedbackMode::Shockley);
+        let policy = mode.capabilities();
+        let hybrid = mode == FeedbackMode::HybridMultirate;
+        let multirate = policy.clock == ClockPolicy::MultiRate;
+        let scheduled = policy.switches.allows();
+        let nonlinear = policy.diodes.allows();
+        let bank = policy.bank;
+        let merged = policy.clock != ClockPolicy::Fixed;
         if inputs.is_empty() || outputs.is_empty() {
             return Err("C14_PORT empty port bank".into());
         }
@@ -150,11 +199,15 @@ impl<'a> FeedbackPlant<'a> {
                 .enumerate()
                 .filter_map(|(i, s)| matches!(s.device, Device::ScheduledSwitch(_)).then_some(i))
                 .collect();
-            if multirate && switches.len() > 8 {
-                return Err("C17_SCOPE at most eight prescheduled switches".into());
-            }
-            if !multirate && !(1..=8).contains(&switches.len()) {
-                return Err("C16_SCOPE requires 1..8 native prescheduled switches".into());
+            if !policy.switches.count_ok(switches.len()) {
+                return Err(if hybrid {
+                    "C79_HYBRID_SCOPE requires 1..8 native prescheduled switches"
+                } else if multirate {
+                    "C17_SCOPE at most eight prescheduled switches"
+                } else {
+                    "C16_SCOPE requires 1..8 native prescheduled switches"
+                }
+                .into());
             }
             switches.sort_by_key(|&idx| c.slots[idx].label);
         }
@@ -166,8 +219,13 @@ impl<'a> FeedbackPlant<'a> {
                 .enumerate()
                 .filter_map(|(i, s)| matches!(s.device, Device::Diode(_)).then_some(i))
                 .collect();
-            if !(1..=8).contains(&diodes.len()) {
-                return Err("C15_SCOPE requires 1..8 native Shockley junctions".into());
+            if !policy.diodes.count_ok(diodes.len()) {
+                return Err(if hybrid {
+                    "C79_HYBRID_SCOPE requires 1..8 native Shockley junctions"
+                } else {
+                    "C15_SCOPE requires 1..8 native Shockley junctions"
+                }
+                .into());
             }
             diodes.sort_by_key(|&idx| c.slots[idx].label);
         }
@@ -201,6 +259,9 @@ impl<'a> FeedbackPlant<'a> {
                     && !matches!(s.device, Device::Resistor(_) | Device::Voltage(_))
             })
         {
+            if hybrid {
+                return Err("C79_HYBRID_SCOPE only R/C/L, sealed voltage drives, native Shockley and prescheduled ideal switches".into());
+            }
             if scheduled {
                 return Err(
                     "C16_SCOPE only R/C/L, sealed voltage drives and prescheduled ideal switches"
@@ -336,7 +397,7 @@ impl<'a> FeedbackPlant<'a> {
         {
             return Err("C7_CLOCK inconsistent time lattices".into());
         }
-        let calendar = if scheduled {
+        let calendar = if merged {
             let mut calendar = (0..=steps)
                 .map(|k| (k as f64 * dt, k % stride == 0, false))
                 .collect::<Vec<_>>();

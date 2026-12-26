@@ -3,7 +3,7 @@
 //! No source code/model execution, no decompression dependency in core.
 #![forbid(unsafe_code)]
 use ruat::{
-    Result,
+    Result, Workspace,
     content_digest::sha256,
     exchange::mat5::{self, Mat5},
 };
@@ -177,6 +177,13 @@ impl Decoded {
 }
 /// Bounded one-shot immutable transport. No partial output or cleared MAT file exposed.
 pub fn decode(raw: &[u8]) -> Result<Decoded> {
+    decode_with_budget(raw, WORK_LIMIT)
+}
+
+fn decode_with_budget(raw: &[u8], work_limit: usize) -> Result<Decoded> {
+    if work_limit == 0 || work_limit > WORK_LIMIT {
+        return Err("P_MAT7_LIMIT invalid adapter work budget".into());
+    }
     if raw.len() > MAX_BYTES {
         return Err("P_MAT7_LIMIT compressed source exceeds 2MiB".into());
     }
@@ -195,7 +202,7 @@ pub fn decode(raw: &[u8]) -> Result<Decoded> {
     policy.expanded_member = clear_capacity - HEADER;
     policy.expanded_total = clear_capacity - HEADER;
     policy.work = policy.work.min(
-        WORK_LIMIT
+        work_limit
             .checked_sub(adapter_prepaid_work)
             .ok_or("P_MAT7_LIMIT adapter work bound")?,
     );
@@ -270,7 +277,7 @@ pub fn decode(raw: &[u8]) -> Result<Decoded> {
         return Err("P_MAT7_LIMIT unexpected clear buffer growth".into());
     }
     let total_prepaid_work = adapter_prepaid_work + ledger.work;
-    if total_prepaid_work > WORK_LIMIT {
+    if total_prepaid_work > work_limit {
         return Err("P_MAT7_LIMIT total prepaid work".into());
     }
     let clear_bytes = clear.len();
@@ -300,4 +307,199 @@ pub fn decode(raw: &[u8]) -> Result<Decoded> {
         codec_peak_bound,
         mat,
     })
+}
+
+/// Canonical, bounded, data-only Level5 transport. Stored DEFLATE blocks do
+/// not promise compression savings. The exact MAT5 encoder is the sole
+/// authority for the selected matrix payload.
+#[derive(Debug)]
+pub struct Exported {
+    pub bytes: Vec<u8>,
+    pub selection: mat5::Selection,
+    pub history_entries_omitted: usize,
+    pub mat_sha256: String,
+    pub clear_sha256: String,
+    pub writer_prepaid_work: usize,
+    pub verification_prepaid_work: usize,
+    pub total_prepaid_work: usize,
+}
+
+const STORED_BLOCK: usize = u16::MAX as usize;
+
+fn stored_size(n: usize) -> Result<usize> {
+    if n == 0 || n > MAX_BYTES {
+        return Err("P_MAT7_EXPORT_LIMIT invalid stored member size".into());
+    }
+    n.checked_add(5 * n.div_ceil(STORED_BLOCK))
+        .and_then(|n| n.checked_add(6))
+        .ok_or("P_MAT7_EXPORT_LIMIT stored size overflow".into())
+}
+
+fn append_stored(out: &mut Vec<u8>, clear: &[u8]) {
+    // RFC1950 CM=DEFLATE, CINFO=7, no dictionary, low compression level.
+    out.extend_from_slice(&[0x78, 0x01]);
+    let count = clear.len().div_ceil(STORED_BLOCK);
+    let (mut a, mut b) = (1u32, 0u32);
+    for (i, bytes) in clear.chunks(STORED_BLOCK).enumerate() {
+        out.push(u8::from(i + 1 == count)); // BTYPE=00; BFINAL only on last.
+        let n = bytes.len() as u16;
+        out.extend_from_slice(&n.to_le_bytes());
+        out.extend_from_slice(&(!n).to_le_bytes());
+        out.extend_from_slice(bytes);
+        for &x in bytes {
+            a = (a + u32::from(x)) % 65521;
+            b = (b + a) % 65521;
+        }
+    }
+    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
+}
+
+fn same_plane(a: &ruat::Matrix, b: &ruat::Matrix) -> bool {
+    a.dims() == b.dims()
+        && a.values().len() == b.values().len()
+        && a.values()
+            .iter()
+            .zip(b.values())
+            .all(|(a, b)| a.to_bits() == b.to_bits())
+}
+
+pub fn encode(workspace: &Workspace, requested: &[&str]) -> Result<Exported> {
+    let clear = mat5::encode_exact(workspace, requested)
+        .map_err(|e| format!("P_MAT7_EXPORT_CONTENT {e}"))?;
+    let order = header(&clear.bytes)?;
+    if !matches!(order, Order::Little) {
+        return Err("P_MAT7_EXPORT_CONTENT canonical header is not little-endian".into());
+    }
+    let mut spans = Vec::new();
+    let mut p = HEADER;
+    let mut total = HEADER;
+    while p < clear.bytes.len() {
+        if spans.len() >= TOP_LIMIT {
+            return Err("P_MAT7_EXPORT_LIMIT too many matrices".into());
+        }
+        let tag = clear
+            .bytes
+            .get(p..p + 8)
+            .ok_or("P_MAT7_EXPORT_CONTENT canonical tag truncated")?;
+        let n = order.u32(word(tag, 4)) as usize;
+        let end = p
+            .checked_add(8)
+            .and_then(|p| p.checked_add(n.checked_add(7)? & !7))
+            .ok_or("P_MAT7_EXPORT_LIMIT canonical span overflow")?;
+        let matrix = clear
+            .bytes
+            .get(p..end)
+            .ok_or("P_MAT7_EXPORT_CONTENT canonical matrix truncated")?;
+        matrix_envelope(matrix, order, p)?;
+        let packed = stored_size(matrix.len())?;
+        total = total
+            .checked_add(8 + packed)
+            .filter(|&n| n <= MAX_BYTES)
+            .ok_or("P_MAT7_EXPORT_LIMIT packed output exceeds 2MiB")?;
+        spans.push((p..end, packed));
+        p = end;
+    }
+    if spans.is_empty() || p != clear.bytes.len() || spans.len() != clear.selection.selected.len() {
+        return Err("P_MAT7_EXPORT_CONTENT canonical array accounting".into());
+    }
+    let mut components = 0usize;
+    for name in &clear.selection.selected {
+        let value = workspace.numeric(name)?;
+        let scalars =
+            value.real().values().len() + value.imaginary().map_or(0, |im| im.values().len());
+        components = components
+            .checked_add(scalars)
+            .filter(|&v| v <= SCALARS)
+            .ok_or("P_MAT7_EXPORT_LIMIT scalar accounting")?;
+    }
+    // Logical work, not wall time: prepay canonical writing/scans, output
+    // allocation/copy/Adler and subsequent bitwise comparison. Reserve from
+    // the *same* 48Mi ceiling, leaving only the remainder for strict decode.
+    // Canonical encoding itself already enforces its own byte/scalar ceilings.
+    let writer_prepaid_work =
+        200_000 + 6 * clear.bytes.len() + 3 * total + 16 * components + META_BYTES;
+    let remaining = WORK_LIMIT
+        .checked_sub(writer_prepaid_work)
+        .filter(|&n| n > 0)
+        .ok_or("P_MAT7_EXPORT_LIMIT writer work bound")?;
+    let mut raw = Vec::new();
+    raw.try_reserve_exact(total)
+        .map_err(|_| "P_MAT7_EXPORT_LIMIT packed allocation")?;
+    if raw.capacity() != total {
+        return Err("P_MAT7_EXPORT_LIMIT packed capacity".into());
+    }
+    raw.extend_from_slice(&clear.bytes[..HEADER]);
+    for (span, packed) in spans {
+        raw.extend_from_slice(&15u32.to_le_bytes());
+        raw.extend_from_slice(&(packed as u32).to_le_bytes());
+        append_stored(&mut raw, &clear.bytes[span]);
+    }
+    if raw.len() != total || raw.capacity() != total {
+        return Err("P_MAT7_EXPORT_LIMIT packed accounting".into());
+    }
+    let verification =
+        decode_with_budget(&raw, remaining).map_err(|e| format!("P_MAT7_EXPORT_VERIFY {e}"))?;
+    if verification.clear_sha256 != digest(&clear.bytes)
+        || verification.clear_bytes != clear.bytes.len()
+        || verification.mat.components != components
+    {
+        return Err("P_MAT7_EXPORT_VERIFY canonical payload mismatch".into());
+    }
+    let imported = verification.import(&[])?;
+    if imported.selection.selected != clear.selection.selected
+        || !imported.selection.excluded.is_empty()
+        || !imported.workspace.history().is_empty()
+    {
+        return Err("P_MAT7_EXPORT_VERIFY selection or history mismatch".into());
+    }
+    for name in &clear.selection.selected {
+        let original = workspace.numeric(name)?;
+        let roundtrip = imported.workspace.numeric(name)?;
+        if !same_plane(original.real(), roundtrip.real())
+            || match (original.imaginary(), roundtrip.imaginary()) {
+                (None, None) => false,
+                (Some(a), Some(b)) => !same_plane(a, b),
+                _ => true,
+            }
+        {
+            return Err(format!(
+                "P_MAT7_EXPORT_VERIFY {name}: bitwise matrix mismatch"
+            ));
+        }
+    }
+    let verification_prepaid_work = verification.total_prepaid_work;
+    let total_prepaid_work = writer_prepaid_work + verification_prepaid_work;
+    if total_prepaid_work > WORK_LIMIT {
+        return Err("P_MAT7_EXPORT_LIMIT total prepaid work".into());
+    }
+    Ok(Exported {
+        bytes: raw,
+        selection: clear.selection,
+        history_entries_omitted: clear.history_entries_omitted,
+        mat_sha256: verification.source_sha256,
+        clear_sha256: verification.clear_sha256,
+        writer_prepaid_work,
+        verification_prepaid_work,
+        total_prepaid_work,
+    })
+}
+
+#[cfg(test)]
+mod stored_tests {
+    use super::*;
+    #[test]
+    fn block_boundaries_and_adler() {
+        for n in [1, 65534, 65535, 65536, 131070, 131071] {
+            let clear: Vec<u8> = (0..n).map(|i| (i % 251) as u8).collect();
+            let mut z = Vec::with_capacity(stored_size(n).unwrap());
+            append_stored(&mut z, &clear);
+            assert_eq!(z.len(), stored_size(n).unwrap());
+            assert_eq!(z[2], u8::from(n <= STORED_BLOCK));
+            if n > STORED_BLOCK {
+                assert_eq!(z[2 + 5 + STORED_BLOCK], u8::from(n <= 2 * STORED_BLOCK));
+            }
+            let mut batch = Batch::new(Policy::narrow()).unwrap();
+            assert_eq!(batch.decode(&z).unwrap(), clear);
+        }
+    }
 }

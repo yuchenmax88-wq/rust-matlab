@@ -5,6 +5,8 @@
 [English](README.md) · [简体中文](README.zh-CN.md) · [发行版本](https://github.com/yuchenmax88-wq/rust-matlab/releases) · [研发路线图](docs/ROADMAP.md)
 
 > 发布候选版，并非稳定正式版。Numveris 是 RUAT/rust-matlab 的预览名称；仓库和 CLI 名称保持不变。RC 是发行包标签，包内程序仍保留编译版本 1.0.0。
+> rc.1 之后的开发源码可能包含新验收的能力，rc.1 下载包保持原样。详见[后续开发](docs/POST_RC_DEVELOPMENT.md)的验证范围。
+
 
 ## 可以做什么
 

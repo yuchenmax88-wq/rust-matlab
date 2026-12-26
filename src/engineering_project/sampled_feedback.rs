@@ -60,6 +60,9 @@ impl<'a> ClosedProject<'a> {
         if let Some(s) = self.bindings.strip_prefix(composition::RATES_PREFIX) {
             return composition::compile(self, s, composition::Mode::MultiRate);
         }
+        if let Some(s) = self.bindings.strip_prefix(composition::HYBRID_PREFIX) {
+            return composition::compile(self, s, composition::Mode::Hybrid);
+        }
         let current_pi = self.bindings.starts_with(CURRENT_PI_PROFILE);
         let pi = current_pi || self.bindings.starts_with(PI_PROFILE);
         let (quantity, raw) = if let Some(s) = self.bindings.strip_prefix(PROFILE) {

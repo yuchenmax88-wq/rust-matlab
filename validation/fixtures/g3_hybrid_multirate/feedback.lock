@@ -1,0 +1,41 @@
+ruat-feedback-bindings 12
+profile sampled-native-hybrid-multirate
+solver native-unified-dense-be-zoh-1
+clock phase-zero-native-holds-merged-events
+external-observation read-only
+plant hybrid-timed-holds multiport
+sense capacitor-voltage C1 A G -> cap
+sense inductor-current L1 B W -> coil
+drive leftAct -> S1 U G
+drive rightAct -> S2 W G
+period tick@1
+parameter lag.initial p2@1
+parameter ref0.value p3@1
+parameter gain0.gain p5@1
+parameter gain1.gain p6@1
+parameter gain2.gain p7@1
+parameter ref1.value p9@1
+parameter gain3.gain p11@1
+parameter gain4.gain p12@1
+observe previous lag
+parameter capHold.period clock0@1
+parameter coilHold.period clock1@1
+parameter leftAct.period clock2@1
+parameter rightAct.period clock3@1
+parameter lag.period clock4@1
+[controller-database]
+id	revision	value	unit	review	source	conditions
+tick	1	0.03125	s	demo	Synthetic independent	role=clock.period; Shared clock
+p2	1	-0.1625	V	demo	Synthetic independent	role=lag.initial; Fixed signed parameter
+p3	1	0.3375	V	demo	Synthetic independent	role=ref0.value; Fixed signed parameter
+p5	1	-0.625	1	demo	Synthetic independent	role=gain0.gain; Fixed signed parameter
+p6	1	1.125	V/A	demo	Synthetic independent	role=gain1.gain; Fixed signed parameter
+p7	1	0.375	1	demo	Synthetic independent	role=gain2.gain; Fixed signed parameter
+p9	1	-0.21875	V	demo	Synthetic independent	role=ref1.value; Fixed signed parameter
+p11	1	0.3125	1	demo	Synthetic independent	role=gain3.gain; Fixed signed parameter
+p12	1	-0.875	V/A	demo	Synthetic independent	role=gain4.gain; Fixed signed parameter
+clock0	1	0.0625	s	demo	Synthetic per-port storage rates	role=capHold.period; zero-phase commensurate local tick
+clock1	1	0.09375	s	demo	Synthetic per-port storage rates	role=coilHold.period; zero-phase commensurate local tick
+clock2	1	0.09375	s	demo	Synthetic per-port storage rates	role=leftAct.period; zero-phase commensurate local tick
+clock3	1	0.0625	s	demo	Synthetic per-port storage rates	role=rightAct.period; zero-phase commensurate local tick
+clock4	1	0.09375	s	demo	Synthetic per-port storage rates	role=lag.period; zero-phase commensurate local tick

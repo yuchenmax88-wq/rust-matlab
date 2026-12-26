@@ -8,7 +8,9 @@ pub(super) const MULTI_PREFIX: &str = "ruat-feedback-bindings 8\nprofile sampled
 pub(super) const DIODE_PREFIX: &str = "ruat-feedback-bindings 9\nprofile sampled-shockley-multiport\nsolver native-unified-dense-be-zoh-1\nclock coincident-read-all-then-commit-all\nexternal-observation read-only\n";
 pub(super) const SCHEDULED_PREFIX: &str = "ruat-feedback-bindings 10\nprofile sampled-scheduled-multiport\nsolver native-unified-dense-be-zoh-1\nclock merged-calendar-read-left-commit-right\nexternal-observation read-only\n";
 pub(super) const RATES_PREFIX: &str = "ruat-feedback-bindings 11\nprofile sampled-native-multirate\nsolver native-unified-dense-be-zoh-1\nclock phase-zero-native-holds-merged-events\nexternal-observation read-only\n";
+pub(super) const HYBRID_PREFIX: &str = "ruat-feedback-bindings 12\nprofile sampled-native-hybrid-multirate\nsolver native-unified-dense-be-zoh-1\nclock phase-zero-native-holds-merged-events\nexternal-observation read-only\n";
 pub(super) enum Mode {
+    Hybrid,
     MultiRate,
     Scheduled,
     Diode,
@@ -33,9 +35,10 @@ pub(super) fn compile<'a>(
             .split(' ')
             .collect())
     };
-    let diode = matches!(mode, Mode::Diode);
-    let rates = matches!(mode, Mode::MultiRate);
-    let switches = matches!(mode, Mode::Scheduled);
+    let hybrid = matches!(mode, Mode::Hybrid);
+    let diode = hybrid || matches!(mode, Mode::Diode);
+    let rates = hybrid || matches!(mode, Mode::MultiRate);
+    let switches = hybrid || matches!(mode, Mode::Scheduled);
     let bank = rates || matches!(mode, Mode::Bank | Mode::Diode | Mode::Scheduled);
     let linear = matches!(mode, Mode::Linear);
     let mut sensors = Vec::new();
@@ -45,7 +48,9 @@ pub(super) fn compile<'a>(
         if words()?.as_slice()
             != [
                 "plant",
-                if rates {
+                if hybrid {
+                    "hybrid-timed-holds"
+                } else if rates {
                     "timed-holds"
                 } else if switches {
                     "scheduled-switches"
@@ -57,6 +62,9 @@ pub(super) fn compile<'a>(
                 "multiport",
             ]
         {
+            if hybrid {
+                return Err("C79_HYBRID_PLANT expected hybrid-timed-holds multiport".into());
+            }
             if rates {
                 return Err("C17_PLANT expected timed-holds multiport".into());
             }
@@ -187,7 +195,9 @@ pub(super) fn compile<'a>(
         &phys,
         &source,
         period,
-        if rates {
+        if hybrid {
+            FeedbackMode::HybridMultirate
+        } else if rates {
             FeedbackMode::MultiRate
         } else if switches {
             FeedbackMode::Scheduled

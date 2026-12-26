@@ -24,4 +24,6 @@ for crate in "${crates[@]}"; do
 done
 printf "== mlx-content: legacy synthetic preview ==\n"
 python3 mlx-content/validation/synthetic_preview.py "$evidence/mlx-content-target/release/ruat-mlx-content" "$evidence/mlx-fixtures"
+printf "== mat7-exact: independent synthetic export ==\n"
+python3 mat7-exact/validation/synthetic_export.py "$evidence/mat7-exact-target/release/ruat-mat7-exact" "$evidence/mat7-export-fixtures"
 echo "Seven standalone exchange crates passed source-only gates. Authentic witness tests remain separate and ignored by default; the compute crate and explicit MAT5 feature require separate gates."

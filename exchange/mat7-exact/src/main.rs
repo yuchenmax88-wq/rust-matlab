@@ -4,7 +4,7 @@
 #[path = "../../../src/engineering_project/storage.rs"]
 mod storage;
 use ruat::{Result, Workspace, report::quote};
-use ruat_mat7_exact::{Decoded, MAX_BYTES, decode};
+use ruat_mat7_exact::{Decoded, MAX_BYTES, decode, encode};
 use std::{
     ffi::OsString,
     fs::{self, File},
@@ -12,8 +12,7 @@ use std::{
     path::Path,
     process::ExitCode,
 };
-const USAGE: &str =
-    "P_MAT7_USAGE ruat-mat7-exact inspect INPUT.mat | import INPUT.mat NEW.ruws [NAME ...]";
+const USAGE: &str = "P_MAT7_USAGE ruat-mat7-exact inspect INPUT.mat | import INPUT.mat NEW.ruws [NAME ...] | export INPUT.ruws NEW.mat [NAME ...]";
 fn checked_path<'a>(arg: &'a OsString, extension: &str) -> Result<&'a Path> {
     let p = Path::new(arg);
     if p.extension().is_none_or(|x| x != extension) {
@@ -21,7 +20,7 @@ fn checked_path<'a>(arg: &'a OsString, extension: &str) -> Result<&'a Path> {
     }
     Ok(p)
 }
-fn acquire(p: &Path) -> Result<Vec<u8>> {
+fn acquire(p: &Path, limit: usize) -> Result<Vec<u8>> {
     if !fs::symlink_metadata(p)
         .map_err(|_| "P_MAT7_IO source metadata")?
         .is_file()
@@ -32,7 +31,7 @@ fn acquire(p: &Path) -> Result<Vec<u8>> {
     let m = f.metadata().map_err(|_| "P_MAT7_IO source metadata")?;
     let stamp = m.modified().map_err(|_| "P_MAT7_IO source stamp")?;
     let n = usize::try_from(m.len()).map_err(|_| "P_MAT7_LIMIT source length")?;
-    if !m.is_file() || n == 0 || n > MAX_BYTES {
+    if !m.is_file() || n == 0 || n > limit {
         return Err("P_MAT7_LIMIT empty/oversized source".into());
     }
     let mut b = Vec::new();
@@ -95,7 +94,7 @@ fn info(d: &Decoded) -> String {
 fn execute(args: &[OsString]) -> Result<String> {
     match args {
         [cmd, src] if cmd == "inspect" => {
-            let b = acquire(checked_path(src, "mat")?)?;
+            let b = acquire(checked_path(src, "mat")?, MAX_BYTES)?;
             let d = decode(&b)?;
             Ok(format!(
                 r#"{{"schema":"ruat-mat7-exact/1","status":"ok","operation":"inspect",{}}}"#,
@@ -115,7 +114,7 @@ fn execute(args: &[OsString]) -> Result<String> {
                         .ok_or_else(|| "P_MAT7_SELECTION invalid selector UTF-8".to_owned())
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let b = acquire(src)?;
+            let b = acquire(src, MAX_BYTES)?;
             let d = decode(&b)?;
             drop(b);
             let p = d.import(&names)?;
@@ -154,6 +153,57 @@ fn execute(args: &[OsString]) -> Result<String> {
                 excluded
             );
             storage::save_new(dst, text.as_bytes()).map_err(|e| format!("P_MAT7_DEST {e}"))?;
+            Ok(reply)
+        }
+        [cmd, src, dst, names @ ..] if cmd == "export" => {
+            if names.len() > 128 {
+                return Err("P_MAT7_SELECTION too many selectors".into());
+            }
+            let src = checked_path(src, "ruws")?;
+            let dst = checked_path(dst, "mat")?;
+            let names = names
+                .iter()
+                .map(|v| {
+                    v.to_str()
+                        .ok_or_else(|| "P_MAT7_SELECTION invalid selector UTF-8".to_owned())
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let b = acquire(src, Workspace::FILE_LIMIT)?;
+            let text =
+                std::str::from_utf8(&b).map_err(|_| "P_MAT7_WORKSPACE expected UTF-8 workspace")?;
+            let ws = Workspace::parse(text).map_err(|e| format!("P_MAT7_WORKSPACE {e}"))?;
+            drop(b);
+            let output = encode(&ws, &names)?;
+            let selected = output
+                .selection
+                .selected
+                .iter()
+                .map(|s| quote(s))
+                .collect::<Vec<_>>()
+                .join(",");
+            let excluded = output
+                .selection
+                .excluded
+                .iter()
+                .map(|s| quote(s))
+                .collect::<Vec<_>>()
+                .join(",");
+            // Complete the verified report before atomic new-only publication.
+            let reply = format!(
+                concat!(
+                    r#"{{"schema":"ruat-mat7-exact/1","status":"ok","operation":"export","endian":"little","transport":"stored-deflate","target_class":"mxDOUBLE","mat_sha256":{},"clear_sha256":{},"bytes":{},"history_entries_omitted":{},"selected":[{}],"excluded":[{}],"writer_prepaid_work":{},"verification_prepaid_work":{},"total_prepaid_work":{},"source_execution":false,"identity_authenticated":false}}"#
+                ),
+                quote(&output.mat_sha256),
+                quote(&output.clear_sha256),
+                output.bytes.len(),
+                output.history_entries_omitted,
+                selected,
+                excluded,
+                output.writer_prepaid_work,
+                output.verification_prepaid_work,
+                output.total_prepaid_work
+            );
+            storage::save_new(dst, &output.bytes).map_err(|e| format!("P_MAT7_DEST {e}"))?;
             Ok(reply)
         }
         _ => Err(USAGE.into()),
