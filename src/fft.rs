@@ -38,8 +38,7 @@ impl I {
         let mut hi: Option<Grid> = None;
         for a in self.0 {
             for v in b {
-                let l = a.mul_coeff(v, false)?;
-                let h = a.mul_coeff(v, true)?;
+                let [l, h] = a.mul_coeff_bounds(v)?;
                 if lo.is_none_or(|x| l.cmp(&x).is_lt()) {
                     lo = Some(l);
                 }
@@ -252,12 +251,29 @@ mod shortcut_tests {
             words,
         }
     }
+    fn old_interval(a: I, b: [i128; 2]) -> Option<I> {
+        let mut lo: Option<Grid> = None;
+        let mut hi: Option<Grid> = None;
+        for a in a.0 {
+            for v in b {
+                let l = a.mul_coeff(v, false)?;
+                let h = a.mul_coeff(v, true)?;
+                if lo.is_none_or(|x| l.cmp(&x).is_lt()) {
+                    lo = Some(l);
+                }
+                if hi.is_none_or(|x| h.cmp(&x).is_gt()) {
+                    hi = Some(h);
+                }
+            }
+        }
+        Some(I([lo?, hi?]))
+    }
     fn old_mul(z: C, w: Root) -> Option<C> {
         let [a, b] = z.0;
         let [c, d] = w;
         Some(C([
-            a.mul_direct(c)?.add(b.mul_direct(d)?.neg())?,
-            a.mul_direct(d)?.add(b.mul_direct(c)?)?,
+            old_interval(a, c)?.add(old_interval(b, d)?.neg())?,
+            old_interval(a, d)?.add(old_interval(b, c)?)?,
         ]))
     }
     #[test]
@@ -294,5 +310,30 @@ mod shortcut_tests {
         }
         assert!(zero.mul([S + 1, S + 1]).is_none());
         assert_eq!(zero.mul([S + 1, S + 1]), zero.mul_direct([S + 1, S + 1]));
+    }
+    #[test]
+    fn paired_magnitude_directed_endpoint_equivalence() {
+        let mut count = 0;
+        let mut rejected = 0;
+        for line in include_str!("../validation/fft-paired-bounds/pairs.tsv").lines() {
+            let f = line.split('\t').collect::<Vec<_>>();
+            let a = read(f[0]);
+            let c = f[1].parse::<i128>().unwrap();
+            let pair = a.mul_coeff_bounds(c);
+            let old = a
+                .mul_coeff(c, false)
+                .zip(a.mul_coeff(c, true))
+                .map(|(l, h)| [l, h]);
+            assert_eq!(pair, old, "old directed case {count}");
+            if f[2] == "ERR" {
+                assert!(pair.is_none(), "case {count}");
+                rejected += 1;
+            } else {
+                let e = f[2].split(',').map(read).collect::<Vec<_>>();
+                assert_eq!(pair, Some([e[0], e[1]]), "case {count}");
+            }
+            count += 1;
+        }
+        assert_eq!((count, rejected), (463, 44));
     }
 }

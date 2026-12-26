@@ -83,6 +83,7 @@ impl Grid {
     }
     // Exact unsigned 2240 x 81-bit multiply in 37 words, then directed
     // right shift 80 bits. Overflow in either rounded endpoint refuses.
+    #[cfg(test)]
     pub(super) fn mul_coeff(self, c: i128, upper: bool) -> Option<Self> {
         if !(-S..=S).contains(&c) {
             return None;
@@ -114,5 +115,50 @@ impl Grid {
             }
         }
         Some(Self { neg, words }.canonical())
+    }
+    /// Compute the exact magnitude once, then derive both outward endpoints.
+    /// Same refusal and canonical-zero policy as the two directed calls.
+    pub(super) fn mul_coeff_bounds(self, c: i128) -> Option<[Self; 2]> {
+        if !(-S..=S).contains(&c) {
+            return None;
+        }
+        let neg = self.neg ^ (c < 0);
+        let mag = c.unsigned_abs();
+        let mut tmp = [0u64; 37];
+        for (i, &w) in self.words.iter().enumerate() {
+            add_product(&mut tmp, 64 * i, u128::from(w) * u128::from(mag as u64));
+            add_product(&mut tmp, 64 * (i + 1), u128::from(w) * (mag >> 64));
+        }
+        if tmp[36] >> 16 != 0 {
+            return None;
+        }
+        let discarded = tmp[0] != 0 || tmp[1] & 0xffff != 0;
+        let words = std::array::from_fn(|i| (tmp[i + 1] >> 16) | (tmp[i + 2] << 48));
+        let lower_abs = Self { neg, words }.canonical();
+        let mut upper_words = words;
+        if discarded {
+            let mut carry = true;
+            for w in &mut upper_words {
+                if !carry {
+                    break;
+                }
+                let (v, c) = w.overflowing_add(1);
+                *w = v;
+                carry = c;
+            }
+            if carry {
+                return None;
+            }
+        }
+        let upper_abs = Self {
+            neg,
+            words: upper_words,
+        }
+        .canonical();
+        Some(if neg {
+            [upper_abs, lower_abs]
+        } else {
+            [lower_abs, upper_abs]
+        })
     }
 }
