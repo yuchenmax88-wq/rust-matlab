@@ -152,3 +152,129 @@ fn van_der_pol_initial_layer_rk4_order() {
     println!("Van der Pol errors={errors:?} order={p}");
     assert!((3.8..4.2).contains(&p))
 }
+
+#[test]
+fn signal_integral_matches_frozen_exact_fraction_reference() {
+    fn words(s: &str) -> Vec<f64> {
+        s.split_whitespace()
+            .map(|x| f64::from_bits(u64::from_str_radix(x, 16).unwrap()))
+            .collect()
+    }
+    let mut failures = Vec::new();
+    for line in include_str!("fixtures/signal-integral-fraction-v1.txt").lines() {
+        let p: Vec<_> = line.split('|').collect();
+        assert_eq!(p.len(), 4);
+        let w = Waveforms::new(
+            words(p[1]),
+            vec![ruat::Trace {
+                name: "x".into(),
+                unit: "V".into(),
+                values: words(p[2]),
+            }],
+        )
+        .unwrap();
+        let got = w.signal("x").unwrap().integral();
+        let matches = match p[3] {
+            "range" => got.as_ref().err().is_some_and(|e| e == "integral overflow"),
+            "underflow" => got
+                .as_ref()
+                .err()
+                .is_some_and(|e| e == "integral underflow"),
+            bits => got
+                .as_ref()
+                .is_ok_and(|x| x.to_bits() == u64::from_str_radix(bits, 16).unwrap()),
+        };
+        if !matches {
+            failures.push(format!(
+                "{} expected {}, got {:?}",
+                p[0],
+                p[3],
+                got.map(|x| format!("{:016x}", x.to_bits()))
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} mismatches: {:?}",
+        failures.len(),
+        failures
+    );
+}
+
+#[test]
+fn signal_integral_preserves_the_legacy_range_guard_and_exact_prefix_bounds() {
+    let integral = |time: Vec<f64>, values: Vec<f64>| {
+        Waveforms::new(
+            time,
+            vec![ruat::Trace {
+                name: "x".into(),
+                unit: "V".into(),
+                values,
+            }],
+        )
+        .unwrap()
+        .signal("x")
+        .unwrap()
+        .integral()
+    };
+    let max = f64::MAX;
+    // Exact MAX+1 rounds to MAX; the shared data kernel retains that domain.
+    assert_eq!(
+        integral(vec![-1.0, max], vec![1.0; 2]).unwrap().to_bits(),
+        max.to_bits()
+    );
+    // A legacy intermediate overflow remains a refusal even when the exact
+    // value would round to MAX. Do not widen the old admitted range silently.
+    assert_eq!(
+        integral(
+            vec![1.0, f64::from_bits(0x5feffffffc000000)],
+            vec![f64::from_bits(0x5ff0000002000000); 2],
+        )
+        .unwrap_err(),
+        "integral overflow"
+    );
+    // Each tiny time increment separately rounds away in the old accumulator;
+    // the exact signed prefix is now checked.
+    assert_eq!(
+        integral(vec![-1.0, 0.0, 2.0_f64.powi(-54)], vec![max; 3])
+            .unwrap()
+            .to_bits(),
+        max.to_bits()
+    );
+    assert_eq!(
+        integral(
+            vec![-1.0, 0.0, 2.0_f64.powi(-54), 2.0_f64.powi(-53)],
+            vec![max; 4],
+        )
+        .unwrap_err(),
+        "integral overflow"
+    );
+    assert_eq!(
+        integral(
+            vec![0.0, 1.0, 2.0, 4.0, 5.0],
+            vec![-max, -max, max, max, -max],
+        )
+        .unwrap_err(),
+        "integral overflow"
+    );
+    // The old Signal API bounded each step, not total covered time.
+    assert_eq!(
+        integral(vec![-max, 0.0, max], vec![0.0; 3])
+            .unwrap()
+            .to_bits(),
+        0
+    );
+    for sign in [1.0, -1.0] {
+        let tiny = sign * f64::from_bits(1);
+        assert_eq!(
+            integral(vec![0.0, 1.0], vec![0.0, tiny]).unwrap_err(),
+            "integral underflow"
+        );
+        assert_eq!(
+            integral(vec![0.0, 1.0, 2.0], vec![0.0, tiny, 0.0])
+                .unwrap()
+                .to_bits(),
+            tiny.to_bits()
+        );
+    }
+}

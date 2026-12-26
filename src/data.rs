@@ -600,7 +600,7 @@ struct Accumulator {
     squared_samples: exact_mean::SquareSum,
     last_numeric: (u64, usize),
     last: Option<Sample>,
-    trapezoids: exact_mean::Trapezoids,
+    trapezoids: crate::dyadic::Trapezoids,
     last_interval: (u64, usize),
     range_sum: f64,
     residual: f64,

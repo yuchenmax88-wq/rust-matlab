@@ -49,14 +49,22 @@ impl<'a> Signal<'a> {
         times.iter().map(|&t| self.sample(t, method)).collect()
     }
     pub fn integral(&self) -> Result<f64> {
-        let mut area = 0.;
+        let mut legacy_range = 0.;
+        let mut exact = crate::dyadic::Trapezoids::default();
         for (t, y) in self.time.windows(2).zip(self.values().windows(2)) {
-            area += (t[1] - t[0]) * (0.5 * y[0] + 0.5 * y[1]);
+            let dt = t[1] - t[0];
+            // Preserve the old finite-intermediate boundary; it is not the
+            // reported answer. Share the streaming data integration kernel
+            // so that time-difference tails and tiny amplitudes survive.
+            legacy_range += dt * (0.5 * y[0] + 0.5 * y[1]);
+            if !legacy_range.is_finite() || !exact.push(t[0], t[1], y[0], y[1], dt) {
+                return Err("integral overflow".into());
+            }
         }
-        if !area.is_finite() {
-            return Err("integral overflow".into());
-        }
-        Ok(area)
+        exact.area().map_err(|e| match e {
+            crate::dyadic::RoundingError::AboveRange => "integral overflow".into(),
+            crate::dyadic::RoundingError::BelowRange => "integral underflow".into(),
+        })
     }
 }
 fn validate_times(time: &[f64]) -> Result<()> {
