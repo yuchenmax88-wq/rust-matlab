@@ -4,6 +4,8 @@ use crate::{Matrix, Result, Workspace, identifier, limits};
 use std::collections::BTreeSet;
 #[cfg(feature = "mat5-mxdouble-experimental")]
 mod exact_plane;
+#[cfg(feature = "mat5-typed-experimental")]
+pub mod typed;
 
 pub const FILE_LIMIT: usize = 2 * 1024 * 1024;
 pub const VERSION: u16 = 0x0100;

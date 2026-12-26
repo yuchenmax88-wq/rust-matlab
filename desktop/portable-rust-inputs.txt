@@ -42,6 +42,7 @@ src/exchange.rs
 src/exchange/mat4.rs
 src/exchange/mat5.rs
 src/exchange/mat5/exact_plane.rs
+src/exchange/mat5/typed.rs
 src/exchange/mdl.rs
 src/exchange/mlx_headers.rs
 src/exchange/prj_definition.rs

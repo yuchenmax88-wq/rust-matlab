@@ -8,7 +8,7 @@ publish = false
 resolver = "3"
 
 [dependencies]
-ruat = { path = "../..", features = ["mat5-mxdouble-experimental"] }
+ruat = { path = "../..", features = ["mat5-mxdouble-experimental", "mat5-typed-experimental"] }
 ruat-zlib-bounded = { path = "../zlib-bounded" }
 
 [lints.rust]

@@ -3,7 +3,7 @@
 #[allow(dead_code, reason = "Existing writer's read helper unused here")]
 #[path = "../../../src/engineering_project/storage.rs"]
 mod storage;
-use ruat::{Result, Workspace, report::quote};
+use ruat::{Result, Workspace, exchange::mat5::typed::TypedMat5, report::quote};
 use ruat_mat7_exact::{Decoded, MAX_BYTES, MixedDecoded, decode, decode_mixed, encode};
 use std::{
     ffi::OsString,
@@ -130,8 +130,42 @@ fn info_mixed(d: &MixedDecoded) -> String {
         d.codec_peak_bound
     )
 }
+fn info_typed(d: &TypedMat5<'_>) -> String {
+    let vars=d.variables().iter().map(|v|format!(
+        r#"{{"name":{},"rows":{},"cols":{},"class":{},"storage":{},"logical":{},"width":{},"wire_offset":{},"wire_bytes":{},"plane_offset":{},"plane_bytes":{},"wire_sha256":{},"plane_sha256":{}}}"#,
+        quote(&v.name),v.rows,v.cols,quote(v.class),quote(v.storage),v.logical,v.width,v.wire.start,v.wire.len(),v.plane.start,v.plane.len(),quote(&v.wire_sha256),quote(&v.plane_sha256)
+    )).collect::<Vec<_>>().join(",");
+    format!(
+        r#""source_sha256":{},"source_bytes":{},"endian":{},"components":{},"variables":[{}],"scope":"regular uncompressed real dense rank2 canonical typed Level5 file-to-file only","native_conversion":false,"source_execution":false,"identity_authenticated":false"#,
+        quote(d.source_sha256()),
+        d.source_bytes(),
+        quote(d.source_endian().label()),
+        d.components(),
+        vars
+    )
+}
 fn execute(args: &[OsString]) -> Result<String> {
     match args {
+        [cmd,src] if cmd=="inspect-typed"=>{
+            let b=acquire(checked_path(src,"mat")?,MAX_BYTES)?;
+            let d=TypedMat5::decode(&b)?;
+            Ok(format!(r#"{{"schema":"ruat-mat5-typed-experimental/1","status":"ok","operation":"inspect",{}}}"#,info_typed(&d)))
+        }
+        [cmd,src,dst,names @ ..] if cmd=="extract-typed"=>{
+            if names.len()>128{return Err("P_MAT5_TYPED_SELECTION too many selectors".into());}
+            let src=checked_path(src,"mat")?;
+            let dst=checked_path(dst,"mat")?;
+            let names=names.iter().map(|v|v.to_str().ok_or_else(||"P_MAT5_TYPED_SELECTION invalid selector UTF-8".to_owned())).collect::<Result<Vec<_>>>()?;
+            let b=acquire(src,MAX_BYTES)?;
+            let d=TypedMat5::decode(&b)?;
+            let x=d.extract(&names)?;
+            let selected=x.selection.selected.iter().map(|s|quote(s)).collect::<Vec<_>>().join(",");
+            let excluded=x.selection.excluded.iter().map(|s|quote(s)).collect::<Vec<_>>().join(",");
+            let reply=format!(r#"{{"schema":"ruat-mat5-typed-experimental/1","status":"ok","operation":"extract",{},"target_sha256":{},"target_bytes":{},"target_endian":{},"selected":[{}],"excluded":[{}]}}"#,info_typed(&d),quote(&x.target_sha256),x.bytes.len(),quote(d.source_endian().label()),selected,excluded);
+            storage::save_new(dst,&x.bytes).map_err(|e|format!("P_MAT5_TYPED_DEST {e}"))?;
+            Ok(reply)
+        }
+        [cmd,..] if cmd=="inspect-typed"||cmd=="extract-typed" => Err("P_MAT5_TYPED_USAGE inspect-typed INPUT.mat | extract-typed INPUT.mat NEW.mat [NAME ...]".into()),
         [cmd,src] if cmd == "inspect-mixed" => {
             let b=acquire(checked_path(src,"mat")?,MAX_BYTES)?;
             let d=decode_mixed(&b)?;
@@ -281,6 +315,9 @@ fn execute(args: &[OsString]) -> Result<String> {
 }
 fn main() -> ExitCode {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let typed = args
+        .first()
+        .is_some_and(|cmd| cmd == "inspect-typed" || cmd == "extract-typed");
     let mixed = args
         .first()
         .is_some_and(|cmd| cmd == "inspect-mixed" || cmd == "import-mixed");
@@ -292,7 +329,9 @@ fn main() -> ExitCode {
         Err(e) => {
             println!(
                 r#"{{"schema":"{}","status":"error","message":{}}}"#,
-                if mixed {
+                if typed {
+                    "ruat-mat5-typed-experimental/1"
+                } else if mixed {
                     "ruat-mat7-mixed-experimental/1"
                 } else {
                     "ruat-mat7-exact/1"

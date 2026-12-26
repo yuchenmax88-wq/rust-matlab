@@ -66,3 +66,4 @@ jobs:
           python --version
           python -I -B exchange/mat7-exact/validation/synthetic_export.py exchange/mat7-exact/target/release/ruat-mat7-exact${{ matrix.suffix }} mat7-ci-evidence
           python -I -B exchange/mat7-exact/validation/synthetic_mixed.py exchange/mat7-exact/target/release/ruat-mat7-exact${{ matrix.suffix }} mat7-mixed-ci-evidence
+          python -I -B exchange/mat7-exact/validation/synthetic_typed.py exchange/mat7-exact/target/release/ruat-mat7-exact${{ matrix.suffix }} mat5-typed-ci-evidence

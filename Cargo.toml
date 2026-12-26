@@ -5,6 +5,7 @@ edition = "2024"
 
 [features]
 mat5-mxdouble-experimental = []
+mat5-typed-experimental = []
 
 [dependencies]
 
