@@ -8,6 +8,7 @@ use std::{
     fs,
     path::PathBuf,
     process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 use strict_json::Json;
@@ -29,18 +30,32 @@ fn text(v: &Json, name: &str) -> String {
     v.get(name).unwrap().string().unwrap().to_owned()
 }
 struct Scratch(PathBuf);
+static NEXT_SCRATCH: AtomicUsize = AtomicUsize::new(0);
 impl Scratch {
     fn new() -> Self {
-        let p = std::env::temp_dir().join(format!(
-            "ruat-canonical-{}-{}",
-            std::process::id(),
+        Self::new_with_stamp(
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&p).unwrap();
-        Self(p)
+                .as_nanos(),
+        )
+    }
+    fn new_with_stamp(stamp: u128) -> Self {
+        // Clock resolution is not a process-local uniqueness guarantee (notably
+        // Windows under parallel tests). Reserve a new directory atomically.
+        for _ in 0..128 {
+            let sequence = NEXT_SCRATCH.fetch_add(1, Ordering::Relaxed);
+            let p = std::env::temp_dir().join(format!(
+                "ruat-canonical-{}-{stamp}-{sequence}",
+                std::process::id()
+            ));
+            match fs::create_dir(&p) {
+                Ok(()) => return Self(p),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("reserve test scratch: {e}"),
+            }
+        }
+        panic!("could not reserve test scratch within bounded attempts");
     }
 }
 impl Drop for Scratch {
@@ -300,4 +315,25 @@ fn original_m1_and_meter_profiles_migrate_only_within_original_bounds() {
     let old = MixedWorkspace::pack(DB, &large, MAP).unwrap().encode();
     assert_eq!(MixedWorkspace::open(&old).unwrap().encode(), old);
     assert!(MixedWorkspace::migrate_canonical(&old).is_err());
+}
+
+#[test]
+fn scratch_reservation_is_unique_for_parallel_identical_clock_ticks() {
+    // A fixed timestamp deterministically models a coarse/identical clock tick.
+    // Hold all reservations alive until after every producer finishes.
+    let dirs = std::thread::scope(|scope| {
+        let workers = (0..16)
+            .map(|_| scope.spawn(|| Scratch::new_with_stamp(0)))
+            .collect::<Vec<_>>();
+        workers
+            .into_iter()
+            .map(|w| w.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let paths = dirs
+        .iter()
+        .map(|v| &v.0)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(paths.len(), 16);
+    assert!(dirs.iter().all(|d| d.0.is_dir()));
 }
