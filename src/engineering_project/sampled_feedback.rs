@@ -200,3 +200,194 @@ impl<'a> ClosedProject<'a> {
         plant.execute(controller)
     }
 }
+
+#[cfg(test)]
+mod sparse_feedback_trial_tests {
+    use super::*;
+    const NET: &str = include_str!("../../validation/fixtures/g3_hybrid_multirate/plant.physics");
+    const DB: &str = include_str!("../../validation/fixtures/g3_hybrid_multirate/plant.tsv");
+    const MAP: &str = include_str!("../../validation/fixtures/g3_hybrid_multirate/plant.lock");
+    const GRAPH: &str =
+        include_str!("../../validation/fixtures/g3_hybrid_multirate/controller.graph");
+    const LOCK: &str = include_str!("../../validation/fixtures/g3_hybrid_multirate/feedback.lock");
+    const VIEW: &str = "ruat-wave-selection 1\nleft before current R0 U A A\nright after current R0 U A A\nheld after sampled-input R0 U A A\n";
+    fn fixture(n: usize, sign: i32, clamp: bool) -> (String, String, String) {
+        let dt = match n {
+            8 => "0.00390625",
+            32 => "0.0009765625",
+            _ => panic!("fixed grid"),
+        };
+        let mut net = NET.replace("time 0.0009765625 s", &format!("time {dt} s"));
+        let mut db = DB.replace("field0\t1\t0.0009765625\ts", &format!("field0\t1\t{dt}\ts"));
+        let mut map = MAP.to_owned();
+        if sign == -1 {
+            net = net.replace("diode D1 A G ", "diode D1 G A ");
+            db = db.replace("D1:A:G:", "D1:G:A:");
+            map = map.replace("D1:A:G:", "D1:G:A:");
+        }
+        if clamp {
+            net.push_str("switch W3 A G schedule open 0.125 s closed\n");
+            map.push_str("W3:A:G:initial-closed late0@1\nW3:A:G:event:1:time late1@1\nW3:A:G:event:1:closed late2@1\n");
+            db.push_str("late0\t1\t0\t1\tdemo\tSynthetic late ideal clamp\tW3:A:G:initial-closed fixed predeclared input\nlate1\t1\t0.125\ts\tdemo\tSynthetic late ideal clamp\tW3:A:G:event:1:time fixed predeclared input\nlate2\t1\t1\t1\tdemo\tSynthetic late ideal clamp\tW3:A:G:event:1:closed fixed predeclared input\n");
+        }
+        let graph=GRAPH.replace("block alpha sum V ++++\n","block alpha sum V +++++\n").replace("wire capHold lag\n","block feedI constant A 0\nblock feedHold hold A 0.0625\nblock feedGain gain V -0.5 V/A A\nwire capHold lag\n")+"wire feedI feedHold\nwire feedHold feedGain\nwire feedGain alpha.4\n";
+        let binds=LOCK.replacen(composition::HYBRID_PREFIX,composition::BRANCH_PREFIX,1).replace("plant hybrid-timed-holds multiport","plant hybrid-timed-branch-readings multiport").replace("drive leftAct -> S1 U G\n","sense resistor-current R0 U A -> feedI\ndrive leftAct -> S1 U G\n").replace("[controller-database]\n","parameter feedHold.period branchClock@1\nparameter feedGain.gain branchGain@1\n[controller-database]\n")+"branchClock\t1\t0.0625\ts\tdemo\tSynthetic branch reading\trole=feedHold.period; Shared clock\nbranchGain\t1\t-0.5\tV/A\tdemo\tSynthetic branch reading\trole=feedGain.gain; Signed conversion\n";
+        (
+            MixedWorkspace::pack(&db, &net, &map).unwrap().encode(),
+            graph,
+            binds,
+        )
+    }
+    fn digest(text: &str) -> String {
+        crate::content_digest::sha256(text.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<Vec<_>>()
+            .join("")
+    }
+    fn rows(raw: &str) -> Vec<BTreeMap<&str, f64>> {
+        let mut lines = raw.lines();
+        let h: Vec<_> = lines.next().unwrap().split(',').collect();
+        assert_eq!(h.len(), 64);
+        assert_eq!(h.iter().collect::<BTreeSet<_>>().len(), h.len());
+        lines
+            .map(|l| {
+                let vals: Vec<_> = l.split(',').map(|s| s.parse::<f64>().unwrap()).collect();
+                assert_eq!(vals.len(), h.len());
+                assert!(vals.iter().all(|v| v.is_finite()));
+                h.iter().copied().zip(vals).collect()
+            })
+            .collect()
+    }
+    fn near(a: f64, b: f64) {
+        assert!((a - b).abs() < 2e-9, "{a} != {b}")
+    }
+    #[test]
+    fn native_sparse_feedback_shared_calendar_and_readings() {
+        for sign in [1, -1] {
+            for n in [8, 32] {
+                let (plant, graph, bindings) = fixture(n, sign, false);
+                let p = ClosedProject::pack(&plant, &graph, &bindings).unwrap();
+                let dense = p.run().unwrap();
+                let (native, ctl) = p.compile().unwrap();
+                let (trial, receipt, calls) = native.sparse_feedback_trial(ctl);
+                let sparse = trial.unwrap_or_else(|e| {
+                    panic!("actual sparse refusal sign={sign} grid={n}: {e}; {receipt}")
+                });
+                let case = format!("orientation{sign:+}-n{n}");
+                println!("SPARSE_FEEDBACK_RECEIPT {case} {receipt}");
+                println!("DENSE_FEEDBACK_SHA {case} {}", digest(&dense));
+                println!(
+                    "SPARSE_FEEDBACK_RAW_BEGIN {case} {} {}",
+                    sparse.len(),
+                    digest(&sparse)
+                );
+                print!("{sparse}");
+                println!("SPARSE_FEEDBACK_RAW_END {case}");
+                let d = rows(&dense);
+                let s = rows(&sparse);
+                assert_eq!(d.len(), s.len());
+                assert_eq!(s.len(), if n == 8 { 68 } else { 260 });
+                assert!(calls >= s.len() + 11);
+                for (old, new) in d.iter().zip(&s) {
+                    assert_eq!(
+                        old.keys().collect::<Vec<_>>(),
+                        new.keys().collect::<Vec<_>>()
+                    );
+                    for (&key, &x) in old {
+                        let y = new[key];
+                        if matches!(
+                            key,
+                            "newton_iterations" | "newton_evaluations" | "newton_backtracks"
+                        ) {
+                            assert!(y >= 0. && y.fract() == 0.);
+                            continue;
+                        }
+                        if matches!(
+                            key,
+                            "time_s"
+                                | "tick"
+                                | "switch_transitions"
+                                | "graph_updates"
+                                | "event_solves"
+                        ) || key.starts_with("sample_")
+                            || key.starts_with("update_")
+                            || key.ends_with("_closed")
+                        {
+                            assert_eq!(x.to_bits(), y.to_bits(), "{key}");
+                        } else {
+                            near(x, y);
+                        }
+                    }
+                }
+                assert_eq!(s.last().unwrap()["graph_updates"], 9.);
+                assert_eq!(s.last().unwrap()["event_solves"], 11.);
+                assert_eq!(s.iter().filter(|r| r["sample_R0"] == 1.).count(), 5);
+                near(s[0]["input_R0_A"], -0.028);
+                if n == 32 && sign == 1 {
+                    let (native, ctl) = p.compile().unwrap();
+                    let (captured, witness, last) = native.sparse_capture_trial(ctl, VIEW);
+                    let (waves, _) = captured
+                        .unwrap_or_else(|e| panic!("sparse capture refusal: {e}; {witness}"));
+                    assert_eq!(last, Some(0.25));
+                    assert_eq!(waves.time().len(), s.len());
+                    let held = waves.signal("held").unwrap();
+                    let left = waves.signal("left").unwrap();
+                    let right = waves.signal("right").unwrap();
+                    assert_eq!(held.unit(), "A");
+                    for (k, r) in s.iter().enumerate() {
+                        assert_eq!(waves.time()[k].to_bits(), r["time_s"].to_bits());
+                        assert_eq!(held.values()[k].to_bits(), r["input_R0_A"].to_bits());
+                        near(
+                            left.values()[k],
+                            (r["before_S1_V"] - r["before_C1_V"]) / 3.125,
+                        );
+                        near(
+                            right.values()[k],
+                            (r["applied_S1_V"] - r["state_C1_V"]) / 3.125,
+                        );
+                    }
+                    println!("SPARSE_FEEDBACK_CAPTURE_RECEIPT {witness}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn native_sparse_feedback_late_event_refusal_is_not_fallback() {
+        let (plant, graph, bindings) = fixture(32, 1, true);
+        let p = ClosedProject::pack(&plant, &graph, &bindings).unwrap();
+        let d = p.run().unwrap_err();
+        assert!(d.contains("P_SOLVE_"), "{d}");
+        let (native, ctl) = p.compile().unwrap();
+        let (actual, witness, last) = native.sparse_capture_trial(ctl, VIEW);
+        let err = actual.expect_err("must refuse without waveforms");
+        println!("SPARSE_FEEDBACK_LATE_REFUSAL last={last:?} diagnostic={err} receipt={witness}");
+        assert!(err.contains("P_SOLVE_"), "{err}");
+        assert_eq!(last, Some(0.1240234375));
+        let (plant, graph, bindings) = fixture(32, 1, false);
+        assert!(
+            ClosedProject::pack(
+                &plant,
+                &graph,
+                &bindings
+                    .replacen(composition::BRANCH_PREFIX, composition::HYBRID_PREFIX, 1)
+                    .replace(
+                        "hybrid-timed-branch-readings multiport",
+                        "hybrid-timed-holds multiport"
+                    )
+            )
+            .is_err()
+        );
+        assert!(
+            ClosedProject::pack(
+                &plant,
+                &graph,
+                &bindings.replace(
+                    "native-unified-dense-be-zoh-1",
+                    "native-unified-sparse-be-zoh-1"
+                )
+            )
+            .is_err()
+        );
+    }
+}

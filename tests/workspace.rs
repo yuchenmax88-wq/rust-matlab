@@ -511,3 +511,139 @@ fn explicit_reduction_independent_fraction_reference_bits() {
     assert!(w.eval("a=0;bad=mean([5e-324 0;1.5e-323 0],2);").is_err());
     assert_eq!(w.encode(), before);
 }
+
+#[test]
+fn reshape_uses_existing_column_index_order_and_preserves_planes() {
+    let w = ws(
+        "A=[1 2 3;4 5 6];B=reshape(A,3,2);C=reshape(A,1,6);D=reshape(A,6,1);E=reshape(B,2,3);Z=complex(A,[-0 2 3;4 5 0]);Q=reshape(Z,3,2);J=reshape(complex(A,0),3,2);",
+    );
+    assert_eq!(w.get("B").unwrap().dims(), (3, 2));
+    assert_eq!(w.get("B").unwrap().values(), &[1., 5., 4., 3., 2., 6.]);
+    for (name, dims) in [("C", (1, 6)), ("D", (6, 1))] {
+        assert_eq!(w.get(name).unwrap().dims(), dims);
+        assert_eq!(w.get(name).unwrap().values(), &[1., 4., 2., 5., 3., 6.]);
+    }
+    assert_eq!(w.get("A").unwrap(), w.get("E").unwrap());
+    let q = w.numeric("Q").unwrap();
+    assert_eq!(q.real(), w.get("B").unwrap());
+    assert_eq!(
+        q.imaginary()
+            .unwrap()
+            .values()
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>(),
+        [-0.0_f64, 5., 4., 3., 2., 0.].map(f64::to_bits)
+    );
+    assert!(w.numeric("J").unwrap().imaginary().is_some());
+    let restored = Workspace::parse(&w.encode()).unwrap();
+    assert_eq!(restored.encode(), w.encode());
+}
+
+#[test]
+fn reshape_exact_bit_markers_and_invalid_dimensions_roll_back() {
+    let mx = f64::MAX;
+    let mut w = ws(&format!(
+        "keep=17;A=[-0 5e-324 {mx:e};0 -5e-324 -{mx:e}];B=reshape(A,3,2);C=reshape(A,1,6);D=reshape(B,2,3);"
+    ));
+    let bits = |name| {
+        w.get(name)
+            .unwrap()
+            .values()
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        bits("B"),
+        [
+            0x8000000000000000,
+            0x8000000000000001,
+            0,
+            0x7fefffffffffffff,
+            1,
+            0xffefffffffffffff
+        ]
+    );
+    assert_eq!(
+        bits("C"),
+        [
+            0x8000000000000000,
+            0,
+            1,
+            0x8000000000000001,
+            0x7fefffffffffffff,
+            0xffefffffffffffff
+        ]
+    );
+    assert_eq!(bits("D"), bits("A"));
+    let before = w.encode();
+    for bad in [
+        "reshape(A,4,2)",
+        "reshape(A,100000,100000)",
+        "reshape(A,0,6)",
+        "reshape(A,-1,6)",
+        "reshape(A,1.5,4)",
+        "reshape(A,3,complex(2,0))",
+        "reshape(A,[3 2],2)",
+        "reshape(A,3)",
+        "reshape(A,3,2,1)",
+    ] {
+        assert!(w.eval(&format!("keep=0;bad={bad};")).is_err(), "{bad}");
+        assert_eq!(w.encode(), before);
+    }
+    let shadow = ws("reshape=[11 12;13 14];a=reshape(2,1);");
+    assert_eq!(shadow.get("a").unwrap().values(), &[13.]);
+}
+
+#[test]
+fn reshape_generated_factorizations_preserve_linear_stream() {
+    let mut w = Workspace::default();
+    for n in 1..=48 {
+        let stream = (0..n)
+            .map(|k| match k % 8 {
+                0 => -0.,
+                1 => 0.,
+                2 => f64::from_bits(1),
+                3 => -f64::from_bits(1),
+                4 => f64::MAX,
+                5 => -f64::MAX,
+                _ => k as f64,
+            })
+            .collect::<Vec<_>>();
+        for rows in (1..=n).filter(|r| n % r == 0) {
+            let cols = n / rows;
+            // Build a reference row-major list by independently slicing the
+            // original linear stream into target columns.
+            let columns = stream.chunks_exact(rows).collect::<Vec<_>>();
+            let expected = (0..rows)
+                .flat_map(|i| columns.iter().map(move |c| c[i]))
+                .collect::<Vec<_>>();
+            w.insert("source", Matrix::new(1, n, stream.clone()).unwrap())
+                .unwrap();
+            w.eval(&format!(
+                "result=reshape(source,{rows},{cols});roundtrip=reshape(result,1,{n});"
+            ))
+            .unwrap();
+            assert_eq!(w.get("result").unwrap().dims(), (rows, cols));
+            assert_eq!(
+                w.get("result")
+                    .unwrap()
+                    .values()
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .collect::<Vec<_>>(),
+                expected.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                w.get("roundtrip")
+                    .unwrap()
+                    .values()
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .collect::<Vec<_>>(),
+                stream.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+        }
+    }
+}

@@ -119,6 +119,25 @@ impl Matrix {
         std::mem::swap(&mut m.rows, &mut m.cols);
         m
     }
+    /// Reshape the same column-major linear sequence used by script indexing.
+    /// The internal matrix remains row-major; no floating-point operations.
+    pub(crate) fn reshape_col_major(self, rows: usize, cols: usize) -> Result<Self> {
+        let size = Self::size(rows, cols)?;
+        if size != self.data.len() {
+            return Err("reshape requires the same element count".into());
+        }
+        if (rows, cols) == self.dims() {
+            return Ok(self);
+        }
+        let mut data = Vec::with_capacity(size);
+        for i in 0..rows {
+            for j in 0..cols {
+                let k = j * rows + i;
+                data.push(self[(k % self.rows, k / self.rows)]);
+            }
+        }
+        Self::new(rows, cols, data)
+    }
     pub(crate) fn selection(&self, indices: &[Option<usize>]) -> Result<Self> {
         let len = self.data.len();
         match indices {

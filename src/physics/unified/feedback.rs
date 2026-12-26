@@ -604,7 +604,8 @@ impl<'a> FeedbackPlant<'a> {
     }
     /// Keep every candidate state private; no caller receives partial results on error.
     pub(crate) fn execute(self, controller: SampledController) -> Result<String> {
-        self.execute_with(controller, None)
+        let mut counts = Counts::default();
+        self.execute_with(controller, None, &DenseBackend, &mut counts)
     }
     pub(crate) fn capture(
         self,
@@ -612,17 +613,79 @@ impl<'a> FeedbackPlant<'a> {
         selection: &str,
     ) -> Result<(Waveforms, String)> {
         let mut sink = capture::Recorder::new(&self, selection)?;
-        self.execute_with(controller, Some(&mut sink))?;
+        let mut counts = Counts::default();
+        self.execute_with(controller, Some(&mut sink), &DenseBackend, &mut counts)?;
         sink.finish()
     }
-    fn execute_with(
+    #[cfg(test)]
+    pub(crate) fn sparse_feedback_trial(
+        self,
+        ctl: SampledController,
+    ) -> (Result<String>, String, usize) {
+        let b = SparseBackend::ordered();
+        let mut c = Counts::default();
+        let out = self.execute_with(ctl, None, &b, &mut c);
+        let w = b.receipt(&c).expect("actual sparse receipt");
+        if let Err(ref error) = out {
+            println!("SPARSE_FEEDBACK_TRIAL_REFUSED {error}; receipt={w}");
+        }
+        if out.is_ok() {
+            Self::assert_sparse_trial_receipt(&b, &c, &w);
+        }
+        (out, w, b.calls.get())
+    }
+    #[cfg(test)]
+    fn assert_sparse_trial_receipt(b: &SparseBackend, c: &Counts, w: &str) {
+        assert!(
+            b.calls.get() > 0
+                && b.touched.get() > 0
+                && b.nnz.get() > 0
+                && b.factor_work.get() > 0
+                && b.peak_slots.get() > 0
+        );
+        assert!(
+            b.nnz.get() <= b.touched.get()
+                && b.touched.get() <= STAMP_LIMIT
+                && b.peak_slots.get() <= sparse_linear_trial::Budget::default().slots
+        );
+        assert!(
+            b.factor_work.get() <= c.work && c.work <= MAX_WORK && c.evaluations <= MAX_EVALUATIONS
+        );
+        assert!(
+            w.contains("\"name\":\"sparse-experimental\",\"fallback\":false,")
+                && w.contains(&format!("\"corrections\":{},", b.calls.get()))
+                && w.contains(&format!("\"charged_work\":{},", c.work))
+        );
+    }
+    #[cfg(test)]
+    pub(crate) fn sparse_capture_trial(
+        self,
+        ctl: SampledController,
+        selection: &str,
+    ) -> (Result<(Waveforms, String)>, String, Option<f64>) {
+        let mut sink = capture::Recorder::new(&self, selection).expect("fixed test selector");
+        let b = SparseBackend::ordered();
+        let mut c = Counts::default();
+        let out = self.execute_with(ctl, Some(&mut sink), &b, &mut c);
+        let last = sink.last_time_for_test();
+        let w = b.receipt(&c).expect("actual sparse receipt");
+        if let Err(ref error) = out {
+            println!("SPARSE_FEEDBACK_TRIAL_REFUSED {error}; last={last:?}; receipt={w}");
+        }
+        if out.is_ok() {
+            Self::assert_sparse_trial_receipt(&b, &c, &w);
+        }
+        (out.and_then(|_| sink.finish()), w, last)
+    }
+    fn execute_with<B: NewtonBackend>(
         mut self,
         mut controller: SampledController,
         mut sink: Option<&mut capture::Recorder>,
+        backend: &B,
+        counts: &mut Counts,
     ) -> Result<String> {
-        let mut counts = Counts::default();
         let budget = self.c.iteration_budget();
-        let mut x = self.c.initial_state_with(0., &mut counts, &DenseBackend)?;
+        let mut x = self.c.initial_state_with(0., counts, backend)?;
         let mut out = String::from(self.quantity.columns());
         if self.quantity.multi() {
             if self.bank {
@@ -725,9 +788,7 @@ impl<'a> FeedbackPlant<'a> {
                     older: None,
                     left_limit: switch_event,
                 };
-                x = self
-                    .c
-                    .newton(&ctx, x.clone(), budget, &mut counts, &DenseBackend)?;
+                x = self.c.newton(&ctx, x.clone(), budget, counts, backend)?;
             }
             let pre = self.sensed(&x)?;
             let [p, n, _] = self.c.slots[self.drive].ports;
@@ -812,9 +873,7 @@ impl<'a> FeedbackPlant<'a> {
                     older: None,
                     left_limit: false,
                 };
-                x = self
-                    .c
-                    .newton(&ctx, x.clone(), budget, &mut counts, &DenseBackend)?;
+                x = self.c.newton(&ctx, x.clone(), budget, counts, backend)?;
                 event_solves += 1;
             }
             let state = self.sensed(&x)?;

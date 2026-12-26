@@ -348,3 +348,116 @@ fn export_combined_work_ceiling_is_not_relaxed_at_native_scalar_limit() {
         "{err}"
     );
 }
+
+#[test]
+fn mixed_transport_is_explicit_and_accounts_for_direct_and_zlib_bytes() {
+    use ruat_mat7_exact::decode_mixed;
+    for e in [Order::Le, Order::Be] {
+        let x = array(e, "X", 6);
+        let y = array(e, "Y", 6);
+        let z = array(e, "Z", 6);
+        let packed_y = member(e, &y);
+        for first_direct in [true, false] {
+            let mut raw = head(e);
+            if first_direct {
+                raw.extend(&x);
+                raw.extend(&packed_y);
+            } else {
+                raw.extend(&packed_y);
+                raw.extend(&x);
+            }
+            raw.extend(&z);
+            let d = decode_mixed(&raw).unwrap();
+            assert_eq!(
+                (d.direct_members, d.compressed_members, d.direct_bytes),
+                (2, 1, x.len() + z.len())
+            );
+            assert_eq!(d.mat.components, 6);
+            let mut wire = 128;
+            let mut clear = 128;
+            for m in &d.members {
+                assert_eq!(m.wire_offset, wire);
+                assert_eq!(m.clear_offset, clear);
+                wire += m.wire_bytes;
+                clear += m.clear_bytes;
+                if m.kind == "miMATRIX" {
+                    assert_eq!(m.wire_sha256, m.clear_sha256);
+                    assert_eq!(
+                        (m.packed_offset, m.packed_bytes, m.calls, m.work),
+                        (None, None, 0, 0)
+                    );
+                } else {
+                    assert_eq!(m.packed_offset, Some(m.wire_offset + 8));
+                    assert_eq!(m.packed_bytes, Some(m.wire_bytes - 8));
+                    assert!(m.calls > 0 && m.work > 0);
+                }
+            }
+            assert_eq!(wire, raw.len());
+            assert_eq!(clear, d.clear_bytes);
+            assert_eq!(d.inflater.decoded_bytes, y.len());
+            assert_eq!(d.inflater.packed_bytes, packed_y.len() - 8);
+            assert_eq!(
+                d.total_prepaid_work,
+                d.adapter_prepaid_work + d.inflater.work
+            );
+            let w = d.import(&["Y"]).unwrap().workspace;
+            assert_eq!(w.get("Y").unwrap().values(), [1., 255.]);
+            assert!(w.get("X").is_err());
+            assert!(decode(&raw).unwrap_err().contains("P_MAT7_TOP"));
+            assert!(Mat5::decode_exact(&raw).is_err());
+        }
+        let all_direct = [head(e), x.clone(), z.clone()].concat();
+        let all_zlib = [head(e), member(e, &x), member(e, &z)].concat();
+        assert!(decode_mixed(&all_direct).is_err());
+        assert!(decode_mixed(&all_zlib).is_err());
+        assert!(Mat5::decode_exact(&all_direct).is_ok());
+        assert!(decode(&all_zlib).is_ok());
+    }
+}
+
+#[test]
+fn mixed_transport_negative_members_cannot_hide_behind_selection() {
+    use ruat_mat7_exact::decode_mixed;
+    let e = Order::Le;
+    let x = array(e, "X", 6);
+    let y = array(e, "Y", 6);
+    let bad_class = array(e, "Z", 5);
+    let valid = [head(e), x.clone(), member(e, &y)].concat();
+    let mut corrupt = zlib(&array(e, "Z", 6));
+    let last = corrupt.len() - 1;
+    corrupt[last] ^= 1;
+    let mut suffix = zlib(&array(e, "Z", 6));
+    suffix.push(0);
+    let mut bad_length = array(e, "Z", 6);
+    bad_length[4..8].copy_from_slice(&u32(e, u32::MAX));
+    let malformed = [
+        [valid.clone(), member(e, &x)].concat(),
+        [valid.clone(), bad_class.clone()].concat(),
+        [valid.clone(), member(e, &bad_class)].concat(),
+        [valid.clone(), bad_length].concat(),
+        [valid.clone(), packed(e, &corrupt)].concat(),
+        [valid.clone(), packed(e, &suffix)].concat(),
+        [
+            valid.clone(),
+            member(e, &[array(e, "Z", 6), array(e, "W", 6)].concat()),
+        ]
+        .concat(),
+        [valid.clone(), member(e, &member(e, &array(e, "Z", 6)))].concat(),
+        [valid.clone(), vec![0]].concat(),
+        [valid.clone(), tag(e, 8, &[1, 2, 3, 4], false)].concat(),
+        [valid.clone(), {
+            let mut t = tag(e, 14, &[1, 2, 3], false);
+            *t.last_mut().unwrap() = 1;
+            t
+        }]
+        .concat(),
+    ];
+    for (i, raw) in malformed.into_iter().enumerate() {
+        assert!(decode_mixed(&raw).is_err(), "malformed case {i}");
+    }
+    let mut many = valid.clone();
+    for _ in 0..127 {
+        many.extend(&x);
+    }
+    assert!(decode_mixed(&many).unwrap_err().contains("MIXED_LIMIT"));
+}

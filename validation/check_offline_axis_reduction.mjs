@@ -41,5 +41,21 @@ for(const bad of refusals){
  const error=JSON.parse(r.stdout);assert.equal(error.schema,1);assert.equal(error.status,'error');assert.equal(typeof error.message,'string');assert.ok(error.message.startsWith('line 1:'));assert.deepEqual(Object.keys(error).sort(),['message','schema','status']);
  await g.pick('native',g.file('base.ruws',base));assert.equal(g.get('result.workspace.variables.keep.data[0]'),17);
 }
+const shapeCode='A=[-0 5e-324 1.7976931348623157e308;0 -5e-324 -1.7976931348623157e308];B=reshape(A,3,2);C=reshape(A,1,6);D=reshape(B,2,3);Z=reshape(complex(A,[1 2 3;4 5 6]),3,2);';
+g.el('source').value=shapeCode;g.el('run').click();
+const reshapeWasm=g.get('result.workspace.variables'); const reshapeNative=invoke(shapeCode);assert.equal(reshapeNative.status,0,reshapeNative.stderr);
+const nr=JSON.parse(reshapeNative.stdout).variables;
+const reshapeNames=['B','C','D','Z'];
+for(const name of reshapeNames)assert.deepEqual(shape(reshapeWasm[name]),shape(nr[name]),name);
+assert.deepEqual(shape(reshapeWasm.B),{rows:3,cols:2,data:['8000000000000000','8000000000000001','0000000000000000','7fefffffffffffff','0000000000000001','ffefffffffffffff'],imag:null});
+assert.deepEqual(shape(reshapeWasm.Z).imag,['3ff0000000000000','4014000000000000','4010000000000000','4008000000000000','4000000000000000','4018000000000000']);
+assert.deepEqual(shape(reshapeWasm.D),shape(reshapeWasm.A));
+const reshapeRefusals=['keep=0;bad=reshape([1 2],3,1);','keep=0;bad=reshape([1 2],1,complex(2,0));','keep=0;bad=reshape([1 2],100000,100000);'];
+for(const bad of reshapeRefusals){
+ g.el('source').value=bad;g.el('run').click();assert.equal(g.get('result'),null);assert.ok(g.el('snapshot').disabled);
+ const r=invoke(bad);assert.equal(r.status,2);assert.equal(r.stderr,'');
+ const error=JSON.parse(r.stdout);assert.equal(error.schema,1);assert.equal(error.status,'error');assert.ok(error.message.startsWith('line 1:'));assert.deepEqual(Object.keys(error).sort(),['message','schema','status']);
+ await g.pick('native',g.file('base.ruws',base));assert.equal(g.get('result.workspace.variables.keep.data[0]'),17);
+}
 assert.equal(g.counts.net,0);
-console.log(JSON.stringify({status:'pass',native_wasm_bitwise_variables:names.length,refusals:refusals.length,network:g.counts.net,scope:'Node DOM actual WASM, native CLI, not browser/MATLAB'}));
+console.log(JSON.stringify({status:'pass',native_wasm_bitwise_variables:names.length,refusals:refusals.length,reshape_bitwise_variables:reshapeNames.length,reshape_refusals:reshapeRefusals.length,network:g.counts.net,scope:'Node DOM actual WASM, native CLI, not browser/MATLAB'}));

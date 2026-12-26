@@ -4,7 +4,7 @@
 #[path = "../../../src/engineering_project/storage.rs"]
 mod storage;
 use ruat::{Result, Workspace, report::quote};
-use ruat_mat7_exact::{Decoded, MAX_BYTES, decode, encode};
+use ruat_mat7_exact::{Decoded, MAX_BYTES, MixedDecoded, decode, decode_mixed, encode};
 use std::{
     ffi::OsString,
     fs::{self, File},
@@ -91,8 +91,78 @@ fn info(d: &Decoded) -> String {
         d.codec_peak_bound
     )
 }
+fn info_mixed(d: &MixedDecoded) -> String {
+    let vars=d.mat.variables.iter().map(|v|format!(r#"{{"name":{},"rows":{},"cols":{},"class":"mxDOUBLE","kind":"{}","real_storage":{},"imaginary_storage":{},"clear_offset":{}}}"#,quote(&v.name),v.rows,v.cols,if v.imaginary_storage.is_some(){"complex"}else{"real"},quote(v.real_storage),v.imaginary_storage.map_or_else(||"null".into(),quote),v.byte_offset)).collect::<Vec<_>>().join(",");
+    let members=d.members.iter().map(|m|format!(r#"{{"kind":{},"wire_offset":{},"wire_bytes":{},"wire_sha256":{},"packed_offset":{},"packed_bytes":{},"clear_offset":{},"clear_bytes":{},"clear_sha256":{},"calls":{},"work":{}}}"#,quote(m.kind),m.wire_offset,m.wire_bytes,quote(&m.wire_sha256),m.packed_offset.map_or_else(||"null".into(),|v|v.to_string()),m.packed_bytes.map_or_else(||"null".into(),|v|v.to_string()),m.clear_offset,m.clear_bytes,quote(&m.clear_sha256),m.calls,m.work)).collect::<Vec<_>>().join(",");
+    let l = &d.inflater;
+    format!(
+        concat!(
+            r#""source_sha256":{},"clear_sha256":{},"source_bytes":{},"clear_bytes":{},"clear_capacity":{},"endian":{},"components":{},"direct_members":{},"direct_bytes":{},"compressed_members":{},"members":[{}],"variables":[{}],"#,
+            r#""ledger":{{"accepted_members":{},"attempts":{},"packed_bytes":{},"decoded_bytes":{},"consumed_bytes":{},"produced_bytes":{},"reserved_bytes":{},"calls":{},"work":{},"peak_buffers":{},"failed":{}}},"#,
+            r#""adapter_prepaid_work":{},"total_prepaid_work":{},"transport_peak_bound":{},"codec_peak_bound":{},"scope":"mixed regular matrix and unpadded zlib Level5 dense exact-mxDOUBLE 2D","source_execution":false,"identity_authenticated":false"#
+        ),
+        quote(&d.source_sha256),
+        quote(&d.clear_sha256),
+        d.source_bytes,
+        d.clear_bytes,
+        d.clear_capacity,
+        quote(d.source_endian),
+        d.mat.components,
+        d.direct_members,
+        d.direct_bytes,
+        d.compressed_members,
+        members,
+        vars,
+        l.accepted_members,
+        l.attempts,
+        l.packed_bytes,
+        l.decoded_bytes,
+        l.consumed_bytes,
+        l.produced_bytes,
+        l.reserved_bytes,
+        l.calls,
+        l.work,
+        l.peak_buffers,
+        l.failed,
+        d.adapter_prepaid_work,
+        d.total_prepaid_work,
+        d.transport_peak_bound,
+        d.codec_peak_bound
+    )
+}
 fn execute(args: &[OsString]) -> Result<String> {
     match args {
+        [cmd,src] if cmd == "inspect-mixed" => {
+            let b=acquire(checked_path(src,"mat")?,MAX_BYTES)?;
+            let d=decode_mixed(&b)?;
+            Ok(format!(r#"{{"schema":"ruat-mat7-mixed-experimental/1","status":"ok","operation":"inspect",{}}}"#,info_mixed(&d)))
+        }
+        [cmd,src,dst,names @ ..] if cmd == "import-mixed" => {
+            if names.len()>128 { return Err("P_MAT7_SELECTION too many selectors".into()); }
+            let src=checked_path(src,"mat")?;
+            let dst=checked_path(dst,"ruws")?;
+            let names=names.iter().map(|v|v.to_str().ok_or_else(||"P_MAT7_SELECTION invalid selector UTF-8".to_owned())).collect::<Result<Vec<_>>>()?;
+            let b=acquire(src,MAX_BYTES)?;
+            let d=decode_mixed(&b)?;
+            drop(b);
+            let p=d.import(&names)?;
+            let metadata=info_mixed(&d);
+            let scalar_bytes=d.mat.components*8;
+            drop(d);
+            let text=p.workspace.encode();
+            if text.len()>Workspace::FILE_LIMIT || text.capacity()>2*Workspace::FILE_LIMIT {
+                return Err("P_MAT7_LIMIT native workspace encoding".into());
+            }
+            let format=text.lines().next().ok_or("P_MAT7_WORKSPACE version")?;
+            let selected=p.selection.selected.iter().map(|s|quote(s)).collect::<Vec<_>>().join(",");
+            let excluded=p.selection.excluded.iter().map(|s|quote(s)).collect::<Vec<_>>().join(",");
+            let workspace_peak_bound=2*scalar_bytes+text.capacity()+128*1024;
+            let reply=format!(r#"{{"schema":"ruat-mat7-mixed-experimental/1","status":"ok","operation":"import",{},"workspace_format":{},"workspace_bytes":{},"workspace_capacity":{},"workspace_peak_bound":{},"selected":[{}],"excluded":[{}]}}"#,
+                metadata,quote(format),text.len(),text.capacity(),workspace_peak_bound,selected,excluded);
+            storage::save_new(dst,text.as_bytes()).map_err(|e|format!("P_MAT7_DEST {e}"))?;
+            Ok(reply)
+        }
+        [cmd,..] if cmd == "inspect-mixed" || cmd == "import-mixed" => Err("P_MAT7_MIXED_USAGE inspect-mixed INPUT.mat | import-mixed INPUT.mat NEW.ruws [NAME ...]".into()),
         [cmd, src] if cmd == "inspect" => {
             let b = acquire(checked_path(src, "mat")?, MAX_BYTES)?;
             let d = decode(&b)?;
@@ -210,14 +280,23 @@ fn execute(args: &[OsString]) -> Result<String> {
     }
 }
 fn main() -> ExitCode {
-    match execute(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let mixed = args
+        .first()
+        .is_some_and(|cmd| cmd == "inspect-mixed" || cmd == "import-mixed");
+    match execute(&args) {
         Ok(v) => {
             println!("{v}");
             ExitCode::SUCCESS
         }
         Err(e) => {
             println!(
-                r#"{{"schema":"ruat-mat7-exact/1","status":"error","message":{}}}"#,
+                r#"{{"schema":"{}","status":"error","message":{}}}"#,
+                if mixed {
+                    "ruat-mat7-mixed-experimental/1"
+                } else {
+                    "ruat-mat7-exact/1"
+                },
                 quote(&e)
             );
             ExitCode::from(2)

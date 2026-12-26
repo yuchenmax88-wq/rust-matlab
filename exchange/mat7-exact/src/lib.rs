@@ -9,6 +9,8 @@ use ruat::{
 };
 use ruat_zlib_bounded::{Batch, Ledger, Policy};
 use std::{fmt::Write as _, ops::Range};
+mod mixed;
+pub use mixed::{MixedDecoded, MixedMemberInfo, decode_mixed};
 pub const MAX_BYTES: usize = mat5::FILE_LIMIT;
 const HEADER: usize = 128;
 const TOP_LIMIT: usize = 128;

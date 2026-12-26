@@ -158,6 +158,10 @@ impl Recorder {
         }
         Ok(())
     }
+    #[cfg(test)]
+    pub(super) fn last_time_for_test(&self) -> Option<f64> {
+        self.time.last().copied()
+    }
     pub(super) fn finish(self) -> Result<(Waveforms, String)> {
         Ok((
             Waveforms::new(

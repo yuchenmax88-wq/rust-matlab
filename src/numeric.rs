@@ -221,6 +221,13 @@ impl Numeric {
             None => Ok(re.into()),
         }
     }
+    pub(crate) fn reshape_col_major(self, rows: usize, cols: usize) -> Result<Self> {
+        let re = self.re.reshape_col_major(rows, cols)?;
+        match self.im {
+            Some(im) => Self::complex(re, im.reshape_col_major(rows, cols)?),
+            None => Ok(re.into()),
+        }
+    }
     pub fn binary(self, op: &str, rhs: Self) -> Result<Self> {
         if self.im.is_none() && rhs.im.is_none() {
             return Ok(self.re.binary(op, rhs.re)?.into());

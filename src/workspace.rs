@@ -202,6 +202,11 @@ fn literal(raw: &str) -> Result<Matrix> {
     Matrix::new(rows, cols.unwrap_or(0), v)
 }
 fn function(name: &str, mut args: Vec<Numeric>) -> Result<Numeric> {
+    if name == "reshape" && args.len() == 3 {
+        let cols = positive(args.pop().expect("columns").scalar()?)?;
+        let rows = positive(args.pop().expect("rows").scalar()?)?;
+        return args.pop().expect("array").reshape_col_major(rows, cols);
+    }
     if matches!(name, "sum" | "mean") && args.len() == 2 {
         let dim = args.pop().expect("dimension");
         let axis = crate::array::ReductionAxis::from_scalar(dim.scalar()?)?;
@@ -438,6 +443,9 @@ impl Parser<'_> {
                     m.selection(&resolved)?
                 } else {
                     match (key, args.as_slice()) {
+                        ("reshape", [m, _, _]) => {
+                            self.charge(m.storage() as u64)?;
+                        }
                         ("sum" | "mean", [m, _]) => {
                             self.charge(m.storage() as u64)?;
                         }
