@@ -23,7 +23,7 @@
 
 Engineering calculations should be editable, inspectable, reproducible and usable without a hosted service. Numveris is an independent scientific-computing project that brings numerical scripts, control and physical models, engineering data, plotting and validation into one workflow.
 
-The long-term ambition is a credible, open alternative for MATLAB, Simulink and Simscape engineering workflows. We build that capability incrementally, with a Rust core and independent numerical checks rather than relying on a proprietary runtime. The goal is not achieved merely by recognizing a file format, implementing a function name, or publishing a version number.
+The long-term ambition is a next-generation Rust scientific-computing platform: a credible open alternative for MATLAB, Simulink and Simscape workflows, pursuing stronger architecture and better measured efficiency wherever equivalent-workload evidence supports it. We build that capability incrementally, with independent numerical checks rather than relying on a proprietary runtime. See the [architecture gates](docs/ARCHITECTURE-GATES.md). The goal is not achieved merely by recognizing a file format, implementing a function name, or publishing a version number.
 
 - **Offline by design:** local computation, project data and results; no account or cloud runtime required for the supported workflows.
 - **Rust numerical core:** native computation and a shared WebAssembly core; the core currently has no external Cargo dependencies and forbids unsafe Rust.
@@ -131,6 +131,7 @@ cargo run --locked --offline --example quality -- --full --no-bench
 
 The project is evolving from a verified numerical and engineering foundation toward more general solvers, richer native language/types, reusable block and physical models, broader interoperability, cross-platform interfaces and measured performance at scale. Release gates follow independent engineering scenarios and verifiable numerical outputs, not the number of functions or diagrams.
 
+- [Architecture foundation and measurable gates](docs/ARCHITECTURE-GATES.md)
 - [Long-term roadmap](docs/ROADMAP.md)
 - [Replacement goals and acceptance gates](docs/REPLACEMENT-ROADMAP.md)
 - [MATLAB coverage inventory](docs/MATLAB-COVERAGE.md)
