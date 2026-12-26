@@ -47,6 +47,10 @@ src/exchange/mdl.rs
 src/exchange/mlx_headers.rs
 src/exchange/prj_definition.rs
 src/expression.rs
+src/fft.rs
+src/fft/grid.rs
+src/fft/roots.rs
+src/fft/zero.rs
 src/graph/blocks.rs
 src/graph/mod.rs
 src/graph/numerics.rs
@@ -80,6 +84,8 @@ src/physics.rs
 src/physics/ac.rs
 src/physics/bjt.rs
 src/physics/controlled.rs
+src/physics/dae_be.rs
+src/physics/diode.rs
 src/physics/experimental_sparse/certificate.rs
 src/physics/experimental_sparse/free.rs
 src/physics/experimental_sparse/hyper.rs
@@ -87,8 +93,6 @@ src/physics/experimental_sparse/linear.rs
 src/physics/experimental_sparse/order.rs
 src/physics/experimental_sparse/original.rs
 src/physics/experimental_sparse/wide.rs
-src/physics/dae_be.rs
-src/physics/diode.rs
 src/physics/native_mixed_lock.rs
 src/physics/network.rs
 src/physics/sensor.rs
@@ -102,8 +106,8 @@ src/physics/unified/feedback.rs
 src/physics/unified/feedback/capture.rs
 src/physics/unified/historical_exp.rs
 src/physics_cli.rs
-src/prj_cli.rs
 src/portable_float.rs
+src/prj_cli.rs
 src/project.rs
 src/report.rs
 src/signal.rs

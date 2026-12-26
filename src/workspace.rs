@@ -202,6 +202,9 @@ fn literal(raw: &str) -> Result<Matrix> {
     Matrix::new(rows, cols.unwrap_or(0), v)
 }
 fn function(name: &str, mut args: Vec<Numeric>) -> Result<Numeric> {
+    if matches!(name, "fft" | "ifft") && args.len() == 1 {
+        return crate::fft::transform(args.pop().expect("vector"), name == "ifft");
+    }
     if name == "reshape" && args.len() == 3 {
         let cols = positive(args.pop().expect("columns").scalar()?)?;
         let rows = positive(args.pop().expect("rows").scalar()?)?;
@@ -443,6 +446,9 @@ impl Parser<'_> {
                     m.selection(&resolved)?
                 } else {
                     match (key, args.as_slice()) {
+                        ("fft" | "ifft", [m]) => {
+                            self.charge(crate::fft::script_cost(m)?)?;
+                        }
                         ("reshape", [m, _, _]) => {
                             self.charge(m.storage() as u64)?;
                         }
@@ -526,5 +532,35 @@ impl Parser<'_> {
             v = v.binary(op, rhs)?;
         }
         Ok(v)
+    }
+}
+
+#[cfg(test)]
+mod fft_budget_tests {
+    use super::*;
+    #[test]
+    fn native_fft_parser_reserves_exact_work() {
+        let mut w = Workspace::default();
+        w.insert("A", Matrix::new(1, 4, vec![1., 0., 0., 0.]).unwrap())
+            .unwrap();
+        let charge = crate::fft::script_cost(w.numeric("A").unwrap()).unwrap();
+        // Argument storage 4, result storage 8, transform precharge once.
+        for (mut budget, success) in [
+            (charge + 12, true),
+            (charge + 11, false),
+            (charge + 3, false),
+        ] {
+            let mut parser = Parser {
+                s: "fft(A)",
+                ws: &w,
+                budget: &mut budget,
+                expression_len: 6,
+                expression_column: 1,
+            };
+            assert_eq!(parser.expr(0, 0, EndScope::Direct).is_ok(), success);
+            if success {
+                assert_eq!(budget, 0);
+            }
+        }
     }
 }

@@ -117,6 +117,14 @@ fn main() {
                 &binary,
             ],
         );
+        run(
+            "node",
+            &[
+                "validation/check_offline_fft.mjs",
+                "target/RUAT.html",
+                &binary,
+            ],
+        );
     }
     for name in ["report.html", "waveforms.csv", "result.json"] {
         fs::remove_file(output.join(name)).unwrap()

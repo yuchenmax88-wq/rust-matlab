@@ -1,5 +1,9 @@
 # RUAT 当前进度与交接记录
 
+## 2026-12-26：有界原生频谱 FFT/IFFT 加入工作区
+
+src/fft.rs、src/fft/ 用精确向外区间蝶形和精确零点证书提供二次幂1–1024行列向量的原生FFT/IFFT，src/workspace.rs 在调用前扣既有脚本预算，结果形状不变、复数输出、精确正零，模糊/范围/非零下溢整次失败。原生70组63通过7拒绝，10大向量独立7936分量位值，validation/check_offline_fft.mjs 实际嵌入WASM+原生CLI 17组8074分量、7拒、网络0均过。合并线性插值后实跑 cargo run --locked --offline --example quality -- --full --no-bench，655/0/2、49/49及15项命令通过。此范围不等于完整MATLAB FFT、任意长数组或性能优势，不替换RC包；下一步Windows/可选特性CI及更广算法覆盖。
+
 ## 2026-12-26：线性波形插值的精确有理数内核
 
 `src/signal.rs` 原线性计算在冻结258组参考中94处不符；`src/dyadic.rs` 新实现使用精确乘积、时间差与整数比值最近偶数舍入。255有效位值和3下溢拒绝均吻合，保持原端点、Hold、时间/有限守卫和样本容量。补充负零、64/65及128/129分母、紧凑路径和宽路径、批量事务与 CLI 验证。先后通过紧凑除法和项归一化减少常见输入开销，同一100001点单次观测精确版88.8/130.5ms改善到12.0/10.8ms（旧2.4/0.75ms但宽输入错误全零）。参考生成器 `tools/signal-interpolation/fraction_reference.py`；原258行冻结fixture保持不变。Linux `cargo run --locked --offline --example quality -- --full --no-bench` 实际649/0/2、49/49、Node/WASM原门禁通过；首次全门Clippy样式拒绝，等价let-chain修正后通过。下一步跨平台CI，FFT另行实测。

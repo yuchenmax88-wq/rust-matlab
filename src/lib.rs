@@ -7,6 +7,7 @@ pub mod data;
 pub mod diagnostic;
 mod dyadic;
 pub mod exchange;
+mod fft;
 pub mod graph;
 pub mod graph_document;
 pub mod limits;
