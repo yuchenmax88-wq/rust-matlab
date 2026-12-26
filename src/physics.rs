@@ -1,14 +1,18 @@
-//! Bounded, grounded, independent-DC electrical circuits with at most one C and one L.
+//! Bounded, grounded electrical circuits. Version 1 retains its staged device
+//! limits; version 2 accepts mixed topology-driven circuits within the shared
+//! node, branch and implicit-solver budgets.
 mod ac;
 mod bjt;
 mod controlled;
 mod dae_be;
 mod diode;
+mod native_mixed_lock;
 mod network;
 mod sensor;
 mod sparse_dc;
 mod stamped_be;
 mod switch;
+mod unified;
 
 use crate::{
     Result, Trace, Unit, Waveforms, identifier, limits, number, ode, report::quote, units::Kind,
@@ -19,18 +23,33 @@ use std::{
 };
 
 pub const PHYSICS_LIMIT: usize = 64 * 1024;
+pub const CANONICAL_ARITHMETIC: &str = "canonical-npn-expm1-fma-v1";
+pub const PHYSICS_V3_RESULT_LIMIT: usize = 256 * 1024;
+pub const PHYSICS_V3_AUDIT_LIMIT: usize = 24 * 1024 * 1024;
+pub const PHYSICS_V3_RECEIPT_LIMIT: usize = 4096;
+
+#[derive(Debug, Default)]
+enum PhysicalArithmetic {
+    #[default]
+    PlatformNative,
+    CanonicalNpnExpm1V1 {
+        source_identity: String,
+    },
+}
 const NODE_LIMIT: usize = 32;
 const BRANCH_LIMIT: usize = 96;
 const SOURCE_LIMIT: usize = 16;
 const AUDIT_ROWS: usize = 1_000_000;
-const AUDIT_BYTES: usize = 24 * 1024 * 1024;
+const AUDIT_BYTES: usize = PHYSICS_V3_AUDIT_LIMIT;
 const NPN_CARDINALITY: &str = "P_LIMIT at most one NPN transistor";
 
 #[derive(Clone, Copy, Debug)]
 enum Element {
     R(f64),
     V(f64),
+    I(f64),
     Sine(ac::Sinusoid),
+    CurrentSine(ac::Sinusoid),
     C { value: f64, initial: f64 },
     L { value: f64, initial: f64 },
 }
@@ -52,6 +71,8 @@ enum SparseShockley {
 pub struct Physics {
     ground: Option<String>,
     timing: Option<(f64, f64)>,
+    unified: bool,
+    arithmetic: PhysicalArithmetic,
     dae_be: bool,
     residual_be: bool,
     sparse_shockley: Option<SparseShockley>,
@@ -61,8 +82,8 @@ pub struct Physics {
     controls: BTreeMap<String, controlled::Control>,
     sensors: BTreeMap<String, sensor::Probe>,
     switches: BTreeMap<String, switch::Switch>,
-    diode: Option<(String, diode::Device)>,
-    bjt: Option<(String, bjt::Device)>,
+    diodes: Vec<(String, diode::Device)>,
+    bjts: Vec<(String, bjt::Device)>,
 }
 
 fn name(s: &str) -> Result<String> {
@@ -91,7 +112,7 @@ fn mul(x: f64, y: f64, label: &str) -> Result<f64> {
 
 fn si(raw: &str, unit: &str, expected: &str) -> Result<f64> {
     let u = Unit::parse(unit).map_err(|e| format!("P_UNIT {e}"))?;
-    if u.kind != Kind::Ordinary || u.affine() || u.dimension != Unit::parse(expected)?.dimension {
+    if !u.matches_ordinary_linear(Unit::parse(expected)?) {
         return Err(format!("P_UNIT expected linear {expected}"));
     }
     let n = number(raw).map_err(|e| format!("P_NUMERIC {e}"))?;
@@ -117,6 +138,30 @@ fn positive(raw: &str, unit: &str, expected: &str) -> Result<f64> {
 }
 
 impl Physics {
+    /// Query a native, parsed component for a workbench parameter lock; the
+    /// file adapter separately restricts this first format to passive RLC + DC V.
+    pub(crate) fn native_branch_count(&self) -> usize {
+        self.branches.len()
+    }
+    pub(crate) fn native_branch_parameter(
+        &self,
+        name: &str,
+        from: &str,
+        to: &str,
+        kind: &str,
+    ) -> Result<(f64, &'static str)> {
+        let b = self.branches.get(name).ok_or("unknown native branch")?;
+        if b.from != from || b.to != to {
+            return Err("native branch orientation or endpoint mismatch".into());
+        }
+        match (kind, b.device) {
+            ("voltage", Element::V(v)) => Ok((v, "V")),
+            ("resistance", Element::R(v)) => Ok((v, "ohm")),
+            ("capacitance", Element::C { value, .. }) => Ok((value, "F")),
+            ("inductance", Element::L { value, .. }) => Ok((value, "H")),
+            _ => Err("native parameter kind mismatch".into()),
+        }
+    }
     pub fn parse(text: &str) -> Result<Self> {
         if text.len() > PHYSICS_LIMIT {
             return Err("P_LIMIT physics text exceeds 64 KiB".into());
@@ -124,6 +169,7 @@ impl Physics {
         if text.contains('\0') {
             return Err("P_SYNTAX NUL is not allowed".into());
         }
+        let original_text = text;
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         if let Some((i, _)) = text.lines().enumerate().find(|(_, line)| line.len() > 1024) {
             return Err(format!("line {}: P_LIMIT line exceeds 1024 bytes", i + 1));
@@ -134,12 +180,32 @@ impl Physics {
             .map(|(i, s)| (i + 1, s.split('#').next().unwrap_or_default().trim()))
             .filter(|(_, s)| !s.is_empty())
             .peekable();
-        if lines.next().map(|(_, s)| s) != Some("ruat-physics 1") {
-            return Err("P_VERSION expected ruat-physics 1".into());
-        }
-        if lines
-            .peek()
-            .is_some_and(|(_, row)| row.split_whitespace().eq(["analysis", "sparse-dc"]))
+        let (unified, arithmetic) = match lines.next().map(|(_, s)| s) {
+            Some("ruat-physics 1") => (false, PhysicalArithmetic::PlatformNative),
+            Some("ruat-physics 2") => (true, PhysicalArithmetic::PlatformNative),
+            Some("ruat-physics 3") => {
+                if !lines.next().is_some_and(|(_, row)| {
+                    row.split_whitespace()
+                        .eq(["arithmetic", CANONICAL_ARITHMETIC])
+                }) {
+                    return Err("P_ARITHMETIC_PROFILE version 3 requires explicit canonical-npn-expm1-fma-v1".into());
+                }
+                (
+                    true,
+                    PhysicalArithmetic::CanonicalNpnExpm1V1 {
+                        source_identity: crate::content_digest::addressed_bytes(
+                            "physics-source-v3",
+                            original_text.as_bytes(),
+                        ),
+                    },
+                )
+            }
+            _ => return Err("P_VERSION expected ruat-physics 1 or 2".into()),
+        };
+        if !unified
+            && lines
+                .peek()
+                .is_some_and(|(_, row)| row.split_whitespace().eq(["analysis", "sparse-dc"]))
         {
             lines.next();
             let sparse = sparse_dc::Deck::parse(lines)?;
@@ -148,28 +214,34 @@ impl Physics {
                 ..Self::default()
             });
         }
-        let sparse_shockley = lines.peek().and_then(|(_, row)| {
-            let mut words = row.split_whitespace();
-            match (words.next(), words.next(), words.next()) {
-                (Some("analysis"), Some("residual-be-sparse"), None) => {
-                    Some(SparseShockley::Passive)
+        let sparse_shockley = (!unified)
+            .then(|| lines.peek())
+            .flatten()
+            .and_then(|(_, row)| {
+                let mut words = row.split_whitespace();
+                match (words.next(), words.next(), words.next()) {
+                    (Some("analysis"), Some("residual-be-sparse"), None) => {
+                        Some(SparseShockley::Passive)
+                    }
+                    (Some("analysis"), Some("residual-be-sparse-rail-vccs"), None) => {
+                        Some(SparseShockley::RailVccs)
+                    }
+                    _ => None,
                 }
-                (Some("analysis"), Some("residual-be-sparse-rail-vccs"), None) => {
-                    Some(SparseShockley::RailVccs)
-                }
-                _ => None,
-            }
-        });
+            });
         let residual_be = sparse_shockley.is_some()
-            || lines
-                .peek()
-                .is_some_and(|(_, row)| row.split_whitespace().eq(["analysis", "residual-be"]));
+            || (!unified
+                && lines.peek().is_some_and(|(_, row)| {
+                    row.split_whitespace().eq(["analysis", "residual-be"])
+                }));
         if residual_be {
             lines.next();
         }
         let mut circuit = Self {
             residual_be,
             sparse_shockley,
+            unified,
+            arithmetic,
             ..Self::default()
         };
         for (i, line) in lines {
@@ -187,6 +259,9 @@ impl Physics {
     }
 
     fn statement(&mut self, s: &[&str]) -> Result<()> {
+        if self.unified && matches!(s, ["analysis", _]) {
+            return Err("P_SYNTAX version 2 selects the solver from the devices; analysis statements are not accepted".into());
+        }
         match s {
             ["analysis", "dae-be"] if !self.dae_be => self.dae_be = true,
             ["time", step, us, end, ue] if self.timing.is_none() => {
@@ -223,6 +298,42 @@ impl Physics {
                 };
                 self.add_branch(branch, from, to, device)?;
             }
+            ["current", branch, from, to, value, unit] => {
+                if !self.unified {
+                    return Err(
+                        "P_VERSION independent current sources require ruat-physics 2".into(),
+                    );
+                }
+                self.add_branch(branch, from, to, Element::I(si(value, unit, "A")?))?;
+            }
+            [
+                "current-sine",
+                branch,
+                from,
+                to,
+                offset,
+                ou,
+                amplitude,
+                au,
+                freq,
+                fu,
+                phase,
+                pu,
+            ] => {
+                if !self.unified {
+                    return Err(
+                        "P_VERSION independent current sources require ruat-physics 2".into(),
+                    );
+                }
+                let wave = ac::Sinusoid::parse(
+                    [offset, ou],
+                    [amplitude, au],
+                    [freq, fu],
+                    [phase, pu],
+                    "A",
+                )?;
+                self.add_branch(branch, from, to, Element::CurrentSine(wave))?;
+            }
             [
                 "voltage-sine",
                 branch,
@@ -237,8 +348,13 @@ impl Physics {
                 phase,
                 pu,
             ] => {
-                let wave =
-                    ac::Sinusoid::parse([offset, ou], [amplitude, au], [freq, fu], [phase, pu])?;
+                let wave = ac::Sinusoid::parse(
+                    [offset, ou],
+                    [amplitude, au],
+                    [freq, fu],
+                    [phase, pu],
+                    "V",
+                )?;
                 self.add_branch(branch, from, to, Element::Sine(wave))?;
             }
             [
@@ -256,7 +372,8 @@ impl Physics {
                     || self.controls.contains_key(&key)
                     || self.sensors.contains_key(&key)
                     || self.switches.contains_key(&key)
-                    || self.diode.as_ref().is_some_and(|(label, _)| label == &key)
+                    || self.diodes.iter().any(|(label, _)| label == &key)
+                    || self.bjts.iter().any(|(label, _)| label == &key)
                 {
                     return Err(format!("P_ID duplicate branch {key}"));
                 }
@@ -264,7 +381,8 @@ impl Physics {
                     + self.controls.len()
                     + self.sensors.len()
                     + self.switches.len()
-                    + usize::from(self.diode.is_some())
+                    + self.diodes.len()
+                    + self.bjts.len()
                     == BRANCH_LIMIT
                 {
                     return Err("P_LIMIT at most 96 branches".into());
@@ -287,7 +405,8 @@ impl Physics {
                     || self.controls.contains_key(&key)
                     || self.sensors.contains_key(&key)
                     || self.switches.contains_key(&key)
-                    || self.diode.as_ref().is_some_and(|(label, _)| label == &key)
+                    || self.diodes.iter().any(|(label, _)| label == &key)
+                    || self.bjts.iter().any(|(label, _)| label == &key)
                 {
                     return Err(format!("P_ID duplicate branch {key}"));
                 }
@@ -295,7 +414,8 @@ impl Physics {
                     + self.controls.len()
                     + self.sensors.len()
                     + self.switches.len()
-                    + usize::from(self.diode.is_some())
+                    + self.diodes.len()
+                    + self.bjts.len()
                     == BRANCH_LIMIT
                 {
                     return Err("P_LIMIT at most 96 branches".into());
@@ -311,7 +431,8 @@ impl Physics {
                     || self.controls.contains_key(&key)
                     || self.sensors.contains_key(&key)
                     || self.switches.contains_key(&key)
-                    || self.diode.as_ref().is_some_and(|(label, _)| label == &key)
+                    || self.diodes.iter().any(|(label, _)| label == &key)
+                    || self.bjts.iter().any(|(label, _)| label == &key)
                 {
                     return Err(format!("P_ID duplicate branch {key}"));
                 }
@@ -319,7 +440,8 @@ impl Physics {
                     + self.controls.len()
                     + self.sensors.len()
                     + self.switches.len()
-                    + usize::from(self.diode.is_some())
+                    + self.diodes.len()
+                    + self.bjts.len()
                     == BRANCH_LIMIT
                 {
                     return Err("P_LIMIT at most 96 branches".into());
@@ -329,14 +451,18 @@ impl Physics {
                 }
                 self.sensors.insert(key, probe);
             }
-            ["switch", label, from, to, state] => {
+            ["switch", label, from, to, "schedule", initial, program @ ..] => {
+                if !self.unified {
+                    return Err("P_VERSION scheduled switches require ruat-physics 2".into());
+                }
                 let key = name(label)?;
-                let physical = switch::Switch::parse(&key, from, to, state)?;
+                let physical = switch::Switch::parse_scheduled(&key, from, to, initial, program)?;
                 if self.branches.contains_key(&key)
                     || self.controls.contains_key(&key)
                     || self.sensors.contains_key(&key)
                     || self.switches.contains_key(&key)
-                    || self.diode.as_ref().is_some_and(|(label, _)| label == &key)
+                    || self.diodes.iter().any(|(label, _)| label == &key)
+                    || self.bjts.iter().any(|(label, _)| label == &key)
                 {
                     return Err(format!("P_ID duplicate branch {key}"));
                 }
@@ -344,7 +470,35 @@ impl Physics {
                     + self.controls.len()
                     + self.sensors.len()
                     + self.switches.len()
-                    + usize::from(self.diode.is_some())
+                    + self.diodes.len()
+                    + self.bjts.len()
+                    == BRANCH_LIMIT
+                {
+                    return Err("P_LIMIT at most 96 branches".into());
+                }
+                if self.switches.len() == switch::LIMIT {
+                    return Err("P_LIMIT at most 16 switches".into());
+                }
+                self.switches.insert(key, physical);
+            }
+            ["switch", label, from, to, state] => {
+                let key = name(label)?;
+                let physical = switch::Switch::parse(&key, from, to, state)?;
+                if self.branches.contains_key(&key)
+                    || self.controls.contains_key(&key)
+                    || self.sensors.contains_key(&key)
+                    || self.switches.contains_key(&key)
+                    || self.diodes.iter().any(|(label, _)| label == &key)
+                    || self.bjts.iter().any(|(label, _)| label == &key)
+                {
+                    return Err(format!("P_ID duplicate branch {key}"));
+                }
+                if self.branches.len()
+                    + self.controls.len()
+                    + self.sensors.len()
+                    + self.switches.len()
+                    + self.diodes.len()
+                    + self.bjts.len()
                     == BRANCH_LIMIT
                 {
                     return Err("P_LIMIT at most 96 branches".into());
@@ -380,8 +534,26 @@ impl Physics {
                     }
                 };
                 let key = name(label)?;
-                if self.bjt.is_some() {
+                if !self.unified && !self.bjts.is_empty() {
                     return Err(NPN_CARDINALITY.into());
+                }
+                for (id, value) in &self.bjts {
+                    if id == &key {
+                        return Err(format!("P_ID duplicate branch {key}"));
+                    }
+                    // The version-1 NPN diagnostic historically takes
+                    // precedence over a duplicate label.
+                    if !self.unified && value.budget == 64 {
+                        return Err(NPN_CARDINALITY.into());
+                    }
+                }
+                if self.branches.contains_key(&key)
+                    || self.controls.contains_key(&key)
+                    || self.sensors.contains_key(&key)
+                    || self.switches.contains_key(&key)
+                    || self.diodes.iter().any(|(label, _)| label == &key)
+                {
+                    return Err(format!("P_ID duplicate branch {key}"));
                 }
                 let device = bjt::Device::parse(
                     &key,
@@ -389,7 +561,7 @@ impl Physics {
                     [[sat, ua], [scale, uv], [af, auf], [ar, aur]],
                     budget,
                 )?;
-                self.bjt = Some((key, device));
+                self.bjts.push((key, device));
             }
             ["diode", label, from, to, sat, ua, scale, uv, options @ ..] => {
                 let budget = match options {
@@ -406,23 +578,25 @@ impl Physics {
                     || self.controls.contains_key(&key)
                     || self.sensors.contains_key(&key)
                     || self.switches.contains_key(&key)
-                    || self.diode.as_ref().is_some_and(|(label, _)| label == &key)
+                    || self.diodes.iter().any(|(label, _)| label == &key)
+                    || self.bjts.iter().any(|(label, _)| label == &key)
                 {
                     return Err(format!("P_ID duplicate branch {key}"));
                 }
-                if self.diode.is_some() {
+                if !self.unified && !self.diodes.is_empty() {
                     return Err("P_LIMIT at most one Shockley diode".into());
                 }
                 if self.branches.len()
                     + self.controls.len()
                     + self.sensors.len()
                     + self.switches.len()
+                    + self.bjts.len()
                     == BRANCH_LIMIT
                 {
                     return Err("P_LIMIT at most 96 branches".into());
                 }
                 let d = diode::Device::parse(&key, [from, to], [sat, ua], [scale, uv], budget)?;
-                self.diode = Some((key, d));
+                self.diodes.push((key, d));
             }
             [
                 kind @ ("capacitor" | "inductor"),
@@ -466,7 +640,8 @@ impl Physics {
             || self.controls.contains_key(&key)
             || self.sensors.contains_key(&key)
             || self.switches.contains_key(&key)
-            || self.diode.as_ref().is_some_and(|(label, _)| label == &key)
+            || self.diodes.iter().any(|(label, _)| label == &key)
+            || self.bjts.iter().any(|(label, _)| label == &key)
         {
             return Err(format!("P_ID duplicate branch {key}"));
         }
@@ -474,7 +649,8 @@ impl Physics {
             + self.controls.len()
             + self.sensors.len()
             + self.switches.len()
-            + usize::from(self.diode.is_some())
+            + self.diodes.len()
+            + self.bjts.len()
             == BRANCH_LIMIT
         {
             return Err("P_LIMIT at most 96 branches".into());
@@ -509,13 +685,16 @@ impl Physics {
         if self.residual_be {
             return stamped_be::validate(self);
         }
-        if let Some((tag, device)) = &self.bjt {
+        if self.unified {
+            return unified::validate(self);
+        }
+        if let Some((tag, device)) = self.bjts.first() {
             return bjt::validate(self, tag, device);
         }
         if self.dae_be {
             return dae_be::validate(self);
         }
-        if let Some((label, d)) = &self.diode {
+        if let Some((label, d)) = self.diodes.first() {
             return diode::validate(self, label, d);
         }
         if !self.controls.is_empty() || !self.sensors.is_empty() || !self.switches.is_empty() {
@@ -550,6 +729,16 @@ impl Physics {
                 Element::V(_) => nv += 1,
                 Element::Sine(_) => ns += 1,
                 Element::R(_) => nr += 1,
+                Element::I(_) => {
+                    return Err(
+                        "P_VERSION independent current sources require ruat-physics 2".into(),
+                    );
+                }
+                Element::CurrentSine(_) => {
+                    return Err(
+                        "P_VERSION independent current sources require ruat-physics 2".into(),
+                    );
+                }
             }
         }
         if nc > 1 || nl > 1 || nv > SOURCE_LIMIT {
@@ -598,21 +787,136 @@ impl Physics {
         Ok(())
     }
 
+    /// Only explicitly authored physical v3 decks have a canonical arithmetic identity.
+    pub fn canonical_source_identity(&self) -> Option<&str> {
+        match &self.arithmetic {
+            PhysicalArithmetic::PlatformNative => None,
+            PhysicalArithmetic::CanonicalNpnExpm1V1 { source_identity } => Some(source_identity),
+        }
+    }
+    fn contracted(&self, backend: &str, result: Result<PhysicsRun>) -> Result<PhysicsRun> {
+        let Some(source) = self.canonical_source_identity() else {
+            return result;
+        };
+        let mut run = result.map_err(|message| {
+            format!("{message} [profile={CANONICAL_ARITHMETIC} source={source} backend={backend}]")
+        })?;
+        // Use the exact native numerical body; source/version are an explicit
+        // envelope, not a second physical implementation or rewritten outputs.
+        let body = run
+            .json
+            .strip_prefix(r#"{"schema":1,"format":"ruat-physics 2","#)
+            .ok_or("P_OUTPUT invalid canonical base result")?;
+        run.json = format!(
+            concat!(
+                r#"{{"schema":2,"format":"ruat-physics 3","arithmetic":{{"#,
+                r#""contract":{},"scope":"unified-npn-forward-reverse-expm1","fused_add":"binary64-rn-even","#,
+                r#""other_transcendentals":"platform-native","source_identity":{},"backend":{}}},{}"#
+            ),
+            quote(CANONICAL_ARITHMETIC),
+            quote(source),
+            quote(backend),
+            body,
+        );
+        run.canonical = true;
+        Ok(run)
+    }
+    fn reject_canonical_backend(&self, backend: &str) -> Result<()> {
+        if let Some(source) = self.canonical_source_identity() {
+            return Err(format!(
+                "P_ARITHMETIC_SCOPE unsupported backend {backend} [profile={CANONICAL_ARITHMETIC} source={source}]"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Opt-in bounded sparse Newton corrections for ruat-physics 2 only.
+    /// No fallback, default change, automatic status promotion, or relaxed resource caps.
+    pub fn simulate_original_trial(&self) -> Result<PhysicsRun> {
+        self.reject_canonical_backend("sparse-original-trial")?;
+        if !self.unified {
+            return Err("P_BACKEND sparse-original-trial requires ruat-physics 2".into());
+        }
+        unified::run_original_trial(self)
+    }
+    /// Certify each submitted linear correction on the original physical rows.
+    /// Never changes a correction or promotes the whole simulation to verified.
+    pub fn simulate_sparse_certified(&self) -> Result<PhysicsRun> {
+        if !self.unified {
+            return Err("P_BACKEND sparse-certified-experimental requires ruat-physics 2".into());
+        }
+        self.contracted(
+            "sparse-certified-experimental",
+            unified::run_certified(self),
+        )
+    }
+    /// Opt-in bounded exact decision on an inconclusive submitted correction.
+    pub fn simulate_sparse_certified_small(&self) -> Result<PhysicsRun> {
+        if !self.unified {
+            return Err(
+                "P_BACKEND sparse-certified-small-exact-trial requires ruat-physics 2".into(),
+            );
+        }
+        self.contracted(
+            "sparse-certified-small-exact-trial",
+            unified::run_certified_small(self),
+        )
+    }
+    pub fn simulate_sparse_experimental(&self) -> Result<PhysicsRun> {
+        self.reject_canonical_backend("sparse-experimental")?;
+        if !self.unified {
+            return Err("P_BACKEND sparse-experimental requires ruat-physics 2".into());
+        }
+        unified::run_sparse_experimental(self)
+    }
+
+    /// Opt-in geometric hyperedge representation; same deterministic ordering and LU as free.
+    pub fn simulate_sparse_hyper_experimental(&self) -> Result<PhysicsRun> {
+        self.reject_canonical_backend("sparse-hyper-experimental")?;
+        if !self.unified {
+            return Err("P_BACKEND sparse-hyper-experimental requires ruat-physics 2".into());
+        }
+        unified::run_sparse_hyper_experimental(self)
+    }
+
+    /// Opt-in deterministic ordering of the structural free block only.
+    /// Same nonlinear equations and ordinary bounds; never retries another policy.
+    pub fn simulate_sparse_free_experimental(&self) -> Result<PhysicsRun> {
+        self.reject_canonical_backend("sparse-free-experimental")?;
+        if !self.unified {
+            return Err("P_BACKEND sparse-free-experimental requires ruat-physics 2".into());
+        }
+        unified::run_sparse_free_experimental(self)
+    }
+
+    /// Distinct opt-in: active-column factorization and charged structural ordering.
+    /// Normal public model limits apply. Never retries legacy sparse or dense.
+    pub fn simulate_sparse_ordered_experimental(&self) -> Result<PhysicsRun> {
+        self.reject_canonical_backend("sparse-ordered-experimental")?;
+        if !self.unified {
+            return Err("P_BACKEND sparse-ordered-experimental requires ruat-physics 2".into());
+        }
+        unified::run_sparse_ordered_experimental(self)
+    }
+
     pub fn simulate(&self) -> Result<PhysicsRun> {
         if let Some(sparse) = &self.sparse {
             return sparse.run();
+        }
+        if self.unified {
+            return self.contracted("native-unified-default", unified::run(self));
         }
         self.validate()?;
         if self.residual_be {
             return stamped_be::run(self);
         }
-        if let Some((tag, device)) = &self.bjt {
+        if let Some((tag, device)) = self.bjts.first() {
             return bjt::run(self, tag, device);
         }
         if self.dae_be {
             return dae_be::run(self);
         }
-        if let Some((label, d)) = &self.diode {
+        if let Some((label, d)) = self.diodes.first() {
             return diode::run(self, label, d);
         }
         if !self.controls.is_empty() || !self.sensors.is_empty() || !self.switches.is_empty() {
@@ -716,6 +1020,7 @@ impl Physics {
             waves: Waveforms::new(grid, traces.into())?,
             audit,
             json,
+            canonical: false,
         })
     }
 }
@@ -741,6 +1046,7 @@ pub struct PhysicsRun {
     pub waves: Waveforms,
     audit: String,
     json: String,
+    canonical: bool,
 }
 
 impl PhysicsRun {
@@ -750,4 +1056,122 @@ impl PhysicsRun {
     pub fn json(&self) -> &str {
         &self.json
     }
+    pub(crate) fn bind_canonical_lock(&mut self, identity: &str) -> Result<()> {
+        if !self.canonical || self.json.pop() != Some('}') {
+            return Err("P_ARITHMETIC_PROFILE canonical lock result absent".into());
+        }
+        write!(
+            self.json,
+            r#","locked_project_identity":{}}}"#,
+            quote(identity)
+        )
+        .map_err(|_| "P_LIMIT result capacity exceeded".into())
+    }
+    /// Produce the same ordinary waveform CSV as the old publisher.
+    /// Only an explicitly authored v3 run has a content-only receipt.
+    pub fn publication(&self) -> Result<(String, Option<String>)> {
+        let wave = self.waves.csv();
+        let receipt = if self.canonical {
+            Some(canonical_receipt(&self.json, &self.audit, &wave)?.0)
+        } else {
+            None
+        };
+        Ok((wave, receipt))
+    }
 }
+
+fn raw_hex(data: &[u8]) -> String {
+    let mut result = String::with_capacity(64);
+    for b in crate::content_digest::sha256_direct(data) {
+        let _ = write!(result, "{b:02x}");
+    }
+    result
+}
+// Check the fixed, generated scope/identity header, not arbitrary JSON or
+// physical semantics. The receipt hashes every byte regardless of this check.
+fn canonical_header(result: &str) -> bool {
+    let prefix = concat!(
+        r#"{"schema":2,"format":"ruat-physics 3","arithmetic":{"contract":"canonical-npn-expm1-fma-v1","#,
+        r#""scope":"unified-npn-forward-reverse-expm1","fused_add":"binary64-rn-even","#,
+        r#""other_transcendentals":"platform-native","source_identity":""#
+    );
+    let Some(rest) = result.strip_prefix(prefix) else {
+        return false;
+    };
+    let Some((id, tail)) = rest.split_once(r#"","backend":""#) else {
+        return false;
+    };
+    let Some((backend, body)) = tail.split_once(r#""},"status":"unchecked","#) else {
+        return false;
+    };
+    id.len() == 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && matches!(
+            backend,
+            "native-unified-default"
+                | "sparse-certified-experimental"
+                | "sparse-certified-small-exact-trial"
+        )
+        && body.starts_with(r#""samples":"#)
+        && result.ends_with('}')
+}
+fn canonical_receipt(result: &str, audit: &str, wave: &str) -> Result<(String, String)> {
+    if result.len() > PHYSICS_V3_RESULT_LIMIT
+        || audit.len() > PHYSICS_V3_AUDIT_LIMIT
+        || wave.len() > limits::WAVE_BYTES
+        || !canonical_header(result)
+    {
+        return Err("P_RESULT_ID unsupported or oversized canonical result".into());
+    }
+    let body = format!(
+        concat!(
+            r#"{{"schema":"ruat-physical-result-artifacts/1","#,
+            r#""result_json":{{"bytes":{},"sha256":{}}},"#,
+            r#""audit_csv":{{"bytes":{},"sha256":{}}},"#,
+            r#""waveforms_csv":{{"bytes":{},"sha256":{}}}}}"#
+        ),
+        result.len(),
+        quote(&raw_hex(result.as_bytes())),
+        audit.len(),
+        quote(&raw_hex(audit.as_bytes())),
+        wave.len(),
+        quote(&raw_hex(wave.as_bytes())),
+    );
+    let identity = crate::content_digest::addressed("physics-run-artifacts-v1", &body);
+    let receipt = format!(
+        r#"{{"schema":"ruat-physical-result-receipt/1","artifacts":{},"identity":{},"numerical_status":"unchecked","author_authenticated":false}}"#,
+        body,
+        quote(&identity),
+    );
+    Ok((receipt, identity))
+}
+/// Content-only comparison against an independently retained expected identity.
+/// Does not parse or execute a historical deck or grant numerical verification.
+pub fn check_canonical_result_pin(
+    result: &str,
+    audit: &str,
+    wave: &str,
+    receipt: &str,
+    expected: &str,
+) -> Result<String> {
+    if receipt.len() > PHYSICS_V3_RECEIPT_LIMIT
+        || expected.len() != 64
+        || !expected
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err("P_RESULT_ID invalid expected identity or receipt".into());
+    }
+    let (actual, id) = canonical_receipt(result, audit, wave)?;
+    if actual != receipt || id != expected {
+        return Err("P_RESULT_ID canonical artifact or expected identity mismatch".into());
+    }
+    Ok(format!(
+        r#"{{"schema":"ruat-physical-result-check/1","identity":{},"matches_supplied_pin":true,"numerical_status":"unchecked","author_authenticated":false,"executed":false,"semantic_validated":false}}"#,
+        quote(&id),
+    ))
+}
+
+pub(crate) use unified::{FeedbackMode, FeedbackPlant, FeedbackProfile};

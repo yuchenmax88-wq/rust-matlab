@@ -6,6 +6,8 @@ mod mat5_cli;
 mod model_exchange_cli;
 mod physics_cli;
 mod prj_cli;
+#[path = "engineering_project/storage.rs"]
+mod storage;
 mod workbench_cli;
 use ruat::{
     Catalog, DATABASE_LIMIT, Database, Matrix, Model, PROJECT_LIMIT, Project, Result, Run,
@@ -28,15 +30,38 @@ fn read(path: &Path, limit: u64) -> Result<String> {
     }
     Ok(text)
 }
-fn save(dir: &Path, name: &str, s: &str) -> Result<()> {
-    fs::File::create_new(dir.join(name))
-        .and_then(|mut f| f.write_all(s.as_bytes()))
-        .map_err(|e| format!("{name}: {e}"))
+/// Read the declared container through a single handle. Larger workbench envelopes
+/// keep their own byte ceiling; renaming a bare workspace cannot raise its limit.
+fn read_numeric_document(path: &Path) -> Result<(String, bool)> {
+    let mut file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let header = ruat::engineering_project::HEADER.as_bytes();
+    let mut prefix = Vec::with_capacity(header.len() + 1);
+    (&mut file)
+        .take((header.len() + 1) as u64)
+        .read_to_end(&mut prefix)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let workbench = prefix
+        .strip_suffix(b"\n")
+        .is_some_and(|h| h == header || h == ruat::engineering_project::REVIEW_HEADER.as_bytes());
+    let cap = if workbench {
+        ruat::engineering_project::MAX_BYTES
+    } else {
+        PROJECT_LIMIT
+    };
+    let mut bytes = String::new();
+    prefix
+        .as_slice()
+        .chain(file)
+        .take(cap as u64 + 1)
+        .read_to_string(&mut bytes)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if bytes.len() > cap {
+        return Err(format!("{}: input too large", path.display()));
+    }
+    Ok((bytes, workbench))
 }
 fn create(path: &Path, data: &str) -> Result<()> {
-    fs::File::create_new(path)
-        .and_then(|mut f| f.write_all(data.as_bytes()))
-        .map_err(|e| format!("{}: {e}", path.display()))
+    storage::save_new(path, data.as_bytes())
 }
 
 fn database(args: &[std::ffi::OsString]) -> Result<u8> {
@@ -49,6 +74,18 @@ fn database(args: &[std::ffi::OsString]) -> Result<u8> {
                 .map(|s| s.to_str().ok_or("invalid record ID"))
                 .transpose()?;
             println!("{}", Database::parse(&input(2)?)?.inspect(key)?);
+        }
+        (Some("inspect"), 5) if args[4] == "--review-target" => {
+            let key = args[3].to_str().ok_or("invalid record ID")?;
+            println!(
+                "{}",
+                Database::parse(&input(2)?)?.inspect_review_target(key)?
+            );
+        }
+        (Some("review"), 6) if args[5] == "--require-pin" => {
+            let (data, receipt) = Database::parse(&input(2)?)?.review_pinned(&input(3)?)?;
+            create(Path::new(&args[4]), &data)?;
+            println!("{receipt}");
         }
         (Some(op @ ("import" | "review")), 5) => {
             let db = Database::parse(&input(2)?)?;
@@ -66,7 +103,12 @@ fn database(args: &[std::ffi::OsString]) -> Result<u8> {
     Ok(0)
 }
 
-fn scan(project: &Project, args: &[std::ffi::OsString], single: bool) -> Result<u8> {
+fn scan(
+    project: &Project,
+    workspace: Option<&Workspace>,
+    args: &[std::ffi::OsString],
+    single: bool,
+) -> Result<u8> {
     let mut sources = Vec::new();
     if single {
         let [slot, unit, path] = args else {
@@ -88,11 +130,7 @@ fn scan(project: &Project, args: &[std::ffi::OsString], single: bool) -> Result<
                 .ok_or("expected SLOT:UNIT=FILE or SLOT:UNIT=@VARIABLE")?;
             let (slot, unit) = parameter.split_once(':').ok_or("expected SLOT:UNIT")?;
             let values = match source.strip_prefix('@') {
-                Some(name) => project
-                    .workspace()
-                    .ok_or("no attached workspace")?
-                    .get(name)?
-                    .clone(),
+                Some(name) => workspace.ok_or("no attached workspace")?.get(name)?.clone(),
                 None => Matrix::from_csv(&read(Path::new(source), 8192)?)?,
             };
             sources.push((slot, unit, values));
@@ -211,7 +249,7 @@ fn pack(args: &[std::ffi::OsString]) -> Result<u8> {
 fn data_time(s: &str) -> Result<(f64, bool)> {
     if let Ok(x) = s.parse::<f64>() {
         if x.is_finite() {
-            return Ok((x, false));
+            return ruat::validation::finite_decimal(s).map(|value| (value, false));
         }
         return Err("time must be finite".into());
     }
@@ -231,9 +269,8 @@ fn fiber_times(times: &std::ffi::OsStr) -> Result<Vec<(f64, bool)>> {
 }
 fn fiber_options(options: &[std::ffi::OsString]) -> Result<ruat::data::ProjectionOptions> {
     let value = |v: &std::ffi::OsStr| {
-        v.to_str()
-            .and_then(|s| s.parse::<f64>().ok())
-            .ok_or("invalid fiber numerical option")
+        let s = v.to_str().ok_or("invalid fiber numerical option")?;
+        ruat::validation::finite_decimal(s)
     };
     let (max_gap_s, accepted_range) = match options {
         [] => (None, None),
@@ -266,7 +303,7 @@ fn execute() -> Result<u8> {
     }
     if args.is_empty() || args[0] == "--help" {
         println!(
-            "RUAT {}\nruat data CSV START END BINS\nruat data-mapped FILE DELIMITER HEADER TIME_COL VALUE_COL UNIT AXIS ZONE START END BINS\nruat scatter FILE DELIMITER HEADER X_COL Y_COL X_UNIT Y_UNIT\nruat histogram FILE DELIMITER HEADER COLUMN UNIT LOW HIGH BINS\nruat categories FILE DELIMITER HEADER COLUMN\nruat fiber|fiber-html CSV TIME[,TIME...] [MAX_GAP_S [MIN MAX]]\nruat legacy-fiber|legacy-fiber-html CSV FIRST_ROW LAST_ROW OFFSET UNIT [TIMES|-] [MAX_GAP_S [MIN MAX]]\nruat workbench help\nruat graph FILE [NEW_OUTPUT_DIR]\nruat physics FILE [NEW_OUTPUT_DIR]\nruat mat4 inspect FILE.mat\nruat mat4 import FILE.mat NEW.ruws [NAME ...]\nruat mat4 export FILE.ruws NEW.mat [NAME ...]\nruat mat5 inspect FILE.mat\nruat mat5 import FILE.mat NEW.ruws [NAME ...]\nruat mat5 export FILE.ruws NEW.mat [NAME ...]\nruat model-exchange inspect INPUT.mdl\nruat model-exchange import INPUT.mdl NEW.ruaw\nruat prj-inspect-definition PROJECT.xml  (monolithic MATLAB project metadata only; no launcher/linked descriptors)\nruat convert VALUE FROM TO\nruat sample WAVE.csv NAME linear|hold TIME_S\nruat verify ACTUAL.csv REFERENCE.csv ABS REL\nruat repl\nruat calc SCRIPT.m [NEW_OUTPUT_DIR [INPUT.csv]]\nruat resume WORKSPACE.ruws|PROJECT.ruat [SCRIPT [NEW_DIR]]\nruat run CATALOG.tsv PROJECT.ruat [NEW_OUTPUT_DIR] [--bind SCRIPT.m ID NAME]\nruat db inspect DB.tsv [ID@REV]\nruat db import DB.tsv BATCH.tsv NEW.tsv\nruat db review DB.tsv DECISIONS.tsv NEW.tsv\nruat pack DB.tsv MODEL.ruat NEW.ruat SLOT=ID@REV ... [--workspace FILE.ruws] [--checks CASE.checks]\nruat project FILE.ruat [NEW_OUTPUT_DIR]\nruat sweep FILE.ruat SLOT UNIT VECTOR.csv\nruat grid FILE.ruat SLOT:UNIT=VECTOR.csv|@VARIABLE ...\n0 verified or command completed, 1 mismatch, 2 invalid input or I/O, 3 unchecked simulation",
+            "RUAT {}\nruat data CSV START END BINS\nruat data-mapped FILE DELIMITER HEADER TIME_COL VALUE_COL UNIT AXIS ZONE START END BINS\nruat scatter FILE DELIMITER HEADER X_COL Y_COL X_UNIT Y_UNIT\nruat histogram FILE DELIMITER HEADER COLUMN UNIT LOW HIGH BINS\nruat categories FILE DELIMITER HEADER COLUMN\nruat fiber|fiber-html CSV TIME[,TIME...] [MAX_GAP_S [MIN MAX]]\nruat legacy-fiber|legacy-fiber-html CSV FIRST_ROW LAST_ROW OFFSET UNIT [TIMES|-] [MAX_GAP_S [MIN MAX]]\nruat workbench help\nruat graph FILE [NEW_OUTPUT_DIR]\nruat physics [--backend sparse-experimental|sparse-ordered-experimental|sparse-free-experimental|sparse-hyper-experimental|sparse-certified-experimental|sparse-certified-small-exact-trial] FILE [NEW_OUTPUT_DIR]\nruat mat4 inspect FILE.mat\nruat mat4 import FILE.mat NEW.ruws [NAME ...]\nruat mat4 export FILE.ruws NEW.mat [NAME ...]\nruat mat5 inspect FILE.mat\nruat mat5 import FILE.mat NEW.ruws [NAME ...]\nruat mat5 export FILE.ruws NEW.mat [NAME ...]\nruat model-exchange inspect INPUT.mdl\nruat model-exchange import INPUT.mdl NEW.ruaw\nruat prj-inspect-definition PROJECT.xml  (monolithic MATLAB project metadata only; no launcher/linked descriptors)\nruat convert VALUE FROM TO\nruat sample WAVE.csv NAME linear|hold TIME_S\nruat verify ACTUAL.csv REFERENCE.csv ABS REL\nruat repl\nruat calc SCRIPT.m [NEW_OUTPUT_DIR [INPUT.csv]]\nruat resume WORKSPACE.ruws|PROJECT.ruat [SCRIPT [NEW_DIR]]\nruat run CATALOG.tsv PROJECT.ruat [NEW_OUTPUT_DIR] [--bind SCRIPT.m ID NAME]\nruat db inspect DB.tsv [ID@REV]\nruat db inspect DB.tsv ID@REV --review-target\nruat db import DB.tsv BATCH.tsv NEW.tsv\nruat db review DB.tsv DECISIONS.tsv NEW.tsv [--require-pin]\nruat pack DB.tsv MODEL.ruat NEW.ruat SLOT=ID@REV ... [--workspace FILE.ruws] [--checks CASE.checks]\nruat project FILE.ruat [NEW_OUTPUT_DIR]\nruat sweep FILE.ruat SLOT UNIT VECTOR.csv\nruat grid FILE.ruat SLOT:UNIT=VECTOR.csv|@VARIABLE ...\n0 verified or command completed, 1 mismatch, 2 invalid input or I/O, 3 unchecked simulation",
             env!("CARGO_PKG_VERSION")
         );
         return Ok(0);
@@ -390,10 +427,13 @@ fn execute() -> Result<u8> {
         let json = result.json();
         if let Some(out) = args.get(2) {
             let path = Path::new(out);
-            fs::create_dir(path)
-                .map_err(|e| format!("need a new directory at {}: {e}", path.display()))?;
-            save(path, "waveforms.csv", &result.waves.csv())?;
-            save(path, "result.json", &json)?;
+            storage::save_results(
+                path,
+                &[
+                    ("waveforms.csv", result.waves.csv().as_bytes()),
+                    ("result.json", json.as_bytes()),
+                ],
+            )?;
         }
         println!("{json}");
         return Ok(3);
@@ -405,10 +445,7 @@ fn execute() -> Result<u8> {
         let [_, x, from, to] = args.as_slice() else {
             return Err("convert VALUE FROM TO".into());
         };
-        let x = x
-            .to_str()
-            .and_then(|s| s.parse::<f64>().ok())
-            .ok_or("invalid value")?;
+        let x = ruat::validation::finite_decimal(x.to_str().ok_or("invalid value")?)?;
         let to = to.to_str().ok_or("invalid unit")?;
         let value = ruat::Unit::parse(from.to_str().ok_or("invalid unit")?)?
             .convert(x, ruat::Unit::parse(to)?)?;
@@ -427,16 +464,30 @@ fn execute() -> Result<u8> {
     if args[0] == "pack" {
         return pack(&args);
     }
-    if args[0] == "project" || args[0] == "sweep" || args[0] == "grid" {
+    if args[0] == "project" {
         let path = Path::new(args.get(1).ok_or("expected project file")?);
         let project = Project::parse(&read(path, PROJECT_LIMIT as u64)?)?;
-        if args[0] == "project" {
-            if args.len() > 3 {
-                return Err("project FILE [NEW_OUTPUT_DIR]".into());
-            }
-            return output(project.run()?, path, args.get(2));
+        if args.len() > 3 {
+            return Err("project FILE [NEW_OUTPUT_DIR]".into());
         }
-        return scan(&project, &args[2..], args[0] == "sweep");
+        return output(project.run()?, path, args.get(2));
+    }
+    if args[0] == "sweep" || args[0] == "grid" {
+        let path = Path::new(args.get(1).ok_or("expected project file")?);
+        let (raw, workbench) = read_numeric_document(path)?;
+        let single = args[0] == "sweep";
+        if workbench {
+            let p = ruat::engineering_project::EngineeringProject::open(&raw)?;
+            return scan(
+                p.locked_equation()
+                    .ok_or("grid and sweep require a version-locked equation")?,
+                p.workspace(),
+                &args[2..],
+                single,
+            );
+        }
+        let p = Project::parse(&raw)?;
+        return scan(&p, p.workspace(), &args[2..], single);
     }
     if args[0] == "calc" {
         return console::calc(&args);
@@ -481,12 +532,15 @@ fn output(run: Run, project: &Path, out: Option<&std::ffi::OsString>) -> Result<
     let json = report::json(&run);
     if let Some(out) = out {
         let dir = Path::new(out);
-        fs::create_dir(dir)
-            .map_err(|e| format!("need a new directory at {}: {e}", dir.display()))?;
         let name = project.file_name().unwrap_or_default().to_string_lossy();
-        save(dir, "waveforms.csv", &report::csv(&run))?;
-        save(dir, "report.html", &report::html(&run, &name))?;
-        save(dir, "result.json", &json)?;
+        storage::save_results(
+            dir,
+            &[
+                ("waveforms.csv", report::csv(&run).as_bytes()),
+                ("report.html", report::html(&run, &name).as_bytes()),
+                ("result.json", json.as_bytes()),
+            ],
+        )?;
     }
     println!("{json}");
     Ok(match run.status() {

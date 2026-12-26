@@ -1,0 +1,19 @@
+ruat-graph 1
+time 0.03125 0.25
+solver discrete
+block pickup constant V 0
+block target constant V 0.4125
+block err sum V +-
+block fast gain V 1.375
+block scopeOut scope V
+block lag delay V 0.03125 0.15
+block tap gain V -0.40625
+block mixer sum V ++
+wire target err.0
+wire pickup err.1
+wire err fast
+wire err lag
+wire lag tap
+wire fast mixer.0
+wire tap mixer.1
+wire mixer scopeOut

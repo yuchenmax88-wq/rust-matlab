@@ -36,6 +36,7 @@ internal sealed partial class Workbench : Form
         InstallModelLibrary(buttons);
         InstallScriptButton(buttons);
         InstallNativeCanvas(buttons);
+        InstallRecordedObservation(buttons);
         state.Dock = DockStyle.Bottom; state.Height = 28; state.Padding = new Padding(8, 4, 0, 0);
         state.Text = "Open a versioned project or a source model.";
         var root = new SplitContainer { Dock = DockStyle.Fill, FixedPanel = FixedPanel.Panel1, SplitterWidth = 6 };
@@ -105,6 +106,46 @@ internal sealed partial class Workbench : Form
     private static void ButtonLabel(Button button, string label)
     {
         button.Text = label; button.Width = 104; button.Height = 28;
+    }
+
+    // Optional synthetic observation component: no state is imported into the active model.
+    // The checked Rust command produces literal text; no browser, evaluation, or script engine.
+    private void InstallRecordedObservation(FlowLayoutPanel buttons)
+    {
+        if(!File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ruat-workbench-observation.exe")))return;
+        var show=new Button();
+        ButtonLabel(show,"Observation…");
+        buttons.Controls.Add(show);
+        Translate(show,"Observation…","观察记录…","View original synthetic observations (read only)","只读查看合成观察记录");
+        show.Click+=async(o,e)=>await Ui(ShowRecordedObservation);
+    }
+
+    private string PickObservationFile(string title,string filter)
+    {
+        using(var d=new OpenFileDialog{Title=title,Filter=filter,CheckFileExists=true})
+            return d.ShowDialog(this)==DialogResult.OK?d.FileName:null;
+    }
+
+    private async Task ShowRecordedObservation()
+    {
+        var catalog=PickObservationFile(Caption("Select recording catalog","选择观察记录目录表"),"Catalog|*.tsv");
+        if(catalog==null)return;
+        string folder;
+        using(var d=new FolderBrowserDialog{Description=Caption("Select the synthetic RC recording folder","选择合成 RC 记录文件夹"),ShowNewFolderButton=false})
+        {if(d.ShowDialog(this)!=DialogResult.OK)return;folder=d.SelectedPath;}
+        var project=PickObservationFile(Caption("Select the saved observer graph","选择已保存的观察图工程"),"RUAT project|*.ruaw");
+        if(project==null)return;
+        var relation=PickObservationFile(Caption("Select observation link or saved observation session","选择观察关联或已保存的观察会话"),"Observation|*.link;*.ruobs");
+        if(relation==null)return;
+        var result=await engine.Request(new[]{"observation-text",catalog,folder,project,relation},null);
+        if(result.Code!=0)throw new InvalidDataException(result.Text);
+        using(var display=new Form{Text=Caption("Recorded observation (read only)","观察记录（只读）"),Width=900,Height=650,StartPosition=FormStartPosition.CenterParent})
+        {
+            var box=new TextBox();ConfigureText(box,true);
+            box.Text=result.Text.Replace("\r\n","\n").Replace("\n",Environment.NewLine);
+            display.Controls.Add(box);
+            display.ShowDialog(this);
+        }
     }
 
     private static void ConfigureText(TextBox text, bool readOnly)
@@ -384,32 +425,41 @@ internal sealed partial class Workbench : Form
             int code=2;
             try
             {
+                byte[] originalBytes=File.ReadAllBytes(input);
                 await OpenProject(input,null,false);
+                string originalSource=source.Text;
+                CheckRcTestSource(originalSource,reopen);
                 var result=await RunProject(results);
                 CheckRcCsv(results,reopen?10.0:5.0);
                 if ((string)result["point_checks"]!=(reopen?"fail":"pass"))
                     throw new InvalidDataException("Unexpected declared point check verdict");
                 if ((string)JsonView.Map(result["reference"])["status"]!="unchecked")
                     throw new InvalidDataException("Synthetic checked status");
-                if (bindings.Nodes.Count!=3 || !bindings.Nodes[0].Nodes[1].Text.Contains("V5@1"))
-                    throw new InvalidDataException("Pinned records did not reach native tree");
+                CheckRcTestBindings(result,reopen);
                 if (!reopen)
                 {
-                    source.Text=source.Text.Replace("V5\t1\t5\tV","V5\t1\t10\tV")
-                        .Replace("500.0,1000.0,2000.0","550.0,1000.0,2000.0");
+                    await CheckRcLockedTestRefusals(originalSource,editedCopy,input,originalBytes);
+                    string legal=RcPendingTestDraft(originalSource);
+                    source.Text=legal;
                     if (!dirty || run.Enabled) throw new InvalidDataException("dirty draft was not blocked");
                     await SaveProject(editedCopy,false);
-                    if (!source.Text.Contains("550.0,1000.0,2000.0")) throw new InvalidDataException("workspace edit was not saved");
+                    if(source.Text!=legal||dirty)throw new InvalidDataException("The exact pending revision was not saved and reopened.");
+                    CheckRcTestSource(source.Text,true);
                     var edited=await RunProject(results + "-edited");
                     CheckRcCsv(results + "-edited",10.0);
-                    if ((string)edited["point_checks"]!="fail") throw new InvalidDataException("legacy checks were accidentally loosened");
+                    CheckRcTestBindings(edited,true);
+                    if ((string)edited["point_checks"]!="fail"||(string)JsonView.Map(edited["reference"])["status"]!="unchecked")
+                        throw new InvalidDataException("Authored checks or reference status were accidentally changed.");
 
-                    source.Text=source.Text.Replace("V5\t1\t10\tV","V5\t1\t15\tV");
-                    bool rejected=false;
-                    try { await SaveProject(editedCopy,false); } catch (InvalidDataException) { rejected=true; }
-                    if (!rejected || !dirty || !source.Text.Contains("V5\t1\t15\tV"))
-                        throw new InvalidDataException("collision failed to protect saved and unsaved content");
+                    // A legal distinct pending revision must reach the occupied-destination guard,
+                    // rather than being rejected early for rewriting the saved V5@2 row.
+                    await CheckRcTestSaveRefusal(RcCollisionTestDraft(legal),editedCopy,
+                        "safe save refused (needs a new destination on a hard-link-capable filesystem)",input,originalBytes,true);
+                    if(!source.Text.Contains(RcCollisionRow)||!dirty)
+                        throw new InvalidDataException("Collision failed to preserve the valid unsaved pending revision.");
                 }
+                if(!System.Linq.Enumerable.SequenceEqual(originalBytes,File.ReadAllBytes(input)))
+                    throw new InvalidDataException("RC self-test changed its original input.");
                 code=0;
             }
             catch(Exception ex){Console.Error.WriteLine(ex);}

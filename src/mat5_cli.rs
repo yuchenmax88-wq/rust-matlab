@@ -79,6 +79,10 @@ fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 pub(crate) fn execute(args: &[OsString]) -> Result<u8> {
+    #[cfg(feature = "mat5-mxdouble-experimental")]
+    if args.first().is_some_and(|a| a == "--mxdouble-experimental") {
+        return execute_exact(&args[1..]);
+    }
     let action = args.first().and_then(|a| a.to_str());
     match (action, args) {
         (Some("inspect"), [_, input]) => {
@@ -152,6 +156,75 @@ pub(crate) fn execute(args: &[OsString]) -> Result<u8> {
             );
         }
         _ => return Err(USAGE.into()),
+    }
+    Ok(0)
+}
+
+// Intentionally separate opt-in CLI schema, with shared bounded filesystem and
+// legacy exchange helpers. Default mat5 routing and diagnostics unchanged.
+#[cfg(feature = "mat5-mxdouble-experimental")]
+fn execute_exact(args: &[OsString]) -> Result<u8> {
+    let action = args.first().and_then(|a| a.to_str());
+    match (action, args) {
+        (Some("inspect"), [_, input]) => {
+            let input = path(input, "mat")?;
+            let mat = Mat5::decode_exact(&read(input, mat5::FILE_LIMIT, "MAT input")?)?;
+            let vars = mat.variables.iter().map(|v| format!(
+                r#"{{"name":{},"rows":{},"cols":{},"class":"mxDOUBLE","kind":"{}","real_storage":{},"imaginary_storage":{},"byte_offset":{}}}"#,
+                quote(&v.name),v.rows,v.cols,if v.imaginary_storage.is_some(){"complex"}else{"real"},quote(v.real_storage),v.imaginary_storage.map_or_else(||"null".into(),quote),v.byte_offset
+            )).collect::<Vec<_>>().join(",");
+            println!(
+                r#"{{"schema":"ruat-mat5-mxdouble-experimental/1","operation":"inspect","status":"ok","wire_format":"mat5","scope":"exact-finite-mxDOUBLE-dense-2d-split-complex","header_version":{},"source_endian":"{}","bytes":{},"components":{},"variables":[{}]}}"#,
+                mat5::VERSION,
+                mat.source_endian.label(),
+                mat.bytes,
+                mat.components,
+                vars
+            );
+        }
+        (Some("import"), [_, input, output, requested @ ..]) => {
+            let input = path(input, "mat")?;
+            let output = path(output, "ruws")?;
+            let mat = Mat5::decode_exact(&read(input, mat5::FILE_LIMIT, "MAT input")?)?;
+            let picked = mat.import_exact(&names(requested)?)?;
+            let encoded = picked.workspace.encode();
+            if encoded.len() > Workspace::FILE_LIMIT {
+                return Err("P_MAT5_LIMIT encoded workspace exceeds byte limit".into());
+            }
+            let format = encoded
+                .lines()
+                .next()
+                .ok_or("P_MAT5_WORKSPACE missing workspace header")?;
+            publish(output, encoded.as_bytes())?;
+            println!(
+                r#"{{"schema":"ruat-mat5-mxdouble-experimental/1","operation":"import","status":"ok","source_endian":"{}","workspace_format":{},"source_class":"mxDOUBLE",{}}}"#,
+                mat.source_endian.label(),
+                quote(format),
+                selection(&picked.selection)
+            );
+        }
+        (Some("export"), [_, input, output, requested @ ..]) => {
+            let input = path(input, "ruws")?;
+            let output = path(output, "mat")?;
+            let bytes = read(input, Workspace::FILE_LIMIT, "workspace input")?;
+            let text = std::str::from_utf8(&bytes)
+                .map_err(|_| "P_MAT5_WORKSPACE expected UTF-8 workspace")?;
+            let state = Workspace::parse(text).map_err(workspace_error)?;
+            let mat = mat5::encode_exact(&state, &names(requested)?)?;
+            publish(output, &mat.bytes)?;
+            println!(
+                r#"{{"schema":"ruat-mat5-mxdouble-experimental/1","operation":"export","status":"ok","target_endian":"little","target_class":"mxDOUBLE","storage":"miDOUBLE","bytes":{},"history_entries_omitted":{},{}}}"#,
+                mat.bytes.len(),
+                mat.history_entries_omitted,
+                selection(&mat.selection)
+            );
+        }
+        _ => {
+            return Err(
+                "P_MAT5_USAGE expected explicit mat5 --mxdouble-experimental inspect/import/export"
+                    .into(),
+            );
+        }
     }
     Ok(0)
 }

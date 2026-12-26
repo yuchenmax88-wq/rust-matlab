@@ -1,5 +1,6 @@
 //! Continuous SISO systems. Coefficients are real, SI, in descending
 //! powers of s. Interconnections never cancel poles implicitly.
+use crate::portable_float::PortableFloat;
 use crate::{
     Complex64 as C, Result,
     ode::{self, Solver},
@@ -585,9 +586,9 @@ impl Pid {
             // expm1 preserves a short increment; exp retains a decayed
             // initial state when expm1 would round all the way to -1.
             if exponent >= -std::f64::consts::LN_2 {
-                delta.mul_add(exponent.exp_m1(), x[1])
+                delta.fused_add(exponent.exp_m1(), x[1])
             } else {
-                delta.mul_add(exponent.exp(), e)
+                delta.fused_add(exponent.exp(), e)
             }
         };
         let next = [x[0] + period * i, filter];

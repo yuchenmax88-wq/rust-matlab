@@ -1,0 +1,18 @@
+ruat-mixed-bindings 2
+profile native-oriented-scalars
+solver native-unified-default
+ground G
+nodes X Y
+clock:step step@1
+clock:end endTime@1
+C:X:G:capacitance cap@1
+C:X:G:initial-voltage capInit@1
+L:X:G:inductance coil@1
+L:X:G:initial-current coilInit@1
+Rbase:X:G:resistance shunt@1
+Rd:X:Y:resistance damp@1
+S:Y:G:initial-closed initialClosed@1
+S:Y:G:event:1:time eventOneTime@1
+S:Y:G:event:1:closed eventOneState@1
+S:Y:G:event:2:time eventTwoTime@1
+S:Y:G:event:2:closed eventTwoState@1

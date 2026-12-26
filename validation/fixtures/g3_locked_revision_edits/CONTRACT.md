@@ -1,0 +1,7 @@
+# Source-edit provenance and retained workspace invariant
+
+Use the synthetic C22 (lock Filter@7) handed workbench with a numeric workspace, independent reference, reviewer and evidence text. Before any source change freeze the original save-edit result when modifying the device value at the exact same record revision while retaining the prior review. Also test replacing a self-contained locked source with a model-only draft that omits its embedded script workspace. These ordinary edits must not silently change the meaning of an existing record ID/revision, discard variables, or imply that old reference evidence applies.
+
+A legitimate edited copy should use a separately versioned pending record; prove original and new RC outputs independently, retain every unrelated asset/review, and drop stale external reference only with explicit detachment. Generic model editing does not conduct a review. Compare all fields of each shared revision including unused device fields and literal sources, conditions and stored audit. Define how CRLF, row order and empty optional audit columns behave. Keep model-only changes, previously loadable standalone inputs and valid graph/hierarchy edit protections. A standalone differently authored snapshot is not authenticated by its ID; the guard is an edit lineage check, not a global registry.
+
+Run regression for workspace and pending/failed edit transitions, no destination on error, no mutation of original and byte-stable reopening. Do not infer physical approval from a user-supplied reviewer identity.

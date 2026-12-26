@@ -1,5 +1,6 @@
 //! Closed content-type and relationship tables. No model content or target resolution.
 use super::{
+    Profile,
     opc_token::{self, Document, Element},
     wire_expected::{CONFIG, DEFAULT, DIAGRAM, OVERRIDE, ROOT},
 };
@@ -65,7 +66,8 @@ fn vals<'a, const N: usize>(
     }
     Ok(out)
 }
-fn content(x: &[u8]) -> Result<()> {
+fn content(x: &[u8], profile: Profile) -> Result<()> {
+    let extra = profile.windows20();
     let class = "CONTENT_TYPE";
     let part = "[Content_Types].xml";
     let d = parse(
@@ -95,7 +97,19 @@ fn content(x: &[u8]) -> Result<()> {
         if !seen.insert(key) {
             return Err(no(class, part, c.opening.start, "duplicate-key"));
         }
-        if !want.contains(&(key, value)) {
+        let allowed_extra = extra
+            && match c.name.text {
+                "Default" => (key, value) == ("png", "image/png"),
+                "Override" => {
+                    (key, value)
+                        == (
+                            "/simulink/hdlParams.xml",
+                            "application/vnd.mathworks.simulink.hdlparams+xml",
+                        )
+                }
+                _ => false,
+            };
+        if !want.contains(&(key, value)) && !allowed_extra {
             return Err(no(
                 class,
                 part,
@@ -104,7 +118,9 @@ fn content(x: &[u8]) -> Result<()> {
             ));
         }
     }
-    if defs.len() != DEFAULT.len() || ovrs.len() != OVERRIDE.len() {
+    if defs.len() != DEFAULT.len() + usize::from(extra)
+        || ovrs.len() != OVERRIDE.len() + usize::from(extra)
+    {
         return Err(no(
             class,
             part,
@@ -114,7 +130,12 @@ fn content(x: &[u8]) -> Result<()> {
     }
     Ok(())
 }
-fn relation(x: &[u8], part: &'static str, want: &[(&str, &str, &str)]) -> Result<()> {
+fn relation(
+    x: &[u8],
+    part: &'static str,
+    want: &[(&str, &str, &str)],
+    extra: Option<(&str, &str, &str)>,
+) -> Result<()> {
     let class = "RELATION";
     let d = parse(
         x,
@@ -137,7 +158,7 @@ fn relation(x: &[u8], part: &'static str, want: &[(&str, &str, &str)]) -> Result
                 "duplicate-relationship-id",
             ));
         }
-        if !want.contains(&(id, kind, target)) {
+        if !want.contains(&(id, kind, target)) && extra != Some((id, kind, target)) {
             return Err(no(
                 class,
                 part,
@@ -146,7 +167,7 @@ fn relation(x: &[u8], part: &'static str, want: &[(&str, &str, &str)]) -> Result
             ));
         }
     }
-    if ids.len() != want.len() {
+    if ids.len() != want.len() + usize::from(extra.is_some()) {
         return Err(no(
             class,
             part,
@@ -157,19 +178,152 @@ fn relation(x: &[u8], part: &'static str, want: &[(&str, &str, &str)]) -> Result
     Ok(())
 }
 // These tokens prove table equality only; semantic links have not been checked.
-pub(super) struct CheckedPackage(());
+pub(super) struct CheckedPackage(Profile);
 pub(super) struct CheckedLinkTables(());
+#[cfg(test)]
 pub(super) fn check_package(types: &[u8], root: &[u8]) -> Result<CheckedPackage> {
-    content(types)?;
-    relation(root, "_rels/.rels", &ROOT)?;
-    Ok(CheckedPackage(()))
+    check_package_profile(types, root, Profile::Legacy18)
+}
+pub(super) fn check_package_profile(
+    types: &[u8],
+    root: &[u8],
+    profile: Profile,
+) -> Result<CheckedPackage> {
+    content(types, profile)?;
+    relation(
+        root,
+        "_rels/.rels",
+        &ROOT,
+        (profile.windows20()).then_some((
+            "Thumbnail",
+            "http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail",
+            "metadata/thumbnail.png",
+        )),
+    )?;
+    Ok(CheckedPackage(profile))
 }
 pub(super) fn check_link_tables(
-    _: CheckedPackage,
+    pkg: CheckedPackage,
     diagram: &[u8],
     config: &[u8],
 ) -> Result<CheckedLinkTables> {
-    relation(diagram, "simulink/_rels/blockdiagram.xml.rels", &DIAGRAM)?;
-    relation(config, "simulink/_rels/configSetInfo.xml.rels", &CONFIG)?;
+    relation(
+        diagram,
+        "simulink/_rels/blockdiagram.xml.rels",
+        &DIAGRAM,
+        (pkg.0.windows20()).then_some((
+            "hdlParams",
+            "http://schemas.mathworks.com/simulink/2021/relationships/hdlParams",
+            "hdlParams.xml",
+        )),
+    )?;
+    relation(
+        config,
+        "simulink/_rels/configSetInfo.xml.rels",
+        &CONFIG,
+        None,
+    )?;
     Ok(CheckedLinkTables(()))
+}
+
+#[cfg(test)]
+mod source_only_profile_tests {
+    use super::*;
+    const DECL: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>"#;
+    fn types(extra: bool) -> String {
+        let mut s = format!(
+            "{DECL}<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+        );
+        for (extension, content) in DEFAULT {
+            s.push_str(&format!(
+                "<Default Extension=\"{extension}\" ContentType=\"{content}\"/>"
+            ));
+        }
+        for (part, content) in OVERRIDE {
+            s.push_str(&format!(
+                "<Override PartName=\"{part}\" ContentType=\"{content}\"/>"
+            ));
+        }
+        if extra {
+            s.push_str("<Default Extension=\"png\" ContentType=\"image/png\"/><Override PartName=\"/simulink/hdlParams.xml\" ContentType=\"application/vnd.mathworks.simulink.hdlparams+xml\"/>");
+        }
+        s.push_str("</Types>");
+        s
+    }
+    fn relations(main: &[(&str, &str, &str)], extra: Option<(&str, &str, &str)>) -> String {
+        let mut s = format!(
+            "{DECL}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+        );
+        for (id, typ, target) in main.iter().copied().chain(extra) {
+            s.push_str(&format!(
+                "<Relationship Id=\"{id}\" Type=\"{typ}\" Target=\"{target}\"/>"
+            ));
+        }
+        s.push_str("</Relationships>");
+        s
+    }
+    #[test]
+    fn explicit_profile_tokens_never_mix_tables() {
+        let oldtypes = types(false);
+        let newtypes = types(true);
+        let oldroot = relations(&ROOT, None);
+        let newroot = relations(
+            &ROOT,
+            Some((
+                "Thumbnail",
+                "http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail",
+                "metadata/thumbnail.png",
+            )),
+        );
+        let olddiagram = relations(&DIAGRAM, None);
+        let newdiagram = relations(
+            &DIAGRAM,
+            Some((
+                "hdlParams",
+                "http://schemas.mathworks.com/simulink/2021/relationships/hdlParams",
+                "hdlParams.xml",
+            )),
+        );
+        let config = relations(&CONFIG, None);
+        let check =
+            |p: Profile, t: &str, r: &str| check_package_profile(t.as_bytes(), r.as_bytes(), p);
+        let legacy = Profile::Legacy18;
+        let win = Profile::Windows20;
+        assert!(
+            check_link_tables(
+                check(legacy, &oldtypes, &oldroot).unwrap(),
+                olddiagram.as_bytes(),
+                config.as_bytes()
+            )
+            .is_ok()
+        );
+        assert!(
+            check_link_tables(
+                check(win, &newtypes, &newroot).unwrap(),
+                newdiagram.as_bytes(),
+                config.as_bytes()
+            )
+            .is_ok()
+        );
+        assert!(check(legacy, &newtypes, &newroot).is_err());
+        assert!(check(win, &oldtypes, &oldroot).is_err());
+        assert!(check(win, &newtypes, &oldroot).is_err());
+        assert!(check(win, &oldtypes, &newroot).is_err());
+        assert!(
+            check_link_tables(
+                check(win, &newtypes, &newroot).unwrap(),
+                olddiagram.as_bytes(),
+                config.as_bytes()
+            )
+            .is_err()
+        );
+        assert!(
+            check_link_tables(
+                check(legacy, &oldtypes, &oldroot).unwrap(),
+                newdiagram.as_bytes(),
+                config.as_bytes()
+            )
+            .is_err()
+        );
+    }
 }

@@ -141,7 +141,7 @@ fn alias_json(
             r#"{{"instance":{instance},"definition":{definition},"side":"{visible_side}","slot":{slot},"alias":{id},"node":{},"port":{},"kind":{},"width":{},"dimension":[{dimension}]}}"#,
             alias.local.node.0,
             alias.local.index,
-            quote(&format!("{:?}", alias.port_type.kind)),
+            quote(&format!("{:?}", alias.port_type.kind.legacy_graph_kind())),
             alias.port_type.width,
         ));
     }

@@ -1,0 +1,15 @@
+[package]
+name = "ruat-authorized-project-view"
+version = "0.1.0"
+edition = "2024"
+publish = false
+default-run = "ruat-authorized-project-view"
+
+[dependencies]
+ruat = { path = "../../.." }
+ruat-recorded-scalar-probe = { path = "../typed" }
+ruat-recording-ingress = { path = "../adapter" }
+sha2 = { version = "=0.10.9", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"

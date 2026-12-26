@@ -1,0 +1,12 @@
+[package]
+name = "ruat-recording-ingress"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ruat-recorded-scalar-probe = { path = "../typed" }
+sha2 = { version = "=0.10.9", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"

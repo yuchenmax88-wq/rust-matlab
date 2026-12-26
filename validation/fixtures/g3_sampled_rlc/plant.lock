@@ -1,0 +1,13 @@
+ruat-mixed-bindings 2
+profile native-oriented-scalars
+solver native-unified-default
+ground G
+nodes B U X
+clock:step dt@2
+clock:end endTime@1
+Vsrc:U:G:dc-voltage startup@1
+Feed:U:B:resistance res@1
+Ct:X:G:capacitance cap@1
+Ct:X:G:initial-voltage initialV@1
+Lc:B:X:inductance coil@1
+Lc:B:X:initial-current initialI@1

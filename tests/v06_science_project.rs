@@ -349,3 +349,101 @@ fn strict_outer_length_schema_and_combined_budget_without_a_large_allocation() {
         "P_SCIENCE_PROJECT_VERSION",
     );
 }
+
+#[test]
+fn reviewed_scientific_container_preserves_bytes_and_refuses_downgrade() {
+    use ruat::engineering_project::{Asset, SourceAssets, inspect_portable_review};
+    const SOURCE: &str = include_str!("../validation/fixtures/g3_unified_engineering/model.ruat");
+    const PENDING: &str =
+        include_str!("../validation/fixtures/g3_project_review_carry/intended/pending.tsv");
+    const DECISIONS: &str =
+        include_str!("../validation/fixtures/g3_project_review_carry/intended/decisions.tsv");
+    let (verified, receipt) = ruat::Database::parse(PENDING)
+        .unwrap()
+        .review_pinned(DECISIONS)
+        .unwrap();
+    let db = ruat::Database::parse(&verified).unwrap();
+    let p = ruat::Project::pack(&db, SOURCE, ["input=Supply@2", "board=Filter@8"]).unwrap();
+    let mut a = SourceAssets::new(p.encode()).unwrap();
+    a.insert(Asset::ReviewReceipt, receipt.clone()).unwrap();
+    a.insert(Asset::ReviewDecisions, DECISIONS.into()).unwrap();
+    let eng = EngineeringProject::compile(a).unwrap().encode();
+    let sci = ScienceProject::from_capture(capture(), Some(eng.as_bytes()))
+        .unwrap()
+        .encode()
+        .unwrap();
+    let opened = ScienceProject::decode(&sci).unwrap();
+    assert_eq!(opened.review_coverage(), Some((1, 2)));
+    assert_eq!(opened.original_capture_len(), capture().encode().len());
+    assert_eq!(opened.engineering_bytes().unwrap(), eng.as_bytes());
+    assert_eq!(opened.encode().unwrap(), sci);
+    assert!(
+        inspect_portable_review(&sci, Some(&receipt))
+            .unwrap()
+            .contains("\"external\":\"matched\"")
+    );
+    assert!(inspect_portable_review(&sci, Some("unrelated")).is_err());
+    let mut backwards = sci.clone();
+    backwards["ruat-science-project ".len()] = b'1';
+    assert!(ScienceProject::decode(&backwards).is_err());
+}
+
+#[test]
+fn scientific_capture_is_not_review_evidence_for_a_missing_model() {
+    use ruat::engineering_project::inspect_portable_review;
+    let sci = ScienceProject::from_capture(capture(), None)
+        .unwrap()
+        .encode()
+        .unwrap();
+    let inspected = inspect_portable_review(&sci, None).unwrap();
+    assert!(inspected.contains("\"internal\":\"absent\""));
+    assert!(inspected.contains("\"selected_records\":null"));
+    assert!(inspect_portable_review(&sci, Some("external")).is_err());
+}
+
+#[test]
+fn desktop_frame_uses_authoritative_ranges_without_altering_legacy_transport() {
+    use std::{fs, process::Command};
+    // Noncanonical engineering asset lengths, BOM, Chinese text and CRLF
+    // are legal and must survive the read-only byte projection.
+    let model = with_graph(MODEL, OPAQUE_CANVAS);
+    let capture_bytes = capture().encode();
+    let raw = wire(&capture_bytes, model.as_bytes());
+    let p = ScienceProject::decode(&raw).unwrap();
+    assert_eq!(p.original_capture_len(), capture_bytes.len());
+    assert_eq!(p.review_coverage(), None);
+    let dir = std::env::temp_dir().join(format!("rust desktop 审核 {}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    struct Clean(std::path::PathBuf);
+    impl Drop for Clean {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _clean = Clean(dir.clone());
+    let file = dir.join("sample.rusp");
+    fs::write(&file, &raw).unwrap();
+    let call = |extras: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ruat"))
+            .args(["workbench", "science-project-open"])
+            .arg(&file)
+            .args(extras)
+            .output()
+            .unwrap()
+    };
+    let legacy = call(&[]);
+    assert!(legacy.status.success());
+    let framed = call(&["--desktop-frame"]);
+    assert!(framed.status.success(), "{:?}", framed.stdout);
+    let boundary = |x: &[u8]| x.windows(2).position(|v| v == b"\n\n").unwrap() + 2;
+    let i = boundary(&framed.stdout);
+    let legacy_i = boundary(&legacy.stdout);
+    let (head, body) = framed.stdout.split_at(i);
+    let preview = &legacy.stdout[legacy_i + raw.len()..];
+    assert_eq!(head,format!("ruat-science-stage 2\nproject {}\npreview {}\nversion 1\ncapture-start {}\ncapture {}\nengineering {}\ncovered 0\nselected 0\nexternal not-supplied\nidentity not-verified\n\n",raw.len(),preview.len(),boundary(&raw),capture_bytes.len(),model.len()).as_bytes());
+    assert_eq!(body, &legacy.stdout[legacy_i..]);
+    assert_eq!(&body[..raw.len()], &raw);
+    let wrong = call(&["--old-desktop"]);
+    assert_eq!(wrong.status.code(), Some(2));
+    assert!(!wrong.stdout.starts_with(b"ruat-science-stage"));
+}

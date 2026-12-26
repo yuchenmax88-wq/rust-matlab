@@ -18,11 +18,11 @@ const MIXED: &str = "NPN admits only fixed resistors and independent DC voltage 
 
 #[derive(Debug)]
 pub(super) struct Device {
-    ends: [String; 3],
-    saturation: f64,
-    scale: f64,
-    alpha: [f64; 2],
-    budget: usize,
+    pub(super) ends: [String; 3],
+    pub(super) saturation: f64,
+    pub(super) scale: f64,
+    pub(super) alpha: [f64; 2],
+    pub(super) budget: usize,
 }
 
 fn is_direct(unit: &str, base: &str) -> bool {
@@ -202,7 +202,7 @@ fn topology<'a>(model: &'a Physics, label: &str, dev: &'a Device) -> Result<Topo
         || model.controls.contains_key(label)
         || model.sensors.contains_key(label)
         || model.switches.contains_key(label)
-        || model.diode.as_ref().is_some_and(|(id, _)| id == label)
+        || model.diodes.iter().any(|(id, _)| id == label)
     {
         return Err(format!("P_ID duplicate branch {label}"));
     }
@@ -223,7 +223,7 @@ fn topology<'a>(model: &'a Physics, label: &str, dev: &'a Device) -> Result<Topo
         .or_else(|| model.controls.keys().next())
         .or_else(|| model.sensors.keys().next())
         .or_else(|| model.switches.keys().next())
-        .or_else(|| model.diode.as_ref().map(|(id, _)| id));
+        .or_else(|| model.diodes.first().map(|(id, _)| id));
     if let Some(id) = excluded {
         return Err(format!("P_BJT_TOPOLOGY {id}: {MIXED}"));
     }
@@ -870,5 +870,6 @@ pub(super) fn run(model: &Physics, label: &str, dev: &Device) -> Result<PhysicsR
         waves: Waveforms::new(times, traces.into())?,
         audit,
         json,
+        canonical: false,
     })
 }

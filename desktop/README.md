@@ -31,3 +31,6 @@
 - V0.5 不带原生图形画布、实时示波器、后续高级科学绘图/物理预览、MAT 文件交换或完整 MATLAB 脚本兼容。轻量离线工作区 HTML 独立于这份便携 ZIP。
 
 编译和官方便携包验证见 [Windows x64 便携说明](../docs/PORTABLE-WINDOWS.md)。
+
+
+Reviewed science projects: [paired native worker framing, coverage and Windows acceptance scope](../docs/G3_DESKTOP_REVIEW_TRANSPORT.md).

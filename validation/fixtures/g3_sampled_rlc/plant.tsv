@@ -1,0 +1,9 @@
+id	revision	value	unit	review	source	conditions
+dt	2	0.0009765625	s	demo	Synthetic RLC	BE step
+endTime	1	0.25	s	demo	Synthetic RLC	Final sample
+startup	1	-0.3125	V	demo	Synthetic RLC	Left limit at zero
+res	1	1.75	ohm	demo	Synthetic RLC	Ideal series resistance
+cap	1	0.15625	F	demo	Synthetic RLC	Linear capacitance
+initialV	1	-0.21875	V	demo	Synthetic RLC	Signed terminal voltage
+coil	1	0.375	H	demo	Synthetic RLC	Linear inductance
+initialI	1	0.11875	A	demo	Synthetic RLC	Signed branch current

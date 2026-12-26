@@ -1,0 +1,21 @@
+ruat-physics 2
+time 0.01 s 0.02 s
+ground G
+node N0
+node N1
+node N2
+node N3
+node N4
+node N5
+resistor R0 N0 G 1 ohm
+resistor R1 N1 G 1.7 ohm
+resistor R2 N2 G 3.1 ohm
+resistor R3 N3 G 4.1 ohm
+resistor R4 N4 G 7.3 ohm
+resistor R5 N5 G 9.7 ohm
+resistor E0 N0 N1 0.75 ohm
+resistor E1 N1 N2 0.8 ohm
+resistor E2 N2 N3 1.9 ohm
+resistor E3 N3 N4 0.31 ohm
+resistor E4 N4 N5 0.27 ohm
+current I G N0 1 A

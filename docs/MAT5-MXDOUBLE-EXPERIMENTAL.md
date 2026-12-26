@@ -1,0 +1,16 @@
+# Experimental Level 5 MAT exact double-class profile
+
+The original `mat5 inspect/import/export` behavior is unchanged and remains the default. A separate Cargo feature `mat5-mxdouble-experimental` exposes an explicit opt-in operation selector, not an automatic fallback:
+
+```text
+cargo build --release --locked --offline --features mat5-mxdouble-experimental
+ruat mat5 --mxdouble-experimental inspect INPUT.mat
+ruat mat5 --mxdouble-experimental import INPUT.mat NEW.ruws [NAME ...]
+ruat mat5 --mxdouble-experimental export INPUT.ruws NEW.mat [NAME ...]
+```
+
+This independently framed MAT Level 5 subset accepts uncompressed, nonempty, finite, dense, two-dimensional MATLAB `mxDOUBLE` arrays only. For each real or complex split imaginary plane, documented exact optimizations `miUINT8`, `miINT16`, `miUINT16`, `miINT32` and regular `miDOUBLE` are accepted. The four admitted integer wire types exactly preserve an already-declared double-class value. MATLAB integer-class/other classes are **not** converted, there is no inference from values, no implicit real/imaginary merge/discard, no compress/decompress, no generalized MATLAB language compatibility. Only the exact optional complex bit is permitted; all logical/global/other attributes and reserved words refuse. Both numeric planes contribute to the original 200,000 component cap, each plane <=100,000, original 2 MiB input/output and 128 names. Small integer tags only when exact implied byte count and zero padding; all records validated before selection/export. A valid complex value with zero imaginary part stays a complex value in the native v2 Workspace. IEEE754 signed zero/subnormal/extreme finite double bits preserved on regular double payloads. Unsupported scalar types, NaN/Inf, sparse, empty/N-D arrays, strings/cells/structs, compressed v7, v7.3 HDF5, and MAT Level 4 via this profile refuse. Use the appropriate separate established adapter where available. Scope does not imply all v6 carriers.
+
+Canonical export uses uncompressed little-endian binary64 (`miDOUBLE`) for each declared double plane; no original metadata or scripts/history embedded or evaluated. A pure-real canonical export agrees with legacy mat5 for its old accepted subset. Output must be a new file. `inspect` distinguishes storage type from logical class, source bytes and physical scalar components. No new default interpreter/solver/WASM MAT-file parser; exported ordinary `.ruws` can be reopened as native numeric data. No release claim; first explicit candidate awaits full native and cross-MATLAB confirmation. See official [Level 5 MAT format](https://de.mathworks.com/help/pdf_doc/matlab/matfile_format.pdf#page=18) for distinct array class and storage tags.
+
+Known external-reader edge observed in genuine R2024b load/imag extraction by the coordinating Windows test: an all-zero complex 1×2 imaginary plane encoded as `[+0,-0]` remains complex, but MATLAB exposes `[+0,+0]`. RUAT input, canonical MAT bytes, native Workspace and RUAT re-import preserve the negative-zero bit. Do not canonicalize away this difference or claim all MATLAB reader bitwise roundtrips. Actual private R2024b raw CSV/log SHA55f28d0fe348cb4e4b95e37482ed0f348d7a3cfb4ae526a8240d58c5beea0f27 independently reconciled; all three ordinary genuine R2024b synthetic original carriers passed the actual return check.

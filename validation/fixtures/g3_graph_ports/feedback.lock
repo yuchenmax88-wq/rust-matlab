@@ -1,0 +1,21 @@
+ruat-feedback-bindings 6
+profile sampled-graph-ports
+solver native-unified-dense-be-zoh-1
+clock coincident-read-state-then-hold-right
+external-observation read-only
+plant RC capacitor-voltage
+sense Cmain X G -> pickup
+drive mixer -> Vsrc U G
+period clock@1
+parameter target.value param0@1
+parameter fast.gain param1@1
+parameter lag.initial param2@1
+parameter tap.gain param3@1
+observe delayed lag
+[controller-database]
+id	revision	value	unit	review	source	conditions
+clock	1	0.03125	s	demo	Synthetic rc-fir	role=clock.period; Single coincident control period
+param0	1	0.4125	V	demo	Synthetic rc-fir	role=target.value; Fixed controller parameter in this synthetic case
+param1	1	1.375	1	demo	Synthetic rc-fir	role=fast.gain; Fixed controller parameter in this synthetic case
+param2	1	0.15	V	demo	Synthetic rc-fir	role=lag.initial; Fixed controller parameter in this synthetic case
+param3	1	-0.40625	1	demo	Synthetic rc-fir	role=tap.gain; Fixed controller parameter in this synthetic case

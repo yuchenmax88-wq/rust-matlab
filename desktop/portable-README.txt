@@ -1,5 +1,16 @@
-RUAT Windows x64 portable workbench
-===================================
+Numveris Windows x64 portable workbench (candidate template)
+============================================================
+
+This optional desktop packaging route is retained for compatibility. It is
+separately gated; the initial 1.0.0 Windows core target is the Compact CLI.
+This source template is not proof that a new workbench ZIP has been built or
+qualified. Keep the legacy executable names and local state paths unchanged.
+
+License profile: RUAT-DISTRIBUTION-LICENSES 1
+LICENSE.txt includes the unchanged RUAT MIT license and complete notices for
+the bounded NPN exponential code adapted from Rust libm 0.2.15 (FreeBSD/Sun).
+Keep LICENSE.txt with the two executables. See the independently recorded ZIP
+SHA-256 and select this profile explicitly when verifying the package.
 
 Extract the entire ZIP to a new local folder, then run RUAT.Workbench.exe.
 Keep ruat.exe beside it. This unsigned ZIP is not an installer. An existing
@@ -66,7 +77,8 @@ The current worker can undo and redo its latest verified placement while
 the exact layout still matches. Group does not migrate an existing stored
 v1 Canvas; Undo does not cross from hierarchy back to a flat draft.
 
-This ZIP contains the Workbench and the matching RUAT 0.9.0 CLI. The
+A qualified matching 1.0.0 Workbench ZIP would contain the Workbench and
+the matching `ruat` 1.0.0 CLI (Compact / release profile). The
 Workbench does not provide a physical wiring canvas or general MATLAB /
 Simulink project support. The CLI includes the bounded native electrical
 analysis and MAT Level 4, uncompressed real MAT Level 5, and narrow MDL

@@ -1,0 +1,17 @@
+ruat-feedback-bindings 4
+profile sampled-voltage-RC-PI
+solver native-unified-dense-be-zoh-1
+ports ordinary-SI-voltage-directed
+clock coincident-read-state-then-hold-right
+integrator native-discrete-delayed-rectangle
+external-observation read-only
+sense storage-to-graph Ct X G
+drive graph-to-source Vsrc U G
+period-reference-kp-ki-integral0 period@1 setpoint@1 kp@1 ki@1 bias@1
+[controller-database]
+id	revision	value	unit	review	source	conditions
+period	1	0.03125	s	demo	Synthetic PI	Fixed sample period
+setpoint	1	0.4125	V	demo	Synthetic PI	Oriented voltage target
+kp	1	1.375	1	demo	Synthetic PI	Proportional multiplier
+ki	1	2.625	1/s	demo	Synthetic PI	Signed integral gain per second
+bias	1	-0.10625	V	demo	Synthetic PI	Integrator contribution at first tick

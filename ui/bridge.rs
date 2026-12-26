@@ -1,6 +1,6 @@
 //! Adapter for the optional offline build. No binary runtime dependencies.
 //! JS only reads/writes the exchanged buffers between synchronous calls.
-//! The three exports have unique ruat_ names in this standalone WASM module.
+//! The exports have unique ruat_ names in this standalone WASM module.
 use ruat::{Catalog, Matrix, Model, Project, Result, Workspace, report};
 use std::cell::RefCell;
 thread_local! {
@@ -85,4 +85,61 @@ pub extern "C" fn ruat_compute() -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn ruat_size() -> usize {
     BYTES.with_borrow(|b| b.len())
+}
+
+// Explicitly distinct from ruat_compute: no script, model run, output files or workspace mutation.
+#[unsafe(no_mangle)]
+pub extern "C" fn ruat_review_inspect() -> usize {
+    BYTES.with_borrow_mut(|b| {
+        fn inspect(frame: &[u8]) -> Result<String> {
+            let (header, payload) = frame
+                .split_at_checked(5)
+                .ok_or("C26_FRAME truncated input")?;
+            let size = u32::from_le_bytes(header[1..].try_into().unwrap()) as usize;
+            if size == 0 || size > 6 * 1024 * 1024 {
+                return Err("C26_LIMIT project must fit 6 MiB".into());
+            }
+            let (raw, receipt) = payload
+                .split_at_checked(size)
+                .ok_or("C26_FRAME truncated archive")?;
+            let expected = match header[0] {
+                0 if receipt.is_empty() => None,
+                1 if !receipt.is_empty() && receipt.len() <= 1024 * 1024 => Some(
+                    std::str::from_utf8(receipt)
+                        .map_err(|_| "C26_UTF8 invalid external receipt")?,
+                ),
+                _ => return Err("C26_FRAME invalid external selection or limit".into()),
+            };
+            ruat::engineering_project::inspect_portable_review(raw, expected)
+        }
+        let result = inspect(b).unwrap_or_else(|e| format!(r#"{{"error":{}}}"#, report::quote(&e)));
+        *b = result.into_bytes();
+        b.as_ptr() as usize
+    })
+}
+
+// Explicit bounded compute (not the C26 read-only review operation): no script,
+// filesystem, UI or network. Same Rust source projection; only the receipt is
+// returned. The CLI separately captures / verifies the portable numeric files.
+#[unsafe(no_mangle)]
+pub extern "C" fn ruat_trace_receipt() -> usize {
+    BYTES.with_borrow_mut(|b| {
+        let project_receipt = || -> Result<String> {
+            let frame = std::str::from_utf8(b).map_err(|_| "C33_INPUT expected UTF-8")?;
+            let (field, rest) = frame.split_once('\n').ok_or("C33_INPUT missing field")?;
+            let (unit, source) = rest
+                .split_once('\n')
+                .ok_or("C33_INPUT missing declared unit")?;
+            Ok(
+                ruat::engineering_project::trace_projection::Projection::from_archive(
+                    source, field, unit,
+                )?
+                .into_receipt(),
+            )
+        };
+        let result =
+            project_receipt().unwrap_or_else(|e| format!(r#"{{"error":{}}}"#, report::quote(&e)));
+        *b = result.into_bytes();
+        b.as_ptr() as usize
+    })
 }

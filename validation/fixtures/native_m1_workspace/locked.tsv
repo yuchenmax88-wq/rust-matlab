@@ -1,0 +1,13 @@
+id	revision	value	unit	review	source	conditions
+outputStep	1	5e-7	s	demo	M1-synthetic-contract-r1	Ideal source-free transient; oriented terminals as declared
+endTime	1	0.001	s	demo	M1-synthetic-contract-r1	Ideal source-free transient; oriented terminals as declared
+coilL	1	1	mH	demo	M1-synthetic-contract-r1	Ideal source-free transient; oriented terminals as declared
+coilIC	1	0.02	A	demo	M1-synthetic-contract-r1	Ideal source-free transient; oriented terminals as declared
+shuntR	1	1000	ohm	demo	M1-synthetic-contract-r1	Ideal source-free transient; oriented terminals as declared
+capC	1	10	uF	demo	M1-synthetic-contract-r1	Ideal source-free transient; oriented terminals as declared
+capIC	1	0.6	V	demo	M1-synthetic-contract-r1	Ideal source-free transient; oriented terminals as declared
+diodeIs	1	1e-7	A	demo	M1-synthetic-contract-r1	Ideal source-free transient; oriented terminals as declared
+diodeVt	1	0.05	V	demo	M1-synthetic-contract-r1	Ideal source-free transient; oriented terminals as declared
+diodeBudget	1	64	1	demo	M1-synthetic-contract-r1	Ideal source-free transient; oriented terminals as declared
+seriesR	1	3	ohm	demo	M1-synthetic-contract-r1	Ideal source-free transient; oriented terminals as declared
+sourceG	1	0.005	S	demo	M1-synthetic-contract-r1	Ideal source-free transient; oriented terminals as declared

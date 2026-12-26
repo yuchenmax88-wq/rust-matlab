@@ -1,0 +1,10 @@
+ruat-physics 2
+time 0.000003814697265625 s 0.00390625 s
+ground Z
+node T
+node U
+voltage Vsrc U Z 1.25 V
+resistor Feed U T 200 ohm
+capacitor Ct T Z 5 uF -0.4 V
+resistor Load T Z 1000 ohm
+current Isrc T Z 2 mA

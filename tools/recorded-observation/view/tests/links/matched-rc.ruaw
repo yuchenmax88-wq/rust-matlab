@@ -1,0 +1,19 @@
+ruat-workbench 1
+model 442
+ruat-graph 1
+# RC analytic realization: x = V(C.N2) - V(C.G). R=20 ohm, C=50 uF.
+time 0.00002 0.004
+solver rk4
+block drive constant V 3
+block vc_state state_space V V -1000 1000 1 0 0.5
+block ic_state state_space A V -1000 1000 -0.05 0.05 0.5
+block cap_voltage scope V
+block cap_current scope A
+block supply_voltage scope V
+wire drive vc_state
+wire drive ic_state
+wire vc_state cap_voltage
+wire ic_state cap_current
+wire drive supply_voltage
+
+end

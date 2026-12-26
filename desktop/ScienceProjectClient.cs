@@ -19,10 +19,13 @@ internal sealed class ScienceProjectClient
     private const int SourceLimit = 8 * 1024 * 1024;
     private const int DeadlineMs = 45000;
     private const int DrainMs = 5000;
-    private const string StageHeader = "ruat-science-stage 1";
-    private const string ProjectHeader = "ruat-science-project 1";
+    private const string StageHeader = "ruat-science-stage 2";
     private const string ModelFrame = "ruat-source 1\n";
-    private const string SaveAck = "{\"schema\":1,\"status\":\"saved\",\"format\":\"ruat-science-project 1\"}";
+    private static string SaveAck(int version)
+    {
+        if (version!=1 && version!=2) throw new InvalidDataException("Unknown science project version.");
+        return "{\"schema\":1,\"status\":\"saved\",\"format\":\"ruat-science-project "+version.ToString(CultureInfo.InvariantCulture)+"\"}";
+    }
     private const string LegacyPrefix = "{\"schema\":1,\"operation\":\"science-legacy\",\"status\":\"computed\",";
     private const string ErrorStart = "{\"schema\":1,\"status\":\"error\",\"message\":";
     private static readonly UTF8Encoding Utf = new UTF8Encoding(false, true);
@@ -42,12 +45,14 @@ internal sealed class ScienceProjectClient
         internal readonly string PreviewJson;
         internal readonly string ArchiveDigest;
         internal readonly string CaptureDigest;
+        internal readonly int FormatVersion,CoveredRecords,SelectedRecords;
 
         private Snapshot(byte[] transportOwned, int captureStart, int captureLength,
-            int engineeringStart, int engineeringLength, string json)
+            int engineeringStart, int engineeringLength, string json,int version,int covered,int selected)
         {
             archive = transportOwned;
             PreviewJson = json;
+            FormatVersion=version;CoveredRecords=covered;SelectedRecords=selected;
             innerStart = engineeringStart;innerLength = engineeringLength;
             using (var sha=SHA256.Create())
             {
@@ -61,32 +66,30 @@ internal sealed class ScienceProjectClient
             if(AsciiLine(input,initial)!=StageHeader)throw new InvalidDataException("Unsupported science staging response.");
             int project=Count(AsciiLine(input,input.ReadByte()),"project ",ArchiveLimit,false);
             int preview=Count(AsciiLine(input,input.ReadByte()),"preview ",PreviewLimit,false);
-            if(AsciiLine(input,input.ReadByte())!="")throw new InvalidDataException("Missing science staging separator.");
-            // Both declared lengths are checked before reading or allocating any body.
+            // The native worker already validated the project and replayed its
+            // carried decisions. Parse only its bounded IPC frame, never the
+            // archived file. Original byte ranges are authoritative even when
+            // scientific numeric fields have noncanonical legal spellings.
+            int version=Count(AsciiLine(input,input.ReadByte()),"version ",2,false);
+            int content=Count(AsciiLine(input,input.ReadByte()),"capture-start ",192,false);
+            int cap=Count(AsciiLine(input,input.ReadByte()),"capture ",CaptureLimit,false);
+            int old=Count(AsciiLine(input,input.ReadByte()),"engineering ",ArchiveLimit,true);
+            int covered=Count(AsciiLine(input,input.ReadByte()),"covered ",ArchiveLimit,true);
+            int selected=Count(AsciiLine(input,input.ReadByte()),"selected ",ArchiveLimit,true);
+            if((long)content+cap+old!=project || covered>selected ||
+                (version==1?(covered!=0||selected!=0):(old==0||covered==0)))
+                throw new InvalidDataException("Inconsistent science transport ranges or coverage.");
+            if(AsciiLine(input,input.ReadByte())!="external not-supplied"||
+                AsciiLine(input,input.ReadByte())!="identity not-verified"||
+                AsciiLine(input,input.ReadByte())!="")
+                throw new InvalidDataException("Unknown science transport evidence status.");
             var raw=Exact(input,project);
             var json=Exact(input,preview);
             if(input.ReadByte()!=-1)throw new InvalidDataException("Trailing science staging bytes.");
-            int content,cap,old;
-            using(var stream=new MemoryStream(raw,false))
-            {
-                if(AsciiLine(stream,stream.ReadByte())!=ProjectHeader)
-                    throw new InvalidDataException("Unsupported science project envelope.");
-                cap=Count(AsciiLine(stream,stream.ReadByte()),"science ",CaptureLimit,false);
-                old=Count(AsciiLine(stream,stream.ReadByte()),"engineering ",ArchiveLimit,true);
-                if(AsciiLine(stream,stream.ReadByte())!="")throw new InvalidDataException("Missing science project separator.");
-                content=(int)stream.Position;
-                if((long)content+cap+old!=raw.LongLength)
-                    throw new InvalidDataException("Mismatched science project segment lengths.");
-            }
-            if(!Magic(raw,content,cap,"ruat-science-capture 1\n")||
-                old!=0&&!Magic(raw,content+cap,old,"ruat-workbench 1\n"))
-                throw new InvalidDataException("Unexpected project segment type.");
-            // The same Rust CLI checked the immutable payload. Only the view is
-            // text-decoded here; the scientific validator lives in ScienceLegacy.
             string view=Decode(json);
             if(!view.StartsWith(LegacyPrefix,StringComparison.Ordinal))
                 throw new InvalidDataException("Invalid legacy preview response.");
-            return new Snapshot(raw,content,cap,content+cap,old,view);
+            return new Snapshot(raw,content,cap,content+cap,old,view,version,covered,selected);
         }
 
         internal int ArchiveBytes { get { return archive.Length; } }
@@ -165,6 +168,7 @@ internal sealed class ScienceProjectClient
             args.Add("--engineering");
             args.Add(ExplicitFile(optionalEngineering,".ruaw",false,ArchiveLimit));
         }
+        args.Add("--desktop-frame");
         return Task.Run(()=>Run(args.ToArray(),null,ReplyKind.Stage,cancel).Archive,cancel);
     }
 
@@ -172,7 +176,7 @@ internal sealed class ScienceProjectClient
     {
         cancel.ThrowIfCancellationRequested();
         var file=ExplicitFile(path,".rusp",false,ArchiveLimit);
-        return Task.Run(()=>Run(new[]{"science-project-open",file},null,ReplyKind.Stage,cancel).Archive,cancel);
+        return Task.Run(()=>Run(new[]{"science-project-open",file,"--desktop-frame"},null,ReplyKind.Stage,cancel).Archive,cancel);
     }
 
     internal Task<string> Preview(Snapshot snapshot,CancellationToken cancel)
@@ -201,7 +205,7 @@ internal sealed class ScienceProjectClient
             // Beyond this point the short child publication may have already
             // committed. No user cancellation is forwarded or called undo.
             Run(new[]{"science-project-save",file,"--confirm-original-selection"},snapshot.SendArchive,
-                ReplyKind.Save,CancellationToken.None);
+                ReplyKind.Save,CancellationToken.None,snapshot.FormatVersion);
         },beforeCommit);
     }
 
@@ -358,7 +362,7 @@ internal sealed class ScienceProjectClient
         return new Reply{Text=LimitText(input,cap,first)};
     }
 
-    private Reply Run(string[] args,Action<Stream> input,ReplyKind mode,CancellationToken cancel)
+    private Reply Run(string[] args,Action<Stream> input,ReplyKind mode,CancellationToken cancel,int expectedSaveVersion=0)
     {
         cancel.ThrowIfCancellationRequested();
         var start=new ProcessStartInfo(cli);
@@ -426,7 +430,7 @@ internal sealed class ScienceProjectClient
                     if(reply.Archive==null)throw new InvalidDataException("Missing science stage packet.");
                     break;
                 case ReplyKind.Save:
-                    if(SingleLine(reply.Text)!=SaveAck)
+                    if(SingleLine(reply.Text)!=SaveAck(expectedSaveVersion))
                         throw new InvalidDataException("Unexpected save acknowledgement. Check the destination before retrying.");
                     break;
                 case ReplyKind.Preview:

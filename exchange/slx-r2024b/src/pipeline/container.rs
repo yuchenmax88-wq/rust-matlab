@@ -1,4 +1,5 @@
 //! Bounded carrier only. A successful byte read is not an SLX semantic proof.
+use super::Profile;
 use ruat::exchange::mlx_headers::{Member as Header, inspect_mlx};
 use ruat_slx_members::{Fault, Member, decode_members};
 use std::{
@@ -27,6 +28,8 @@ pub(super) enum Part {
     MwCoreExt,
     ScheduleEditor,
     Window,
+    Thumbnail,
+    Hdl,
 }
 impl Part {
     pub(super) const ALL: [Self; 18] = [
@@ -49,6 +52,7 @@ impl Part {
         Self::ScheduleEditor,
         Self::Window,
     ];
+    const EXTRA: [Self; 2] = [Self::Thumbnail, Self::Hdl];
     pub(super) fn key(self) -> &'static str {
         match self {
             Self::Types => "[Content_Types].xml",
@@ -69,6 +73,8 @@ impl Part {
             Self::MwCoreExt => "metadata/mwcorePropertiesExtension.xml",
             Self::ScheduleEditor => "simulink/ScheduleEditor.xml",
             Self::Window => "simulink/windowsInfo.xml",
+            Self::Thumbnail => "metadata/thumbnail.png",
+            Self::Hdl => "simulink/hdlParams.xml",
         }
     }
     fn method(self) -> u16 {
@@ -91,7 +97,11 @@ impl Part {
         )
     }
     fn cap(self) -> u64 {
-        if self == Self::Config { 65_536 } else { 16_384 }
+        match self {
+            Self::Config => 65_536,
+            Self::Hdl => 512,
+            _ => 16_384,
+        }
     }
 }
 #[derive(Debug, Eq, PartialEq)]
@@ -123,6 +133,7 @@ fn bad(class: &'static str, part: Option<Part>, at: u64, reason: &'static str) -
 }
 type Result<T> = std::result::Result<T, Refusal>;
 const MAX_SELECTED: u64 = 65_536;
+const MAX_PASSIVE: u64 = 16_384 + 512;
 fn at(
     r: &mut (impl Read + Seek),
     part: Option<Part>,
@@ -143,18 +154,38 @@ fn at(
 }
 pub(super) struct Catalog<'a, R> {
     reader: &'a mut R,
-    entries: [Option<Header>; 18],
-    used: [bool; 18],
+    entries: [Option<Header>; 20],
+    used: [bool; 20],
     decoded: u64,
+    profile: Profile,
 }
+#[cfg(test)]
 pub(super) fn bind<R: Read + Seek>(reader: &mut R, len: u64) -> Result<Catalog<'_, R>> {
+    bind_profile(reader, len, Profile::Legacy18)
+}
+pub(super) fn bind_profile<R: Read + Seek>(
+    reader: &mut R,
+    len: u64,
+    profile: Profile,
+) -> Result<Catalog<'_, R>> {
     let m = inspect_mlx(reader, len).map_err(|e| bad("CARRIER", None, e.offset, e.reason))?;
-    if m.entries.len() != Part::ALL.len() {
+    let extra = if profile.windows20() {
+        &Part::EXTRA[..]
+    } else {
+        &[]
+    };
+    let count = Part::ALL.len() + extra.len();
+    if m.entries.len() != count {
         return Err(bad("CARRIER", None, m.central_offset, "role-count"));
     }
-    let mut entries = [const { None }; 18];
+    let mut entries = [const { None }; 20];
     for h in m.entries {
-        let Some(role) = Part::ALL.iter().copied().find(|p| p.key() == h.name) else {
+        let Some(role) = Part::ALL
+            .iter()
+            .chain(extra)
+            .copied()
+            .find(|p| p.key() == h.name)
+        else {
             return Err(bad("CARRIER", None, h.central_offset, "unknown-part"));
         };
         if entries[role as usize].is_some()
@@ -196,14 +227,15 @@ pub(super) fn bind<R: Read + Seek>(reader: &mut R, len: u64) -> Result<Catalog<'
         }
         entries[role as usize] = Some(h);
     }
-    if entries.iter().any(Option::is_none) {
+    if entries[..count].iter().any(Option::is_none) {
         return Err(bad("CARRIER", None, m.central_offset, "missing-part"));
     }
     Ok(Catalog {
         reader,
         entries,
-        used: [false; 18],
+        used: [false; 20],
         decoded: 0,
+        profile,
     })
 }
 
@@ -250,15 +282,34 @@ impl<R: Read + Seek> Catalog<'_, R> {
             Part::Interface,
         ])
     }
+    pub(super) fn read_passive(&mut self) -> Result<[Vec<u8>; 2]> {
+        if !self.profile.windows20()
+            || !Part::ALL
+                .iter()
+                .filter(|p| !p.opaque())
+                .all(|p| self.used[*p as usize])
+        {
+            return Err(bad("CARRIER", None, 0, "stage-order"));
+        }
+        self.read_counted(Part::EXTRA, true)
+    }
     fn read<const N: usize>(&mut self, roles: [Part; N]) -> Result<[Vec<u8>; N]> {
+        self.read_counted(roles, false)
+    }
+    fn read_counted<const N: usize>(
+        &mut self,
+        roles: [Part; N],
+        passive: bool,
+    ) -> Result<[Vec<u8>; N]> {
         let mut used = self.used;
-        let mut total = self.decoded;
+        let mut total = if passive { 0 } else { self.decoded };
+        let cap = if passive { MAX_PASSIVE } else { MAX_SELECTED };
         let mut planned = Vec::with_capacity(N);
         for p in roles {
             let h = self.entries[p as usize]
                 .as_ref()
                 .ok_or_else(|| bad("CARRIER", Some(p), 0, "missing-part"))?;
-            if p.opaque() || used[p as usize] {
+            if p.opaque() || used[p as usize] || passive != Part::EXTRA.contains(&p) {
                 return Err(bad(
                     "CARRIER",
                     Some(p),
@@ -278,7 +329,7 @@ impl<R: Read + Seek> Catalog<'_, R> {
             }
             total = total
                 .checked_add(expanded)
-                .filter(|n| *n <= MAX_SELECTED)
+                .filter(|n| *n <= cap)
                 .ok_or_else(|| {
                     bad(
                         "STORAGE",
@@ -304,7 +355,7 @@ impl<R: Read + Seek> Catalog<'_, R> {
             let lo = bytes.len();
             let hi = lo
                 .checked_add(packed)
-                .filter(|n| *n <= MAX_SELECTED as usize)
+                .filter(|n| *n <= cap as usize)
                 .ok_or_else(|| bad("STORAGE", Some(p), start, "packed-stage-cap"))?;
             bytes.resize(hi, 0);
             at(self.reader, Some(p), start, end, &mut bytes[lo..hi])?;
@@ -337,7 +388,9 @@ impl<R: Read + Seek> Catalog<'_, R> {
             .try_into()
             .map_err(|_| bad("STORAGE", None, 0, "decoder-contract"))?;
         self.used = used;
-        self.decoded = total;
+        if !passive {
+            self.decoded = total;
+        }
         Ok(output)
     }
 }

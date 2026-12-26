@@ -1,7 +1,7 @@
-use crate::{Result, identifier, number};
+use crate::{Result, identifier, validation::finite_decimal};
 use std::collections::BTreeMap;
 
-use crate::units::{Dimension, Unit, validate_value};
+use crate::units::{Unit, validate_value};
 #[derive(Debug, Clone)]
 pub struct Provenance {
     pub record: String,
@@ -24,7 +24,6 @@ impl Provenance {
 pub(crate) struct Part {
     pub provenance: Option<Provenance>,
     pub value: f64,
-    pub unit: Dimension,
     pub symbol: String,
     pub source: String,
 }
@@ -50,13 +49,12 @@ impl Catalog {
             if !identifier(id) || source.trim().is_empty() {
                 return Err(format!("catalog row {row}: invalid ID or source"));
             }
-            let value = number(raw).map_err(|e| format!("catalog row {row}: {e}"))?;
-            let unit = Unit::coherent(symbol).map_err(|e| format!("catalog row {row}: {e}"))?;
+            let value = finite_decimal(raw).map_err(|e| format!("catalog row {row}: {e}"))?;
+            Unit::coherent(symbol).map_err(|e| format!("catalog row {row}: {e}"))?;
             validate_value(symbol, value).map_err(|e| format!("catalog row {row}: {id} {e}"))?;
             let part = Part {
                 provenance: None,
                 value,
-                unit,
                 symbol: symbol.to_string(),
                 source: source.to_string(),
             };

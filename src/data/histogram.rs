@@ -1,6 +1,7 @@
 //! A histogram counts original mapped numeric fields, not retained display samples.
 use super::{ColumnLayout, MappedFormat, Scanner, checked_numeric_cell};
 use crate::data::{DataResult, Error, ErrorKind, MAX_MAPPED_FIELDS};
+use crate::portable_float::PortableFloat;
 use std::io::BufRead;
 
 pub const MAX_HISTOGRAM_BINS: usize = 256;
@@ -32,11 +33,11 @@ impl HistogramRange {
                 // high-low would be infinite.
                 low * (1.0 - t) + high * t
             } else if t <= 0.5 {
-                t.mul_add(high - low, low)
+                t.fused_add(high - low, low)
             } else {
                 // Compute from the nearer endpoint. Preserve the endpoint
                 // itself separately and never repair collapsed interior bins.
-                (t - 1.0).mul_add(high - low, high)
+                (t - 1.0).fused_add(high - low, high)
             };
             if !e.is_finite() || e <= edges[i - 1] || e >= high {
                 return Err(Error::new(ErrorKind::HistogramEdges, None, None));

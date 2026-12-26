@@ -77,7 +77,7 @@ fn typed_port(port: Port) -> String {
     let dims = port.dimension.exponents().map(|n| n.to_string()).join(",");
     format!(
         r#"{{"kind":{},"width":{},"dimension":[{dims}]}}"#,
-        quote(&format!("{:?}", port.kind)),
+        quote(&format!("{:?}", port.kind.legacy_graph_kind())),
         port.width,
     )
 }

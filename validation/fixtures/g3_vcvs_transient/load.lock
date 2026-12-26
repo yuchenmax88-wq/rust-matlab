@@ -1,0 +1,15 @@
+ruat-mixed-bindings 2
+profile native-oriented-scalars
+solver native-unified-default
+ground Z
+nodes S T U
+clock:step step@1
+clock:end horizon@1
+Cs:S:Z:capacitance senseC@1
+Cs:S:Z:initial-voltage startS@1
+Leak:S:Z:resistance senseR@1
+Eamp:U:Z:sense:S:Z:voltage-gain driveGain@1
+Feed:U:T:resistance seriesR@1
+Ct:T:Z:capacitance outC@1
+Ct:T:Z:initial-voltage startT@1
+Load:T:Z:resistance loadR@1

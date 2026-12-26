@@ -1,6 +1,9 @@
 //! Small numeric script subset. No shell, network, filesystem, dynamic code or user functions.
 use crate::array::{positive, real_function, scalar};
-use crate::{Catalog, Matrix, Numeric, Result, identifier, matrix::LIMIT, number, report::quote};
+use crate::{
+    Catalog, Matrix, Numeric, Result, identifier, matrix::LIMIT, report::quote,
+    validation::finite_decimal,
+};
 use std::collections::BTreeMap;
 mod snapshot;
 
@@ -187,7 +190,7 @@ fn literal(raw: &str) -> Result<Matrix> {
                 return Err("expected numeric matrix entry".into());
             }
             for word in group.split_whitespace() {
-                v.push(number(word)?)
+                v.push(finite_decimal(word)?)
             }
         }
         let len = v.len() - start;
@@ -462,7 +465,7 @@ impl Parser<'_> {
                 return Err("expected expression".into());
             }
             self.s = rest;
-            let x = scalar(number(raw)?)?;
+            let x = scalar(finite_decimal(raw)?)?;
             if self.s.starts_with(['i', 'j']) {
                 self.s = &self.s[1..];
                 Numeric::complex(scalar(0.)?, x)?

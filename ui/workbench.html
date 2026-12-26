@@ -42,13 +42,20 @@ dialog{border:1px solid #c7d6df;border-radius:12px;color:var(--ink);width:min(65
 #detail{white-space:pre;overflow:auto;max-height:60vh;padding:14px 18px;font:14px/1.6 var(--mono)}
 @media(max-width:930px){.grid{grid-template-columns:1fr}.left,.right{display:contents}.edit{order:1}.view{order:2}.vars{order:3}#checks{order:4}main,header>div{width:94%}textarea,pre{font-size:13px}textarea{height:202px}pre{max-height:202px}#local{font-size:12px}}
 @media(max-width:600px){header>div{height:54px;gap:7px}header small,.shortcut{display:none}.run{margin-left:auto}nav{flex-wrap:wrap}.tools{margin:12px 0}nav{width:100%}nav button{flex:1;padding:6px;font-size:13px}.row{gap:6px}button,select{font-size:13px;padding:6px 9px}.metrics{padding:9px}.metrics>div+div{padding-left:8px}.metrics>div{padding-right:6px}.bar{padding:10px 12px;gap:8px}.grid{gap:10px}td,th{padding:7px 10px}pre{width:33px}#hint{padding:11px 12px}#file{font-size:13px}.logo{width:30px}.brand{font-size:18px}canvas{height:258px}}
+#reviewPanel{margin:0 0 15px}#reviewPanel h2{font-size:17px;margin:0 0 5px}#reviewPanel p{margin:5px 0 12px}#reviewPanel label{display:grid;gap:4px;font-weight:600;max-width:100%}#reviewPanel input{max-width:100%}#reviewOutcome[data-status=refused]{color:#9f341d}#reviewOutcome[data-status=matched]{color:var(--accent)}#reviewOutcome{display:block;margin:12px 0 0;color:var(--ink)}body.readOnly .tools,body.readOnly .grid,body.readOnly footer{display:none}body.readOnly #reviewPanel{margin-top:18px}
+#ruat-licenses{margin:14px 0 0;padding:10px 14px;border:1px solid var(--line);background:white;color:var(--ink)}#ruat-licenses summary{cursor:pointer;font-weight:600}
+#ruat-license-text{width:auto;max-width:100%;max-height:none;text-align:left;border-right:0;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;overflow:visible;user-select:text;padding:10px 0}
 </style></head>
 <body>
 <header><div><svg viewBox="0 0 40 36" class="logo" aria-hidden="true"><path d="M1 20h6l6-15 9 26 6-17 4 6h7" fill="none" stroke="#62e3c2" stroke-width="3.5" stroke-linejoin="round"/></svg><span class="brand">RUAT</span><span class="version">v%%version%%</span><small>科学计算工作区</small><span id="local" class="push">本地运行 · Rust</span></div></header>
 <main><div class="tools">
 <nav><button data-preset="filter">RC 工程</button><button data-preset="fit">电阻拟合</button><button data-preset="signal">衰减振荡</button><button data-preset="solve">线性方程</button><button data-preset="frequency">RC 频响</button><button data-preset="sparse">稀疏方程</button></nav>
-<div class="row"><button id="open">打开工程 / 工作区</button><input type="file" id="native" accept=".ruat,.ruws" hidden><button id="load">导入 CSV</button><input id="csv" type="file" accept=".csv,text/csv" hidden><button id="save">保存脚本</button><button id="help">使用说明</button></div>
+<div class="row"><button id="reviewShow">核对工程审核</button><button id="open">打开工程 / 工作区</button><input type="file" id="native" accept=".ruat,.ruws" hidden><button id="load">导入 CSV</button><input id="csv" type="file" accept=".csv,text/csv" hidden><button id="save">保存脚本</button><button id="help">使用说明</button></div>
 </div>
+<section id="reviewPanel" class="padded" hidden aria-labelledby="reviewHeader"><h2 id="reviewHeader">只读审核核对</h2>
+<p>选本机的工程（.ruaw）或科学工程（.rusp）。要核对是否收到预期的审核，请另外选择你独立保留的原生 JSON 回执。不会运行脚本或仿真，也不会修改文件。</p>
+<div class="row"><label>工程文件（最多 6 MiB）<input id="reviewArchive" type="file" accept=".ruaw,.rusp"></label><label>独立回执（可选，最多 1 MiB）<input id="reviewExpected" type="file" accept=".json"></label><button id="reviewCheck" class="run" disabled>只读核对</button><button id="reviewClear">清除选择</button></div>
+<output id="reviewOutcome" aria-live="polite">尚未选择工程。</output></section>
 <div class="grid">
 <div class="left">
 <section class="edit">
@@ -66,7 +73,7 @@ dialog{border:1px solid #c7d6df;border-radius:12px;color:var(--ink);width:min(65
 <div id="hint"></div>
 </section>
 <section id="checks"></section></div></div>
-<footer>RUAT / 自研计算内核　·　示例使用合成数据　·　所有计算在浏览器内完成，刷新页面将清空修改。</footer></main>
+<footer>RUAT / 自研计算内核　·　示例使用合成数据　·　所有计算在浏览器内完成，刷新页面将清空修改。</footer><details id="ruat-licenses"><summary>Software licenses / 软件许可</summary><pre id="ruat-license-text">%%DISTRIBUTION_LICENSE_TEXT%%</pre></details></main>
 <dialog id="popup"><div class="bar"><b id="caption"></b><button class="push" id="close">关闭</button></div><div id="detail"></div></dialog>
 <script>
 'use strict';
@@ -74,6 +81,7 @@ const $=id=>document.getElementById(id), canvas=document.querySelector('canvas')
 const filterProject=%%filter%%;
 const examples={filter:'% 电阻和电容来自工程工作区\n% 每行对应一个电阻，每列对应一个电容\n% 计算各组合的时间常数（毫秒）\ntau_ms = tau * 1000;\n',fit:%%fit%%,signal:%%signal%%,solve:%%solve%%,frequency:%%frequency%%,sparse:%%sparse%%};
 const drafts={...examples}, engineBytes=Uint8Array.from(atob('%%MODULE%%'),c=>c.charCodeAt(0));
+let fileRequest=0;
 let engine,preset='filter',fileData='',opened='',filename='',result=null,views=[],curve=null;
 const fmt=n=>Number(n.toPrecision(7)).toString();
 function compute(text,csv){
@@ -91,18 +99,20 @@ function updateLines(){
  $('lines').scrollTop=box.scrollTop;
 }
 function markDirty(){
+ ++fileRequest;
  drafts[preset]=$('source').value;updateLines();
  notify('脚本已修改，请重新运行',true);
  $('wave').disabled=$('export').disabled=$('snapshot').disabled=$('saveProject').disabled=true;
  $('values').replaceChildren();$('count').textContent='';$('checks').replaceChildren();
  $('metrics').replaceChildren();$('hint').textContent='等待计算';$('view').replaceChildren();curve=null;result=null;draw();
 }
-function choose(key){
+function choose(key,prepared=null){
+ ++fileRequest;
  preset=key;$('source').value=drafts[key];$('source').scrollTop=0;$('file').textContent=key==='native'?filename:key==='filter'?'filter.ruat':key+'.m';
  $('source').placeholder=key==='native'?'输入新表达式继续计算。每次运行均从打开时的变量开始。':'';
  $('reset').textContent=key==='native'?'恢复原文件':'恢复示例';
  document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.preset===key));
- updateLines();execute();
+ updateLines();renderCalculation(prepared);
 }
 function download(name,content){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type:'text/plain;charset=utf-8'}));
@@ -113,8 +123,30 @@ function entry(m,i,format=fmt){
  const re=format(m.data[i]);if(!m.imag)return re;
  const b=m.imag[i];return re+(b<0?' − ':' + ')+format(Math.abs(b))+'i';
 }
+// Dataset export, not the rounded display formatter. Ordinary decimal spellings stay unchanged.
+const downloadNumber=n=>Object.is(n,-0)?'-0':String(n);
+function downloadJson(data){
+ if(typeof JSON.rawJSON==='function'){
+  const minus=JSON.rawJSON('-0');
+  return JSON.stringify(data,(_,v)=>Object.is(v,-0)?minus:v,2);
+ }
+ // Older offline browsers: for this plain, inert WASM payload, two standard
+ // serializations differ only at the zero digit of a negative-zero number.
+ // No regex over keys, strings, exponents or captions; the witness is never exported.
+ let signed=false;
+ const plain=JSON.stringify(data,(_,v)=>{if(Object.is(v,-0))signed=true;return v},2);
+ if(!signed)return plain;
+ const witness=JSON.stringify(data,(_,v)=>Object.is(v,-0)?1:v,2);
+ if(plain.length!==witness.length)throw Error('无法无损导出 JSON');
+ const parts=[];let start=0;
+ for(let i=0;i<plain.length;i++)if(plain[i]!==witness[i]){
+  if(plain[i]!=='0'||witness[i]!=='1')throw Error('无法无损导出 JSON');
+  parts.push(plain.slice(start,i),'-0');start=i+1;
+ }
+ parts.push(plain.slice(start));return parts.join('');
+}
 function matrixCsv(m,values=null){
- let s='';for(let i=0;i<m.rows;i++)s+=(values?values.slice(i*m.cols,(i+1)*m.cols):Array.from({length:m.cols},(_,j)=>entry(m,i*m.cols+j,String))).join(',')+'\n';return s;
+ let s='';for(let i=0;i<m.rows;i++)s+=(values?values.slice(i*m.cols,(i+1)*m.cols).map(downloadNumber):Array.from({length:m.cols},(_,j)=>entry(m,i*m.cols+j,String))).join(',')+'\n';return s;
 }
 function button(text,fn){const b=document.createElement('button');b.className='link';b.textContent=text;b.onclick=fn;return b}
 function showVars(vars){
@@ -144,14 +176,15 @@ function showChecks(s){
  }
  root.append(table);
 }
-function execute(){
+function execute(){++fileRequest;renderCalculation(null)}
+function renderCalculation(prepared){
  if(!engine)return;
  const last=$('view').value;
  try{
    const src=$('source').value;
    const input=preset==='input'?fileData:preset==='native'?opened:preset==='filter'?filterProject:'';
    if(src.includes('\0')||input.includes('\0'))throw Error('不支持二进制数据');
-   const r=compute(src,input);result=r;
+   const r=prepared??compute(src,input);result=r;
    const vars=r.workspace.variables;
    showVars(vars);showChecks(r.simulation);
    views=[];
@@ -253,38 +286,89 @@ $('view').onchange=selectView;$('run').onclick=execute;
 $('save').onclick=()=>download(preset+'.m',$('source').value);
 $('export').onclick=()=>{
  const {workspace,simulation,waveform}=result;
- download('workspace.json',JSON.stringify({workspace,simulation,waveform},null,2));
+ download('workspace.json',downloadJson({workspace,simulation,waveform}));
 };
 $('snapshot').onclick=()=>download('workspace.ruws',result.snapshot);
 $('saveProject').onclick=()=>download('project.ruat',result.project);
-$('open').onclick=()=>$('native').click();
-$('native').onchange=async e=>{
- const f=e.target.files[0];if(!f)return;e.target.value='';
- if(!f.size||f.size>8*1024*1024){notify('请选择不超过 8 MiB 的工程或工作区',true);return}
+// The selected file is a candidate, not the current document. Keep the current tab,
+// editable draft and last result until the existing Rust engine accepts it.
+async function acceptNumericFile(event,key){
+ const epoch=++fileRequest, csv=key==='input', picker=event.target;
+ const f=picker.files[0];if(!f)return;picker.value='';
  try{
-   const text=new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer());
-   if(!/^(ruat 2|ruat-workspace [12])(\r?\n|$)/.test(text))throw Error('仅支持 ruat 2 工程或 .ruws 工作区。请先用 pack 打包旧模型。');
-   opened=text;filename=f.name;
-   examples.native=drafts.native='';
-   if(!$('nativeTab')){
-     const b=button('本地文件',()=>choose('native'));b.id='nativeTab';b.className='';b.dataset.preset='native';document.querySelector('nav').append(b);
-   }
-   choose('native');
- }catch(error){notify(error.message,true)}
-};
+  if(!engine)throw Error('引擎尚未准备好，请稍后重试');
+  const limit=(csv?4:8)*1024*1024;
+  if(!f.size||f.size>limit)throw Error(csv?'请选择不超过 4 MiB 的非空数值 CSV':'请选择不超过 8 MiB 的非空工程或工作区');
+  const bytes=await f.arrayBuffer();if(epoch!==fileRequest)return;
+  const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+  if(text.includes('\0'))throw Error('不支持二进制数据');
+  if(csv&&/^ruat/.test(text))throw Error('请使用“打开工程 / 工作区”');
+  if(!csv&&!/^(ruat 2|ruat-workspace [12])(\r?\n|$)/.test(text))throw Error('仅支持 ruat 2 工程或 .ruws 工作区。请先用 pack 打包旧模型。');
+  const draft=csv?'x = data(:,1);\nsummary = mean(data);\n':'';
+  const prepared=compute(draft,text); // once; rendering the accepted result must not run it again
+  if(csv)fileData=text;else{opened=text;filename=f.name}
+  examples[key]=drafts[key]=draft;
+  const id=csv?'inputTab':'nativeTab';
+  if(!$(id)){const tab=button(csv?'CSV':'本地文件',()=>choose(key));tab.id=id;tab.className='';tab.dataset.preset=key;document.querySelector('nav').append(tab)}
+  choose(key,prepared);
+ }catch(err){if(epoch===fileRequest)notify('未打开文件，原内容保留：'+err.message,true)}
+}
+function bindNumericPicker(buttonId,pickerId,key){
+ const picker=$(pickerId);
+ $(buttonId).onclick=()=>{++fileRequest;picker.click()};
+ picker.onchange=e=>acceptNumericFile(e,key);
+ picker.oncancel=()=>{++fileRequest};
+}
+bindNumericPicker('open','native','native');
+bindNumericPicker('load','csv','input');
 $('wave').onclick=()=>download('waveforms.csv',result.waveform);
 $('close').onclick=()=>$('popup').close();
 $('reset').onclick=()=>{drafts[preset]=examples[preset];choose(preset)};
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>choose(b.dataset.preset));
 $('help').onclick=()=>popup('使用说明',[
 '修改示例后点击运行，或按 Ctrl + Enter。','示例从空白工作区运行。切换页签保留草稿。','打开 .ruat 或 .ruws 后，可从文件中保存的变量继续计算。','保存工作区和另存工程均包含命令历史，分享前请检查。','导入 CSV 需无表头、仅数值，各行列数一致。','导入数据绑定为 data，可使用 data(:,1) 取第一列。','点击变量名称可查看内容，CSV 可单独下载。','','支持实数与复数矩阵、共轭转置和左除。复数可分别导出实部和虚部。','使用 complex、real、imag、abs、angle 处理复数，spmv 和 cg 接受三列稀疏坐标。','示例和 CSV 页的 Rfit 自动代入 RC 演示模型。','脚本使用 MATLAB 语法子集，数据导入与仿真绑定为 RUAT 功能。','结果不自动保存，请手动导出。'].join('\n'));
-$('load').onclick=()=>$('csv').click();
-$('csv').onchange=async e=>{
- const f=e.target.files[0];if(!f)return;e.target.value='';
- if(f.size>4194304||!f.size){notify('请选择不超过 4 MiB 的非空数值 CSV',true);return}
- const csv=await f.text();if(/^ruat/.test(csv)){notify('请使用“打开工程 / 工作区”',true);return}fileData=csv;examples.input='x = data(:,1);\nsummary = mean(data);\n';drafts.input=examples.input;
- if(!$('inputTab')){const b=button('CSV',()=>choose('input'));b.id='inputTab';b.className='';b.dataset.preset='input';document.querySelector('nav').append(b)}
- choose('input');
+let reviewGeneration=0;
+const reviewPanel=$('reviewPanel'), reviewOutcome=$('reviewOutcome');
+function chooseReview(){
+ ++fileRequest;
+ reviewPanel.hidden=false;
+ $('reviewArchive').focus();
+}
+function resetReview(clearAll=false){
+ ++reviewGeneration;
+ if(clearAll){$('reviewArchive').value='';$('reviewExpected').value=''}
+ const picked=$('reviewArchive').files.length>0;
+ $('reviewCheck').disabled=!engine||!picked;
+ reviewOutcome.textContent=picked?'待核对，本次尚无结果。':'尚未选择工程。';
+ reviewOutcome.dataset.status='none';
+}
+$('reviewShow').onclick=chooseReview;
+$('reviewClear').onclick=()=>resetReview(true);
+$('reviewArchive').onchange=()=>{$('reviewExpected').value='';resetReview()};
+$('reviewExpected').onchange=()=>resetReview();
+$('reviewCheck').onclick=async()=>{
+ const file=$('reviewArchive').files[0], expected=$('reviewExpected').files[0], epoch=++reviewGeneration;
+ if(!engine||!file){resetReview();return}
+ $('reviewCheck').disabled=true;
+ reviewOutcome.dataset.status='pending';reviewOutcome.textContent='正在本机核对…';
+ try{
+  if(!file.size||file.size>6*1024*1024)throw Error('工程必须为非空文件且不超过 6 MiB');
+  if(expected&&(!expected.size||expected.size>1024*1024))throw Error('独立回执必须为非空文件且不超过 1 MiB');
+  const [project,receipt]=await Promise.all([file.arrayBuffer(),expected?expected.arrayBuffer():new ArrayBuffer(0)]);
+  if(epoch!==reviewGeneration)return;
+  const n=5+project.byteLength+receipt.byteLength,at=engine.ruat_input(n);
+  if(!at)throw Error('输入超过本机检查容量');
+  const frame=new Uint8Array(engine.memory.buffer,at,n);frame[0]=expected?1:0;new DataView(frame.buffer,frame.byteOffset,5).setUint32(1,project.byteLength,true);
+  frame.set(new Uint8Array(project),5);frame.set(new Uint8Array(receipt),5+project.byteLength);
+  const start=engine.ruat_review_inspect(),len=engine.ruat_size();
+  const obj=JSON.parse(new TextDecoder().decode(new Uint8Array(engine.memory.buffer,start,len)));if(obj.error)throw Error(obj.error);
+  reviewOutcome.dataset.status=obj.external==='matched'?'matched':obj.internal==='content-matched'?'internal':'absent';
+  const coverage=obj.internal==='content-matched'?'审核覆盖 '+obj.covered_records+' / '+obj.selected_records+' 条锁定记录。':'未携带可复验的严格审核。';
+  const independently=obj.external==='matched'?'已匹配独立回执。':'未提供独立回执。';
+  reviewOutcome.textContent=obj.format+'：'+coverage+independently+'这不验证审核人身份、未覆盖参数或仿真结果。';
+ }catch(err){if(epoch===reviewGeneration){reviewOutcome.dataset.status='refused';reviewOutcome.textContent='未通过核对：'+err.message}}
+ finally{if(epoch===reviewGeneration)$('reviewCheck').disabled=false}
 };
-WebAssembly.instantiate(engineBytes,{}).then(({instance})=>{engine=instance.exports;choose('filter')}).catch(e=>notify('无法启动 WebAssembly，请用新版浏览器打开下载的文件。'+e.message,true));
+if(location.hash==='#review'){document.body.classList.add('readOnly');chooseReview()}
+WebAssembly.instantiate(engineBytes,{}).then(({instance})=>{engine=instance.exports;if(location.hash==='#review')resetReview();else choose('filter')}).catch(e=>notify('无法启动 WebAssembly，请用新版浏览器打开下载的文件。'+e.message,true));
 </script></body></html>

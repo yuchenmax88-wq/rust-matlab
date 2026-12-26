@@ -43,15 +43,17 @@ Assert-PlainDirectoryChain ([IO.Path]::GetDirectoryName($dest))
 if(Test-Path -LiteralPath $dest){throw 'Source inventory output already exists.'}
 Push-Location -LiteralPath $root
 try {
+    [void](Read-PortableReleaseLicense $root)
     $fixed=@(
-        'Cargo.toml','Cargo.lock','LICENSE',
+        'Cargo.toml','Cargo.lock','LICENSE','licenses/libm-0.2.15-LICENSE.txt','licenses/RUAT-DISTRIBUTION-LICENSES-v1.txt',
+        'validation/check_distribution_notices.py','validation/check_linux_portable_pilot.py',
         'src/report.html','tools/xlsx/XlsxPackage.cs',
         'ui/bridge.rs','ui/workbench.html','examples/offline.rs','data/catalog.tsv','projects/rc.ruat',
         'examples/fit.m','examples/solve.m','examples/signal.m','examples/frequency.m','examples/sparse.m',
         'desktop/build.ps1','desktop/model-library.tsv','desktop/portable-rust-inputs.txt',
         'desktop/portable-README.txt','desktop/portable-common.ps1','desktop/package-portable.ps1',
         'desktop/verify-portable.ps1','desktop/fingerprint-portable-source.ps1',
-        'desktop/measure-portable.ps1','desktop/probe-portable-builds.ps1'
+        'desktop/measure-portable.ps1','desktop/measure-app-start.ps1','desktop/probe-portable-builds.ps1'
     )
     foreach($name in $fixed){Add-ListedSource $name}
 

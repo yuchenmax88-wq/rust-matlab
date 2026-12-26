@@ -27,8 +27,7 @@ pub(crate) fn real_function(name: &str, mut args: Vec<Matrix>) -> Result<Matrix>
         if name == "spmv" {
             return a.product(&args[2]);
         }
-        let iters = n.min(crate::limits::LINEAR_WORK / (a.nnz() + 6 * n));
-        return Ok(a.solve_cg(&args[2], 1e-10, iters)?.solution);
+        return a.solve_script_cg(&args[2], 1e-10);
     }
     if name == "linspace" && args.len() == 3 {
         let (a, b, n) = (
@@ -78,27 +77,53 @@ pub(crate) fn real_function(name: &str, mut args: Vec<Matrix>) -> Result<Matrix>
         "sqrt" => m.map(f64::sqrt),
         "abs" => m.map(f64::abs),
         "transpose" => Ok(m.transpose()),
-        "inv" => m.power(-1.),
+        "inv" => m.power_script(-1.),
         "size" => Matrix::new(1, 2, vec![r as f64, c as f64]),
         "numel" => scalar((r * c) as f64),
         "sum" | "mean" => {
-            let div = if name == "mean" {
-                if r == 1 { c } else { r }
-            } else {
-                1
-            } as f64;
+            let mean = name == "mean";
             if r == 1 {
-                return scalar(m.values().iter().sum::<f64>() / div);
+                return scalar(reduce(m.values().iter().copied(), mean)?);
             }
             Matrix::new(
                 1,
                 c,
                 (0..c)
-                    .map(|j| (0..r).map(|i| m[(i, j)]).sum::<f64>() / div)
-                    .collect(),
+                    .map(|j| reduce((0..r).map(|i| m[(i, j)]), mean))
+                    .collect::<Result<_>>()?,
             )
         }
         "norm" if r == 1 || c == 1 => scalar(m.values().iter().fold(0f64, |x, y| x.hypot(*y))),
         _ => Err(format!("unsupported function or shape: {name}")),
     }
+}
+
+// Row vectors reduce to a scalar; each column of a multirow matrix shares
+// this same value operation, including the two planes of a complex matrix.
+fn reduce(mut lane: impl ExactSizeIterator<Item = f64>, mean: bool) -> Result<f64> {
+    use crate::dyadic::{ExactSum, RoundingError};
+    let count = lane.len();
+    if count == 1 {
+        return Ok(lane.next().expect("one element"));
+    }
+    let mut sum = ExactSum::default();
+    let mut only_negative_zero = true;
+    for x in lane {
+        only_negative_zero &= x.to_bits() == (-0.0_f64).to_bits();
+        sum.push(x);
+    }
+    if only_negative_zero {
+        return Ok(-0.);
+    }
+    (if mean {
+        sum.mean(count as u64)
+    } else {
+        sum.total()
+    })
+    .map_err(|error| match error {
+        RoundingError::BelowRange => "nonzero mean is below the representable f64 range".into(),
+        RoundingError::AboveRange => {
+            "non-finite value: check domain, scale and division by zero".into()
+        }
+    })
 }

@@ -5,6 +5,7 @@ enum Guard {
     NegativeInfinity,
     ThemeAuto,
     False,
+    Literal(&'static [u8]),
 }
 enum Shape {
     Vector,
@@ -13,6 +14,7 @@ enum Shape {
     Struct(&'static [(&'static str, Shape)]),
 }
 include!("payload_profile.rs");
+include!("payload_profile_v7.rs");
 fn floats(raw: &[u8], neg: bool) -> bool {
     raw.len().is_multiple_of(8)
         && raw.as_chunks::<8>().0.iter().all(|x| {
@@ -80,6 +82,7 @@ fn check(tag: Tag<'_>, s: &Shape) -> Result<Option<usize>> {
                 Guard::NegativeInfinity => floats(p.data, true),
                 Guard::False => p.data == [0],
                 Guard::ThemeAuto => p.data == [97, 0, 117, 0, 116, 0, 111, 0],
+                Guard::Literal(want) => p.data == *want,
             };
             if !ok {
                 return Err(no("payload-value"));
@@ -107,5 +110,33 @@ fn check(tag: Tag<'_>, s: &Shape) -> Result<Option<usize>> {
     Ok(None)
 }
 pub(super) fn verify(tag: Tag<'_>, i: u8) -> Result<Option<usize>> {
-    check(tag, &spec(i).ok_or(no("unknown-payload-rule"))?)
+    verify_profile(tag, i, Profile::LegacyV6)
+}
+pub(super) fn verify_profile(tag: Tag<'_>, i: u8, profile: Profile) -> Result<Option<usize>> {
+    let s = match profile {
+        Profile::LegacyV6 => spec(i),
+        Profile::WindowsV7 => spec_v7(i),
+    }
+    .ok_or(no("unknown-payload-rule"))?;
+    check(tag, &s)
+}
+pub(super) fn verify_datetime_default(tag: Tag<'_>, profile: Profile) -> Result<()> {
+    if profile == Profile::LegacyV6 {
+        verify(tag, 68)?;
+    } else {
+        check(
+            tag,
+            &Shape::Struct(&[
+                (
+                    "fmt",
+                    Shape::Primitive(4, [0, 0], 16, 0, Guard::Literal(b"")),
+                ),
+                (
+                    "tz",
+                    Shape::Primitive(4, [0, 0], 16, 0, Guard::Literal(b"")),
+                ),
+            ]),
+        )?;
+    }
+    Ok(())
 }

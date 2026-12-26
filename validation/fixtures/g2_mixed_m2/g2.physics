@@ -1,0 +1,10 @@
+ruat-physics 2
+time 4.76837158203125e-07 s 0.0006103515625 s
+ground G
+node X
+node Y
+capacitor C X G 0.00001 F 1 V
+inductor L X G 0.001 H 0 A
+resistor Rbase X G 220 ohm
+resistor Rd X Y 8 ohm
+switch S Y G schedule open 0.00007337 s closed 0.00024361 s open

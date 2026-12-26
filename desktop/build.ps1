@@ -5,6 +5,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+. (Join-Path $PSScriptRoot 'portable-common.ps1')
+[byte[]]$releaseLicense=Read-PortableReleaseLicense $root
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     $dev = Join-Path $env:LOCALAPPDATA 'ruat-dev'
     $localCargo = Join-Path $dev 'cargo\bin\cargo.exe'
@@ -18,7 +20,7 @@ $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $csc -PathType Leaf)) { throw 'The x64 .NET Framework compiler is unavailable.' }
 $dest = [IO.Path]::GetFullPath($OutputDirectory)
 $target = [IO.Path]::GetFullPath($TargetDirectory)
-foreach ($name in @('RUAT.Workbench.exe','ruat.exe')) {
+foreach ($name in @('RUAT.Workbench.exe','ruat.exe','LICENSE.txt')) {
     if (Test-Path -LiteralPath (Join-Path $dest $name)) { throw 'Select a fresh output directory; existing programs are not replaced.' }
 }
 [void][IO.Directory]::CreateDirectory($dest)
@@ -83,6 +85,8 @@ try {
     & $csc @compilerFlags /nologo /codepage:65001 /langversion:5 /target:winexe /platform:x64 /optimize+ /warnaserror+ "/out:$app" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll $resources $sources $interopSource
     if ($LASTEXITCODE -ne 0) { throw 'Windows workbench compilation failed.' }
     [IO.File]::Copy((Join-Path $target 'release\ruat.exe'), (Join-Path $dest 'ruat.exe'), $false)
+    $licenseStream=[IO.FileStream]::new((Join-Path $dest 'LICENSE.txt'),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try { $licenseStream.Write($releaseLicense,0,$releaseLicense.Length); $licenseStream.Flush($true) } finally { $licenseStream.Dispose() }
     Write-Output $app
 }
 finally {

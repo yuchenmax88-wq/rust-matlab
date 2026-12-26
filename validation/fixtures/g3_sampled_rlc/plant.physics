@@ -1,0 +1,10 @@
+ruat-physics 2
+time 0.0009765625 s 0.25 s
+ground G
+node B
+node U
+node X
+voltage Vsrc U G -0.3125 V
+resistor Feed U B 1.75 ohm
+capacitor Ct X G 0.15625 F -0.21875 V
+inductor Lc B X 0.375 H 0.11875 A

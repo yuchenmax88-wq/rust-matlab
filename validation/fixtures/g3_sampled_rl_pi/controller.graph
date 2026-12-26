@@ -1,0 +1,19 @@
+ruat-graph 1
+time 0.03125 0.25
+solver discrete
+block sense constant A 0
+block reference constant A 0.2125
+block error sum A +-
+block p gain V 2.625 V/A A
+block ki gain V/s 4.75 V/A/s A
+block integral discrete_integrator V 0.03125 -0.145
+block drive sum V ++
+block command scope V
+wire reference error.0
+wire sense error.1
+wire error p
+wire error ki
+wire ki integral
+wire p drive.0
+wire integral drive.1
+wire drive command

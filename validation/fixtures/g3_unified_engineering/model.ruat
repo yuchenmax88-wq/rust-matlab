@@ -1,0 +1,11 @@
+ruat 1
+step 0.00001 500
+use U input
+use R board.R
+use C board.C
+state Vc 0 V
+let I = (U-Vc)/R
+rate Vc = I/C
+trace Vc V
+trace I A
+check Vc 500 4.966310265004573 1e-8

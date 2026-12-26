@@ -4,7 +4,8 @@
 #[path = "../../slx-r2024b/src/pipeline/opc_token.rs"]
 mod opc_token;
 
-use ruat::exchange::mlx_headers::{Member as Header, inspect_mlx};
+use ruat::exchange::mlx_headers::{Member as Header, Metadata, inspect_mlx};
+pub mod source;
 use ruat_slx_members::{Member, decode_members};
 use std::{
     io::{self, Read, Seek, SeekFrom},
@@ -294,7 +295,23 @@ fn code_text(doc: &[u8]) -> Result<Preview> {
     })
 }
 
-pub fn preview(reader: &mut (impl Read + Seek), len: u64) -> Result<Preview> {
+// Separate explicit transport profiles. Do not infer a profile from bytes.
+#[derive(Clone, Copy)]
+enum WireProfile {
+    LegacyMarked,
+    OrdinaryR2024b,
+}
+struct SelectedDocs {
+    metadata: Metadata,
+    types: Vec<u8>,
+    rels: Vec<u8>,
+    doc: Vec<u8>,
+}
+fn selected_document(
+    reader: &mut (impl Read + Seek),
+    len: u64,
+    profile: WireProfile,
+) -> Result<SelectedDocs> {
     if len > INPUT_LIMIT {
         return Err(fail("package", "input limit"));
     }
@@ -312,12 +329,12 @@ pub fn preview(reader: &mut (impl Read + Seek), len: u64) -> Result<Preview> {
         let mut c = [0; 46];
         read_at(reader, h.central_offset, &mut c)
             .map_err(|_| fail(role, "short central header"))?;
-        if h.local_version != if role == TYPES { 20 } else { 45 }
+        let marked = matches!(profile, WireProfile::LegacyMarked) && role != TYPES;
+        if h.local_version != if marked { 45 } else { 20 }
             || h.central_version != 20
             || h.flags != 0
             || h.method != 8
-            || (role == TYPES && h.local_marker_offset.is_some())
-            || (role != TYPES && h.local_marker_offset.is_none())
+            || h.local_marker_offset.is_some() != marked
             || c[4..6] != [0, 0]
             || c[36..42] != [1, 0, 0, 0, 0, 0]
             || h.member_start.checked_add(u64::from(h.compressed_size))
@@ -337,5 +354,15 @@ pub fn preview(reader: &mut (impl Read + Seek), len: u64) -> Result<Preview> {
     let rels = decode(reader, find(RELS)?, RELS)?;
     manifests(&types, &rels)?;
     let doc = decode(reader, find(DOCUMENT)?, DOCUMENT)?;
-    code_text(&doc)
+    Ok(SelectedDocs {
+        metadata: m,
+        types,
+        rels,
+        doc,
+    })
+}
+
+pub fn preview(reader: &mut (impl Read + Seek), len: u64) -> Result<Preview> {
+    let selected = selected_document(reader, len, WireProfile::LegacyMarked)?;
+    code_text(&selected.doc)
 }

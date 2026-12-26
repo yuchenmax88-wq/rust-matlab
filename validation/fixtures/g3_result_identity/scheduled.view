@@ -1,0 +1,11 @@
+ruat-wave-selection 1
+cap after voltage C1 A G V
+coil after current L1 B W A
+applied after voltage S1 U G V
+prior before voltage S1 U G V
+input after sampled-input L1 B W A
+command after command S2 W G V
+supply after source-delivered - - - W
+capEnergy after capacitor-energy - - - J
+coilEnergy after inductor-energy - - - J
+swAmp before current W1 X G A

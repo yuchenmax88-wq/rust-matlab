@@ -1,5 +1,5 @@
 //! Data-only snapshots. History is never evaluated while loading.
-use super::{LIMIT, Matrix, Numeric, Result, Workspace, number};
+use super::{LIMIT, Matrix, Numeric, Result, Workspace};
 use std::fmt::Write;
 
 fn unescape(raw: &str) -> Result<String> {
@@ -111,7 +111,7 @@ impl Workspace {
                 cols,
                 s.split(',')
                     .take(n + 1)
-                    .map(number)
+                    .map(crate::validation::finite_decimal)
                     .collect::<Result<Vec<_>>>()?,
             )
         };

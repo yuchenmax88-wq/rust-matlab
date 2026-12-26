@@ -1,5 +1,6 @@
 //! One-step kernels for explicit ODEs. A trial never commits the clock,
 //! signals or history. Time and step arguments are in seconds.
+use crate::portable_float::PortableFloat;
 use crate::{Matrix, Result};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -220,6 +221,12 @@ fn two_sum(a: f64, b: f64) -> (f64, f64) {
     let up = s - a;
     (s, (a - (s - up)) + (b - up))
 }
+/// Keep the unrounded part of an accepted increment. No part of this pair
+/// may escape into an unrelated integration or rejected step.
+pub(crate) fn add_increment(x: f64, low: f64, delta: f64, delta_low: f64) -> (f64, f64) {
+    let (s, err) = two_sum(x, delta);
+    two_sum(s, (err + delta_low) + low)
+}
 pub(crate) struct TrialStep {
     pub state: Vec<f64>,
     pub low: Vec<f64>,
@@ -395,9 +402,8 @@ impl Stepper {
                     a.iter().zip(k).map(|(c, d)| c * d[i]).sum::<f64>()
                 };
                 let delta = h * rate;
-                let delta_low = h.mul_add(rate, -delta) + h_low * rate;
-                let (s, err) = two_sum(x[i], delta);
-                let (v, r) = two_sum(s, (err + delta_low) + self.low(i));
+                let delta_low = h.fused_add(rate, -delta) + h_low * rate;
+                let (v, r) = add_increment(x[i], self.low(i), delta, delta_low);
                 if !v.is_finite() || !r.is_finite() {
                     return Err(TrialError::Numeric("non-finite solver state".into()));
                 }

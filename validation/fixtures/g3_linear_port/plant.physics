@@ -1,0 +1,12 @@
+ruat-physics 2
+time 0.0009765625 s 0.25 s
+ground G
+node A
+node B
+node U
+voltage Vsrc U G -0.3125 V
+resistor R0 U A 3.75 ohm
+resistor R1 A B 2.25 ohm
+resistor R2 B G 5.125 ohm
+capacitor C1 A G 0.1875 F -0.21875 V
+capacitor C2 G B 0.09375 F -0.10625 V

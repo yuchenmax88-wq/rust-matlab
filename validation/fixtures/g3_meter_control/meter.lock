@@ -1,0 +1,21 @@
+ruat-mixed-bindings 3
+profile native-oriented-with-meters
+solver native-unified-default
+ground Z
+nodes K S W X Y
+current-meter M X Z
+current-meter M2 K Z
+clock:step step@1
+clock:end end@1
+VS:S:Z:voltage-sine:offset offset@1
+VS:S:Z:voltage-sine:peak peak@1
+VS:S:Z:voltage-sine:frequency rate@1
+VS:S:Z:voltage-sine:phase phase@1
+Feed:S:X:resistance feed@1
+Pump:Z:K:dc-current ii@1
+Rw:W:Z:resistance rw@1
+Ry:Y:Z:resistance ry@1
+Cy:Y:Z:capacitance cy@1
+Cy:Y:Z:initial-voltage ic@1
+F:Z:Y:meter:M:X:Z:current-gain gain@1
+H:W:Z:meter:M:X:Z:transresistance trans@1

@@ -1,8 +1,8 @@
 //! Fixed owned profile: model-affecting auxiliaries are validated, not opened or restored.
+use super::Profile;
 use std::collections::BTreeMap;
 
-#[path = "profile_digest.rs"]
-mod profile_digest;
+use ruat::content_digest::sha256;
 
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Reject<'a> {
@@ -346,14 +346,40 @@ const SCALAR_TEMPLATE: &str = concat!(
 "#
 );
 
+// Saved R2024b Windows built-in scalar chain. The actual compiled witness
+// establishes the omitted default ports for these exact literals, not arbitrary
+// numeric values, blocks, or inherited settings.
+const WINDOWS20_SYSTEM: &str = concat!(
+    r#"<?xml version="1.0" encoding="utf-8"?>"#,
+    r#"<System>
+    <P Name="Location">$location</P><P Name="ReportName">simulink-default.rpt</P><P Name="SIDHighWatermark">3</P>
+    <Block BlockType="Constant" Name="Constant" SID="1"><P Name="Position">$posC</P><P Name="ZOrder">1</P><P Name="Value">2</P><P Name="SampleTime">1</P></Block>
+    <Block BlockType="Gain" Name="Gain" SID="2"><P Name="Position">$posG</P><P Name="ZOrder">2</P><P Name="Gain">-3</P></Block>
+    <Block BlockType="Outport" Name="Out1" SID="3"><P Name="Position">$posO</P><P Name="ZOrder">3</P></Block>
+    <Line><P Name="ZOrder">1</P><P Name="Src">1#out:1</P><P Name="Dst">2#in:1</P></Line>
+    <Line><P Name="ZOrder">2</P><P Name="Src">2#out:1</P><P Name="Dst">3#in:1</P></Line>
+    </System>"#
+);
 pub(super) fn scalar_system(raw: &[u8]) -> Result<'static, ScalarSystem> {
+    scalar_system_profile(raw, Profile::Legacy18)
+}
+pub(super) fn scalar_system_profile(raw: &[u8], profile: Profile) -> Result<'static, ScalarSystem> {
     const P: &str = SYSTEM_PART;
-    const T: &str = SCALAR_TEMPLATE;
+    let template = match profile {
+        Profile::Legacy18 => SCALAR_TEMPLATE,
+        Profile::Windows20 => WINDOWS20_SYSTEM,
+        Profile::Windows20Graph => {
+            return Err(Reject {
+                part: SYSTEM_PART,
+                reason: "wrong-scalar-profile",
+            });
+        }
+    };
     let got = scan(raw, LOW, None).ok_or(Reject {
         part: P,
         reason: "closed-system-xml",
     })?;
-    let want = scan(T.as_bytes(), LOW, None).ok_or(Reject {
+    let want = scan(template.as_bytes(), LOW, None).ok_or(Reject {
         part: P,
         reason: "profile-template",
     })?;
@@ -365,10 +391,11 @@ pub(super) fn scalar_system(raw: &[u8]) -> Result<'static, ScalarSystem> {
         return Err(mismatch);
     }
     let mut coords = [None; 3];
-    let mut constant = None;
-    let mut gain = None;
+    let mut constant = (profile == Profile::Windows20).then_some(2);
+    let mut gain = (profile == Profile::Windows20).then_some(-3);
     for (g, w) in got.iter().zip(want.iter()) {
         match (g, w) {
+            (Event::Text(x), Event::Text("$location")) if rect(x).is_some() => (),
             (Event::Text(x), Event::Text("$posC")) => coords[0] = rect(x),
             (Event::Text(x), Event::Text("$posG")) => coords[1] = rect(x),
             (Event::Text(x), Event::Text("$posO")) => coords[2] = rect(x),
@@ -395,7 +422,11 @@ pub(super) fn scalar_system(raw: &[u8]) -> Result<'static, ScalarSystem> {
     }
 }
 
+#[cfg(test)]
 pub(super) fn diagram(raw: &[u8]) -> Result<'static, ()> {
+    diagram_profile(raw, Profile::Legacy18)
+}
+pub(super) fn diagram_profile(raw: &[u8], profile: Profile) -> Result<'static, ()> {
     const PART: &str = "simulink/blockdiagram.xml";
     const T: &str = concat!(
         r#"<?xml version="1.0" encoding="utf-8"?>"#,
@@ -444,6 +475,7 @@ pub(super) fn diagram(raw: &[u8]) -> Result<'static, ()> {
     if got.len() != want.len()
         || !got.iter().zip(&want).all(|(a, b)| match (a, b) {
             (Event::Text(s), Event::Text("$uuid")) => uuid(s),
+            (Event::Text(s), Event::Text("glnxa64")) if profile.windows20() => *s == "win64",
             _ => a == b,
         })
     {
@@ -455,7 +487,11 @@ pub(super) fn diagram(raw: &[u8]) -> Result<'static, ()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn interface(raw: &[u8]) -> Result<'static, ()> {
+    interface_profile(raw, Profile::Legacy18)
+}
+pub(super) fn interface_profile(raw: &[u8], profile: Profile) -> Result<'static, ()> {
     const PART: &str = "simulink/graphicalInterface.json";
     const WANT:&[u8]=br#"{"GraphicalInterface":{"PreCompExecutionDomainType":"Unset","RootOutports":[{"ComplexityExpr":"0","DataTypeExpr":"double","DimensionsExpr":"[1]","Name":"Out1"}],"SimulinkSubDomainType":"Simulink","SolverName":"FixedStepDiscrete"}}"#;
     let denied = Reject {
@@ -478,7 +514,9 @@ pub(super) fn interface(raw: &[u8]) -> Result<'static, ()> {
             return Err(denied);
         }
     }
-    if quoted || canonical != WANT {
+    const WINDOWS20:&[u8]=br#"{"GraphicalInterface":{"PreCompExecutionDomainType":"Unset","RootOutports":[{"Name":"Out1"}],"SimulinkSubDomainType":"Simulink","SolverName":"FixedStepDiscrete"}}"#;
+    let want = if profile.windows20() { WINDOWS20 } else { WANT };
+    if quoted || canonical != want {
         return Err(denied);
     }
     Ok(())
@@ -554,13 +592,17 @@ fn config_fingerprint(events: &[Event<'_>]) -> [u8; 32] {
             }
         }
     }
-    profile_digest::sha256(&out)
+    sha256(&out)
 }
 
 /// A narrow authored fixture configuration profile. Source objects are not interpreted
 /// or copied to RUAT; only checked source time/solver and observation settings justify
 /// the stateless scalar projection. Everything else is an exact allowed event schema.
+#[cfg(test)]
 pub(super) fn config(raw: &[u8]) -> Result<'static, ()> {
+    config_profile(raw, Profile::Legacy18)
+}
+pub(super) fn config_profile(raw: &[u8], profile: Profile) -> Result<'static, ()> {
     const PART: &str = "simulink/configSet0.xml";
     const EXPECTED: [u8; 32] = [
         0x1a, 0xf3, 0x6b, 0x9f, 0x76, 0x99, 0x30, 0x3a, 0x8d, 0x32, 0x5d, 0x7d, 0x1f, 0x9e, 0x2a,
@@ -617,7 +659,11 @@ pub(super) fn config(raw: &[u8]) -> Result<'static, ()> {
         ("Simulink.DataIOCC", "SaveOutput", "on"),
         ("Simulink.DataIOCC", "SaveTime", "on"),
         ("Simulink.DataIOCC", "LoggingToFile", "off"),
-        ("Simulink.DataIOCC", "SignalLogging", "off"),
+        (
+            "Simulink.DataIOCC",
+            "SignalLogging",
+            if profile.windows20() { "on" } else { "off" },
+        ),
     ] {
         if owner_prop(&got, class, field) != Some(expected) {
             return Err(Reject {
@@ -626,7 +672,45 @@ pub(super) fn config(raw: &[u8]) -> Result<'static, ()> {
             });
         }
     }
-    if config_fingerprint(&got) != EXPECTED {
+    // Full separate canonical config identity. Only the approved stateless
+    // graph with no marked signals or data stores may use its logging defaults.
+    if profile.windows20() {
+        for (class, field, expected) in [
+            ("Simulink.SolverCC", "EnableMultiTasking", "off"),
+            ("Simulink.SolverCC", "ConcurrentTasks", "off"),
+            ("Simulink.DataIOCC", "Decimation", "1"),
+            ("Simulink.DataIOCC", "LimitDataPoints", "off"),
+            ("Simulink.DataIOCC", "DSMLogging", "on"),
+            ("Simulink.DataIOCC", "SaveState", "off"),
+            ("Simulink.DataIOCC", "SaveFinalState", "off"),
+            ("Simulink.DataIOCC", "ReturnWorkspaceOutputs", "on"),
+            ("Simulink.DataIOCC", "Refine", "1"),
+            (
+                "Simulink.OptimizationCC",
+                "DefaultUnderspecifiedDataType",
+                "double",
+            ),
+            ("SlCovCC.ConfigComp", "CovEnable", "off"),
+        ] {
+            if owner_prop(&got, class, field) != Some(expected) {
+                return Err(Reject {
+                    part: PART,
+                    reason: "unsupported-effective-settings",
+                });
+            }
+        }
+    }
+    const WINDOWS20_EXPECTED: [u8; 32] = [
+        0xbb, 0xeb, 0x3a, 0x81, 0xc6, 0x1e, 0x0a, 0x5c, 0xde, 0x77, 0xff, 0x31, 0x2e, 0xa9, 0x7c,
+        0x05, 0xca, 0x71, 0x8d, 0xf9, 0x79, 0xa0, 0xf4, 0xee, 0xd5, 0x9e, 0x15, 0xa9, 0xee, 0x71,
+        0xae, 0xe4,
+    ];
+    let expected = if profile.windows20() {
+        WINDOWS20_EXPECTED
+    } else {
+        EXPECTED
+    };
+    if config_fingerprint(&got) != expected {
         return Err(Reject {
             part: PART,
             reason: "unexpected-config-record",
@@ -753,3 +837,69 @@ pub(super) fn inspect_system(raw: &[u8]) -> Result<'static, super::Inspection> {
     }
     Ok(Inspection { nodes, wires })
 }
+
+pub(super) fn hdl(raw: &[u8]) -> Result<'static, ()> {
+    check(
+        "simulink/hdlParams.xml",
+        raw,
+        concat!(
+            r#"<?xml version="1.0" encoding="utf-8"?>"#,
+            r#"<HDLParams><Object ClassName="slprops.hdlmdlprops"><Array PropName="mdlProps" Type="Cell" Dimension="1*2"><Cell Class="char">HDLSubsystem</Cell><Cell Class="char">$bdroot</Cell></Array></Object></HDLParams>"#
+        ),
+        LOW,
+        None,
+    )
+}
+
+#[cfg(test)]
+mod profile_source_tests {
+    use super::*;
+
+    // These are semantic source-only unit fixtures, not genuine MATLAB
+    // packages or evidence that the absent legacy donor was replayed.
+    fn template(t: &str) -> String {
+        t.replace("$posC", "[1, 2, 3, 4]")
+            .replace("$posG", "[2, 3, 4, 5]")
+            .replace("$posO", "[3, 4, 5, 6]")
+            .replace("$location", "[0, 0, 10, 10]")
+            .replace("$constant", "7")
+            .replace("$gain", "-4")
+    }
+
+    #[test]
+    fn strict_separate_scalar_semantics() {
+        let legacy = template(SCALAR_TEMPLATE);
+        let modern = template(WINDOWS20_SYSTEM);
+        let a = scalar_system(legacy.as_bytes()).unwrap();
+        assert_eq!((a.constant, a.gain), (7, -4));
+        let b = scalar_system_profile(modern.as_bytes(), Profile::Windows20).unwrap();
+        assert_eq!((b.constant, b.gain), (2, -3));
+        assert!(scalar_system_profile(legacy.as_bytes(), Profile::Windows20).is_err());
+        assert!(scalar_system(modern.as_bytes()).is_err());
+        assert!(
+            scalar_system_profile(
+                modern.replace(">2</P>", ">9</P>").as_bytes(),
+                Profile::Windows20
+            )
+            .is_err()
+        );
+        assert!(
+            scalar_system_profile(
+                modern.replace("2#out:1", "2#out:2").as_bytes(),
+                Profile::Windows20
+            )
+            .is_err()
+        );
+        let good = concat!(
+            r#"<?xml version="1.0" encoding="utf-8"?>"#,
+            r#"<HDLParams><Object ClassName="slprops.hdlmdlprops"><Array PropName="mdlProps" Type="Cell" Dimension="1*2"><Cell Class="char">HDLSubsystem</Cell><Cell Class="char">$bdroot</Cell></Array></Object></HDLParams>"#
+        );
+        assert!(hdl(good.as_bytes()).is_ok());
+        assert!(hdl(good.replace("$bdroot", "external").as_bytes()).is_err());
+        assert!(hdl(good.replace("HDLSubsystem", "UnknownCode").as_bytes()).is_err());
+    }
+}
+
+#[path = "scalar_graph_v2.rs"]
+mod scalar_graph_v2;
+pub(super) use scalar_graph_v2::{GraphProof, NodeKind, parse_graph_v2};

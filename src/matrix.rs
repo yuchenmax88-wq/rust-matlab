@@ -1,8 +1,11 @@
 //! Finite real matrices. Script indexing is 1-based and follows column order.
 //! Row-major internal storage allows contiguous row operations.
+mod contraction;
+mod guarded;
+mod projection;
 use crate::limits::LINEAR_WORK as WORK;
 pub(crate) use crate::limits::MATRIX_ELEMENTS as LIMIT;
-use crate::{Result, number};
+use crate::{Result, validation::finite_decimal};
 use std::ops::{Index, IndexMut};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -90,7 +93,9 @@ impl Matrix {
                 if data.len() >= LIMIT {
                     return Err("CSV too large".into());
                 }
-                data.push(number(item.trim()).map_err(|e| format!("CSV row {}: {e}", i + 1))?);
+                data.push(
+                    finite_decimal(item.trim()).map_err(|e| format!("CSV row {}: {e}", i + 1))?,
+                );
             }
             if i == 0 {
                 cols = data.len()
@@ -145,6 +150,12 @@ impl Matrix {
         self.finite()
     }
     pub fn power(&self, exponent: f64) -> Result<Self> {
+        self.power_with(exponent, false)
+    }
+    pub(crate) fn power_script(&self, exponent: f64) -> Result<Self> {
+        self.power_with(exponent, true)
+    }
+    fn power_with(&self, exponent: f64, script: bool) -> Result<Self> {
         if let Ok(x) = self.scalar() {
             return Self::fill(1, 1, x.powf(exponent));
         }
@@ -157,7 +168,11 @@ impl Matrix {
             out[(i, i)] = 1.
         }
         let mut base = if exponent < 0. {
-            self.solve(&out)?
+            if script {
+                self.solve_script(&out)?
+            } else {
+                self.solve(&out)?
+            }
         } else {
             self.clone()
         };
@@ -174,10 +189,10 @@ impl Matrix {
     }
     pub(crate) fn binary(self, op: &str, rhs: Self) -> Result<Self> {
         if op == "\\" {
-            return self.solve(&rhs);
+            return self.solve_script(&rhs);
         }
         if op == "^" {
-            return self.power(rhs.scalar()?);
+            return self.power_script(rhs.scalar()?);
         }
         let a = self.data.len() == 1;
         let b = rhs.data.len() == 1;
@@ -207,25 +222,27 @@ impl Matrix {
         Self::new(m, n, result)
     }
     pub fn product(&self, b: &Self) -> Result<Self> {
-        if self.cols != b.rows {
-            return Err("matrix multiplication: inner dimensions differ".into());
-        }
-        let mut c = Self::fill(self.rows, b.cols, 0.)?;
-        if c.data.len() > WORK / self.cols {
-            return Err("product work limit".into());
-        }
-        for i in 0..self.rows {
-            for k in 0..self.cols {
-                let v = self[(i, k)];
-                for j in 0..b.cols {
-                    c[(i, j)] += v * b[(k, j)];
-                }
-            }
-        }
-        c.finite()
+        self.contraction(b, None)
     }
     /// Solve AX=B, or minimize ||AX-B|| for tall full-column-rank A.
     pub fn solve(&self, rhs: &Self) -> Result<Self> {
+        self.solve_inner(rhs, None, None)
+    }
+    fn solve_inner(
+        &self,
+        rhs: &Self,
+        alarm: Option<&mut bool>,
+        rook: Option<&mut guarded::Meter>,
+    ) -> Result<Self> {
+        self.solve_with_rhs(rhs, alarm, rook, None)
+    }
+    fn solve_with_rhs(
+        &self,
+        rhs: &Self,
+        mut alarm: Option<&mut bool>,
+        mut rook: Option<&mut guarded::Meter>,
+        tall: Option<projection::Domain>,
+    ) -> Result<Self> {
         if let Ok(x) = self.scalar() {
             return rhs.clone().map(|y| y / x);
         }
@@ -245,17 +262,91 @@ impl Matrix {
         if scale == 0. {
             return Err("singular zero matrix".into());
         }
-        let mut a = self.clone().map(|x| x / scale)?;
-        let mut b = rhs.clone().map(|x| x / scale)?;
-        let eps = 16. * f64::EPSILON * (m as f64);
-        for k in 0..n {
-            if m == n {
-                let mut pivot = k;
-                for i in k + 1..m {
-                    if a[(i, k)].abs() > a[(pivot, k)].abs() {
-                        pivot = i
+        let mut split = tall.map(|mode| projection::Split::new(n, p, mode));
+        let (mut a, mut b) = if tall.is_some() {
+            // An exactly zero DESIGN row adds a constant to the objective for every RHS.
+            // Decide on original coefficients, before division can erase a tiny nonzero.
+            // Leave row count/order and rank threshold untouched. RHS is a private copy:
+            // the workspace's complete observations remain available for reporting residuals.
+            debug_assert!(m > n);
+            let (mut a, mut b) = (self.clone(), rhs.clone());
+            for (i, (ar, br)) in a.data.chunks_mut(n).zip(b.data.chunks_mut(p)).enumerate() {
+                let mut active = false;
+                if let Some(s) = &mut split {
+                    // Inspect unscaled coefficients. For complex inputs the paired
+                    // columns represent ONE explicitly constructed original component.
+                    // Up to two original signed contributions share that owner.
+                    let mut parts = [(0usize, false); 2];
+                    let mut used = 0;
+                    for (k, x) in ar.iter_mut().enumerate() {
+                        if *x != 0. {
+                            active = true;
+                            if used < 2 {
+                                parts[used] = (k, x.is_sign_negative());
+                            }
+                            used += 1;
+                        }
+                        *x /= scale;
+                    }
+                    if used > 2 || (used == 2 && !s.pair(parts[0].0, parts[1].0)) {
+                        split = None;
+                    } else if used != 0 {
+                        s.observe(i, m, &parts[..used], br);
+                    }
+                } else {
+                    for x in ar {
+                        active |= *x != 0.;
+                        *x /= scale;
                     }
                 }
+                if active {
+                    for y in br {
+                        *y /= scale;
+                    }
+                } else {
+                    br.fill(0.);
+                }
+            }
+            (a, b.finite()?)
+        } else {
+            (
+                self.clone().map(|x| x / scale)?,
+                rhs.clone().map(|x| x / scale)?,
+            )
+        };
+        // Disjoint original supports already have their own exact route.
+        let coupled_script = tall.is_some() && split.is_none();
+        let split = split.filter(projection::Split::any);
+        let eps = 16. * f64::EPSILON * (m as f64);
+        let mut columns = rook.as_ref().map(|_| (0..n).collect::<Vec<_>>());
+        if let Some(f) = alarm.as_deref_mut() {
+            *f = self
+                .data
+                .iter()
+                .zip(&a.data)
+                .chain(rhs.data.iter().zip(&b.data))
+                .any(|(&u, &v)| u != 0. && v == 0.);
+        }
+        for k in 0..n {
+            if m == n {
+                let pivot = if let Some(fuel) = rook.as_deref_mut() {
+                    let (i, c) = guarded::rook(&a, k, fuel)?;
+                    if c != k {
+                        for z in 0..n {
+                            a.data.swap(z * n + k, z * n + c);
+                        }
+                        columns.as_mut().unwrap().swap(k, c);
+                    }
+                    i
+                } else {
+                    let mut p = k;
+                    for i in k + 1..m {
+                        if a[(i, k)].abs() > a[(p, k)].abs() {
+                            p = i;
+                        }
+                    }
+                    p
+                };
                 if a[(pivot, k)].abs() <= eps {
                     return Err(format!("singular or near-singular column {}", k + 1));
                 }
@@ -266,6 +357,13 @@ impl Matrix {
                     for j in 0..p {
                         b.data.swap(k * p + j, pivot * p + j)
                     }
+                }
+                if let Some(f) = alarm.as_deref_mut()
+                    && !*f
+                {
+                    *f = a.data[k * n + k..(k + 1) * n]
+                        .iter()
+                        .any(|v| !v.is_finite() || v.abs() * eps >= 1.);
                 }
                 for i in k + 1..m {
                     let factor = a[(i, k)] / a[(k, k)];
@@ -285,8 +383,11 @@ impl Matrix {
                 }
                 v[0] += norm.copysign(v[0]);
                 let beta = 2. / v.iter().map(|x| x * x).sum::<f64>();
-                for (mat, first) in [(&mut a, k), (&mut b, 0)] {
+                for (mat, first, is_rhs) in [(&mut a, k, false), (&mut b, 0, true)] {
                     for j in first..mat.cols {
+                        if is_rhs && split.as_ref().is_some_and(|s| s.selected(j)) {
+                            continue;
+                        }
                         let dot = beta * (k..m).map(|i| v[i - k] * mat[(i, j)]).sum::<f64>();
                         for i in k..m {
                             mat[(i, j)] -= dot * v[i - k]
@@ -297,11 +398,31 @@ impl Matrix {
         }
         for i in (0..n).rev() {
             for j in 0..p {
+                if split.as_ref().is_some_and(|s| s.selected(j)) {
+                    continue;
+                }
                 let sum = (i + 1..n).map(|k| a[(i, k)] * b[(k, j)]).sum::<f64>();
                 b[(i, j)] = (b[(i, j)] - sum) / a[(i, i)];
             }
         }
         b.data.truncate(n * p);
-        Self::new(n, p, b.data)
+        if let Some(s) = split {
+            s.finish(self, rhs, &mut b.data)?;
+        }
+        if let Some(order) = columns {
+            let mut out = Self::fill(n, p, 0.)?;
+            for (i, c) in order.into_iter().enumerate() {
+                out.data[c * p..(c + 1) * p].copy_from_slice(&b.data[i * p..(i + 1) * p]);
+            }
+            out.finite()
+        } else {
+            // Accept the original QR's finite output first; failure is not a
+            // license to replace a rank or arithmetic refusal with zero.
+            let mut out = Self::new(n, p, b.data)?;
+            if coupled_script {
+                projection::repair_null(self, rhs, &mut out);
+            }
+            Ok(out)
+        }
     }
 }

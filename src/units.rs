@@ -11,6 +11,15 @@ impl Dimension {
     pub fn exponents(self) -> [i16; 7] {
         self.0
     }
+    /// Squared dimension for the input of a real square root. The existing
+    /// ±64 exponent bound applies to both the output and its squared input.
+    pub fn square(self) -> Result<Self> {
+        let dims = self.0.map(|d| d * 2);
+        if dims.iter().any(|d| d.abs() > 64) {
+            return Err("unit exponent exceeds limit".into());
+        }
+        Ok(Self(dims))
+    }
     pub fn combine(self, rhs: Self, op: u8) -> Result<Self> {
         match op {
             b'+' | b'-' if self == rhs => Ok(self),
@@ -30,7 +39,7 @@ impl Dimension {
 }
 
 /// Named quantities add semantic checks beyond the seven SI exponents.
-/// General products/quotients remain dimension-only unless named below.
+/// Unit parsing retains its legacy categories; graph ports also carry compound factors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Ordinary,
@@ -39,6 +48,19 @@ pub enum Kind {
     AngularSpeed,
     Frequency,
     Boolean,
+    /// Graph-only supplementary angle/cycle exponents for an otherwise ordinary port.
+    /// The fixed v2 canvas/UI headers project this to Ordinary; original primitive
+    /// declarations remain the authority and their signatures are rebuilt on open.
+    CompoundFactors([i16; 2]),
+}
+impl Kind {
+    /// Coarse label used by legacy H2 displays, not a compatibility predicate.
+    pub fn legacy_graph_kind(self) -> Self {
+        match self {
+            Self::CompoundFactors(_) => Self::Ordinary,
+            kind => kind,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Unit {
@@ -48,8 +70,162 @@ pub struct Unit {
     offset: f64,
     kelvin: bool,
     ambiguous_signal: bool,
+    labels: [i32; 2],
 }
 
+/// Identity of a parameter across database revisions and grid replacements.
+/// Scale is deliberately absent (mV/deg and V/rad are the same quantity).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ParameterUnit {
+    dimension: Dimension,
+    kind: Kind,
+    labels: [i32; 2],
+}
+
+// Compile-time quantities carry named angle/cycle factors even through intermediate
+// products; SI exponents alone cannot distinguish cycles/s from radians/s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Quantity {
+    dimension: Dimension,
+    labels: [i32; 2],
+    temperature: Temperature,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Temperature {
+    Linear,
+    Point,
+    LegacyKelvin,
+}
+impl Quantity {
+    pub(crate) fn linear(dimension: Dimension) -> Self {
+        Self {
+            dimension,
+            labels: [0; 2],
+            temperature: Temperature::Linear,
+        }
+    }
+    pub(crate) fn from_unit(unit: Unit) -> Self {
+        Self {
+            dimension: unit.dimension,
+            labels: unit.labels,
+            temperature: if unit.affine() {
+                Temperature::Point
+            } else {
+                Temperature::Linear
+            },
+        }
+    }
+    // A bare Kelvin declaration in an old model didn't record point vs interval.
+    // Retain its direct display; never give this ambiguity to a computed difference.
+    pub(crate) fn model_input(unit: Unit) -> Self {
+        let mut q = Self::from_unit(unit);
+        if unit.kelvin {
+            q.temperature = Temperature::LegacyKelvin;
+        }
+        q
+    }
+    /// Full quantity signature actually inferred by the native equation
+    /// compiler, including legacy Kelvin ambiguity. Not an ontology for
+    /// physically different concepts that this model language cannot express.
+    pub(crate) fn trace_signature(self) -> ([i16; 7], [i32; 2], &'static str) {
+        let temperature = match self.temperature {
+            Temperature::Linear => "linear",
+            Temperature::Point => "absolute-point",
+            Temperature::LegacyKelvin => "legacy-K-point-or-interval",
+        };
+        (self.dimension.exponents(), self.labels, temperature)
+    }
+    pub(crate) fn graph_kind(self, legacy: Kind) -> Result<Kind> {
+        if self.labels == [0; 2] {
+            return Ok(legacy);
+        }
+        // A parsed symbol has <=96 bytes and |atom exponent| <=64. An inferred
+        // graph port combines at most two parsed symbols; even the loose bound
+        // 2*96*64 fits i16. Keep broader expression arithmetic in i32; never truncate.
+        let narrow = |v| i16::try_from(v).map_err(|_| "G_TYPE named graph exponent out of range");
+        let factors = [narrow(self.labels[0])?, narrow(self.labels[1])?];
+        Ok(if legacy == Kind::Ordinary {
+            Kind::CompoundFactors(factors)
+        } else {
+            legacy
+        })
+    }
+
+    // Preserve the historical canonical names of inferred gain inputs.
+    pub(crate) fn port_kind(self) -> Kind {
+        match (self.labels, self.dimension) {
+            ([1, 0], ONE) => Kind::Angle,
+            ([1, 0], Dimension([0, 0, -1, 0, 0, 0, 0])) => Kind::AngularSpeed,
+            ([0, 1], Dimension([0, 0, -1, 0, 0, 0, 0])) => Kind::Frequency,
+            _ => Kind::Ordinary,
+        }
+    }
+    pub(crate) fn dimension(self) -> Dimension {
+        self.dimension
+    }
+    pub(crate) fn accepts_display(self, unit: Unit) -> bool {
+        self.dimension == unit.dimension
+            && self.labels == unit.labels
+            && (!unit.affine() || self.temperature != Temperature::Linear)
+    }
+    pub(crate) fn rate(self) -> Result<Self> {
+        Self {
+            temperature: Temperature::Linear,
+            ..self
+        }
+        .combine(Self::linear(SECOND), b'/')
+    }
+    pub(crate) fn combine(self, rhs: Self, op: u8) -> Result<Self> {
+        use Temperature::*;
+        let dimension = self.dimension.combine(rhs.dimension, op)?;
+        let (labels, temperature) = match op {
+            b'+' | b'-' => {
+                if self.labels != rhs.labels {
+                    return Err("unit mismatch: incompatible named quantities".into());
+                }
+                let t = match (self.temperature, op, rhs.temperature) {
+                    (Point, b'+', Point) => {
+                        return Err("cannot add two absolute temperatures".into());
+                    }
+                    (Linear, b'-', Point) => {
+                        return Err(
+                            "cannot subtract an absolute temperature from an interval".into()
+                        );
+                    }
+                    (Point | LegacyKelvin, b'-', Point | LegacyKelvin) => Linear,
+                    (Point, _, _) | (_, _, Point) => Point,
+                    (LegacyKelvin, _, _) | (_, _, LegacyKelvin) => LegacyKelvin,
+                    _ => Linear,
+                };
+                (self.labels, t)
+            }
+            b'*' | b'/' => {
+                if self.temperature == Point || rhs.temperature == Point {
+                    return Err(
+                        "absolute temperature is not a linear operand; take a difference first"
+                            .into(),
+                    );
+                }
+                let mut labels = [0; 2];
+                for (i, label) in labels.iter_mut().enumerate() {
+                    *label = if op == b'*' {
+                        self.labels[i].checked_add(rhs.labels[i])
+                    } else {
+                        self.labels[i].checked_sub(rhs.labels[i])
+                    }
+                    .ok_or("named unit exponent exceeds limit")?;
+                }
+                (labels, Linear)
+            }
+            _ => unreachable!(),
+        };
+        Ok(Self {
+            dimension,
+            labels,
+            temperature,
+        })
+    }
+}
 #[derive(Clone, Copy)]
 enum AtomKind {
     Unity,
@@ -154,6 +330,7 @@ impl Unit {
                 offset,
                 kelvin: false,
                 ambiguous_signal: false,
+                labels: [0, 0],
             });
         }
         let mut dimension = ONE;
@@ -206,6 +383,7 @@ impl Unit {
             scale,
             offset: 0.,
             kelvin: (angle, time, frequency, kelvin, other) == (0, 0, 0, 1, false),
+            labels: [angle, frequency],
             ambiguous_signal: kind == Kind::Ordinary && (angle != 0 || frequency != 0),
         })
     }
@@ -213,13 +391,27 @@ impl Unit {
     /// Old project/database formats have no distinction between temperature
     /// scales and temperature intervals. Only those parameter APIs use this
     /// grouping, never graph ports (where K is linear).
-    pub(crate) fn legacy_parameter_kind(self) -> Kind {
-        if self.kelvin {
-            Kind::AbsoluteTemperature
-        } else {
-            self.kind
+    pub(crate) fn parameter_unit(self) -> ParameterUnit {
+        ParameterUnit {
+            dimension: self.dimension,
+            kind: if self.kelvin {
+                Kind::AbsoluteTemperature
+            } else {
+                self.kind
+            },
+            labels: self.labels,
         }
     }
+    /// Native ordinary parameters are linear quantities; the legacy parameter
+    /// table's temperature-point convention and special source fields do not apply.
+    pub(crate) fn matches_ordinary_linear(self, expected: Self) -> bool {
+        self.kind == Kind::Ordinary
+            && expected.kind == Kind::Ordinary
+            && !self.affine()
+            && !expected.affine()
+            && Quantity::from_unit(self) == Quantity::from_unit(expected)
+    }
+
     pub(crate) fn coherent(s: &str) -> Result<Dimension> {
         let u = Self::parse(s)?;
         if u.scale != 1. || u.offset != 0. {
@@ -252,11 +444,21 @@ impl Unit {
         if self.dimension != to.dimension {
             return Err("incompatible units".into());
         }
-        if (self.ambiguous_signal && to.kind != Kind::Ordinary)
-            || (to.ambiguous_signal && self.kind != Kind::Ordinary)
+        // A per-angle (or per-cycle) coefficient has no standalone conversion
+        // to its numerator: that would require the missing physical factor.
+        if (self.ambiguous_signal || to.ambiguous_signal)
+            && self.parameter_unit() != to.parameter_unit()
         {
             return Err(
                 "ambiguous angle or frequency units; use an explicit equivalent unit".into(),
+            );
+        }
+        // A term with Kelvin dimensions is not necessarily a temperature
+        // point. Only a declared point or the legacy pure-Kelvin scale may
+        // cross an origin offset. Linear-to-linear conversion does not use it.
+        if (self.affine() || to.affine()) && self.parameter_unit() != to.parameter_unit() {
+            return Err(
+                "absolute temperature conversion requires a declared temperature scale".into(),
             );
         }
         // The factor 2π is appropriate only for the explicitly named pair.
@@ -291,4 +493,50 @@ pub(crate) fn validate_value(symbol: &str, value: f64) -> Result<()> {
         return Err(format!("{symbol} must be positive"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod graph_factor_range {
+    use super::*;
+
+    #[test]
+    fn graph_projection_never_wraps_a_wider_expression_factor() {
+        let quantity = |labels| Quantity {
+            labels,
+            ..Quantity::linear(ONE)
+        };
+        for legacy in [Kind::Ordinary, Kind::Angle] {
+            for pair in [[32768, 0], [0, -32769], [i32::MAX, 1], [1, i32::MIN]] {
+                assert!(quantity(pair).graph_kind(legacy).is_err());
+            }
+        }
+        assert_eq!(
+            quantity([32767, -32768])
+                .graph_kind(Kind::Ordinary)
+                .unwrap(),
+            Kind::CompoundFactors([i16::MAX, i16::MIN])
+        );
+        // All expression steps retain wider checked i32 arithmetic, independent
+        // of graph storage. A representable intermediate outside i16 cannot
+        // disappear by projection; overflowing the wider sum fails separately.
+        assert!(
+            quantity([i32::MAX, 0])
+                .combine(quantity([1, 0]), b'*')
+                .is_err()
+        );
+        assert!(
+            quantity([i32::MIN, 0])
+                .combine(quantity([1, 0]), b'/')
+                .is_err()
+        );
+        let wide = quantity([32767, 0])
+            .combine(quantity([1, 0]), b'*')
+            .unwrap();
+        assert!(wide.graph_kind(Kind::Ordinary).is_err());
+        let restored = wide.combine(quantity([1, 0]), b'/').unwrap();
+        assert_eq!(
+            restored.graph_kind(Kind::Ordinary).unwrap(),
+            Kind::CompoundFactors([32767, 0])
+        );
+    }
 }

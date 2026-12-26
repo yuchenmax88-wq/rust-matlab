@@ -1120,5 +1120,6 @@ fn emit(
         waves: Waveforms::new(times, traces.into())?,
         audit,
         json,
+        canonical: false,
     })
 }

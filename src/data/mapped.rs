@@ -474,6 +474,13 @@ pub(super) fn read_original_samples(
 }
 
 impl<R: BufRead> GridRows for MappedCsv<'_, R> {
+    fn mapped_position(&self) -> Option<(usize, bool)> {
+        Some((
+            self.mapping.measurement_column,
+            self.mapping.format.has_header(),
+        ))
+    }
+
     fn channels(&self) -> &[Channel] {
         &self.channels
     }

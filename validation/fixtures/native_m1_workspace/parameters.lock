@@ -1,0 +1,15 @@
+ruat-mixed-bindings 1
+profile mixed-M1-six-branch
+solver native-unified-default
+clock:step outputStep@1
+clock:end endTime@1
+L:X:G:inductance coilL@1
+L:X:G:initial-current coilIC@1
+Rs:X:G:resistance shuntR@1
+C:Y:G:capacitance capC@1
+C:Y:G:initial-voltage capIC@1
+D:Y:G:saturation-current diodeIs@1
+D:Y:G:thermal-voltage diodeVt@1
+D:Y:G:max-newton-iterations diodeBudget@1
+R:X:Y:resistance seriesR@1
+F:X:G:sense:Y:G:transconductance sourceG@1

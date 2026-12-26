@@ -100,17 +100,90 @@ pub(super) fn utc_seconds(text: &str) -> Option<f64> {
         }
         (&tail[..cut], sign * (3600 * hours + 60 * minutes))
     };
-    let fraction = if fraction.is_empty() {
-        0.
+    let micros = if fraction.is_empty() {
+        0
     } else {
         let d = fraction.strip_prefix(b".")?;
         if !(1..=6).contains(&d.len()) {
             return None;
         }
-        digits(d)? as f64 / 10_f64.powi(d.len() as i32)
+        digits(d)? * [100_000, 10_000, 1_000, 100, 10, 1][d.len() - 1]
     };
     let days =
         days_before(year) - days_before(1970) + lengths[..month].iter().sum::<i64>() + day - 1;
     let unix = days * 86_400 + hour * 3600 + minute * 60 + sec - offset;
-    Some(unix as f64 + fraction)
+    if micros == 0 {
+        return Some(unix as f64);
+    }
+    // Year 1..9999 plus an admitted timezone offset keeps |Unix seconds|
+    // below 2^38 and |total microseconds| below 2^58. Normalize the sign
+    // on the integer clock before rounding, especially just before 1970.
+    let total = unix * 1_000_000 + micros;
+    Some(seconds_from_micros(total))
+}
+
+/// Correctly round the exact ratio total/1_000_000. No large products or
+/// intermediate floating timestamp additions. Whole-second input bypasses it.
+fn seconds_from_micros(total: i64) -> f64 {
+    let n = total.unsigned_abs();
+    if n <= 1 << 53 {
+        // Both operands are *exactly* representable: one final rounding.
+        return total as f64 / 1_000_000.;
+    }
+    // Outside the exact-integer cast range, all timestamps here are normal.
+    // floor(log2(1_000_000))=19; this first exponent is at most one too high.
+    let k0 = (63 - n.leading_zeros()) - 19;
+    let k = k0 - u32::from(n < (1_000_000u64 << k0));
+    // Scaled significand has 53 bits before rounding, numerator <2^73.
+    let scaled = u128::from(n) << (52 - k);
+    let q = (scaled / 1_000_000) as u64;
+    let r = scaled % 1_000_000;
+    let q = q + u64::from(r > 500_000 || (r == 500_000 && q & 1 != 0));
+    let bits = (u64::from(k + 1023) << 52) + (q - (1 << 52));
+    f64::from_bits((u64::from(total < 0) << 63) | bits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn original_microsecond_rounds_once_on_both_sides_of_the_epoch() {
+        for (s, t) in [
+            ("1969-12-31T23:59:59.999999Z", -0.000001_f64),
+            ("1970-01-01T07:59:59.999999+08:00", -0.000001_f64),
+            ("1970-01-01T00:00:00.000001Z", 0.000001_f64),
+            ("1969-12-31T23:59:59.999Z", -0.001_f64),
+            ("1969-12-31T23:59:59.0Z", -1.),
+        ] {
+            assert_eq!(parse_timestamp(s).unwrap().to_bits(), t.to_bits());
+        }
+    }
+    #[test]
+    fn distant_valid_microseconds_preserve_true_binary64_ties_and_range() {
+        // Independent oracle: the standard decimal-to-binary64 conversion
+        // of the exact signed integral microsecond count, expressed in seconds.
+        for magnitude in [
+            (1i64 << 53) - 1,
+            1i64 << 53,
+            (1i64 << 53) + 1,
+            (1i64 << 54) + 3,
+            253402300799999999,
+        ] {
+            for sign in [1, -1] {
+                let n = sign * magnitude;
+                let text = format!(
+                    "{}{}.{:06}",
+                    if sign < 0 { "-" } else { "" },
+                    magnitude / 1_000_000,
+                    magnitude % 1_000_000
+                );
+                assert_eq!(
+                    seconds_from_micros(n).to_bits(),
+                    text.parse::<f64>().unwrap().to_bits()
+                );
+            }
+        }
+        let a = parse_timestamp("9999-12-31T00:00:00Z").unwrap();
+        assert_eq!(a, parse_timestamp("9999-12-31T00:00:00.000001Z").unwrap());
+    }
 }

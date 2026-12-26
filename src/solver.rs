@@ -1,5 +1,6 @@
 use crate::Result;
 use crate::model::{Binding, Model};
+use crate::portable_float::PortableFloat;
 
 #[derive(Debug, Clone)]
 pub struct Trace {
@@ -40,6 +41,17 @@ impl Run {
             "fail"
         }
     }
+}
+// Below the normal range the usual FMA product residual can itself round
+// away. A nonzero subnormal-sized completed update must be exact on the
+// binary64 2^-1074 grid; otherwise explicitly refuse rather than certify
+// repeated rounded-zero (or rounded-up) motion.
+fn exact_tiny_product(a: f64, b: f64) -> bool {
+    let low_bit = |v| {
+        let (_, sig, shift) = crate::dyadic::parts(v);
+        shift + sig.trailing_zeros() as usize
+    };
+    low_bit(a) + low_bit(b) >= 1074
 }
 impl Model {
     /// Classical fourth order Runge-Kutta. Each stage sees the same snapshot of all states.
@@ -94,6 +106,8 @@ impl Model {
     ) -> Result<()> {
         let mut base: Vec<_> = self.states.iter().map(|s| v[s.index]).collect();
         let mut slopes = vec![[0.; 4]; base.len()];
+        // A fresh run / grid case starts with exactly the supplied state.
+        let mut low = vec![0.; base.len()];
         for sample in 0..=self.steps {
             let time = sample as f64 * self.dt;
             for (k, offset) in [0., 0.5, 0.5, 1.].into_iter().enumerate() {
@@ -102,7 +116,18 @@ impl Model {
                     let x = if k == 0 {
                         base[i]
                     } else {
-                        base[i] + self.dt * offset * slopes[i][k - 1]
+                        let h = self.dt * offset;
+                        let slope = slopes[i][k - 1];
+                        let delta = h * slope;
+                        // A trial can read the accepted low part but does not
+                        // mutate it. All RHS components use one RK stage snapshot.
+                        crate::ode::add_increment(
+                            base[i],
+                            low[i],
+                            delta,
+                            h.fused_add(slope, -delta),
+                        )
+                        .0
                     };
                     if !x.is_finite() {
                         return Err(format!("non-finite {} near step {sample}", st.name));
@@ -123,8 +148,28 @@ impl Model {
                 }
             }
             if sample != self.steps {
-                for (x, &[a, b, c, d]) in base.iter_mut().zip(&slopes) {
-                    *x += self.dt * ((a + d) / 6. + (b + c) / 3.);
+                for ((x, carry), &[a, b, c, d]) in base.iter_mut().zip(&mut low).zip(&slopes) {
+                    // These weights add to one. In the exactly equal-slope
+                    // case preserve the input, even at the ends of the range.
+                    let rate = if a == b && a == c && a == d {
+                        a
+                    } else {
+                        (a + d) / 6. + (b + c) / 3.
+                    };
+                    let delta = self.dt * rate;
+                    if rate != 0.
+                        && delta.abs() <= f64::MIN_POSITIVE
+                        && !exact_tiny_product(self.dt, rate)
+                    {
+                        return Err(format!(
+                            "RK4 increment below binary64 grid at step {sample}"
+                        ));
+                    }
+                    let tail = self.dt.fused_add(rate, -delta);
+                    (*x, *carry) = crate::ode::add_increment(*x, *carry, delta, tail);
+                    if !x.is_finite() || !carry.is_finite() {
+                        return Err(format!("non-finite state after step {sample}"));
+                    }
                 }
             }
         }

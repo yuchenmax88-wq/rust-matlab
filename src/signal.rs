@@ -1,7 +1,7 @@
 //! Multi-channel real samples sharing one strictly increasing time axis (seconds).
 use crate::{
-    Result, Run, Trace, Unit, identifier, number,
-    validation::{Metrics, Tolerance},
+    Result, Run, Trace, Unit, identifier,
+    validation::{Metrics, Tolerance, finite_decimal},
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -155,7 +155,7 @@ impl Waveforms {
                 if s.len() > 350 {
                     return Err("number too long".into());
                 }
-                number(s)
+                finite_decimal(s)
             };
             time.push(next()?);
             for ch in &mut channels {

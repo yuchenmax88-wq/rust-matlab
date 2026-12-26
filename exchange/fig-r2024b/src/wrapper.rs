@@ -4,7 +4,7 @@ mod graph;
 mod metadata;
 #[path = "payload.rs"]
 mod payload;
-use super::{MAT, Rejected, Result, Tag, exact, prefix, profile_envelope, read, u32_at};
+use super::{MAT, Profile, Rejected, Result, Tag, exact, prefix, profile_envelope, read, u32_at};
 use std::collections::BTreeSet;
 
 fn no(code: &'static str) -> Rejected {
@@ -132,6 +132,7 @@ fn link_preflight<'a>(
     root: (usize, usize),
     meta: Tag<'a>,
     tail: &[Tag<'a>],
+    profile: Profile,
 ) -> Result<CurveView<'a>> {
     let slots = cells.len();
     if !(40..=65536).contains(&link.len()) || u32_at(link, 0)? != 4 {
@@ -178,8 +179,8 @@ fn link_preflight<'a>(
 
     let saved = &link[r[2]..r[3]];
     let normal = &link[r[4]..r[5]];
-    let saved = sets(saved, true, &strings, slots)?;
-    let normal = sets(normal, false, &strings, slots)?;
+    let saved = sets_profile(saved, true, &strings, slots, profile)?;
+    let normal = sets_profile(normal, false, &strings, slots, profile)?;
     ownership(&objects, &saved, &normal, slots)?;
     let mut dyn_owned = vec![false; dynamic.len() / 8 - 1];
     for &[_, _, _, saved_id, normal_id, dyn_id] in &objects[1..] {
@@ -200,9 +201,13 @@ fn link_preflight<'a>(
         normal: &normal,
         cells,
     };
-    let roles = graph::role_ids(&context, root)?;
+    let roles = graph::role_ids(&context, root, profile)?;
     metadata::validate(&context, &saved, &roles, meta)?;
-    metadata::pools(&context, &saved, tail, graph::ALLOWED_CLASSES)?;
+    let classes = match profile {
+        Profile::LegacyV6 => graph::ALLOWED_CLASSES,
+        Profile::WindowsV7 => graph::ALLOWED_CLASSES_V7,
+    };
+    metadata::pools(&context, &saved, tail, classes, profile)?;
     curve_after_closure(&context, &roles)
 }
 
@@ -219,7 +224,17 @@ struct Prop<'a> {
 }
 type SetTable<'a> = Vec<Vec<Prop<'a>>>;
 
+#[cfg(test)]
 fn sets<'a>(data: &[u8], saved: bool, strings: &[&'a str], slots: usize) -> Result<SetTable<'a>> {
+    sets_profile(data, saved, strings, slots, Profile::LegacyV6)
+}
+fn sets_profile<'a>(
+    data: &[u8],
+    saved: bool,
+    strings: &[&'a str],
+    slots: usize,
+    profile: Profile,
+) -> Result<SetTable<'a>> {
     if data.get(..8) != Some(&[0; 8]) {
         return Err(no("property-table-prefix"));
     }
@@ -251,9 +266,18 @@ fn sets<'a>(data: &[u8], saved: bool, strings: &[&'a str], slots: usize) -> Resu
             if !keys.insert(key) {
                 return Err(no("invalid-property-name"));
             }
-            if is_callback(key) {
+            if is_callback(key)
+                && !(profile == Profile::WindowsV7
+                    && !saved
+                    && key == "CloseRequestFcn_IS"
+                    && raw_tag == 1)
+            {
                 return Err(no("serialized-callback"));
             }
+            // WindowsV7 permits this single key provisionally only. The closed
+            // Figure role must own it and check exact UTF-8 closereq bytes,
+            // dimensions and type; no other object or callback can pass. Nothing
+            // is interpreted or executed. The legacy rule has no exception.
             if saved && (n != 1 || key != "any" || raw_tag != 1) {
                 return Err(no("invalid-property-value-reference"));
             }
@@ -326,7 +350,24 @@ pub fn project_xy(bytes: &[u8]) -> Result<CurveView<'_>> {
         payload_at: range.start,
         data: &bytes[range],
     };
-    let root = single_field(make_matrix(e.graph), b"hgM_080000", b"GraphicsObjects")?;
+    let [legacy, _, meta, _] = exact(&bytes[128..], 128)?;
+    project_tagged(
+        legacy,
+        make_matrix(e.graph),
+        meta,
+        make_matrix(e.subsystem),
+        Profile::LegacyV6,
+    )
+}
+
+pub(super) fn project_tagged<'a>(
+    legacy: Tag<'a>,
+    graph: Tag<'a>,
+    meta: Tag<'a>,
+    primary: Tag<'a>,
+    profile: Profile,
+) -> Result<CurveView<'a>> {
+    let root = single_field(graph, b"hgM_080000", b"GraphicsObjects")?;
     let root_ref = opaque(root, b"matlab.graphics.internal.figfile.GraphicsObjects")?;
     let (n, at) = column(root_ref, 13, 6)?;
     let [reference] = exact(&root_ref.data[at..], root_ref.payload_at + at)?;
@@ -337,7 +378,7 @@ pub fn project_xy(bytes: &[u8]) -> Result<CurveView<'_>> {
     {
         return Err(no("root-reference"));
     }
-    let primary = single_field(make_matrix(e.subsystem), b"", b"MCOS")?;
+    let primary = single_field(primary, b"", b"MCOS")?;
     let wrapper = opaque(primary, b"FileWrapper__")?;
     let (n, at) = column(wrapper, 1, 1024)?;
     let pool = parts(&wrapper.data[at..], wrapper.payload_at + at, n)?;
@@ -350,7 +391,6 @@ pub fn project_xy(bytes: &[u8]) -> Result<CurveView<'_>> {
     if link.kind != 2 || link.data.len() != size {
         return Err(no("wrapper-link-vector"));
     }
-    let [legacy, _, meta, _] = exact(&bytes[128..], 128)?;
     let (_, at) = prefix(legacy)?;
     let [width, names] = exact(&legacy.data[at..], legacy.payload_at + at)?;
     if width.kind != 5 || width.data != [11, 0, 0, 0] || names.kind != 1 || names.data.len() != 55 {
@@ -373,6 +413,7 @@ pub fn project_xy(bytes: &[u8]) -> Result<CurveView<'_>> {
         graph::descriptor(root_ref, false)?,
         meta,
         &pool[n - 3..],
+        profile,
     )
 }
 
@@ -514,5 +555,57 @@ mod tests {
         let mut edited = a;
         edited[116..124].fill(0);
         assert_eq!(preflight(&edited), Err(no("subsystem-pointer")));
+    }
+}
+
+#[cfg(test)]
+mod passive_callback_source_tests {
+    use super::*;
+    #[test]
+    fn v7_provisional_key_never_widens_legacy_callback_gate() {
+        let mut bytes: Vec<u8> = [0u32, 0, 1, 1, 1, 0, 0, 0]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        bytes.truncate(24);
+        assert_eq!(
+            sets(&bytes, false, &["", "CloseRequestFcn_IS"], 1),
+            Err(no("serialized-callback"))
+        );
+        assert!(
+            sets_profile(
+                &bytes,
+                false,
+                &["", "CloseRequestFcn_IS"],
+                1,
+                Profile::WindowsV7
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            sets_profile(&bytes, false, &["", "OtherCallback"], 1, Profile::WindowsV7),
+            Err(no("serialized-callback"))
+        );
+        assert_eq!(
+            sets_profile(
+                &bytes,
+                true,
+                &["", "CloseRequestFcn_IS"],
+                1,
+                Profile::WindowsV7
+            ),
+            Err(no("serialized-callback"))
+        );
+        bytes[16..20].copy_from_slice(&2u32.to_le_bytes());
+        assert_eq!(
+            sets_profile(
+                &bytes,
+                false,
+                &["", "CloseRequestFcn_IS"],
+                1,
+                Profile::WindowsV7
+            ),
+            Err(no("serialized-callback"))
+        );
     }
 }

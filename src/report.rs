@@ -26,10 +26,11 @@ fn escape(text: &str) -> String {
 impl crate::catalog::Provenance {
     pub(crate) fn json_fields(&self) -> String {
         let mut fields = format!(
-            r#","record":{},"review":{},"conditions":{}"#,
+            r#","record":{},"review":{},"conditions":{},"review_evidence":{},"identity_verified":false"#,
             quote(&self.record),
             quote(&self.review),
-            quote(&self.conditions)
+            quote(&self.conditions),
+            quote(self.review_evidence())
         );
         if let Some((who, why)) = &self.audit {
             let _ = write!(
@@ -81,7 +82,7 @@ pub fn json(run: &Run) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        r#"{{"schema":1,"solver":"rk4","status":"{}","dt_s":{},"samples":{},"parameters":[{}],"checks":[{}]}}"#,
+        r#"{{"schema":1,"solver":"rk4","status":"{}","status_scope":"numerical_checks","dt_s":{},"samples":{},"parameters":[{}],"checks":[{}]}}"#,
         run.status(),
         run.dt,
         run.samples,
@@ -108,7 +109,7 @@ pub fn csv(run: &Run) -> String {
 pub fn html(run: &Run, project: &str) -> String {
     let mut s = include_str!("report.html").to_string();
     let (verdict, color) = match run.status() {
-        "pass" => ("检查通过", "#007663"),
+        "pass" => ("数值检查通过（不代表输入已经核验）", "#007663"),
         "fail" => ("检查失败", "#ba3b12"),
         _ => ("没有设置参考点", "#835215"),
     };
@@ -132,8 +133,16 @@ pub fn html(run: &Run, project: &str) -> String {
             escape(&p.id),
             escape(&match &p.provenance {
                 Some(meta) => format!(
-                    "{} [{}] {} ({})",
-                    meta.record, meta.review, p.source, meta.conditions
+                    "{} [记录标签：{}；审核材料：{}；身份未核验] {} ({})",
+                    meta.record,
+                    meta.review,
+                    match meta.review_evidence() {
+                        "provided" => "已提供",
+                        "missing" => "缺失",
+                        _ => "不适用",
+                    },
+                    p.source,
+                    meta.conditions
                 ),
                 None => p.source.clone(),
             })

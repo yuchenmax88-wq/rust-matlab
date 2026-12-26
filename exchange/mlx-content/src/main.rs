@@ -23,6 +23,12 @@ fn quote(s: &str) -> String {
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let cmd = args.next();
+    if cmd.as_ref().is_some_and(|x| x == "source-preview-r2024b") {
+        let report = ruat_mlx_content::source::command(args.collect())?;
+        writeln!(io::stdout().lock(), "{report}")
+            .map_err(|_| "P_MLX_R2024B stdout write failed".to_owned())?;
+        return Ok(());
+    }
     if cmd.as_ref().is_some_and(|x| x == "--help") && args.next().is_none() {
         println!("ruat-mlx-content preview INPUT.mlx");
         return Ok(());

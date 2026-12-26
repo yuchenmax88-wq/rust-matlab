@@ -1,0 +1,10 @@
+ruat-physics 2
+time 0.1 s 0.3 s
+ground G
+node C
+node B
+node CC
+voltage Collector CC G 5.7 V
+resistor RC CC C 100000 ohm
+current BIAS G B 1e-8 A
+bjt-npn Q C B G 1e-18 A 0.026 V 0.99 1 0.5 1

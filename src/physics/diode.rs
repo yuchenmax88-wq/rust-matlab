@@ -4,6 +4,7 @@ use super::{
     finite, grid, mul, name, quote, si,
 };
 use crate::Matrix;
+use crate::portable_float::PortableFloat;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
@@ -19,10 +20,10 @@ const PFX: &[&str] = &[
 
 #[derive(Debug)]
 pub(super) struct Device {
-    ends: [String; 2],
-    saturation: f64,
-    scale: f64,
-    iterations: usize,
+    pub(super) ends: [String; 2],
+    pub(super) saturation: f64,
+    pub(super) scale: f64,
+    pub(super) iterations: usize,
 }
 
 fn direct(tag: &str, quantity: [&str; 2], unit: &str) -> Result<f64> {
@@ -79,7 +80,7 @@ impl Device {
         self.law().envelope()
     }
 
-    fn current(&self, tag: &str, v: f64) -> Result<f64> {
+    pub(super) fn current(&self, tag: &str, v: f64) -> Result<f64> {
         self.law().current(tag, v)
     }
 
@@ -565,9 +566,9 @@ fn solve<'a>(model: &'a Physics, tag: &'a str, d: &'a Device) -> Result<Point<'a
         .zip(&unit)
         .map(|(&bias, &port)| {
             let per_volt = finite(port / rth, "diode voltage-constrained port basis")?;
-            let zero = finite((-per_volt).mul_add(voc, bias), "diode zero-drop state")?;
+            let zero = finite((-per_volt).fused_add(voc, bias), "diode zero-drop state")?;
             finite(
-                per_volt.mul_add(solution.proof.v, zero),
+                per_volt.fused_add(solution.proof.v, zero),
                 "diode voltage-constrained state",
             )
         })
@@ -634,7 +635,7 @@ fn solve<'a>(model: &'a Physics, tag: &'a str, d: &'a Device) -> Result<Point<'a
             continue;
         }
         let target = finite(
-            orientation.mul_add(solution.proof.v, voltage(&affine, other)),
+            orientation.fused_add(solution.proof.v, voltage(&affine, other)),
             "anchored diode terminal potential",
         )?;
         let delta = finite(target - affine[anchor], "diode component translation")?;
@@ -910,5 +911,6 @@ pub(super) fn run(model: &Physics, tag: &str, d: &Device) -> Result<PhysicsRun> 
         waves: Waveforms::new(times, traces.into())?,
         audit,
         json,
+        canonical: false,
     })
 }

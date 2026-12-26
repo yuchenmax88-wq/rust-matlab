@@ -1,0 +1,14 @@
+ruat-feedback-bindings 2
+profile sampled-current-RL-P
+solver native-unified-dense-be-zoh-1
+ports ordinary-SI-current-to-voltage-directed
+clock coincident-read-state-then-hold-right
+external-observation read-only
+sense storage-to-graph Lc X G
+drive graph-to-source Vsrc U G
+period-reference-gain period@1 setpoint@1 gain@1
+[controller-database]
+id	revision	value	unit	review	source	conditions
+period	1	0.03125	s	demo	Synthetic RL	Controller zero-order hold
+setpoint	1	0.2125	A	demo	Synthetic RL	Desired oriented inductor current
+gain	1	2.625	V/A	demo	Synthetic RL	Signed transresistance controller

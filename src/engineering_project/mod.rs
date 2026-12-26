@@ -1,12 +1,20 @@
 //! Source-preserving, versioned engineering project envelope. Pure parsing
 //! and simulation: no paths, file or process access in the Rust engine.
 mod binding_view;
+mod offline_review;
+pub use offline_review::inspect_portable_review;
 mod canvas;
 mod evidence;
+pub mod mixed_workspace;
+pub mod native_physics;
+pub mod sampled_feedback;
 mod science;
+pub mod trace_projection;
 pub use canvas::CanvasCheck;
 pub use evidence::{CheckReport, Evidence, Reference, ReferenceStatus};
-pub use science::{MAX_SCIENCE_PROJECT_BYTES, SCIENCE_PROJECT_HEADER, ScienceProject};
+pub use science::{
+    MAX_SCIENCE_PROJECT_BYTES, SCIENCE_PROJECT_HEADER, SCIENCE_REVIEW_HEADER, ScienceProject,
+};
 
 use crate::{
     Catalog, Model, PROJECT_LIMIT, Project, Result, Waveforms, Workspace,
@@ -18,6 +26,7 @@ use crate::{
 use std::{collections::BTreeMap, fmt::Write};
 
 pub const HEADER: &str = "ruat-workbench 1";
+pub const REVIEW_HEADER: &str = "ruat-workbench 2";
 pub const MAX_BYTES: usize = 96 * 1024 * 1024;
 const MAX_MODEL: usize = 128 * 1024;
 const MAX_META: usize = 16 * 1024;
@@ -31,6 +40,8 @@ pub enum Asset {
     Evidence,
     View,
     Canvas,
+    ReviewDecisions,
+    ReviewReceipt,
 }
 impl Asset {
     pub fn name(self) -> &'static str {
@@ -42,6 +53,8 @@ impl Asset {
             Self::Evidence => "evidence",
             Self::View => "view",
             Self::Canvas => "canvas",
+            Self::ReviewDecisions => "review-decisions",
+            Self::ReviewReceipt => "review-receipt",
         }
     }
     pub fn parse(s: &str) -> Result<Self> {
@@ -53,6 +66,8 @@ impl Asset {
             "evidence" => Ok(Self::Evidence),
             "view" => Ok(Self::View),
             "canvas" => Ok(Self::Canvas),
+            "review-decisions" => Ok(Self::ReviewDecisions),
+            "review-receipt" => Ok(Self::ReviewReceipt),
             _ => Err(format!("unknown project asset {s}")),
         }
     }
@@ -69,6 +84,8 @@ impl Asset {
             Self::Workspace => Workspace::FILE_LIMIT,
             Self::Reference => WAVE_BYTES,
             Self::Evidence => MAX_META,
+            Self::ReviewDecisions => 256 * 1024,
+            Self::ReviewReceipt => 1024 * 1024,
             Self::Canvas | Self::View => 1024 * 1024,
         }
     }
@@ -103,12 +120,20 @@ impl SourceAssets {
         if raw.len() > MAX_BYTES {
             return Err("project envelope exceeds byte limit".into());
         }
-        let Some(mut rest) = raw.strip_prefix(HEADER).and_then(|s| s.strip_prefix('\n')) else {
-            return Err("unsupported workbench project format (expected ruat-workbench 1)".into());
-        };
+        let (version, mut rest) = raw
+            .split_once('\n')
+            .ok_or("unsupported workbench project format")?;
+        if version != HEADER && version != REVIEW_HEADER {
+            return Err("unsupported workbench project format".into());
+        }
         let mut out = Self::default();
         loop {
             if rest == "end\n" {
+                let decisions = out.get(Asset::ReviewDecisions).is_some();
+                let receipt = out.get(Asset::ReviewReceipt).is_some();
+                if decisions != receipt || (version == REVIEW_HEADER) != decisions {
+                    return Err("C25_REVIEW_FORMAT v2 requires a decision and receipt pair; v1 cannot carry them".into());
+                }
                 return Ok(out);
             }
             let (line, body) = rest.split_once('\n').ok_or("truncated project framing")?;
@@ -130,8 +155,15 @@ impl SourceAssets {
             out.insert(kind, data.to_owned())?;
         }
     }
+    pub fn format(&self) -> &'static str {
+        if self.get(Asset::ReviewDecisions).is_some() || self.get(Asset::ReviewReceipt).is_some() {
+            REVIEW_HEADER
+        } else {
+            HEADER
+        }
+    }
     pub fn encode(&self) -> String {
-        let mut data = format!("{HEADER}\n");
+        let mut data = format!("{}\n", self.format());
         for (asset, s) in self.iter() {
             let _ = writeln!(data, "{} {}", asset.name(), s.len());
             data.push_str(s);
@@ -217,6 +249,25 @@ pub struct EngineeringProject {
     workspace: Option<Workspace>,
     reference: Option<Reference>,
     hierarchy: bool,
+    review_coverage: Option<(usize, usize)>,
+}
+fn receipt_line(s: &str) -> &str {
+    s.strip_suffix("\r\n")
+        .or_else(|| s.strip_suffix('\n'))
+        .unwrap_or(s)
+}
+fn carried_review(assets: &SourceAssets, engine: &Engine) -> Result<Option<(usize, usize)>> {
+    match (
+        assets.get(Asset::ReviewDecisions),
+        assets.get(Asset::ReviewReceipt),
+        engine,
+    ) {
+        (None, None, _) => Ok(None),
+        (Some(d), Some(r), Engine::Locked(p)) => {
+            Ok(Some(p.verify_carried_review(d, receipt_line(r))?))
+        }
+        _ => Err("C25_REVIEW_SCOPE need paired decision/receipt and a locked equation".into()),
+    }
 }
 impl EngineeringProject {
     pub fn compile(assets: SourceAssets) -> Result<Self> {
@@ -224,6 +275,7 @@ impl EngineeringProject {
         let source = assets.get(Asset::Model).ok_or("missing model asset")?;
         let (kind, engine) =
             source_engine(source, assets.get(Asset::Catalog)).map_err(|issue| issue.detail)?;
+        let review_coverage = carried_review(&assets, &engine)?;
         let external = assets
             .get(Asset::Workspace)
             .map(Workspace::parse)
@@ -249,6 +301,7 @@ impl EngineeringProject {
             workspace,
             reference,
             hierarchy,
+            review_coverage,
         })
     }
     pub fn open(bytes: &str) -> Result<Self> {
@@ -268,6 +321,20 @@ impl EngineeringProject {
     pub fn workspace(&self) -> Option<&Workspace> {
         self.workspace.as_ref()
     }
+    /// The same immutable version-locked equation used by the normal workbench run.
+    /// Other model variants have no exact record/revision grid contract.
+    pub fn locked_equation(&self) -> Option<&Project> {
+        if let Engine::Locked(p) = &self.engine {
+            Some(p.as_ref())
+        } else {
+            None
+        }
+    }
+    /// The unique validated attached or embedded workspace. Nothing in its history
+    /// is executed when handing the values to an explicitly invoked native script.
+    pub fn into_workspace(self) -> Option<Workspace> {
+        self.workspace
+    }
     pub fn encode(&self) -> String {
         self.assets.encode()
     }
@@ -280,6 +347,15 @@ impl EngineeringProject {
     pub fn evidence(&self) -> Option<&Evidence> {
         self.reference.as_ref().map(Reference::evidence)
     }
+    fn check_edit_lineage(&self, next: &Engine) -> Result<()> {
+        if let Engine::Locked(prev) = &self.engine {
+            let Engine::Locked(next) = next else {
+                return Err("C23_LOCKED_KIND source edit would discard the locked equation; create a separate project for another engine".into());
+            };
+            prev.check_source_edit(next)?;
+        }
+        Ok(())
+    }
     /// Checks draft model source against the current locked input assets. This
     /// does not run the model, check comparison evidence, update the canvas,
     /// modify the loaded snapshot or grant Save As permission.
@@ -289,6 +365,8 @@ impl EngineeringProject {
         }
         Asset::Model.validate(source)?;
         let (_, engine) = source_engine(source, self.assets.get(Asset::Catalog))?;
+        self.check_edit_lineage(&engine)?;
+        carried_review(&self.assets, &engine)?;
         if let Engine::Locked(project) = engine
             && project.workspace().is_some()
             && self.assets.get(Asset::Workspace).is_some()
@@ -322,7 +400,9 @@ impl EngineeringProject {
             }
             assets.insert(a, s.into())?;
         }
-        Self::compile(assets)
+        let next = Self::compile(assets)?;
+        self.check_edit_lineage(&next.engine)?;
+        Ok(next)
     }
     /// Produce a replacement for one cell in an attached workspace. The graph,
     /// comparison rules, canvas, and original archive are not changed.
@@ -382,6 +462,45 @@ impl EngineeringProject {
         Self::compile(assets)
     }
 
+    /// Return a separate v1 snapshot without portable decision/receipt evidence.
+    /// Retain every other asset and do not alter the locked records' local declarations.
+    pub fn detached_review_copy(&self) -> Result<Self> {
+        if self.review_coverage.is_none() {
+            return Err("C25_REVIEW_REQUIRED no carried review to detach".into());
+        }
+        let mut out = SourceAssets::default();
+        for (role, data) in self.assets.iter() {
+            if !matches!(role, Asset::ReviewDecisions | Asset::ReviewReceipt) {
+                out.insert(role, data.to_owned())?;
+            }
+        }
+        Self::compile(out)
+    }
+    /// An external decision receipt is an expected object, not a signature.
+    fn expect_review(&self, expected: &str) -> Result<(usize, usize)> {
+        let covered = self
+            .review_coverage
+            .ok_or("C25_REVIEW_REQUIRED project has no carried strict evidence")?;
+        let actual = self
+            .assets
+            .get(Asset::ReviewReceipt)
+            .expect("validated receipt");
+        if receipt_line(expected) != receipt_line(actual) {
+            return Err("C25_REVIEW_EXTERNAL expected receipt differs from the carried one".into());
+        }
+        Ok(covered)
+    }
+    pub fn match_review_receipt(&self, expected: &str) -> Result<String> {
+        let (covered, selected) = self.expect_review(expected)?;
+        let actual = self
+            .assets
+            .get(Asset::ReviewReceipt)
+            .expect("validated receipt");
+        Ok(format!(
+            r#"{{"schema":1,"status":"matched","covered_records":{covered},"selected_records":{selected},"reviewer_identity_verified":false,"receipt":{}}}"#,
+            receipt_line(actual)
+        ))
+    }
     pub fn inspection(&self) -> String {
         let items = self
             .assets
@@ -404,8 +523,18 @@ impl EngineeringProject {
         let evidence = self
             .evidence()
             .map_or_else(|| "null".into(), Evidence::json);
+        let blocker = self.graph().and_then(Graph::execution_blocker);
+        let status = if blocker.is_some() {
+            "inspect_only"
+        } else {
+            "validated"
+        };
+        let detail = blocker.map_or_else(String::new, |error| {
+            format!(r#","execution_blocker":{}"#, quote(error))
+        });
+        let coverage=self.review_coverage.map_or_else(String::new,|(n,m)| format!(r#","review_replay":{{"status":"content-matched","covered_records":{n},"selected_records":{m},"reviewer_identity_verified":false}}"#));
         format!(
-            r#"{{"schema":1,"status":"validated","model":{},"blocks":{blocks},"workspace_variables":{variables},"variables":[{shapes}],"assets":[{items}],"reference":{evidence}}}"#,
+            r#"{{"schema":1,"status":"{status}","model":{},"blocks":{blocks},"workspace_variables":{variables},"variables":[{shapes}],"assets":[{items}],"reference":{evidence}{detail}{coverage}}}"#,
             quote(self.kind.name())
         )
     }

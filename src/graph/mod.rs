@@ -15,7 +15,7 @@ use crate::{
     diagnostic::SourceDiagnostic,
     identifier, limits, number,
     ode::Solver,
-    units::{ONE, SECOND},
+    units::{ONE, Quantity, SECOND},
 };
 use blocks::Op;
 pub use properties::{GainParameter, GainPatch};
@@ -36,7 +36,7 @@ pub struct Port {
 impl Port {
     pub fn real(symbol: &str) -> Result<Self> {
         let unit = Unit::parse(symbol)?;
-        let kind = unit.kind;
+        let kind = Quantity::from_unit(unit).graph_kind(unit.kind)?;
         Ok(Self {
             dimension: unit.dimension,
             kind,
@@ -49,6 +49,12 @@ impl Port {
         }
         Unit::parse(symbol)?.to_si(value.scalar()?)
     }
+    fn from_quantity(quantity: Quantity, legacy: Kind) -> Result<Self> {
+        Ok(Self {
+            kind: quantity.graph_kind(legacy)?,
+            ..Self::derived(quantity.dimension())
+        })
+    }
     fn derived(dimension: Dimension) -> Self {
         Self {
             dimension,
@@ -56,7 +62,7 @@ impl Port {
             width: 1,
         }
     }
-    fn logic() -> Self {
+    pub(super) fn boolean() -> Self {
         Self {
             kind: Kind::Boolean,
             ..Self::derived(ONE)
@@ -105,6 +111,9 @@ pub struct Graph {
     slots: usize,
     sinks: Vec<usize>,
     guards: Vec<Guard>,
+    // Keep legacy authored documents inspectable, but never execute a
+    // physically different graph after a nonzero decimal has rounded to zero.
+    numeric_input_error: Option<String>,
 }
 fn solver(s: &[&str]) -> Result<Solver> {
     let m = match s {
@@ -148,7 +157,13 @@ fn schedule(blocks: &[Block], sources: &[Vec<(usize, usize)>]) -> Result<Vec<usi
     let mut order = Vec::new();
     while order.len() < blocks.len() {
         if let Some(i) = (0..blocks.len()).find(|&i| {
-            !done[i] && (!blocks[i].desc.direct || sources[i].iter().all(|&(j, _)| done[j]))
+            !done[i]
+                && match &blocks[i].op {
+                    // The accumulator output is registered, but its sampled
+                    // reset decision observes its gate at the current tick.
+                    Op::SampledIntegrator(_) => sources[i].get(1).is_none_or(|&(j, _)| done[j]),
+                    _ => !blocks[i].desc.direct || sources[i].iter().all(|&(j, _)| done[j]),
+                }
         }) {
             done[i] = true;
             order.push(i);
@@ -164,7 +179,9 @@ fn schedule(blocks: &[Block], sources: &[Vec<(usize, usize)>]) -> Result<Vec<usi
                 let (d, &(src, p)) = sources[i]
                     .iter()
                     .enumerate()
-                    .find(|&(_, &(j, _))| !done[j])
+                    .find(|&(q, &(j, _))| {
+                        !done[j] && !(q == 1 && matches!(blocks[i].op, Op::SampledIntegrator(_)))
+                    })
                     .ok_or("G_PLAN missing predecessor")?;
                 edges.push(format!(
                     "{}.{} -> {}.{}",
@@ -212,6 +229,11 @@ pub(crate) fn declared_port(
 
 impl Graph {
     /// The runtime waveform sinks in exactly the order GraphSession emits them.
+    /// An authored graph may remain inspectable even when its input cannot
+    /// be represented faithfully. Execution always refuses this condition.
+    pub fn execution_blocker(&self) -> Option<&str> {
+        self.numeric_input_error.as_deref()
+    }
     pub fn waveform_descriptions(&self) -> impl Iterator<Item = &Description> {
         self.sinks.iter().map(|&i| &self.blocks[i].desc)
     }
@@ -247,6 +269,7 @@ impl Graph {
         let mut nodes = BTreeMap::new();
         let mut wires = Vec::new();
         let mut events = BTreeMap::new();
+        let mut numeric_input_error = None;
         for (line, raw, s) in lines {
             if s.len() > 4096 {
                 return Err(SourceDiagnostic::new(
@@ -256,6 +279,27 @@ impl Graph {
                 ));
             }
             let fields: Vec<_> = s.split_whitespace().collect();
+            if numeric_input_error.is_none() {
+                // Only grammar positions containing numeric data are tested.
+                // Units, block IDs, ports and operation names are not numbers.
+                let candidates: &[&str] = match fields.as_slice() {
+                    ["time", args @ ..] => args,
+                    ["solver", _, args @ ..] => args,
+                    ["block", _, _, _, args @ ..] => args,
+                    ["event", _, _, _, args @ ..] => args,
+                    _ => &[],
+                };
+                for token in candidates.iter().flat_map(|s| s.split(',')) {
+                    if number(token).is_ok_and(|v| v == 0.)
+                        && crate::validation::finite_decimal(token).is_err()
+                    {
+                        numeric_input_error = Some(format!(
+                            "G_NUMERIC line {line}: nonzero graph literal underflows to zero: {token}"
+                        ));
+                        break;
+                    }
+                }
+            }
             let mut column = None;
             let mut parse = || -> Result<()> {
                 match fields.as_slice() {
@@ -405,6 +449,9 @@ impl Graph {
             slots,
             sinks,
             guards,
+            numeric_input_error,
         })
     }
 }
+
+pub(crate) use runtime::SampledController;

@@ -8,6 +8,7 @@ enum Rule {
     Unsupported,
 }
 include!("graph_profile.rs");
+include!("graph_profile_v7.rs");
 pub(super) fn descriptor(tag: Tag<'_>, empty: bool) -> Result<(usize, usize)> {
     let (n, at) = column(tag, 13, 6)?;
     let [raw] = exact(&tag.data[at..], tag.payload_at + at)?;
@@ -49,6 +50,7 @@ impl Context<'_, '_> {
 pub(super) fn role_ids(
     ctx: &Context<'_, '_>,
     root: (usize, usize),
+    profile: Profile,
 ) -> Result<BTreeMap<&'static str, usize>> {
     let mut roles = BTreeMap::new();
     let mut owners = BTreeSet::new();
@@ -56,7 +58,11 @@ pub(super) fn role_ids(
     let mut aliases = Vec::new();
     let mut widths = [None; 2];
     while let Some((role, (oid, cid))) = todo.pop_front() {
-        let spec = decl(role).ok_or(no("unknown-role"))?;
+        let spec = match profile {
+            Profile::LegacyV6 => decl(role),
+            Profile::WindowsV7 => decl_v7(role),
+        }
+        .ok_or(no("unknown-role"))?;
         let row = ctx.objects.get(oid).ok_or(no("object-id"))?;
         if oid == 0
             || row[0] != cid
@@ -77,11 +83,17 @@ pub(super) fn role_ids(
                 .rows
                 .binary_search_by_key(&p.key, |row| row.0)
                 .map_err(|_| no("role-keys"))?;
-            match (prop_rule(spec.rows[i].1), &p.value) {
+            let rule = match profile {
+                Profile::LegacyV6 => prop_rule(spec.rows[i].1),
+                Profile::WindowsV7 => prop_rule_v7(spec.rows[i].1),
+            };
+            match (rule, &p.value) {
                 (Rule::Symbol(want), ValueRef::Symbol(got)) if want == *got => (),
                 (Rule::Immediate(want), ValueRef::Immediate(got)) if want == *got => (),
                 (Rule::Payload, ValueRef::Slot(slot)) if *slot < ctx.cells.len() => {
-                    if let Some(width) = payload::verify(ctx.cells[*slot], spec.rows[i].1)? {
+                    if let Some(width) =
+                        payload::verify_profile(ctx.cells[*slot], spec.rows[i].1, profile)?
+                    {
                         let axis = match (role, p.key) {
                             ("line", "XData_I") => 0,
                             ("line", "YData_I") => 1,
@@ -97,7 +109,11 @@ pub(super) fn role_ids(
                     if !ctx.class_is(v.1, class) {
                         return Err(no("reference-class"));
                     }
-                    match (empty, target(role, p.key)) {
+                    let edge = match profile {
+                        Profile::LegacyV6 => target(role, p.key),
+                        Profile::WindowsV7 => target_v7(role, p.key),
+                    };
+                    match (empty, edge) {
                         (true, None) => (),
                         (false, Some(child))
                             if v.0 != 0
@@ -116,13 +132,21 @@ pub(super) fn role_ids(
             }
         }
     }
-    if roles.len() != 21
+    if roles.len()
+        != if profile == Profile::WindowsV7 {
+            22
+        } else {
+            21
+        }
         || aliases.len() != 1
         || aliases.iter().any(|(k, i)| roles.get(k) != Some(i))
     {
         return Err(no("role-closure"));
     }
-    if widths[0].is_none() || widths[0] != widths[1] {
+    if widths[0].is_none()
+        || widths[0] != widths[1]
+        || (profile == Profile::WindowsV7 && widths[0] != Some(4))
+    {
         return Err(no("coordinate-lengths"));
     }
     Ok(roles)

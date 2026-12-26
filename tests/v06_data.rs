@@ -228,3 +228,124 @@ fn ten_million_synthetic_points_with_analytic_reference() {
         report.rows
     );
 }
+
+#[test]
+fn stream_mean_retains_bipolar_residue_without_time_weighting_or_gap_bridging() {
+    for values in [
+        "0,10000000000000000\n1,1\n2,-10000000000000000\n",
+        "0,1\n0.125,-10000000000000000\n7,10000000000000000\n",
+        "0,-10000000000000000\n0.125,\n1,1\n6,\n7,10000000000000000\n",
+    ] {
+        let input = format!("time_s,x[V]\n{values}");
+        let report = analyze(Cursor::new(input), Window::new(0., 7., 2).unwrap()).unwrap();
+        let s = &report.series[0].statistics;
+        assert_eq!(s.mean.unwrap().to_bits(), (1.0_f64 / 3.).to_bits());
+        assert_eq!(s.valid, 3);
+    }
+}
+
+#[test]
+fn stream_mean_rejects_a_final_unrepresentable_residue_not_a_temporary_one() {
+    let w = Window::new(0., 9., 3).unwrap();
+    let err = analyze(
+        Cursor::new("time_s,safe[V],x[V]\n0,7,1\n1,7,5e-324\n2,7,-1\n3,7,\n"),
+        w,
+    )
+    .unwrap_err();
+    assert_eq!(
+        (err.kind, err.line, err.field),
+        (ErrorKind::MetricRange, Some(4), Some(3))
+    );
+    let recovered = analyze(Cursor::new("time_s,x[V]\n0,0\n1,5e-324\n2,1e-323\n"), w).unwrap();
+    assert_eq!(recovered.series[0].statistics.mean.unwrap().to_bits(), 1);
+    let zero = analyze(Cursor::new("time_s,x[V]\n0,1\n1,0\n2,-1\n"), w).unwrap();
+    assert_eq!(zero.series[0].statistics.mean.unwrap().to_bits(), 0);
+}
+
+#[test]
+fn trapezoids_retain_ordinary_bipolar_volt_seconds_and_time_difference_tail() {
+    let w = Window::new(0., 2., 2).unwrap();
+    let s = analyze(
+        Cursor::new("time_s,x[V]\n0,10000000000000000\n1,1\n2,-10000000000000000\n"),
+        w,
+    )
+    .unwrap();
+    assert_eq!(s.series[0].statistics.integral, Some(1.));
+    // Exact dt are 2^54+1 and 2^54-1. Both round to 2^54 by themselves.
+    let s = analyze(
+        Cursor::new("time_s,x[V]\n-18014398509481984,2\n1,0\n18014398509481984,-2\n"),
+        w,
+    )
+    .unwrap();
+    assert_eq!(s.series[0].statistics.integral, Some(2.));
+}
+#[test]
+fn trapezoids_refuse_only_final_below_range_area_and_keep_actual_last_interval_position() {
+    let w = Window::new(0., 1., 1).unwrap();
+    let err = analyze(
+        Cursor::new("time_s,x[V]\n0,0.5\n5e-324,0.5\n1e-323,\n1,5\n"),
+        w,
+    )
+    .unwrap_err();
+    assert_eq!(
+        (err.kind, err.line, err.field),
+        (ErrorKind::MetricRange, Some(3), Some(2))
+    );
+    let s = analyze(
+        Cursor::new("time_s,x[V]\n0,0.5\n5e-324,0.5\n1e-323,0.5\n"),
+        w,
+    )
+    .unwrap();
+    assert_eq!(s.series[0].statistics.integral.unwrap().to_bits(), 1);
+}
+
+#[test]
+fn stream_spread_half_a_subnormal_does_not_become_a_real_reported_bin() {
+    let offsets = [
+        -1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, 0, 0,
+        0, -1, 0,
+    ];
+    for extra in [0_i32, 1, -1] {
+        let mut csv = "time_s,v[V]\n".to_owned();
+        for (i, &x) in offsets.iter().enumerate() {
+            let v = f64::from_bits((4 + x + if i == 5 { extra } else { 0 }) as u64);
+            csv.push_str(&format!("{i},{v:e}\n"));
+        }
+        let x = analyze(Cursor::new(csv), Window::new(0., 31., 1).unwrap());
+        if extra == 0 {
+            let e = x.unwrap_err();
+            assert_eq!(
+                (e.kind, e.line, e.field),
+                (ErrorKind::MetricRange, Some(33), Some(2))
+            );
+        } else {
+            assert_eq!(
+                x.unwrap().series[0]
+                    .statistics
+                    .population_stddev
+                    .unwrap()
+                    .to_bits(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
+fn centered_squares_keep_their_finite_range_despite_rounded_welford_products() {
+    let csv = "time_s,x[V]\n0,-2.4631715998201012e154\n1,-2.4631715998201012e154\n2,-8.210571999400338e153\n";
+    let w = Window::new(0., 2., 2).unwrap();
+    let err = analyze(Cursor::new(csv), w).unwrap_err();
+    assert_eq!(
+        (err.kind, err.line, err.field),
+        (ErrorKind::MetricRange, Some(4), Some(2))
+    );
+    let safe = csv.replace("-8.210571999400338e153", "-8.210571999400344e153");
+    assert!(
+        analyze(Cursor::new(safe), w).unwrap().series[0]
+            .statistics
+            .population_stddev
+            .unwrap()
+            .is_finite()
+    );
+}

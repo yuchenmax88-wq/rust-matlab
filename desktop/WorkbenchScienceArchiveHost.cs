@@ -309,6 +309,15 @@ internal sealed partial class Workbench
         var rows=a.Preview.FirstRow.ToString(CultureInfo.InvariantCulture)+"–"+a.Preview.LastRow.ToString(CultureInfo.InvariantCulture);
         AddCaptionNode(node.Nodes,"Original data rows: "+rows,"原始数据行："+rows);
         node.Nodes.Add("Capture SHA-256: "+a.FigureCaptureDigest);
+        if(a.Frozen.FormatVersion==2)
+        {
+            var count=a.Frozen.CoveredRecords.ToString(CultureInfo.InvariantCulture)+"/"+
+                a.Frozen.SelectedRecords.ToString(CultureInfo.InvariantCulture);
+            AddCaptionNode(node.Nodes,"Internal decision replay: "+count+" selected records",
+                "已核对工程自带的审核记录："+count+" 条选中记录");
+            AddCaptionNode(node.Nodes,"No separately held receipt checked; reviewer identity not verified",
+                "未核对独立留存的回执；未认证审核人身份");
+        }
         if(a.EmbeddedModel)AddCaptionNode(node.Nodes,"Embedded engineering bytes retained; explicit read-only model view only",
             "完整保留内嵌工程字节；仅可显式只读查看模型源文");
         node.Expand();

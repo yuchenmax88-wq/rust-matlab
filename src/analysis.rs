@@ -11,11 +11,7 @@ pub fn execute(args: &[OsString]) -> Result<u8> {
         )?)
     };
     let arg = |i: usize| args[i].to_str().ok_or("invalid argument");
-    let num = |i: usize| {
-        arg(i)?
-            .parse::<f64>()
-            .map_err(|_| "expected numeric argument")
-    };
+    let num = |i: usize| ruat::validation::finite_decimal(arg(i)?);
     let waves = read(1)?;
     if args[0] == "sample" {
         let name = arg(2)?;

@@ -1,0 +1,12 @@
+ruat-graph 1
+time 0.03125 0.25
+solver discrete
+block command scope V
+block p gain V 2.625 V/A A
+block reference constant A 0.2125
+block error sum A +-
+block sense constant A 0
+wire reference error.0
+wire sense error.1
+wire error p
+wire p command

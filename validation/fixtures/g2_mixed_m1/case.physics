@@ -1,0 +1,11 @@
+ruat-physics 2
+time 5e-7 s 0.001 s
+ground G
+node X
+node Y
+inductor L X G 1 mH 0.02 A
+resistor Rs X G 1000 ohm
+capacitor C Y G 10 uF 0.6 V
+diode D Y G 1e-7 A 0.05 V
+resistor R X Y 3 ohm
+voltage-controlled-current F X G Y G 0.005 S

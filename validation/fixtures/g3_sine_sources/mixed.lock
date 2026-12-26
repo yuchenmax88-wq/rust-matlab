@@ -1,0 +1,19 @@
+ruat-mixed-bindings 2
+profile native-oriented-scalars
+solver native-unified-default
+ground Z
+nodes T U
+clock:step step@1
+clock:end horizon@1
+Feed:U:T:resistance feed@1
+Ct:T:Z:capacitance cap@1
+Ct:T:Z:initial-voltage ic@1
+Load:T:Z:resistance load@1
+Vdrive:U:Z:voltage-sine:offset vOffset@1
+Vdrive:U:Z:voltage-sine:peak vPeak@1
+Vdrive:U:Z:voltage-sine:frequency vRate@1
+Vdrive:U:Z:voltage-sine:phase vPhase@1
+Idrive:T:Z:current-sine:offset iOffset@1
+Idrive:T:Z:current-sine:peak iPeak@1
+Idrive:T:Z:current-sine:frequency iRate@1
+Idrive:T:Z:current-sine:phase iPhase@1

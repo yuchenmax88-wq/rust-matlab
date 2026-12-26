@@ -2,9 +2,9 @@
 use crate::expression::{Names, Program, Slot};
 use crate::{
     Catalog,
-    units::{SECOND, Unit},
+    units::{Quantity, SECOND, Unit},
 };
-use crate::{Result, identifier, number};
+use crate::{Result, identifier, validation::finite_decimal};
 
 #[derive(Debug)]
 pub(crate) struct State {
@@ -19,6 +19,7 @@ pub(crate) struct Observation {
     pub index: usize,
     pub unit: String,
     pub display: Unit,
+    pub quantity: Quantity,
 }
 
 #[derive(Debug)]
@@ -64,7 +65,11 @@ impl Model {
     pub fn parse(catalog: &Catalog, text: &str) -> Result<Self> {
         let mut model = Self::default();
         let mut names = Names::new();
-        bind(&mut names, "t", model.program.push(0., SECOND))?;
+        bind(
+            &mut names,
+            "t",
+            model.program.push(0., Quantity::linear(SECOND)),
+        )?;
         let mut lines = text
             .trim_start_matches('\u{feff}')
             .lines()
@@ -107,7 +112,7 @@ impl Model {
         let words: Vec<_> = head.split_whitespace().collect();
         match (words.as_slice(), expr) {
             (["step", h, n], None) if self.steps == 0 => {
-                self.dt = number(h)?;
+                self.dt = finite_decimal(h)?;
                 self.steps = n.parse().map_err(|_| "invalid step count")?;
                 if !(1e-15..=1e9).contains(&self.dt)
                     || !(1..crate::limits::SAMPLES).contains(&self.steps)
@@ -119,9 +124,10 @@ impl Model {
                 let part =
                     db.0.get(*id)
                         .ok_or_else(|| format!("no catalog entry {id}"))?;
+                let u = Unit::parse(&part.symbol)?;
                 let input = self
                     .program
-                    .push(Unit::parse(&part.symbol)?.to_si(part.value)?, part.unit);
+                    .push(u.to_si(part.value)?, Quantity::model_input(u));
                 bind(names, name, input)?;
                 self.bindings.push(Binding {
                     index: input.index,
@@ -135,7 +141,9 @@ impl Model {
             }
             (["state", name, raw, unit], None) => {
                 let u = Unit::parse(unit)?;
-                let slot = self.program.push(u.to_si(number(raw)?)?, u.dimension);
+                let slot = self
+                    .program
+                    .push(u.to_si(finite_decimal(raw)?)?, Quantity::model_input(u));
                 bind(names, name, slot)?;
                 self.states.push(State {
                     name: name.to_string(),
@@ -157,7 +165,7 @@ impl Model {
                     return Err(format!("repeated rate for {name}"));
                 }
                 let value = self.program.compile(rhs, names, line)?;
-                let wanted = names[*name].unit.combine(SECOND, b'/')?;
+                let wanted = names[*name].unit.rate()?;
                 if wanted != value.unit {
                     return Err(format!("unit mismatch in rate of {name}"));
                 }
@@ -168,7 +176,7 @@ impl Model {
                     .get(*name)
                     .ok_or_else(|| format!("unknown variable {name}"))?;
                 let display = Unit::parse(unit)?;
-                if val.unit != display.dimension {
+                if !val.unit.accepts_display(display) {
                     return Err(format!("unit mismatch in trace {name}"));
                 }
                 if self.traces.iter().any(|tr| tr.name == *name) {
@@ -178,6 +186,7 @@ impl Model {
                     name: name.to_string(),
                     unit: unit.to_string(),
                     display,
+                    quantity: val.unit,
                     index: val.index,
                 })
             }
@@ -188,14 +197,14 @@ impl Model {
                     .position(|tr| tr.name == *name)
                     .ok_or_else(|| format!("trace {name} before checking it"))?;
                 let sample = index.parse().map_err(|_| "invalid check index")?;
-                let tolerance = number(tol)?;
+                let tolerance = crate::validation::finite_decimal(tol)?;
                 if tolerance < 0. {
                     return Err("negative tolerance".into());
                 }
                 self.targets.push(Expected {
                     channel,
                     sample,
-                    value: number(expected)?,
+                    value: crate::validation::finite_decimal(expected)?,
                     tolerance,
                 });
             }

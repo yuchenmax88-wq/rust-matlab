@@ -1,14 +1,15 @@
-//! One independent time-domain sinusoid; no phasors or mixed-source model.
+//! Canonical time-domain sinusoid shared with unified physics, plus the bounded legacy AC runner.
 use super::*;
+use crate::portable_float::PortableFloat;
 use std::f64::consts::TAU;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Sinusoid {
-    offset_v: f64,
-    peak_v: f64,
-    frequency_hz: f64,
-    omega_rad_s: f64,
-    phase_rad: f64,
+    pub(super) offset: f64,
+    pub(super) peak: f64,
+    pub(super) frequency_hz: f64,
+    pub(super) omega_rad_s: f64,
+    pub(super) phase_rad: f64,
 }
 
 fn range_scalar(value: &str, unit: &str, expected: &str) -> Result<f64> {
@@ -18,17 +19,43 @@ fn range_scalar(value: &str, unit: &str, expected: &str) -> Result<f64> {
     })
 }
 
+/// Source parsing and workbench locks must resolve the same cyclic and angular
+/// binary64 values (round-tripping through only one may lose an ulp).
+pub(super) fn canonical_frequency(raw: f64, symbol: &str, frequency: Unit) -> Result<(f64, f64)> {
+    let (frequency_hz, omega_rad_s) = match frequency.kind {
+        Kind::Frequency if symbol.ends_with("Hz") && !symbol.contains(['*', '/', '^']) => {
+            let hz = frequency
+                .to_si(raw)
+                .map_err(|e| format!("P_AC_RANGE {e}"))?;
+            (hz, TAU * hz)
+        }
+        Kind::AngularSpeed if symbol == "rad/s" => (raw / TAU, raw),
+        _ => {
+            return Err(
+                "P_UNIT use explicit frequency Hz (including SI prefix) or literal rad/s".into(),
+            );
+        }
+    };
+    if !(0. < frequency_hz && frequency_hz <= 1_000_000.)
+        || !omega_rad_s.is_finite()
+        || omega_rad_s <= 0.
+    {
+        return Err("P_AC_RANGE source frequency must be in (0, 1 MHz]".into());
+    }
+    Ok((frequency_hz, omega_rad_s))
+}
 impl Sinusoid {
     pub(super) fn parse(
         offset: [&str; 2],
         peak: [&str; 2],
         freq: [&str; 2],
         phase: [&str; 2],
+        expected: &str,
     ) -> Result<Self> {
-        let offset_v = range_scalar(offset[0], offset[1], "V")?;
-        let peak_v = range_scalar(peak[0], peak[1], "V")?;
-        let (high, low) = (offset_v + peak_v, offset_v - peak_v);
-        if peak_v <= 0. || !high.is_finite() || !low.is_finite() || low == high {
+        let offset = range_scalar(offset[0], offset[1], expected)?;
+        let peak = range_scalar(peak[0], peak[1], expected)?;
+        let (high, low) = (offset + peak, offset - peak);
+        if peak <= 0. || !high.is_finite() || !low.is_finite() || low == high {
             return Err(
                 "P_AC_RANGE positive peak amplitude needs a finite representable offset envelope"
                     .into(),
@@ -36,27 +63,7 @@ impl Sinusoid {
         }
         let frequency = Unit::parse(freq[1]).map_err(|e| format!("P_UNIT {e}"))?;
         let raw = range_scalar(freq[0], "1", "1")?;
-        let (frequency_hz, omega_rad_s) = match frequency.kind {
-            Kind::Frequency if freq[1].ends_with("Hz") && !freq[1].contains(['*', '/', '^']) => {
-                let hz = frequency
-                    .to_si(raw)
-                    .map_err(|e| format!("P_AC_RANGE {e}"))?;
-                (hz, TAU * hz)
-            }
-            Kind::AngularSpeed if freq[1] == "rad/s" => (raw / TAU, raw),
-            _ => {
-                return Err(
-                    "P_UNIT use explicit frequency Hz (including SI prefix) or literal rad/s"
-                        .into(),
-                );
-            }
-        };
-        if !(0. < frequency_hz && frequency_hz <= 1_000_000.)
-            || !omega_rad_s.is_finite()
-            || omega_rad_s <= 0.
-        {
-            return Err("P_AC_RANGE source frequency must be in (0, 1 MHz]".into());
-        }
+        let (frequency_hz, omega_rad_s) = canonical_frequency(raw, freq[1], frequency)?;
         if !matches!(phase[1], "rad" | "deg") {
             return Err("P_UNIT source phase needs literal rad or deg".into());
         }
@@ -68,8 +75,8 @@ impl Sinusoid {
             return Err("P_AC_RANGE source phase magnitude may not exceed one turn".into());
         }
         Ok(Self {
-            offset_v,
-            peak_v,
+            offset,
+            peak,
             frequency_hz,
             omega_rad_s,
             phase_rad,
@@ -78,13 +85,21 @@ impl Sinusoid {
 
     pub(super) fn at(self, t: f64) -> Result<f64> {
         let angle = finite(
-            self.omega_rad_s.mul_add(t, self.phase_rad),
+            self.omega_rad_s.fused_add(t, self.phase_rad),
             "sinusoidal phase",
         )?;
         finite(
-            self.peak_v.mul_add(angle.sin(), self.offset_v),
-            "sinusoidal terminal voltage",
+            self.peak.fused_add(angle.sin(), self.offset),
+            "sinusoidal source value",
         )
+    }
+
+    pub(super) fn harmonics(self) -> [(f64, f64); 3] {
+        [
+            (0., self.offset),
+            (self.omega_rad_s, self.peak * self.phase_rad.sin()),
+            (self.omega_rad_s, self.peak * self.phase_rad.cos()),
+        ]
     }
 
     fn check_steps(self, grid: &[f64]) -> Result<()> {
@@ -99,8 +114,8 @@ impl Sinusoid {
         format!(
             r#"{{"source":{},"offset_v":{},"peak_amplitude_v":{},"frequency_hz":{},"angular_frequency_rad_s":{},"phase_rad":{}}}"#,
             quote(name),
-            self.offset_v,
-            self.peak_v,
+            self.offset,
+            self.peak,
             self.frequency_hz,
             self.omega_rad_s,
             self.phase_rad
@@ -251,6 +266,7 @@ impl Physics {
             waves: Waveforms::new(grid, traces)?,
             audit,
             json,
+            canonical: false,
         })
     }
 }

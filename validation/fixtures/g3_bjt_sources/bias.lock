@@ -1,0 +1,16 @@
+ruat-mixed-bindings 2
+profile native-oriented-scalars
+solver native-unified-default
+ground Z
+nodes B C E S
+clock:step step@1
+clock:end end@1
+VC:C:Z:dc-voltage railC@1
+VE:E:Z:dc-voltage railE@1
+VS:S:Z:dc-voltage railS@1
+RB:S:B:resistance rb@1
+Q:C:B:E:npn:saturation-current Qis@1
+Q:C:B:E:npn:thermal-voltage Qvt@1
+Q:C:B:E:npn:alpha-forward Qaf@1
+Q:C:B:E:npn:alpha-reverse Qar@1
+Q:C:B:E:npn:max-newton-iterations Qbudget@1

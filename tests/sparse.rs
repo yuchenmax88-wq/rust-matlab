@@ -98,3 +98,60 @@ fn cg_rejects_nonpositive_curvature_despite_positive_diagonal() {
     let e = a.solve_cg(&col(&[1., -1.]), 1e-8, 2).unwrap_err();
     assert!(e.contains("curvature"));
 }
+
+#[test]
+fn script_cg_equilibrates_scales_and_checks_original_rows() {
+    let mut w = Workspace::default();
+    // Frozen diagonal counterexample: a global residual alone used to
+    // report the second entry as 1e-11 instead of its exact value 1.
+    for input in [
+        "x=cg([1 1 1;2 2 1e-11],2,[1;1e-11])",
+        "x=cg([1 1 1e-11;2 2 1],2,[1e-11;1])",
+        "x=cg([1 1 1e-200;2 2 1e200],2,[1e-200;1e200])",
+        "x=cg([2 2 1e-11;1 1 1],2,[-1;1e-11])",
+        // A genuinely coupled, severely row-scaled SPD system.
+        "x=cg([1 1 2;1 2 1e-8;2 1 1e-8;2 2 2e-16],2,[2.00000001;1.00000002e-8])",
+    ] {
+        w.eval(input).unwrap();
+        let target = if input.contains("[-1;") {
+            [-1., 1.]
+        } else {
+            [1., 1.]
+        };
+        for (&value, expected) in w.get("x").unwrap().values().iter().zip(target) {
+            assert!((value - expected).abs() <= if input.contains("2e-16") { 2e-8 } else { 1e-10 });
+        }
+    }
+    // Reject nonsymmetric original data even when a scaling could hide it.
+    assert!(
+        w.eval("x=cg([1 1 1;2 2 1;1 2 0.1;2 1 0.2],2,[1;1])")
+            .is_err()
+    );
+}
+
+#[test]
+fn script_cg_preserves_resolved_small_rhs_row() {
+    let mut w = Workspace::default();
+    w.eval("y=9; x=cg([1 1 2;1 2 1;2 1 1;2 2 2;3 3 1],3,[1;2;1e-12])")
+        .unwrap();
+    let x = w.get("x").unwrap();
+    assert!((x.values()[0]).abs() < 1e-12 && (x.values()[1] - 1.).abs() < 1e-12);
+    assert!((x.values()[2] - 1e-12).abs() <= 1e-22);
+    // A separate invalid matrix must leave prior workspace values intact.
+    let old = x.clone();
+    assert!(
+        w.eval("z=21; x=cg([1 1 1;2 2 1;1 2 2;2 1 2],2,[1;-1])")
+            .is_err()
+    );
+    assert_eq!(w.get("x").unwrap(), &old);
+    assert!(w.get("z").is_err());
+}
+
+#[test]
+fn script_cg_preserves_representable_subnormal_original_rows() {
+    let mut w = Workspace::default();
+    for v in ["5e-324", "1e-320", "2e-308"] {
+        w.eval(&format!("x=cg([1 1 {v}],1,[{v}])")).unwrap();
+        assert_eq!(w.get("x").unwrap().scalar().unwrap(), 1.);
+    }
+}

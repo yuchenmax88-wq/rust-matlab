@@ -18,10 +18,10 @@ const MAX_PREVIEW_TIMES: usize = 512;
 const MAX_PREVIEW_CELLS: usize = 32_768;
 
 fn number(arg: &OsString) -> Result<f64> {
-    arg.to_str()
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|x| x.is_finite())
-        .ok_or_else(|| "expected a finite decimal for a legacy projection option".into())
+    let raw = arg
+        .to_str()
+        .ok_or("expected a finite decimal for a legacy projection option")?;
+    ruat::validation::finite_decimal(raw)
 }
 
 fn options(mut tail: &[OsString]) -> Result<ProjectionOptions> {

@@ -117,12 +117,21 @@ pub fn decode_members(archive: &[u8], members: &[Member]) -> Result<Vec<Vec<u8>>
 fn inflate(input: &[u8], out: &mut [u8], blocks_left: &mut usize) -> Result<(), Fault> {
     // No wrapped history, state deserialization, or continuation between members.
     const FLAGS: u32 = TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF | TINFL_FLAG_STOP_ON_BLOCK_BOUNDARY;
+    inflate_with_flags(input, out, blocks_left, FLAGS)
+}
+
+fn inflate_with_flags(
+    input: &[u8],
+    out: &mut [u8],
+    blocks_left: &mut usize,
+    flags: u32,
+) -> Result<(), Fault> {
     let mut state = DecompressorOxide::default();
     let (mut read, mut written) = (0usize, 0usize);
     for _ in 0..MEMBER_BLOCKS {
         *blocks_left = blocks_left.checked_sub(1).ok_or(Fault::BlockLimit)?;
         let tail = &input[read..];
-        let (status, used, made) = decompress(&mut state, tail, out, written, FLAGS);
+        let (status, used, made) = decompress(&mut state, tail, out, written, flags);
         if used > tail.len() || made > out.len() - written {
             return Err(Fault::InvalidStream);
         }
@@ -158,6 +167,9 @@ fn crc32(data: &[u8]) -> u32 {
     }
     !crc
 }
+
+mod thumbnail;
+pub use thumbnail::{ThumbnailFault, validate_fixed_thumbnail};
 
 #[cfg(test)]
 mod tests;

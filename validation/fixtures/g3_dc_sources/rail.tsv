@@ -1,0 +1,9 @@
+id	revision	value	unit	review	source	conditions
+step	1	0.000003814697265625	s	demo	Signed-DC-synthetic	Ideal RC time domain
+endTime	1	0.00390625	s	demo	Signed-DC-synthetic	Ideal RC time domain
+supply	1	1.25	V	demo	Signed-DC-synthetic	Ideal RC time domain
+feed	1	200	ohm	demo	Signed-DC-synthetic	Ideal RC time domain
+cap	1	5	uF	demo	Signed-DC-synthetic	Ideal RC time domain
+initial	1	-0.4	V	demo	Signed-DC-synthetic	Ideal RC time domain
+load	1	1000	ohm	demo	Signed-DC-synthetic	Ideal RC time domain
+bias	1	2	mA	demo	Signed-DC-synthetic	Ideal RC time domain

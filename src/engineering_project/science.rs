@@ -1,15 +1,17 @@
 //! A science-first project without implicit files or model creation.
 //!
 //! The version-1 outer envelope holds exactly one typed science capture and
-//! optionally one complete legacy workbench archive. The latter is borrowed
+//! optionally one complete plain workbench archive. An explicit version-2
+//! outer archive carries exactly one version-2 reviewed workbench. The latter is borrowed
 //! as exact UTF-8 bytes, not reconstructed by the legacy encoder. A capture
 //! and a model in the same envelope are independent: a science replay is not
 //! a circuit run, and is not the model's independent reference evidence.
 //! This module does not interpret labels or model comments as paths.
-use super::{EngineeringProject, HEADER, MAX_BYTES};
+use super::{EngineeringProject, MAX_BYTES, REVIEW_HEADER};
 use crate::{Result, data::ScienceCapture};
 
 pub const SCIENCE_PROJECT_HEADER: &str = "ruat-science-project 1";
+pub const SCIENCE_REVIEW_HEADER: &str = "ruat-science-project 2";
 pub const MAX_SCIENCE_PROJECT_BYTES: usize = MAX_BYTES;
 const SCIENCE: &str = "science ";
 const ENGINEERING: &str = "engineering ";
@@ -24,16 +26,21 @@ const FRAME_LINE_LIMIT: usize = 64;
 pub struct ScienceProject<'a> {
     capture: ScienceCapture,
     engineering_text: Option<&'a str>,
+    // Counts refer to the original checked frame, which need not be canonical.
+    capture_bytes: usize,
+    review: Option<(usize, usize)>,
 }
 
 impl<'a> ScienceProject<'a> {
     pub fn from_capture(capture: ScienceCapture, engineering: Option<&'a [u8]>) -> Result<Self> {
         let encoded = capture.encode();
         required_bytes(encoded.len(), engineering.map_or(0, <[u8]>::len))?;
-        let engineering_text = engineering.map(validate_engineering).transpose()?;
+        let (engineering_text, review) = validate_engineering(engineering)?;
         Ok(Self {
             capture,
             engineering_text,
+            capture_bytes: encoded.len(),
+            review,
         })
     }
 
@@ -44,8 +51,9 @@ impl<'a> ScienceProject<'a> {
         if length > MAX_SCIENCE_PROJECT_BYTES {
             return Err("P_SCIENCE_PROJECT_LIMIT envelope exceeds 96 MiB".into());
         }
-        if line(&mut raw)? != SCIENCE_PROJECT_HEADER {
-            return Err("P_SCIENCE_PROJECT_VERSION expected ruat-science-project 1".into());
+        let outer = line(&mut raw)?;
+        if outer != SCIENCE_PROJECT_HEADER && outer != SCIENCE_REVIEW_HEADER {
+            return Err("P_SCIENCE_PROJECT_VERSION expected science project version 1 or 2".into());
         }
         let scientific = size(&mut raw, SCIENCE)?;
         let engineering = size(&mut raw, ENGINEERING)?;
@@ -55,15 +63,32 @@ impl<'a> ScienceProject<'a> {
         }
         let (capture, embedded) = raw.split_at(scientific);
         let capture = ScienceCapture::decode(capture)?;
-        let engineering_text = if engineering == 0 {
-            None
-        } else {
-            Some(validate_engineering(embedded)?)
-        };
-        Ok(Self {
+        let (engineering_text, review) =
+            validate_engineering((engineering != 0).then_some(embedded))?;
+        let project = Self {
             capture,
             engineering_text,
-        })
+            capture_bytes: scientific,
+            review,
+        };
+        if outer != project.format() {
+            return Err(
+                "P_SCIENCE_PROJECT_VERSION C26_SCIENCE_PAIR science v2 requires workbench v2; science v1 cannot carry it"
+                    .into(),
+            );
+        }
+        Ok(project)
+    }
+    pub fn format(&self) -> &'static str {
+        if self
+            .engineering_text
+            .and_then(|s| s.split_once('\n'))
+            .is_some_and(|(h, _)| h == REVIEW_HEADER)
+        {
+            SCIENCE_REVIEW_HEADER
+        } else {
+            SCIENCE_PROJECT_HEADER
+        }
     }
 
     /// Produce canonical outer framing while preserving the embedded
@@ -73,7 +98,8 @@ impl<'a> ScienceProject<'a> {
         let engineering = self.engineering_bytes().unwrap_or_default();
         let size = required_bytes(capture.len(), engineering.len())?;
         let header = format!(
-            "{SCIENCE_PROJECT_HEADER}\n{SCIENCE}{}\n{ENGINEERING}{}\n\n",
+            "{}\n{SCIENCE}{}\n{ENGINEERING}{}\n\n",
+            self.format(),
             capture.len(),
             engineering.len(),
         );
@@ -84,6 +110,17 @@ impl<'a> ScienceProject<'a> {
         out.extend_from_slice(&capture);
         out.extend_from_slice(engineering);
         Ok(out)
+    }
+
+    /// Exact stored byte length, not the length when rendered canonically.
+    pub fn original_capture_len(&self) -> usize {
+        self.capture_bytes
+    }
+
+    /// Successful strict replay of the selected database records only.
+    /// Not an external pin, a signature, or a numerical comparison.
+    pub fn review_coverage(&self) -> Option<(usize, usize)> {
+        self.review
     }
 
     pub fn capture(&self) -> &ScienceCapture {
@@ -121,19 +158,17 @@ fn required_bytes(science_len: usize, engineering_len: usize) -> Result<usize> {
         .ok_or_else(|| "P_SCIENCE_PROJECT_LIMIT combined envelope exceeds 96 MiB".into())
 }
 
-fn validate_engineering(embedded: &[u8]) -> Result<&str> {
+type ValidatedAttachment<'a> = (Option<&'a str>, Option<(usize, usize)>);
+
+fn validate_engineering(embedded: Option<&[u8]>) -> Result<ValidatedAttachment<'_>> {
+    let Some(embedded) = embedded else {
+        return Ok((None, None));
+    };
     let text = std::str::from_utf8(embedded)
         .map_err(|_| "P_SCIENCE_PROJECT_ENGINEERING embedded archive must be UTF-8")?;
-    if !text
-        .strip_prefix(HEADER)
-        .is_some_and(|s| s.starts_with('\n'))
-    {
-        return Err(
-            "P_SCIENCE_PROJECT_ENGINEERING expected exactly one ruat-workbench 1 archive".into(),
-        );
-    }
-    EngineeringProject::open(text).map_err(|e| format!("P_SCIENCE_PROJECT_ENGINEERING {e}"))?;
-    Ok(text)
+    let project =
+        EngineeringProject::open(text).map_err(|e| format!("P_SCIENCE_PROJECT_ENGINEERING {e}"))?;
+    Ok((Some(text), project.review_coverage))
 }
 
 fn line<'a>(rest: &mut &'a [u8]) -> Result<&'a str> {

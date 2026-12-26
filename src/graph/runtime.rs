@@ -1,9 +1,11 @@
 use super::*;
+use crate::portable_float::PortableFloat;
 use crate::{
     Trace,
     ode::{Stepper, Trial, TrialError, TrialStep},
     report::quote,
 };
+use blocks::{ExtremumMode, Reset, Rounding, SwitchCriterion};
 use std::cell::Cell;
 
 #[derive(Debug)]
@@ -73,13 +75,38 @@ struct Memory {
     held: f64,
     pending: f64,
     pid: [f64; 2],
+    /// Sampled numeric reset gate at the previous tick, in SI. Strict
+    /// rising uses prev<=0 < next; strict falling uses prev>0 >= next.
+    sample_integrator_reset: Option<f64>,
+    /// Native Relay defers its first decision until it observes an input.
+    native_relay: bool,
 }
 
 fn near(a: f64, b: f64) -> bool {
     a.is_finite() && b.is_finite() && (a - b).abs() <= 16. * f64::EPSILON * a.abs().max(b.abs())
 }
+fn native_relay_value(
+    previous: Option<f64>,
+    input: f64,
+    lo: f64,
+    hi: f64,
+    off: f64,
+    on: f64,
+) -> f64 {
+    // R2024b scalar measurements: On takes precedence at equality (including
+    // equal thresholds), otherwise Off is inclusive and the band holds the
+    // previous state. Native initializes from its first input sample rather
+    // than unconditionally holding Off.
+    if input >= hi {
+        on
+    } else if input <= lo {
+        off
+    } else {
+        previous.unwrap_or(off)
+    }
+}
 fn due(t: f64, p: f64) -> bool {
-    near(t, (t / p).round() * p)
+    near(t, (t / p).nearest_away() * p)
 }
 fn pulse(t: f64, width: f64, per: f64, left: bool) -> bool {
     if due(t, per) {
@@ -129,7 +156,7 @@ fn calendar(g: &Graph) -> Result<Vec<f64>> {
         }
     }
     for t in &mut stamps {
-        let q = (*t / g.dt).round() * g.dt;
+        let q = (*t / g.dt).nearest_away() * g.dt;
         if near(*t, g.end) {
             *t = g.end
         } else if near(*t, q) {
@@ -164,7 +191,7 @@ fn rhs_dependencies(g: &Graph) -> Vec<bool> {
         let b = &g.blocks[i];
         // A sampled output is a memory barrier during continuous
         // evaluation; only its observable held update can change the RHS.
-        if b.desc.period.is_some() || matches!(b.op, Op::Relay(..)) {
+        if b.desc.period.is_some() || matches!(b.op, Op::Relay(..) | Op::NativeRelay(..)) {
             continue;
         }
         match b.op {
@@ -245,7 +272,10 @@ impl Context<'_> {
                         }
                     }
                     Random(seed, lo, hi) => {
-                        let q = random(*seed, (t / b.desc.period.unwrap_or(1.)).round() as u64);
+                        let q = random(
+                            *seed,
+                            (t / b.desc.period.unwrap_or(1.)).nearest_away() as u64,
+                        );
                         lo * (1. - q) + hi * q
                     }
                     Gain(k) => a(0) * k,
@@ -258,6 +288,32 @@ impl Context<'_> {
                         a(0) / a(1)
                     }
                     Abs => a(0).abs(),
+                    Signum => {
+                        if a(0) > 0. {
+                            1.
+                        } else if a(0) < 0. {
+                            -1.
+                        } else {
+                            0.
+                        }
+                    }
+                    Sqrt => {
+                        if a(0) < 0. {
+                            return Err("square root of negative input".into());
+                        }
+                        a(0).sqrt()
+                    }
+                    Round(mode) => match mode {
+                        Rounding::Floor => a(0).floor(),
+                        Rounding::Ceil => a(0).ceil(),
+                        Rounding::NearestAwayFromZero => a(0).nearest_away(),
+                        Rounding::TowardZero => a(0).trunc(),
+                    },
+                    Extremum(mode) => match mode {
+                        ExtremumMode::Min => a(0).min(a(1)),
+                        ExtremumMode::Max => a(0).max(a(1)),
+                    },
+                    RealUnary(op) => op.evaluate(a(0))?,
                     Power(n) => a(0).powi(*n),
                     Integrator => x[s],
                     Derivative(tau) => (a(0) - x[s]) / tau,
@@ -265,6 +321,15 @@ impl Context<'_> {
                         sys.output(&x[s..s + sys.order()], if sys.direct() { a(0) } else { 0. })?
                     }
                     Delay | DiscreteIntegrator => m.held,
+                    SampledIntegrator(mode) => {
+                        let pending = *mode != Reset::None
+                            && match (mode, m.sample_integrator_reset) {
+                                (Reset::Rising, Some(previous)) => previous <= 0. && a(1) > 0.,
+                                (Reset::Falling, Some(previous)) => previous > 0. && a(1) <= 0.,
+                                _ => false,
+                            };
+                        if pending { b.desc.initial[0] } else { m.held }
+                    }
                     Hold | Sink => a(0),
                     Saturation(lo, hi) => a(0).clamp(*lo, *hi),
                     DeadZone(lo, hi) => a(0) - a(0).clamp(*lo, *hi),
@@ -277,6 +342,14 @@ impl Context<'_> {
                             *off
                         } else {
                             m.held
+                        }
+                    }
+                    NativeRelay(lo, hi, off, on) => {
+                        if !tick {
+                            m.held
+                        } else {
+                            let previous = if m.native_relay { Some(m.held) } else { None };
+                            native_relay_value(previous, a(0), *lo, *hi, *off, *on)
                         }
                     }
                     Rate(fall, rise) => {
@@ -304,6 +377,14 @@ impl Context<'_> {
                         } else {
                             a(2)
                         }
+                    }
+                    NativeSwitch(criterion, threshold) => {
+                        let truth = match criterion {
+                            SwitchCriterion::Greater => a(1) > *threshold,
+                            SwitchCriterion::GreaterOrEqual => a(1) >= *threshold,
+                            SwitchCriterion::NotEqualZero => a(1) != 0.,
+                        };
+                        if truth { a(0) } else { a(2) }
                     }
                     Selector(idx) => y[b.inputs[0] + idx],
                     Mux | Demux => a(0),
@@ -378,8 +459,10 @@ impl Context<'_> {
     ) -> Result<(Vec<f64>, bool)> {
         let mut restart = false;
         for (b, m) in self.graph.blocks.iter().zip(self.mem.iter_mut()) {
-            if matches!(b.op, Op::Delay | Op::DiscreteIntegrator)
-                && b.desc.period.is_some_and(|p| due(t, p))
+            if matches!(
+                &b.op,
+                Op::Delay | Op::DiscreteIntegrator | Op::SampledIntegrator(_)
+            ) && b.desc.period.is_some_and(|p| due(t, p))
             {
                 restart |= self.rhs_uses[b.output] && m.held != m.pending;
                 m.held = m.pending;
@@ -391,6 +474,12 @@ impl Context<'_> {
                 Op::Relay(..) => {
                     restart |= self.rhs_uses[b.output] && m.held != y[b.output];
                     m.held = y[b.output];
+                }
+                Op::NativeRelay(..) => {
+                    restart |=
+                        self.rhs_uses[b.output] && (!m.native_relay || m.held != y[b.output]);
+                    m.held = y[b.output];
+                    m.native_relay = true;
                 }
                 Op::Step(at, lo, hi) if near(t, at) && lo != hi => {
                     restart |= self.rhs_uses[b.output]
@@ -411,6 +500,12 @@ impl Context<'_> {
                 match b.op {
                     Op::Delay => m.pending = u(),
                     Op::DiscreteIntegrator => m.pending = m.held + p * u(),
+                    Op::SampledIntegrator(reset_mode) => {
+                        m.pending = y[b.output] + p * u();
+                        if reset_mode != Reset::None {
+                            m.sample_integrator_reset = Some(y[b.inputs[1]]);
+                        }
+                    }
                     Op::SampledPid(pid) => m.pid = pid.sample(u(), m.pid, p)?.1,
                     _ => {}
                 }
@@ -764,7 +859,13 @@ impl GraphSession {
     }
 
     fn advance_one(&mut self) -> Result<Option<ObservableBoundary>> {
-        match self.execution.advance(&self.graph) {
+        self.advance_one_with(|_| {})
+    }
+    fn advance_one_with(
+        &mut self,
+        commit: impl FnMut(&[f64]),
+    ) -> Result<Option<ObservableBoundary>> {
+        match self.execution.advance_with(&self.graph, commit) {
             Ok(sample) => {
                 if self.execution.cursor == self.execution.calendar.len() {
                     self.status = SessionStatus::Finished;
@@ -806,6 +907,9 @@ struct Execution {
 }
 impl Execution {
     fn new(graph: &Graph) -> Result<Self> {
+        if let Some(error) = &graph.numeric_input_error {
+            return Err(error.clone());
+        }
         let calendar = calendar(graph)?;
         let out = Recording {
             times: Vec::with_capacity(calendar.len()),
@@ -838,6 +942,7 @@ impl Execution {
                     Memory {
                         held: initial,
                         pending: initial,
+                        native_relay: false,
                         ..Default::default()
                     }
                 })
@@ -850,6 +955,13 @@ impl Execution {
     }
 
     fn advance(&mut self, graph: &Graph) -> Result<Option<ObservableBoundary>> {
+        self.advance_with(graph, |_| {})
+    }
+    fn advance_with(
+        &mut self,
+        graph: &Graph,
+        mut commit: impl FnMut(&[f64]),
+    ) -> Result<Option<ObservableBoundary>> {
         let Some(&edge) = self.calendar.get(self.cursor) else {
             return Ok(None);
         };
@@ -875,6 +987,7 @@ impl Execution {
                 self.stepper.restart();
             }
             self.out.push(graph, edge, &y)?;
+            commit(&y);
             self.cursor += 1;
             (edge, BoundaryKind::Calendar)
         };
@@ -910,3 +1023,6 @@ impl Graph {
         execution.into_run(self.method)
     }
 }
+
+mod feedback;
+pub(crate) use feedback::SampledController;

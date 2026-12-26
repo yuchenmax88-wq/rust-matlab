@@ -1,0 +1,19 @@
+ruat-mixed-bindings 2
+profile native-oriented-scalars
+solver native-unified-default
+ground G
+nodes A B U W
+clock:step field0@1
+clock:end field1@1
+S1:U:G:dc-voltage field2@1
+S2:W:G:dc-voltage field3@1
+R0:U:A:resistance field4@1
+R1:A:B:resistance field5@1
+R2:A:G:resistance field6@1
+C1:A:G:capacitance field7@1
+C1:A:G:initial-voltage field8@1
+L1:B:W:inductance field9@1
+L1:B:W:initial-current field10@1
+D1:G:A:saturation-current jd0p0@1
+D1:G:A:thermal-voltage jd0p1@1
+D1:G:A:max-newton-iterations jd0p2@1

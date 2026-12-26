@@ -1,0 +1,15 @@
+ruat-mixed-bindings 2
+profile native-oriented-scalars
+solver native-unified-default
+ground G
+nodes A B U
+clock:step phys0@2
+clock:end phys1@1
+Vsrc:U:G:dc-voltage phys2@1
+R0:U:A:resistance phys3@1
+R1:A:B:resistance phys4@1
+R2:B:G:resistance phys5@1
+C1:A:G:capacitance phys6@1
+C1:A:G:initial-voltage phys7@1
+C2:G:B:capacitance phys8@1
+C2:G:B:initial-voltage phys9@1

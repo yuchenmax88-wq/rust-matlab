@@ -321,3 +321,38 @@ fn original_index_and_unrelated_name_diagnostics_remain_unchanged() {
         );
     }
 }
+
+#[test]
+fn native_reductions_preserve_small_residues_per_lane_and_complex_type() {
+    let w = ws(
+        "a=[1e16 2;1 -1e16;-1e16 1e16];s=sum(a);m=mean(a);c=sum(complex([1e16 1 -1e16],[-1e16 2 1e16]));",
+    );
+    assert_eq!(w.get("s").unwrap().dims(), (1, 2));
+    assert_eq!(w.get("s").unwrap().values(), &[1., 2.]);
+    assert_eq!(w.get("m").unwrap().values(), &[1. / 3., 2. / 3.]);
+    let c = w.numeric("c").unwrap();
+    assert_eq!(c.real().values(), &[1.]);
+    assert_eq!(c.imaginary().unwrap().values(), &[2.]);
+    let restored = Workspace::parse(&w.encode()).unwrap();
+    assert_eq!(restored.json(), w.json());
+}
+#[test]
+fn native_reduction_final_range_is_not_the_range_of_an_intermediate_sum() {
+    let mx = f64::MAX;
+    let mut w = ws("keep=17;");
+    w.eval(&format!(
+        "m=mean([{mx:e} {mx:e}]);s=sum([{mx:e} {mx:e} -{mx:e}]);"
+    ))
+    .unwrap();
+    assert_eq!(w.get("m").unwrap().values(), &[mx]);
+    assert_eq!(w.get("s").unwrap().values(), &[mx]);
+    let before = w.encode();
+    for s in [
+        format!("keep=0;bad=sum([{mx:e} 1]);"),
+        format!("keep=0;bad=sum([-{mx:e} -1]);"),
+        "keep=0;bad=mean(complex([2 2],[0 5e-324]));".into(),
+    ] {
+        assert!(w.eval(&s).is_err());
+        assert_eq!(w.encode(), before);
+    }
+}

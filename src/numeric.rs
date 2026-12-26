@@ -232,8 +232,8 @@ impl Numeric {
         if op == "*" && a != (1, 1) && b != (1, 1) {
             let (ar, ai) = self.parts()?;
             let (br, bi) = rhs.parts()?;
-            let re = ar.product(&br)?.binary("-", ai.product(&bi)?)?;
-            let im = ar.product(&bi)?.binary("+", ai.product(&br)?)?;
+            let re = ar.contraction(&br, Some((&ai, &bi, true)))?;
+            let im = ar.contraction(&bi, Some((&ai, &br, false)))?;
             return Self::complex(re, im);
         }
         if op == "/" && b != (1, 1) {
@@ -320,7 +320,13 @@ impl Numeric {
                 rhs[(m + i, j)] = z.im;
             }
         }
-        let x = matrix.solve(&rhs)?;
+        let x = if n == 1 && m > 1 {
+            matrix.project_complex_line(&rhs)?
+        } else if m > n {
+            matrix.solve_complex_tall(&rhs)?
+        } else {
+            matrix.solve_script(&rhs)?
+        };
         let (re, im) = x.values().split_at(n * p);
         Self::complex(
             Matrix::new(n, p, re.to_vec())?,

@@ -1,6 +1,7 @@
 //! One topology-generated affine MNA solve and oriented branch audit.
 use super::*;
 use crate::Matrix;
+use crate::portable_float::PortableFloat;
 
 #[derive(Clone, Copy)]
 struct Storage<'a> {
@@ -50,7 +51,7 @@ pub(super) struct Sample {
 
 fn affine(b: Terms, vc: f64, il: f64) -> Result<f64> {
     finite(
-        b[2].mul_add(il, b[1].mul_add(vc, b[0])),
+        b[2].fused_add(il, b[1].fused_add(vc, b[0])),
         "affine network response",
     )
 }
@@ -197,6 +198,16 @@ impl<'a> Prepared<'a> {
                         value,
                         initial,
                     });
+                }
+                Element::I(_) => {
+                    return Err(
+                        "P_VERSION independent current sources require ruat-physics 2".into(),
+                    );
+                }
+                Element::CurrentSine(_) => {
+                    return Err(
+                        "P_VERSION independent current sources require ruat-physics 2".into(),
+                    );
                 }
             }
         }
@@ -422,6 +433,16 @@ impl<'a> Prepared<'a> {
                 Element::L { .. } => {
                     vl = dv;
                     il
+                }
+                Element::I(_) => {
+                    return Err(
+                        "P_VERSION independent current sources require ruat-physics 2".into(),
+                    );
+                }
+                Element::CurrentSine(_) => {
+                    return Err(
+                        "P_VERSION independent current sources require ruat-physics 2".into(),
+                    );
                 }
             };
             let watts = mul(dv, current, "oriented branch power")?;

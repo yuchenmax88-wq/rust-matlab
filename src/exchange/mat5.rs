@@ -2,6 +2,8 @@
 //! This codec performs no filesystem access or workspace execution.
 use crate::{Matrix, Result, Workspace, identifier, limits};
 use std::collections::BTreeSet;
+#[cfg(feature = "mat5-mxdouble-experimental")]
+mod exact_plane;
 
 pub const FILE_LIMIT: usize = 2 * 1024 * 1024;
 pub const VERSION: u16 = 0x0100;
@@ -19,6 +21,7 @@ const MI_DOUBLE: u16 = 9;
 const MI_MATRIX: u16 = 14;
 const MI_COMPRESSED: u16 = 15;
 const MX_DOUBLE_CLASS: u32 = 6;
+const COMPLEX_FLAG: u32 = 0x0800;
 const KEYWORDS: [&str; 20] = [
     "break",
     "case",
@@ -84,6 +87,10 @@ pub struct Variable {
     pub rows: usize,
     pub cols: usize,
     pub byte_offset: usize,
+    #[cfg(feature = "mat5-mxdouble-experimental")]
+    pub real_storage: &'static str,
+    #[cfg(feature = "mat5-mxdouble-experimental")]
+    pub imaginary_storage: Option<&'static str>,
 }
 
 #[derive(Debug)]
@@ -335,6 +342,14 @@ fn dimensions(dimension: Element<'_>, endian: Endian) -> Result<(usize, usize, u
 impl Mat5 {
     /// Parses and validates every array, before any inclusion/exclusion decision.
     pub fn decode(file: &[u8]) -> Result<Self> {
+        Self::decode_profile(file, false)
+    }
+    /// Explicit opt-in: exact double-class optimized integer or split-complex data.
+    #[cfg(feature = "mat5-mxdouble-experimental")]
+    pub fn decode_exact(file: &[u8]) -> Result<Self> {
+        Self::decode_profile(file, true)
+    }
+    fn decode_profile(file: &[u8], exact: bool) -> Result<Self> {
         if file.len() > FILE_LIMIT {
             return Err("P_MAT5_LIMIT MAT input exceeds 2 MiB".into());
         }
@@ -382,19 +397,25 @@ impl Mat5 {
             if flags.data.len() != 8 {
                 return Err(at("FRAME", flags.offset, "array flags must be eight bytes"));
             }
-            if endian.u32(word(flags.data, 0)) != MX_DOUBLE_CLASS
-                || endian.u32(word(flags.data, 4)) != 0
-            {
+            let attributes = endian.u32(word(flags.data, 0));
+            let complex = exact && attributes == (MX_DOUBLE_CLASS | COMPLEX_FLAG);
+            if (attributes != MX_DOUBLE_CLASS && !complex) || endian.u32(word(flags.data, 4)) != 0 {
                 return Err(at(
                     "STORAGE",
                     flags.offset,
-                    "expected mxDOUBLE without attributes and with zero reserved word",
+                    if exact {
+                        "expected mxDOUBLE with only optional complex flag and zero reserved word"
+                    } else {
+                        "expected mxDOUBLE without attributes and with zero reserved word"
+                    },
                 ));
             }
             let dims = inner.required(MI_INT32, false, "expected regular miINT32 dimensions")?;
             let (rows, cols, count) = dimensions(dims, endian)?;
+            // The unchanged native scalar budget counts both planes, independent of
+            // compressed-on-disk integer width. dimensions() already limits count to 100000.
             components = components
-                .checked_add(count)
+                .checked_add(count * (1 + usize::from(complex)))
                 .filter(|n| *n <= limits::WORKSPACE_SCALARS)
                 .ok_or_else(|| at("LIMIT", matrix.offset, "file exceeds 200000 components"))?;
             let name = record_name(inner.required(MI_INT8, true, "expected miINT8 array name")?)?;
@@ -404,6 +425,41 @@ impl Mat5 {
                     matrix.offset,
                     &format!("duplicate variable {name}"),
                 ));
+            }
+            #[cfg(feature = "mat5-mxdouble-experimental")]
+            if exact {
+                let (real, real_storage) = exact_plane::read_plane(&mut inner, rows, cols, "real")?;
+                let (value, imaginary_storage) = if complex {
+                    let (imag, storage) =
+                        exact_plane::read_plane(&mut inner, rows, cols, "imaginary")?;
+                    (
+                        crate::Numeric::complex(real, imag).map_err(|_| {
+                            at("SHAPE", matrix.offset, "invalid dense complex matrix")
+                        })?,
+                        Some(storage),
+                    )
+                } else {
+                    (real.into(), None)
+                };
+                if !inner.rest.is_empty() {
+                    return Err(at(
+                        "FRAME",
+                        inner.position,
+                        "unexpected data after declared numeric plane(s)",
+                    ));
+                }
+                workspace.insert_numeric(name, value).map_err(|_| {
+                    at("LIMIT", matrix.offset, "native workspace capacity exceeded")
+                })?;
+                variables.push(Variable {
+                    name: name.into(),
+                    rows,
+                    cols,
+                    byte_offset: matrix.offset,
+                    real_storage,
+                    imaginary_storage,
+                });
+                continue;
             }
             let values = inner.required(
                 MI_DOUBLE,
@@ -447,6 +503,10 @@ impl Mat5 {
                 rows,
                 cols,
                 byte_offset: matrix.offset,
+                #[cfg(feature = "mat5-mxdouble-experimental")]
+                real_storage: "miDOUBLE",
+                #[cfg(feature = "mat5-mxdouble-experimental")]
+                imaginary_storage: None,
             });
         }
         Ok(Self {
@@ -455,6 +515,21 @@ impl Mat5 {
             components,
             variables,
             workspace,
+        })
+    }
+
+    #[cfg(feature = "mat5-mxdouble-experimental")]
+    pub fn import_exact(&self, requested: &[&str]) -> Result<Imported> {
+        let selection = select(&self.workspace, requested)?;
+        let mut workspace = Workspace::default();
+        for name in &selection.selected {
+            workspace
+                .insert_numeric(name, self.workspace.numeric(name)?.clone())
+                .map_err(|_| "P_MAT5_LIMIT native workspace capacity exceeded")?;
+        }
+        Ok(Imported {
+            workspace,
+            selection,
         })
     }
 
@@ -521,21 +596,31 @@ fn name_size(name: &str) -> usize {
 /// Canonical little-endian Level 5 writer. Fully parsed native history is
 /// counted, never evaluated or embedded. Unsupported selected values refuse.
 pub fn encode(workspace: &Workspace, requested: &[&str]) -> Result<Encoded> {
+    encode_profile(workspace, requested, false)
+}
+#[cfg(feature = "mat5-mxdouble-experimental")]
+pub fn encode_exact(workspace: &Workspace, requested: &[&str]) -> Result<Encoded> {
+    encode_profile(workspace, requested, true)
+}
+fn encode_profile(workspace: &Workspace, requested: &[&str], exact: bool) -> Result<Encoded> {
     let selection = select(workspace, requested)?;
     let mut total = HEADER;
     let mut components = 0_usize;
     let mut plans = Vec::new();
+    let mut has_complex = false;
     for name in &selection.selected {
         if !portable(name) {
             return Err(format!("P_MAT5_NAME {name}: {}", name_rule()));
         }
         let value = workspace.numeric(name)?;
-        if value.imaginary().is_some() {
+        let complex = value.imaginary().is_some();
+        if complex && !exact {
             return Err(format!(
                 "P_MAT5_STORAGE {name}: complex arrays are unsupported"
             ));
         }
         let values = value.real();
+        has_complex |= complex;
         let (rows, cols) = value.dims();
         if rows == 0 || cols == 0 {
             return Err(format!(
@@ -547,36 +632,55 @@ pub fn encode(workspace: &Workspace, requested: &[&str]) -> Result<Encoded> {
                 "P_MAT5_NONFINITE {name}: non-finite real component"
             ));
         }
+        if let Some(imag) = value.imaginary()
+            && (imag.dims() != (rows, cols) || imag.values().iter().any(|v| !v.is_finite()))
+        {
+            return Err(format!(
+                "P_MAT5_NONFINITE {name}: invalid imaginary component"
+            ));
+        }
         let count = rows
             .checked_mul(cols)
             .filter(|&n| n <= limits::MATRIX_ELEMENTS)
             .ok_or("P_MAT5_LIMIT matrix exceeds 100000 components")?;
         components = components
-            .checked_add(count)
+            .checked_add(count * (1 + usize::from(complex)))
             .filter(|n| *n <= limits::WORKSPACE_SCALARS)
             .ok_or("P_MAT5_LIMIT file exceeds 200000 components")?;
         let nbytes = count
             .checked_mul(8)
             .ok_or("P_MAT5_LIMIT numeric byte count overflow")?;
-        let inner = nbytes
-            .checked_add(16 + 16 + TAG_BYTES + name_size(name))
+        let planes = 1 + usize::from(complex);
+        let inner = (nbytes + TAG_BYTES)
+            .checked_mul(planes)
+            .and_then(|n| n.checked_add(16 + 16 + name_size(name)))
             .ok_or("P_MAT5_LIMIT encoded byte count overflow")?;
         total = total
             .checked_add(TAG_BYTES)
             .and_then(|n| n.checked_add(inner))
             .filter(|&n| n <= FILE_LIMIT)
             .ok_or("P_MAT5_LIMIT encoded MAT exceeds 2 MiB")?;
-        plans.push((name, values, rows, cols, nbytes, inner));
+        plans.push((name, value, rows, cols, nbytes, inner));
     }
     let mut bytes = Vec::with_capacity(total);
-    bytes.extend_from_slice(CANONICAL_DESCRIPTION);
+    bytes.extend_from_slice(if has_complex {
+        b"MATLAB 5.0 MAT-file, RUAT finite dense mxDOUBLE binary64"
+    } else {
+        CANONICAL_DESCRIPTION
+    });
     bytes.resize(124, 0);
     bytes.extend_from_slice(&VERSION.to_le_bytes());
     bytes.extend_from_slice(b"IM");
-    for (name, values, rows, cols, nbytes, inner) in plans {
+    for (name, value, rows, cols, nbytes, inner) in plans {
         regular(&mut bytes, MI_MATRIX, inner);
         regular(&mut bytes, MI_UINT32, 8);
-        bytes.extend_from_slice(&MX_DOUBLE_CLASS.to_le_bytes());
+        let flags = MX_DOUBLE_CLASS
+            | if value.imaginary().is_some() {
+                COMPLEX_FLAG
+            } else {
+                0
+            };
+        bytes.extend_from_slice(&flags.to_le_bytes());
         bytes.extend_from_slice(&0_u32.to_le_bytes());
         regular(&mut bytes, MI_INT32, 8);
         bytes.extend_from_slice(&(rows as u32).to_le_bytes());
@@ -590,10 +694,15 @@ pub fn encode(workspace: &Workspace, requested: &[&str]) -> Result<Encoded> {
         let field_end = bytes.len() + name_size(name) - if name.len() <= 4 { 4 } else { TAG_BYTES };
         bytes.extend_from_slice(name.as_bytes());
         bytes.resize(field_end, 0);
-        regular(&mut bytes, MI_DOUBLE, nbytes);
-        for col in 0..cols {
-            for row in 0..rows {
-                bytes.extend_from_slice(&values[(row, col)].to_bits().to_le_bytes());
+        for values in [Some(value.real()), value.imaginary()]
+            .into_iter()
+            .flatten()
+        {
+            regular(&mut bytes, MI_DOUBLE, nbytes);
+            for col in 0..cols {
+                for row in 0..rows {
+                    bytes.extend_from_slice(&values[(row, col)].to_bits().to_le_bytes());
+                }
             }
         }
     }

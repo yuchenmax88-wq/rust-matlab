@@ -1,0 +1,18 @@
+ruat-physics 2
+time 0.000003814697265625 s 0.00390625 s
+ground Z
+node K
+node S
+node W
+node X
+node Y
+voltage-sine VS S Z .5 V .75 V 125 Hz -90 deg
+resistor Feed S X 200 ohm
+current-sensor M X Z
+current Pump Z K 0.002 A
+current-sensor M2 K Z
+resistor Rw W Z 600 ohm
+resistor Ry Y Z 400 ohm
+capacitor Cy Y Z .000025 F .09 V
+current-controlled-current F Z Y M -1.25 1
+current-controlled-voltage H W Z M -300 ohm

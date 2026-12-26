@@ -1,0 +1,154 @@
+ruat-sampled-feedback 1
+locked-plant 2046 61860f17
+ruat-workbench-physics 2
+locked-database 1035 202676f3
+id	revision	value	unit	review	source	conditions
+field0	4	0.0009765625	s	demo	Synthetic three-reverse	clock:step
+field1	4	0.25	s	demo	Synthetic three-reverse	clock:end
+field2	4	-0.3125	V	demo	Synthetic three-reverse	S1:G:U:dc-voltage
+field3	4	0.375	V	demo	Synthetic three-reverse	S2:G:Q:dc-voltage
+field4	4	0.125	V	demo	Synthetic three-reverse	S3:W:G:dc-voltage
+field5	4	3.125	ohm	demo	Synthetic three-reverse	R0:U:A:resistance
+field6	4	2.375	ohm	demo	Synthetic three-reverse	R1:A:B:resistance
+field7	4	4.25	ohm	demo	Synthetic three-reverse	R2:Z:W:resistance
+field8	4	1.875	ohm	demo	Synthetic three-reverse	R3:B:Q:resistance
+field9	4	0.1875	F	demo	Synthetic three-reverse	C1:G:A:capacitance
+field10	4	0.225	V	demo	Synthetic three-reverse	C1:G:A:initial-voltage
+field11	4	0.25	F	demo	Synthetic three-reverse	C2:B:G:capacitance
+field12	4	0.13125	V	demo	Synthetic three-reverse	C2:B:G:initial-voltage
+field13	4	0.4375	H	demo	Synthetic three-reverse	L1:Z:B:inductance
+field14	4	-0.0875	A	demo	Synthetic three-reverse	L1:Z:B:initial-current
+
+native-physics 370 9c4f0077
+ruat-physics 2
+time 0.0009765625 s 0.25 s
+ground G
+node A
+node B
+node Q
+node U
+node W
+node Z
+voltage S1 G U -0.3125 V
+voltage S2 G Q 0.375 V
+voltage S3 W G 0.125 V
+resistor R0 U A 3.125 ohm
+resistor R1 A B 2.375 ohm
+resistor R2 Z W 4.25 ohm
+resistor R3 B Q 1.875 ohm
+capacitor C1 G A 0.1875 F 0.225 V
+capacitor C2 B G 0.25 F 0.13125 V
+inductor L1 Z B 0.4375 H -0.0875 A
+
+mixed-bindings 523 2850423d
+ruat-mixed-bindings 2
+profile native-oriented-scalars
+solver native-unified-default
+ground G
+nodes A B Q U W Z
+clock:step field0@4
+clock:end field1@4
+S1:G:U:dc-voltage field2@4
+S2:G:Q:dc-voltage field3@4
+S3:W:G:dc-voltage field4@4
+R0:U:A:resistance field5@4
+R1:A:B:resistance field6@4
+R2:Z:W:resistance field7@4
+R3:B:Q:resistance field8@4
+C1:G:A:capacitance field9@4
+C1:G:A:initial-voltage field10@4
+C2:B:G:capacitance field11@4
+C2:B:G:initial-voltage field12@4
+L1:Z:B:inductance field13@4
+L1:Z:B:initial-current field14@4
+
+end
+
+native-controller 929 2d19f196
+ruat-graph 1
+time 0.03125 0.25
+solver discrete
+block cap constant V 0
+block nextCap constant V 0
+block coil constant A 0
+block lag delay V 0.03125 -0.1625
+block ref0 constant V 0.3375
+block alpha sum V ++++
+block gain0 gain V -0.625
+block gain1 gain V 1.125 V/A A
+block gain2 gain V 0.375
+block view0 scope V
+block ref1 constant V -0.21875
+block beta sum V +++
+block gain3 gain V 0.3125
+block gain4 gain V -0.875 V/A A
+block view1 scope V
+block ref2 constant V 0.15625
+block gamma sum V +++
+block gain5 gain V -0.4375
+block gain6 gain V 0.6875 V/A A
+block view2 scope V
+wire cap lag
+wire ref0 alpha.0
+wire cap gain0
+wire gain0 alpha.1
+wire coil gain1
+wire gain1 alpha.2
+wire lag gain2
+wire gain2 alpha.3
+wire alpha view0
+wire ref1 beta.0
+wire cap gain3
+wire gain3 beta.1
+wire coil gain4
+wire gain4 beta.2
+wire beta view1
+wire ref2 gamma.0
+wire nextCap gain5
+wire gain5 gamma.1
+wire coil gain6
+wire gain6 gamma.2
+wire gamma view2
+
+closed-loop-bindings 1779 8432bdcd
+ruat-feedback-bindings 8
+profile sampled-linear-multiport
+solver native-unified-dense-be-zoh-1
+clock coincident-read-all-then-commit-all
+external-observation read-only
+plant linear multiport
+sense capacitor-voltage C1 G A -> cap
+sense capacitor-voltage C2 B G -> nextCap
+sense inductor-current L1 Z B -> coil
+drive alpha -> S1 G U
+drive beta -> S2 G Q
+drive gamma -> S3 W G
+period tick@1
+parameter lag.initial p3@1
+parameter ref0.value p4@1
+parameter gain0.gain p6@1
+parameter gain1.gain p7@1
+parameter gain2.gain p8@1
+parameter ref1.value p10@1
+parameter gain3.gain p12@1
+parameter gain4.gain p13@1
+parameter ref2.value p15@1
+parameter gain5.gain p17@1
+parameter gain6.gain p18@1
+observe previous lag
+[controller-database]
+id	revision	value	unit	review	source	conditions
+tick	1	0.03125	s	demo	Synthetic three-reverse	role=clock.period; Shared clock
+p3	1	-0.1625	V	demo	Synthetic three-reverse	role=lag.initial; Fixed signed parameter
+p4	1	0.3375	V	demo	Synthetic three-reverse	role=ref0.value; Fixed signed parameter
+p6	1	-0.625	1	demo	Synthetic three-reverse	role=gain0.gain; Fixed signed parameter
+p7	1	1.125	V/A	demo	Synthetic three-reverse	role=gain1.gain; Fixed signed parameter
+p8	1	0.375	1	demo	Synthetic three-reverse	role=gain2.gain; Fixed signed parameter
+p10	1	-0.21875	V	demo	Synthetic three-reverse	role=ref1.value; Fixed signed parameter
+p12	1	0.3125	1	demo	Synthetic three-reverse	role=gain3.gain; Fixed signed parameter
+p13	1	-0.875	V/A	demo	Synthetic three-reverse	role=gain4.gain; Fixed signed parameter
+p15	1	0.15625	V	demo	Synthetic three-reverse	role=ref2.value; Fixed signed parameter
+p17	1	-0.4375	1	demo	Synthetic three-reverse	role=gain5.gain; Fixed signed parameter
+p18	1	0.6875	V/A	demo	Synthetic three-reverse	role=gain6.gain; Fixed signed parameter
+
+end

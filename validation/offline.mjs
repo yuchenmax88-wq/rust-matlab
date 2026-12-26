@@ -51,3 +51,39 @@ assert.ok(sparse.workspace.variables.residual.data[0]<1e-12);
 assert.ok(page.includes('data-preset="frequency"'));
 assert.ok(page.includes('data-preset="sparse"'));
 console.log('Offline WASM passed: real/complex snapshots, frequency, sparse, CSV, projects and errors.');
+// Independent entry point; the receipt is not a script or an instruction to run a model.
+const archive=Buffer.from(read('validation/fixtures/g3_offline_review/c25-verified-envelope.b64'),'base64');
+const receipt=Buffer.from(read('validation/fixtures/g3_project_review_carry/intended/receipt.json'));
+function inspectReview(frame){
+ const pos=engine.ruat_input(frame.length);assert.ok(pos);new Uint8Array(engine.memory.buffer,pos,frame.length).set(frame);
+ const result=engine.ruat_review_inspect();return JSON.parse(Buffer.from(engine.memory.buffer,result,engine.ruat_size()).toString());
+}
+function reviewFrame(mode,model,expected=Buffer.alloc(0)){
+ const head=Buffer.alloc(5);head[0]=mode;head.writeUInt32LE(model.length,1);return Buffer.concat([head,model,expected]);
+}
+assert.equal(inspectReview(reviewFrame(0,archive)).external,'not-supplied');
+const checked=inspectReview(reviewFrame(1,archive,receipt));assert.equal(checked.external,'matched');assert.equal(checked.covered_records,1);assert.equal(checked.selected_records,2);
+assert.match(inspectReview(reviewFrame(1,archive)).error,/C26_FRAME/);
+assert.match(inspectReview(reviewFrame(0,archive,receipt)).error,/C26_FRAME/);
+assert.match(inspectReview(reviewFrame(1,archive,Buffer.from('another'))).error,/C25_REVIEW_EXTERNAL/);
+assert.match(inspectReview(Buffer.from([1])).error,/C26_FRAME/);
+assert.equal(compute('x=2+3').workspace.variables.x.data[0],5);
+console.log('Offline review WASM passed: held receipt, 1/2 coverage, invalid frames; ordinary compute remains separate.');
+
+// Exercise the explicit, computing trace ABI, independent of the review-only ABI.
+function traceReceipt(archive, field, unit) {
+  const input = Buffer.concat([Buffer.from(field+'\n'+unit+'\n'), archive]);
+  const offset = engine.ruat_input(input.length);
+  assert.ok(offset);
+  new Uint8Array(engine.memory.buffer, offset, input.length).set(input);
+  const out = engine.ruat_trace_receipt();
+  return JSON.parse(Buffer.from(engine.memory.buffer, out, engine.ruat_size()).toString());
+}
+const reviewedArchive = Buffer.from(read('validation/fixtures/g3_offline_review/c25-verified-envelope.b64'), 'base64');
+const projected = traceReceipt(reviewedArchive, 'Vc', 'V');
+assert.equal(projected.result_id, '30f5e0522357a9c9ead346f6735fa6db073cb020af61f6fcaab941efb8f95204');
+assert.equal(projected.samples, 501);
+assert.equal(projected.carried_review.covered, 1);
+assert.equal(projected.carried_review.selected, 2);
+assert.equal(projected.source_identity_verified, false);
+assert.match(traceReceipt(reviewedArchive, 'Vc', 'A').error, /C33_UNIT/);

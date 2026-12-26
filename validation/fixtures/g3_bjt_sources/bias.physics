@@ -1,0 +1,12 @@
+ruat-physics 2
+time 0.0009765625 s 0.00390625 s
+ground Z
+node B
+node C
+node E
+node S
+voltage VC C Z .85 V
+voltage VE E Z .1 V
+voltage VS S Z .75 V
+resistor RB S B 10000 ohm
+bjt-npn Q C B E 1e-12 A .026 V .985 1 .60 1

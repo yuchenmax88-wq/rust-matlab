@@ -127,6 +127,7 @@ pub(super) fn pools(
     saved: &SetTable<'_>,
     tail: &[Tag<'_>],
     class_names: &[&str],
+    profile: Profile,
 ) -> Result<()> {
     let [shared, alias, defaults] = tail else {
         return Err(no("pool-count"));
@@ -147,7 +148,7 @@ pub(super) fn pools(
         }
         for (i, v) in vals.into_iter().enumerate() {
             if with_defaults && ctx.class_is(i, "datetime") {
-                payload::verify(v, 68)?;
+                payload::verify_datetime_default(v, profile)?;
             } else {
                 empty_class_row(v)?;
             }

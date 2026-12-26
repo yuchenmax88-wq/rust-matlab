@@ -1,0 +1,11 @@
+id	revision	value	unit	review	source	conditions
+step	1	0.0000019073486328125	s	demo	Ideal-VCVS-analytic	Three SI RC transient holdouts
+horizon	1	0.001953125	s	demo	Ideal-VCVS-analytic	Three SI RC transient holdouts
+senseC	1	1	uF	demo	Ideal-VCVS-analytic	Three SI RC transient holdouts
+startS	1	0.8	V	demo	Ideal-VCVS-analytic	Three SI RC transient holdouts
+senseR	1	1000	ohm	demo	Ideal-VCVS-analytic	Three SI RC transient holdouts
+driveGain	1	-1.75	1	demo	Ideal-VCVS-analytic	Three SI RC transient holdouts
+seriesR	1	250	ohm	demo	Ideal-VCVS-analytic	Three SI RC transient holdouts
+outC	1	1	uF	demo	Ideal-VCVS-analytic	Three SI RC transient holdouts
+startT	1	0.25	V	demo	Ideal-VCVS-analytic	Three SI RC transient holdouts
+loadR	1	500	ohm	demo	Ideal-VCVS-analytic	Three SI RC transient holdouts

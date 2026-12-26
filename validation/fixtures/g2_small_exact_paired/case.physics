@@ -1,0 +1,9 @@
+ruat-physics 2
+time 0.1 s 0.2 s
+ground G
+node X
+node Y
+resistor R X Y 1 ohm
+resistor L Y G 349525.33333333331 ohm
+current I G X -1 A
+current J G Y 1.0000009536743164 A

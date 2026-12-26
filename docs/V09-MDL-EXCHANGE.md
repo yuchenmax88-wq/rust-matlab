@@ -29,8 +29,12 @@ Constant→Gain→Scope chain, scalar finite literal double values, native-safe
 names, direct one-based port 1 links, and explicit single-tasking
 FixedStepDiscrete configuration selected through matching ConfigSet IDs.
 It requires initial time zero, positive fixed period and an exactly
-aligned finite stop with 1–1024 intervals. Constant and Scope periods
-are explicit; the Gain inherits. A supported fixture uses a period of
+aligned finite stop with 1–1024 intervals. The supported decimal clock is
+checked exactly before projection to binary64: 0.3 is three 0.1 intervals,
+but a different decimal that rounds to the same binary64 value is not accepted
+as equivalent. Decimal coefficients and the interval product must fit the
+bounded integer representation. Constant and Scope periods must equal the
+global period exactly in decimal; equivalent spellings are allowed. The Gain inherits. A supported fixture uses a period of
 0.25, end 0.75, constant 2 and gain −3. Nonfinite values, nonzero
 underflow, expressions, alternate scheduling, branching, hierarchy and
 extra operational settings are not approximated. An Inspect-only

@@ -1,0 +1,7 @@
+id	revision	value	unit	review	source	conditions
+dt	1	0.001953125	s	demo	Synthetic RC	Uniform clock
+endTime	1	0.5	s	demo	Synthetic RC	Uniform clock
+startup	1	-0.5	V	demo	Synthetic RC	Initialization before first sample
+res	1	256	ohm	demo	Synthetic RC	Ideal resistor
+cap	1	0.0009765625	F	demo	Synthetic RC	Ideal capacitor
+initial	1	-0.25	V	demo	Synthetic RC	Voltage from X to G

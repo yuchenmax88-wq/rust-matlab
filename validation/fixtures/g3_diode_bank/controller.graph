@@ -1,0 +1,32 @@
+ruat-graph 1
+time 0.03125 0.25
+solver discrete
+block cap constant V 0
+block coil constant A 0
+block lag delay V 0.03125 -0.1625
+block ref0 constant V 0.3375
+block alpha sum V ++++
+block gain0 gain V -0.625
+block gain1 gain V 1.125 V/A A
+block gain2 gain V 0.375
+block view0 scope V
+block ref1 constant V -0.21875
+block beta sum V +++
+block gain3 gain V 0.3125
+block gain4 gain V -0.875 V/A A
+block view1 scope V
+wire cap lag
+wire ref0 alpha.0
+wire cap gain0
+wire gain0 alpha.1
+wire coil gain1
+wire gain1 alpha.2
+wire lag gain2
+wire gain2 alpha.3
+wire alpha view0
+wire ref1 beta.0
+wire cap gain3
+wire gain3 beta.1
+wire coil gain4
+wire gain4 beta.2
+wire beta view1

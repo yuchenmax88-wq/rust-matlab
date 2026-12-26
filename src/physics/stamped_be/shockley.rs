@@ -32,8 +32,8 @@ pub(super) fn selected(model: &Physics) -> Option<(&str, &diode::Device)> {
     // exact device ordering) of all previously authored controlled mixtures.
     if model.controls.is_empty() || model.sparse_shockley == Some(SparseShockley::RailVccs) {
         model
-            .diode
-            .as_ref()
+            .diodes
+            .first()
             .map(|(tag, device)| (tag.as_str(), device))
     } else {
         None
@@ -111,7 +111,7 @@ fn topology(model: &Physics, ground: &str, tag: &str, device: &diode::Device) ->
         .keys()
         .map(String::as_str)
         .chain(model.switches.keys().map(String::as_str))
-        .chain(model.bjt.iter().map(|(name, _)| name.as_str()))
+        .chain(model.bjts.iter().map(|(name, _)| name.as_str()))
         .chain(model.branches.iter().filter_map(|(name, b)| {
             matches!(b.device, Element::Sine(_) | Element::L { .. }).then_some(name.as_str())
         }))
@@ -440,6 +440,7 @@ impl StampPlan {
         let mut rows = self.affine_residual(frame, x)?;
         let junction = self
             .diode
+            .as_ref()
             .ok_or_else(|| topology_error(tag, "missing compiled Shockley stamp"))?;
         junction.contribute(tag, x, &mut rows, &mut linear)?;
         let mut bounds = Vec::with_capacity(rows.len());
@@ -554,6 +555,7 @@ fn solve(
     geometry.screen(frame, tag, device.law())?;
     let junction = plan
         .diode
+        .as_ref()
         .ok_or_else(|| topology_error(tag, "missing compiled Shockley stamp"))?;
     let mut x = if let Some(previous) = last {
         previous.x.clone()
@@ -906,6 +908,7 @@ pub(super) fn run(model: &Physics, tag: &str, device: &diode::Device) -> Result<
         waves: Waveforms::new(times, wave.into_iter().chain(controlled_wave).collect())?,
         audit,
         json,
+        canonical: false,
     })
 }
 

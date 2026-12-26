@@ -10,7 +10,9 @@ use super::{options, write_preview};
 use ruat::{
     Result,
     data::{ScienceCapture, ScienceCaptureOptions},
-    engineering_project::{MAX_SCIENCE_PROJECT_BYTES, ScienceProject},
+    engineering_project::{
+        MAX_SCIENCE_PROJECT_BYTES, SCIENCE_PROJECT_HEADER, SCIENCE_REVIEW_HEADER, ScienceProject,
+    },
 };
 use std::{
     ffi::OsString,
@@ -20,6 +22,8 @@ use std::{
 };
 
 const STAGE_HEADER: &str = "ruat-science-stage 1";
+const DESKTOP_MAX: usize = 16 * 1024 * 1024;
+const DESKTOP_CAPTURE_MAX: usize = 2 * 1024 * 1024 + 512;
 const PROJECT_EXT: &str = "rusp";
 const PREVIEW_MAX: usize = 8 * 1024 * 1024;
 
@@ -74,16 +78,45 @@ fn preview(project: &ScienceProject<'_>) -> Result<Vec<u8>> {
     Ok(json.0)
 }
 
-fn emit_packet(project_bytes: &[u8], project: &ScienceProject<'_>) -> Result<u8> {
+fn emit_packet(project_bytes: &[u8], project: &ScienceProject<'_>, desktop: bool) -> Result<u8> {
     // Finish validation and preview generation before any output. A stdout
     // I/O failure (e.g. broken pipe) cannot publish a project onto disk.
+    if desktop
+        && (project_bytes.len() > DESKTOP_MAX
+            || project.original_capture_len() > DESKTOP_CAPTURE_MAX)
+    {
+        return Err(
+            "P_SCIENCE_DESKTOP_LIMIT project/capture exceeds desktop transport limits".into(),
+        );
+    }
     let json = preview(project)?;
     let mut out = io::stdout().lock();
-    let prefix = format!(
-        "{STAGE_HEADER}\nproject {}\npreview {}\n\n",
-        project_bytes.len(),
-        json.len(),
-    );
+    let prefix = if desktop {
+        let cap = project.original_capture_len();
+        let eng = project.engineering_bytes().map_or(0, <[u8]>::len);
+        let start = project_bytes
+            .len()
+            .checked_sub(cap)
+            .and_then(|n| n.checked_sub(eng))
+            .ok_or("P_SCIENCE_DESKTOP_RANGE invalid projection")?;
+        let version = match project.format() {
+            SCIENCE_PROJECT_HEADER => 1,
+            SCIENCE_REVIEW_HEADER => 2,
+            _ => return Err("P_SCIENCE_DESKTOP_FORMAT unknown project version".into()),
+        };
+        let (covered, selected) = project.review_coverage().unwrap_or((0, 0));
+        format!(
+            "ruat-science-stage 2\nproject {}\npreview {}\nversion {version}\ncapture-start {start}\ncapture {cap}\nengineering {eng}\ncovered {covered}\nselected {selected}\nexternal not-supplied\nidentity not-verified\n\n",
+            project_bytes.len(),
+            json.len()
+        )
+    } else {
+        format!(
+            "{STAGE_HEADER}\nproject {}\npreview {}\n\n",
+            project_bytes.len(),
+            json.len(),
+        )
+    };
     out.write_all(prefix.as_bytes())
         .and_then(|()| out.write_all(project_bytes))
         .and_then(|()| out.write_all(&json))
@@ -108,7 +141,7 @@ fn valid_option(arg: &OsString) -> Result<()> {
     Ok(())
 }
 
-fn stage(tail: &[OsString]) -> Result<u8> {
+fn stage(tail: &[OsString], desktop: bool) -> Result<u8> {
     let [path, first, last, zone, unit, include, rest @ ..] = tail else {
         return Err(STAGE_USAGE.into());
     };
@@ -179,7 +212,7 @@ fn stage(tail: &[OsString]) -> Result<u8> {
         .transpose()?;
     let project = ScienceProject::from_capture(captured, old.as_deref())?;
     let data = project.encode()?;
-    emit_packet(&data, &project)
+    emit_packet(&data, &project, desktop)
 }
 
 fn bounded(input: impl Read, limit: usize) -> Result<Vec<u8>> {
@@ -299,12 +332,20 @@ fn local_read(path: &Path, ext: &str, limit: usize) -> Result<Vec<u8>> {
 }
 
 pub(super) fn execute(action: &str, tail: &[OsString]) -> Result<u8> {
+    let (tail, desktop) = match (action, tail) {
+        ("science-project-stage" | "science-project-open", [args @ .., option])
+            if option == "--desktop-frame" =>
+        {
+            (args, true)
+        }
+        _ => (tail, false),
+    };
     match (action, tail) {
-        ("science-project-stage", args) => stage(args),
+        ("science-project-stage", args) => stage(args,desktop),
         ("science-project-open", [path]) => {
-            let packet = local_read(Path::new(path), PROJECT_EXT, MAX_SCIENCE_PROJECT_BYTES)?;
+            let packet = local_read(Path::new(path), PROJECT_EXT, if desktop { DESKTOP_MAX } else { MAX_SCIENCE_PROJECT_BYTES })?;
             let project = ScienceProject::decode(&packet)?;
-            emit_packet(&packet, &project)
+            emit_packet(&packet, &project,desktop)
         }
         ("science-project-preview", []) => {
             let packet = bounded(io::stdin().lock(), MAX_SCIENCE_PROJECT_BYTES)?;
@@ -317,9 +358,9 @@ pub(super) fn execute(action: &str, tail: &[OsString]) -> Result<u8> {
             let path = Path::new(dest);
             validate_explicit_path(path, PROJECT_EXT, true)?;
             let packet = bounded(io::stdin().lock(), MAX_SCIENCE_PROJECT_BYTES)?;
-            ScienceProject::decode(&packet)?;
+            let project=ScienceProject::decode(&packet)?;
             super::super::super::save_new(path, &packet)?;
-            println!(r#"{{"schema":1,"status":"saved","format":"ruat-science-project 1"}}"#);
+            println!(r#"{{"schema":1,"status":"saved","format":"{}"}}"#,project.format());
             Ok(0)
         }
         _ => Err("expected stage, open ABS.rusp, preview on stdin, or save ABS_NEW.rusp --confirm-original-selection on stdin".into()),

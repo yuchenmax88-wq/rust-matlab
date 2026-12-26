@@ -1,0 +1,74 @@
+{
+  "schema": "RUAT-G2-M2-offgrid-mixed-RLC-v1",
+  "scope": "Synthetic passive parallel C, L, Rbase and Rd in series with ideal switch. No measured/model validation, arbitrary event support or release qualification.",
+  "parameters_SI": {
+    "C": 1e-05,
+    "L": 0.001,
+    "Rbase": 220.0,
+    "Rd": 8.0,
+    "V0": 1.0,
+    "I0": 0.0
+  },
+  "events_s": [
+    7.337e-05,
+    0.00024361
+  ],
+  "end_s": 0.0006103515625,
+  "step_s": [
+    1.9073486328125e-06,
+    9.5367431640625e-07,
+    4.76837158203125e-07
+  ],
+  "method": "Independent segment-wise expm of physical Kirchhoff ODE in [vC,iL]; compare SciPy DOP853; test every time sample including the exact two off-grid right-continuous event rows. Reference current direction X\u2192G. Energy law independent external supply = 0, losses=E0-E(t). Scheduled stops at both transitions separately hold old topology and expose left limits to test against post-event states without extrapolation. No app solver edits.",
+  "state_norm": "max(abs(v error), 10*abs(i error)) in V-equivalent",
+  "criteria": {
+    "state_Veq_per_grid": [
+      0.003,
+      0.0009,
+      0.00025
+    ],
+    "full_branch_Veq_per_grid": [
+      0.006,
+      0.0018,
+      0.0005
+    ],
+    "branch_norm": "max(|v-vref|,10|i-iref|) across five branches (both nodes of switch Rd arm included).",
+    "storage_J_per_grid": [
+      3e-08,
+      9e-09,
+      2.5e-09
+    ],
+    "integrated_loss_J_per_grid": [
+      4e-08,
+      1.2e-08,
+      3.5e-09
+    ],
+    "energy_defect_J_per_grid": [
+      4e-08,
+      1.2e-08,
+      3.5e-09
+    ],
+    "convergence": "state maximum norms must each decrease by at least factor 1.5 per halving",
+    "odes_agree_Veq": 1e-10,
+    "axis_error_s": 2e-15,
+    "transition_count": 2,
+    "kcl_A": 2e-10,
+    "power_W": 2e-10,
+    "algebraic_Veq": 2e-09,
+    "left_right_state_Veq": 1e-09,
+    "left_right_E_J": 1e-13,
+    "switch_current_jump_A_min": 0.025,
+    "permutation_Veq": 1e-09,
+    "success_status": "unchecked with exit 3, finite complete waveforms, per-row actual connected open/closed current and voltage, including both event rows; both a close and a reopen are required",
+    "refusal": "same instant closed\u2192open schedule: exit 2 and P_SWITCH_SCHEDULE; no output directory; no silent coercion."
+  },
+  "inputs": {
+    "g0.physics": "6e8036e32541b090691dcc6a6b89dd37e21d47c7a463b23de3b3614ef4610c54",
+    "g1.physics": "aefd64d7f9e006927425737721b7db71d3c7ab249785226a46de518d03f2cd78",
+    "g2.physics": "fb1f23bda191a2759a087b2cc4dcc72bdbb1c26a59fe14e3f67531e32798ecdd",
+    "left1.physics": "2d997d88c452baf399fa128f386f3d93b19803bfd98ac15c9c494dc03e181315",
+    "left2.physics": "ed7a8534c32f2b6466668c59ad01d0ceca6cc0cc84588ba908b34c45ffc16a72",
+    "perm.physics": "e7bd4d64371a8abdf2e3fd5868be728002ea7a2f015d5bbdcc563a15ea6ccd47",
+    "invalid.physics": "c77d57bd037fc285ad1d197d500cad09ef2211794ea9cc84d32b0e626a703777"
+  }
+}

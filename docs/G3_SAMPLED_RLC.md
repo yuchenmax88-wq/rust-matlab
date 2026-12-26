@@ -1,0 +1,18 @@
+# C9: one native mixed-storage sampled loop (private Linux candidate)
+
+A voltage-driven electrical network may include exactly one ideal capacitor, one ideal inductor, one DC voltage source and one or more linear resistors in this explicit profile. The **capacitor's signed terminal voltage** is the only feedback channel. The inductor's signed terminal current is recorded, not fed to a second controller. No new circuit or control solver is introduced. Generic native RLC stamps, dense Newton solves, and native event consistency equations are shared with ordinary v2 physics. This addition does not change which solver an ordinary project runs.
+
+Nested project: oriented device scalars and initial conditions in native mixed v2; a separate v3 binding inside the sampled project locks the memoryless P graph, directed voltage sensor/actuator, exact sample period and dimensionless signed gain. The coil's only positive direction is the authored terminal order in the locked nested project (including its signed initial current). Read the arrived state before updating the graph; hold its source command on the right. At each tick—including 0 and the last tick—re-solve algebraic coordinates while preserving both storage states. No time reset, input from a plot, adaptive stepping, substituted project source, alternate sparse backend, or implicit fallback. Exactly the C7 clock/resource bounds apply.
+
+Run from repo root:
+```sh
+f=validation/fixtures/g3_sampled_rlc
+ruat workbench physical-project-pack-mixed "$f/plant.tsv" "$f/plant.physics" "$f/plant.lock" example.ruap
+ruat workbench physical-project-feedback-pack example.ruap "$f/controller.graph" "$f/feedback.lock" example.ruaf
+ruat workbench physical-project-feedback-run example.ruaf > sample.csv
+```
+Pack returns 0. Successful synthetic run returns **3** (unchecked evidence, nonempty CSV). Errors return **2** with diagnostic and no CSV. Pack verifies binding syntax, topology scope and clock; it is *not* a consistency solve. A singular/inconsistent storage/source topology may pack and then fail initialization, including a cutset that imposes nonzero current on an open inductor. A directly voltage-clamped feedback capacitor and wrong storage cardinality are refused before run.
+
+The new profile alone returns 19 ordered SI fields: time, tick, both post-states, command and applied voltage, both pre-states and prior applied voltage, separate electric/magnetic energy, then source-delivered/resistor-dissipated/capacitor-absorbed/coil-absorbed W from the actual native left and right ledgers. Left/right refer to before/after the source event at the *same* sample time; for energy over a completed interval use powers at arrival **before** the event. Positive absorbed power can charge a store, negative can deliver; do not negate source-delivered twice.
+
+Independent checks: [frozen contract and reference](../validation/fixtures/g3_sampled_rlc/CONTRACT.md), [actual CLI replay](../validation/check_sampled_rlc.py). Series and parallel RLC with four signed fixtures and three integration grids yielded 5,388 rows, 108 sample boundaries. Maximum BE differences 9.69e−15 V, 1.22e−14 A; observed pre/post jumps zero. At finest grid, independent continuous two-state matrix exponential differed by at most 0.0994 mV and 0.198 mA. Maximum raw power residual 1.12e−16 W; energy residual including backward Euler's numerical dissipation 1.77e−17 J. Twenty-five malformed/out-of-scope cases refused. The previous RC/RL profiles and trace schemas are preserved. These are synthetic, not hardware/MATLAB results. No general multimode control, arbitrary component count, asynchronous clocks, PID, external solver certification, or performance claim.

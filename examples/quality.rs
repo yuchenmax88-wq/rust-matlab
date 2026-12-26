@@ -91,6 +91,24 @@ fn main() {
             &["run", "--offline", "--locked", "--example", "offline"],
         );
         run("node", &["validation/offline.mjs"]);
+        run(
+            "node",
+            &[
+                "validation/check_offline_open_events.mjs",
+                "target/RUAT.html",
+                "projects/filter.ruat",
+                "new",
+            ],
+        );
+        run(
+            "node",
+            &[
+                "validation/check_offline_numeric_download.mjs",
+                "target/RUAT.html",
+                &binary,
+                "new",
+            ],
+        );
     }
     for name in ["report.html", "waveforms.csv", "result.json"] {
         fs::remove_file(output.join(name)).unwrap()

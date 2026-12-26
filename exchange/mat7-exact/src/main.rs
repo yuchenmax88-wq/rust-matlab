@@ -1,0 +1,176 @@
+#![forbid(unsafe_code)]
+// Same audited atomic no-replace writer as existing RUAT exchange adapter.
+#[allow(dead_code, reason = "Existing writer's read helper unused here")]
+#[path = "../../../src/engineering_project/storage.rs"]
+mod storage;
+use ruat::{Result, Workspace, report::quote};
+use ruat_mat7_exact::{Decoded, MAX_BYTES, decode};
+use std::{
+    ffi::OsString,
+    fs::{self, File},
+    io::Read,
+    path::Path,
+    process::ExitCode,
+};
+const USAGE: &str =
+    "P_MAT7_USAGE ruat-mat7-exact inspect INPUT.mat | import INPUT.mat NEW.ruws [NAME ...]";
+fn checked_path<'a>(arg: &'a OsString, extension: &str) -> Result<&'a Path> {
+    let p = Path::new(arg);
+    if p.extension().is_none_or(|x| x != extension) {
+        return Err(USAGE.into());
+    }
+    Ok(p)
+}
+fn acquire(p: &Path) -> Result<Vec<u8>> {
+    if !fs::symlink_metadata(p)
+        .map_err(|_| "P_MAT7_IO source metadata")?
+        .is_file()
+    {
+        return Err("P_MAT7_IO expected regular non-symlink source".into());
+    }
+    let mut f = File::open(p).map_err(|_| "P_MAT7_IO open source")?;
+    let m = f.metadata().map_err(|_| "P_MAT7_IO source metadata")?;
+    let stamp = m.modified().map_err(|_| "P_MAT7_IO source stamp")?;
+    let n = usize::try_from(m.len()).map_err(|_| "P_MAT7_LIMIT source length")?;
+    if !m.is_file() || n == 0 || n > MAX_BYTES {
+        return Err("P_MAT7_LIMIT empty/oversized source".into());
+    }
+    let mut b = Vec::new();
+    b.try_reserve_exact(n)
+        .map_err(|_| "P_MAT7_LIMIT input allocation")?;
+    if b.capacity() != n {
+        return Err("P_MAT7_LIMIT input capacity".into());
+    }
+    b.resize(n, 0);
+    f.read_exact(&mut b)
+        .map_err(|_| "P_MAT7_IO truncated source")?;
+    if f.read(&mut [0; 1])
+        .map_err(|_| "P_MAT7_IO source recheck")?
+        != 0
+    {
+        return Err("P_MAT7_IO source length changed".into());
+    }
+    let a = f.metadata().map_err(|_| "P_MAT7_IO source recheck")?;
+    if a.len() != m.len() || a.modified().ok() != Some(stamp) {
+        return Err("P_MAT7_IO source changed".into());
+    }
+    Ok(b)
+}
+fn info(d: &Decoded) -> String {
+    let vars=d.mat.variables.iter().map(|v|format!(r#"{{"name":{},"rows":{},"cols":{},"class":"mxDOUBLE","kind":"{}","real_storage":{},"imaginary_storage":{},"clear_offset":{}}}"#,quote(&v.name),v.rows,v.cols,if v.imaginary_storage.is_some(){"complex"}else{"real"},quote(v.real_storage),v.imaginary_storage.map_or_else(||"null".into(),quote),v.byte_offset)).collect::<Vec<_>>().join(",");
+    let members=d.members.iter().map(|m|format!(r#"{{"wire_header":{},"packed_offset":{},"packed":{},"expanded":{},"packed_sha256":{},"expanded_sha256":{},"calls":{},"work":{}}}"#,m.header,m.packed_offset,m.packed,m.expanded,quote(&m.packed_sha256),quote(&m.expanded_sha256),m.calls,m.work)).collect::<Vec<_>>().join(",");
+    let l = &d.inflater;
+    format!(
+        concat!(
+            r#""source_sha256":{},"clear_sha256":{},"source_bytes":{},"clear_bytes":{},"clear_capacity":{},"endian":{},"components":{},"members":[{}],"variables":[{}],"#,
+            r#""ledger":{{"accepted_members":{},"attempts":{},"packed_bytes":{},"decoded_bytes":{},"consumed_bytes":{},"produced_bytes":{},"reserved_bytes":{},"calls":{},"work":{},"peak_buffers":{},"failed":{}}},"#,
+            r#""adapter_prepaid_work":{},"total_prepaid_work":{},"transport_peak_bound":{},"codec_peak_bound":{},"scope":"unpadded zlib Level5 dense exact-mxDOUBLE 2D, one matrix per member","source_execution":false,"identity_authenticated":false"#
+        ),
+        quote(&d.source_sha256),
+        quote(&d.clear_sha256),
+        d.source_bytes,
+        d.clear_bytes,
+        d.clear_capacity,
+        quote(d.source_endian),
+        d.mat.components,
+        members,
+        vars,
+        l.accepted_members,
+        l.attempts,
+        l.packed_bytes,
+        l.decoded_bytes,
+        l.consumed_bytes,
+        l.produced_bytes,
+        l.reserved_bytes,
+        l.calls,
+        l.work,
+        l.peak_buffers,
+        l.failed,
+        d.adapter_prepaid_work,
+        d.total_prepaid_work,
+        d.transport_peak_bound,
+        d.codec_peak_bound
+    )
+}
+fn execute(args: &[OsString]) -> Result<String> {
+    match args {
+        [cmd, src] if cmd == "inspect" => {
+            let b = acquire(checked_path(src, "mat")?)?;
+            let d = decode(&b)?;
+            Ok(format!(
+                r#"{{"schema":"ruat-mat7-exact/1","status":"ok","operation":"inspect",{}}}"#,
+                info(&d)
+            ))
+        }
+        [cmd, src, dst, names @ ..] if cmd == "import" => {
+            if names.len() > 128 {
+                return Err("P_MAT7_SELECTION too many selectors".into());
+            }
+            let src = checked_path(src, "mat")?;
+            let dst = checked_path(dst, "ruws")?;
+            let names = names
+                .iter()
+                .map(|v| {
+                    v.to_str()
+                        .ok_or_else(|| "P_MAT7_SELECTION invalid selector UTF-8".to_owned())
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let b = acquire(src)?;
+            let d = decode(&b)?;
+            drop(b);
+            let p = d.import(&names)?;
+            let metadata = info(&d);
+            let scalar_bytes = d.mat.components * 8;
+            drop(d);
+            let text = p.workspace.encode();
+            if text.len() > Workspace::FILE_LIMIT || text.capacity() > 2 * Workspace::FILE_LIMIT {
+                return Err("P_MAT7_LIMIT native workspace encoding".into());
+            }
+            let format = text.lines().next().ok_or("P_MAT7_WORKSPACE version")?;
+            let selected = p
+                .selection
+                .selected
+                .iter()
+                .map(|s| quote(s))
+                .collect::<Vec<_>>()
+                .join(",");
+            let excluded = p
+                .selection
+                .excluded
+                .iter()
+                .map(|s| quote(s))
+                .collect::<Vec<_>>()
+                .join(",");
+            let workspace_peak_bound = 2 * scalar_bytes + text.capacity() + 128 * 1024;
+            // Validate the final output encoding and metadata before any publication.
+            let reply = format!(
+                r#"{{"schema":"ruat-mat7-exact/1","status":"ok","operation":"import",{},"workspace_format":{},"workspace_bytes":{},"workspace_capacity":{},"workspace_peak_bound":{},"selected":[{}],"excluded":[{}]}}"#,
+                metadata,
+                quote(format),
+                text.len(),
+                text.capacity(),
+                workspace_peak_bound,
+                selected,
+                excluded
+            );
+            storage::save_new(dst, text.as_bytes()).map_err(|e| format!("P_MAT7_DEST {e}"))?;
+            Ok(reply)
+        }
+        _ => Err(USAGE.into()),
+    }
+}
+fn main() -> ExitCode {
+    match execute(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
+        Ok(v) => {
+            println!("{v}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            println!(
+                r#"{{"schema":"ruat-mat7-exact/1","status":"error","message":{}}}"#,
+                quote(&e)
+            );
+            ExitCode::from(2)
+        }
+    }
+}

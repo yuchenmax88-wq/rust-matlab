@@ -1,0 +1,46 @@
+{
+  "aligned": false,
+  "binary_sha256": "a82d7895042cec550806a5897219682245d122d1d8e6787876f64bb922bb0970",
+  "candidate_sha256": "919ed29161f1593b73c0453e956d56694f216fddfc54a4ca750b0b0b784870fe",
+  "channels": {
+    "current": {
+      "branch": "C",
+      "first": "0",
+      "from": "N2",
+      "kind": "current",
+      "last": "-0.0011383147266175824",
+      "sha256": "09060b67ba3b1abd7be030932547c2d01cf2e2ed1a2b71c5fdaa64d7e907269c",
+      "source_column": "IC_A",
+      "to": "G",
+      "unit": "A"
+    },
+    "voltage": {
+      "branch": "C",
+      "first": "0",
+      "from": "N2",
+      "kind": "voltage",
+      "last": "5.007681470751911",
+      "sha256": "5e3f963f556beb93babcfd07093e1d4878a5c0575f73f90b9746c8dc80f95020",
+      "source_column": "Vc_V",
+      "to": "G",
+      "unit": "V"
+    }
+  },
+  "compared": false,
+  "explicit_axis_sha256": "c50010fc802a6b980b698cd1c9fdc3b8a361b48b95ca81dc625bf0c926ade22e",
+  "first_s": "0",
+  "format": "ruat-recorded-series/multi-proposal",
+  "last_s": "0.030000000000000002",
+  "profile": "rlc",
+  "raw_sha256": {
+    "audit.csv": "0b0320cac3aea4515c7d194d738d0d2ac0b3eaffab88f28ecd3c39402b541272",
+    "result.json": "d05a24705f371480155ee415b41f0aad4e969660cc280b134a6be48dc03dc883",
+    "waveforms.csv": "b422edc199e29858effddda252e6b20898bec08fd224c3ea38096858ba3daef0"
+  },
+  "review": "pending",
+  "role": "external-display-only",
+  "runtime_status": "unchecked",
+  "samples": 3001,
+  "source_sha256": "a00d4b9424a0c31c5d4f8c3c187fa262c0a7de74bffc3d0ddd3cd46c78b6ab31",
+  "target_sha256": "937aa0b5bdad7795f81a88d6e5fa8abb11adead9e33b92a6544b6c072e9cc734"
+}

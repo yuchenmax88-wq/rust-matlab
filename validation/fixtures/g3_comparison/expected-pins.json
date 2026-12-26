@@ -1,0 +1,26 @@
+{
+  "linear": {
+    "result_id": "5abe732e92906f819cc3e7f2b0e21e5680f59627a0c67257261f427372a82d26",
+    "reference_sha256": "d91ebb3fe12222c56264e1bf091eb3bf6aa8c008978f80d328df389cac785b91",
+    "original_sha256": "69aaccf767a333f543d3dd8a6ed7c5aca2349958601586a2932bc4029e5a6cd4",
+    "revision": "C14-80-digit-state-space"
+  },
+  "diode": {
+    "result_id": "b6a9929f5ccae2e987873e374b14098579cd45ee1e7166dbc93088d19317d8f8",
+    "reference_sha256": "e3acc0d36a245f5b38dfc8d6dd662f31d1876cfcc345fe13bdf0316cf89035d6",
+    "original_sha256": "ab5a350e32df7549571b4e451111f88535cdbafea1d6fce8f1598fd5b4855b3e",
+    "revision": "C15-54-digit-nonlinear-fixed-point"
+  },
+  "scheduled": {
+    "result_id": "395c3dafd1845da6a2389e12692ca4fd300299ab83455ce136df811e3455408e",
+    "reference_sha256": "a301092ec4f7281c03c8ff3dc5cbeeda9d653205d01ac5c9c709dd8bce55845b",
+    "original_sha256": "5f327d6397867d7443487861bccbbdc49efa02bec14799538a4d2a2d5218b973",
+    "revision": "C16-piecewise-state-space"
+  },
+  "switched": {
+    "result_id": "8077669b1d80a1fecb6eebc411f3430c19810820a9c6991ae53b5de689a2df70",
+    "reference_sha256": "c155dd2c43df25d53e3eb0e85b4ba29eb23f934a9626daef9d484ce10b1bc0ed",
+    "original_sha256": "36fc9a6bceec15d2a9fe4de7a7a5be44a7132529218a34163b93e006e51f20e8",
+    "revision": "C17-multirate-piecewise-state-space"
+  }
+}

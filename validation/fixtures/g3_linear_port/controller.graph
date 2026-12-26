@@ -1,0 +1,19 @@
+ruat-graph 1
+time 0.03125 0.25
+solver discrete
+block sensor constant V 0
+block ref constant V -0.2625
+block err sum V +-
+block first gain V -1.125
+block saved delay V 0.03125 0.15
+block second gain V 0.35
+block command sum V ++
+block view scope V
+wire ref err.0
+wire sensor err.1
+wire err first
+wire err saved
+wire saved second
+wire first command.0
+wire second command.1
+wire command view

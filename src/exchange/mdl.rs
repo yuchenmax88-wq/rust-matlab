@@ -1,5 +1,6 @@
 //! Classic text MDL inspection and one bounded, inert native projection.
 //! No script, callback, mask, workspace, library, or reference is evaluated.
+use crate::portable_float::PortableFloat;
 use crate::{
     Result,
     engineering_project::{CanvasCheck, EngineeringProject},
@@ -787,6 +788,53 @@ fn decimal(raw: &str) -> Option<f64> {
         .filter(|x| x.is_finite() && (!nonzero || *x != 0.))
 }
 
+// Timing is specified by decimal literals, not by the rounded quotient of
+// their f64 representations. Only the resulting validated grid is binary64.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DecimalPeriod {
+    coefficient: u128,
+    exponent: i32,
+}
+
+impl DecimalPeriod {
+    fn normalized(mut coefficient: u128, mut exponent: i32) -> Option<Self> {
+        if coefficient == 0 {
+            return None;
+        }
+        while coefficient.is_multiple_of(10) {
+            coefficient /= 10;
+            exponent = exponent.checked_add(1)?;
+        }
+        Some(Self {
+            coefficient,
+            exponent,
+        })
+    }
+
+    fn parse_positive(raw: &str) -> Option<Self> {
+        if decimal(raw)? <= 0. {
+            return None;
+        }
+        let raw = raw.strip_prefix('+').unwrap_or(raw);
+        let (mantissa, exponent) = match raw.split_once(['e', 'E']) {
+            Some((mantissa, exponent)) => (mantissa, exponent.parse::<i32>().ok()?),
+            None => (raw, 0),
+        };
+        let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        let digits = format!("{integer}{fraction}");
+        let digits = digits.trim_start_matches('0');
+        let significant = digits.trim_end_matches('0');
+        let exponent = exponent
+            .checked_sub(i32::try_from(fraction.len()).ok()?)?
+            .checked_add(i32::try_from(digits.len() - significant.len()).ok()?)?;
+        Self::normalized(significant.parse().ok()?, exponent)
+    }
+
+    fn times(self, n: u32) -> Option<Self> {
+        Self::normalized(self.coefficient.checked_mul(u128::from(n))?, self.exponent)
+    }
+}
+
 fn vector_i32(raw: &str) -> Option<Vec<i32>> {
     let inner = raw.strip_prefix('[')?.strip_suffix(']')?.trim();
     let mut vals = Vec::new();
@@ -805,6 +853,7 @@ fn vector_i32(raw: &str) -> Option<Vec<i32>> {
 }
 
 struct Clock {
+    period: DecimalPeriod,
     step: f64,
     stop: f64,
 }
@@ -882,21 +931,24 @@ fn clock(src: &Source<'_>, items: &[Field<'_>]) -> Option<Clock> {
     {
         return None;
     }
-    let mut times = [0.; 3];
-    for (k, key) in ["StartTime", "FixedStep", "StopTime"].iter().enumerate() {
+    for key in ["StartTime", "FixedStep", "StopTime"] {
         if count(solver, key) != 1 {
             return None;
         }
-        times[k] = decimal(quoted(solver, key)?)?;
     }
-    let [initial, step, stop] = times;
-    let intervals = stop / step;
+    let initial = decimal(quoted(solver, "StartTime")?)?;
+    let step_raw = quoted(solver, "FixedStep")?;
+    let stop_raw = quoted(solver, "StopTime")?;
+    let period = DecimalPeriod::parse_positive(step_raw)?;
+    let end = DecimalPeriod::parse_positive(stop_raw)?;
+    let step = decimal(step_raw)?;
+    let stop = decimal(stop_raw)?;
+    let intervals = (stop / step).nearest_away();
+    // The approximate quotient suggests an integer; only exact decimal equality admits it.
     (initial == 0.
-        && step > 0.
         && (1. ..=1024.).contains(&intervals)
-        && intervals.fract() == 0.
-        && (intervals * step).to_bits() == stop.to_bits())
-    .then_some(Clock { step, stop })
+        && period.times(intervals as u32) == Some(end))
+    .then_some(Clock { period, step, stop })
 }
 
 fn note_unknown(scene: &mut Scene<'_, '_>, fields: &[Field<'_>], allowed: &[&str]) {
@@ -1001,13 +1053,14 @@ fn block_profile<'f>(
     } else if kind == "scope" {
         scene.issue("MDL_PORT", b.record);
     }
-    let Some(author_time) = quoted(items, "SampleTime").and_then(decimal) else {
+    let Some(author_time) = quoted(items, "SampleTime") else {
         scene.issue("MDL_CONFIG", b.record);
         return None;
     };
     if match kind {
-        "gain" => author_time != -1.,
-        _ => timing.is_some_and(|t| author_time.to_bits() != t.step.to_bits()),
+        "gain" => decimal(author_time) != Some(-1.),
+        _ => DecimalPeriod::parse_positive(author_time)
+            .is_none_or(|period| timing.is_some_and(|t| t.period != period)),
     } {
         scene.issue("MDL_CONFIG", first(items, "SampleTime").unwrap_or(b.record));
     }

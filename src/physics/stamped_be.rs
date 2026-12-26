@@ -737,8 +737,8 @@ pub(super) fn validate(model: &Physics) -> Result<()> {
         .filter_map(|(tag, c)| c.vccs_terminals().is_none().then_some(tag))
         .chain(model.sensors.keys())
         .chain(model.switches.keys())
-        .chain(model.diode.iter().map(|(tag, _)| tag))
-        .chain(model.bjt.iter().map(|(tag, _)| tag))
+        .chain(model.diodes.iter().map(|(tag, _)| tag))
+        .chain(model.bjts.iter().map(|(tag, _)| tag))
         .chain(
             model
                 .branches
@@ -769,7 +769,9 @@ pub(super) fn validate(model: &Physics) -> Result<()> {
                 nl += 1;
                 l = Some((tag.as_str(), ends));
             }
-            Element::Sine(_) => return Err(format!("P_STAMP_TOPOLOGY {tag}: {FORBIDDEN}")),
+            Element::Sine(_) | Element::I(_) | Element::CurrentSine(_) => {
+                return Err(format!("P_STAMP_TOPOLOGY {tag}: {FORBIDDEN}"));
+            }
         }
     }
     for (tag, source) in &model.controls {
@@ -919,7 +921,9 @@ impl<'a> Network<'a> {
                 Element::V(v) => DeviceLaw::FixedVoltage(v),
                 Element::C { value, initial } => DeviceLaw::Capacitor { value, initial },
                 Element::L { value, initial } => DeviceLaw::Inductor { value, initial },
-                Element::Sine(_) => return Err(arithmetic.unsupported(label)),
+                Element::Sine(_) | Element::I(_) | Element::CurrentSine(_) => {
+                    return Err(arithmetic.unsupported(label));
+                }
             };
             components.push(Component {
                 label,
@@ -1508,6 +1512,7 @@ pub(super) fn run(model: &Physics) -> Result<PhysicsRun> {
         waves: Waveforms::new(times, traces.into())?,
         audit,
         json,
+        canonical: false,
     })
 }
 

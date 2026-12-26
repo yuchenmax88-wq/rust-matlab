@@ -2,6 +2,7 @@
 //! No file access or plotting envelope is involved. The caller supplies the
 //! actual value origin and physical cell for each row, not a displayed value.
 use super::TimeAxis;
+use crate::portable_float::PortableFloat;
 use crate::{Matrix, Unit};
 use std::{collections::BTreeSet, fmt};
 
@@ -518,7 +519,7 @@ pub fn fit_line(
         .map_err(solver_error)?;
     let a = coefficients.values()[0];
     let b = coefficients.values()[1];
-    let anchor_relative = (-center).mul_add(b, a);
+    let anchor_relative = (-center).fused_add(b, a);
     let level_shift = scale_ratio(anchor_relative, y_scale, 1.);
     let anchor_value = base + level_shift;
     let qr_floor = 64. * nf * f64::EPSILON / radius;
@@ -549,7 +550,7 @@ pub fn fit_line(
     };
 
     let residuals = x.iter().zip(&y).map(|(&u, &v)| {
-        let e = b.mul_add(u, a) - v;
+        let e = b.fused_add(u, a) - v;
         e * e
     });
     let sse = compensated(residuals);
@@ -603,127 +604,25 @@ pub fn fit_line(
     })
 }
 
-// Sum the exact binary64 inputs in units of the smallest positive f64.
-// A finite sample occupies at most 2098 bits; 255 terms need at most 2106.
-// Keeping separate signs avoids composition-order dependent cancellation.
-// Integer division by the window width precedes nearest-even rounding;
-// neither a large intermediate sum nor division can hide a tiny real term.
-const SUM_LIMBS: usize = 34;
-
 fn exact_window_mean(window: &[ProcessingPoint]) -> ProcessingResult<f64> {
-    fn add(words: &mut [u64; SUM_LIMBS], mut index: usize, mut word: u64) {
-        while word != 0 {
-            let (next, carry) = words[index].overflowing_add(word);
-            words[index] = next;
-            word = u64::from(carry);
-            index += 1;
-        }
-    }
-
-    let mut positive = [0_u64; SUM_LIMBS];
-    let mut negative = [0_u64; SUM_LIMBS];
+    use crate::dyadic::{ExactSum, RoundingError};
+    let mut sum = ExactSum::default();
     for point in window {
-        let raw = point.observed().to_bits();
-        let exponent = (raw >> 52 & 0x7ff) as usize;
-        let fraction = raw & ((1 << 52) - 1);
-        let significand = if exponent == 0 {
-            fraction
-        } else {
-            (1 << 52) | fraction
-        };
-        let shift = exponent.saturating_sub(1);
-        let (word, bit) = (shift / 64, shift % 64);
-        let target = if raw >> 63 == 0 {
-            &mut positive
-        } else {
-            &mut negative
-        };
-        add(target, word, significand << bit);
-        if bit != 0 {
-            add(target, word + 1, significand >> (64 - bit));
-        }
+        sum.push(point.observed());
     }
-    let sign = positive.iter().rev().cmp(negative.iter().rev());
-    if sign.is_eq() {
-        return Ok(0.);
-    }
-    let (mut magnitude, subtract) = if sign.is_lt() {
-        (negative, positive)
-    } else {
-        (positive, negative)
-    };
-    let mut borrow = false;
-    for (word, other) in magnitude.iter_mut().zip(subtract) {
-        let (partial, a) = word.overflowing_sub(other);
-        let (final_word, b) = partial.overflowing_sub(u64::from(borrow));
-        *word = final_word;
-        borrow = a || b;
-    }
-    debug_assert!(!borrow);
-
-    let denominator = window.len() as u128;
-    let mut remainder = 0_u128;
-    for word in magnitude.iter_mut().rev() {
-        let part = (remainder << 64) | u128::from(*word);
-        *word = (part / denominator) as u64;
-        remainder = part % denominator;
-    }
-    let highest = magnitude
-        .iter()
-        .rposition(|&word| word != 0)
-        .map_or(0, |i| i * 64 + 63 - magnitude[i].leading_zeros() as usize);
-    let sign_bit = if sign.is_lt() { 1_u64 << 63 } else { 0 };
-    let half_round_up =
-        |base: u64| 2 * remainder > denominator || 2 * remainder == denominator && base & 1 != 0;
-
-    let raw = if highest < 52 {
-        // The quotient is already in minimum-subnormal units. Rounding up
-        // may produce the smallest normal value without a special case.
-        magnitude[0] + u64::from(half_round_up(magnitude[0]))
-    } else {
-        let shift = highest - 52;
-        let word = shift / 64;
-        let bit = shift % 64;
-        let mut significand = magnitude[word] >> bit;
-        if bit != 0 {
-            significand |= magnitude[word + 1] << (64 - bit);
-        }
-        let round_up = if shift == 0 {
-            half_round_up(significand)
-        } else {
-            let guard_index = shift - 1;
-            let (guard_word, guard_bit) = (guard_index / 64, guard_index % 64);
-            let guard = magnitude[guard_word] & (1_u64 << guard_bit) != 0;
-            let sticky = remainder != 0
-                || magnitude[guard_word] & ((1_u64 << guard_bit) - 1) != 0
-                || magnitude[..guard_word].iter().any(|&v| v != 0);
-            guard && (sticky || significand & 1 != 0)
-        };
-        significand += u64::from(round_up);
-        let mut exponent = highest - 51;
-        if significand == 1 << 53 {
-            significand >>= 1;
-            exponent += 1;
-        }
-        ((exponent as u64) << 52) | (significand & ((1_u64 << 52) - 1))
-    };
-    let result = f64::from_bits(sign_bit | raw);
-    let point = Some(window[window.len() / 2]);
-    if result == 0. {
-        return Err(fault(
+    let position = Some(window[window.len() / 2]);
+    sum.mean(window.len() as u64).map_err(|e| match e {
+        RoundingError::BelowRange => fault(
             ProcessingErrorKind::Precision,
-            point,
+            position,
             "the exact nonzero window mean rounds to zero",
-        ));
-    }
-    if !result.is_finite() {
-        return Err(fault(
+        ),
+        RoundingError::AboveRange => fault(
             ProcessingErrorKind::Range,
-            point,
+            position,
             "exact window mean is outside binary64",
-        ));
-    }
-    Ok(result)
+        ),
+    })
 }
 
 pub const FULL_WINDOW_MEAN_METHOD: &str = "centered_full_count_window_mean";

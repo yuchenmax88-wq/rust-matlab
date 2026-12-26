@@ -1,0 +1,14 @@
+ruat-feedback-bindings 3
+profile sampled-voltage-RLC-P
+solver native-unified-dense-be-zoh-1
+ports ordinary-SI-dual-storage-capacitor-feedback-directed
+clock coincident-read-state-then-hold-right
+external-observation read-only
+sense storage-to-graph Ct X G
+drive graph-to-source Vsrc U G
+period-reference-gain period@1 setpoint@1 gain@1
+[controller-database]
+id	revision	value	unit	review	source	conditions
+period	1	0.03125	s	demo	Synthetic RLC	Common control period
+setpoint	1	0.4125	V	demo	Synthetic RLC	Directed target voltage
+gain	1	1.625	1	demo	Synthetic RLC	Signed proportional multiplier

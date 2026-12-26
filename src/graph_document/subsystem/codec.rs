@@ -333,7 +333,9 @@ fn endpoint(owner: &str, id: &str, index: &str, side: PortSide) -> Result<Endpoi
 
 fn kind_word(kind: Kind) -> &'static str {
     match kind {
-        Kind::Ordinary => "ordinary",
+        // Format v2 persists the original primitive and re-derives the complete
+        // port signature from it. This redundant v2 header remains coarse.
+        Kind::Ordinary | Kind::CompoundFactors(_) => "ordinary",
         Kind::AbsoluteTemperature => "absolute-temperature",
         Kind::Angle => "angle",
         Kind::AngularSpeed => "angular-speed",

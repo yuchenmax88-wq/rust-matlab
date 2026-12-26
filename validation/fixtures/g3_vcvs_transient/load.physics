@@ -1,0 +1,12 @@
+ruat-physics 2
+time 0.0000019073486328125 s 0.001953125 s
+ground Z
+node S
+node U
+node T
+capacitor Cs S Z 1 uF 0.8 V
+resistor Leak S Z 1000 ohm
+voltage-controlled-voltage Eamp U Z S Z -1.75 1
+resistor Feed U T 250 ohm
+capacitor Ct T Z 1 uF 0.25 V
+resistor Load T Z 500 ohm

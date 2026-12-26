@@ -1,15 +1,18 @@
 //! RUAT. The engine has no file, network, or user interface dependencies.
 mod array;
 mod catalog;
+pub mod content_digest;
 pub mod control;
 pub mod data;
 pub mod diagnostic;
+mod dyadic;
 pub mod exchange;
 pub mod graph;
 pub mod graph_document;
 pub mod limits;
 pub mod ode;
 pub mod physics;
+mod portable_float;
 mod signal;
 mod sparse;
 pub use sparse::{CgResult, CsrMatrix};

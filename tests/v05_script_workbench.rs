@@ -35,8 +35,14 @@ fn driver(command: &[&str], text: &[u8], destination: Option<&Path>) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    p.stdin.take().unwrap().write_all(text).unwrap();
-    p.wait_with_output().unwrap()
+    let input = p.stdin.take().unwrap().write_all(text);
+    let output = p.wait_with_output().unwrap();
+    if let Err(error) = input {
+        // An invalid command can reject its path or arity before reading stdin.
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+        assert!(!output.status.success(), "{output:?}");
+    }
+    output
 }
 
 fn run(text: &[u8]) -> Output {

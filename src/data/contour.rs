@@ -2,6 +2,7 @@
 //! Every contributing quadrilateral has four original normal observations.
 //! We split from its low-time/low-distance corner to its opposite corner
 //! and use a linear interpolant on each triangle, not a bilinear saddle.
+use crate::portable_float::PortableFloat;
 use std::collections::{HashMap, HashSet};
 
 pub const MAX_CONTOUR_POINTS: usize = 8192;
@@ -136,7 +137,7 @@ impl Layout<'_> {
         let (ax, ay) = self.coordinates(a);
         let (bx, by) = self.coordinates(b);
         let project = |a: f64, b: f64| {
-            let v = (b - a).mul_add(f, a);
+            let v = (b - a).fused_add(f, a);
             if a != b && !(a.min(b) < v && v < a.max(b)) {
                 Err(ContourError::Precision)
             } else {

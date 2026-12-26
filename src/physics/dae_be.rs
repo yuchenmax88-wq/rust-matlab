@@ -67,13 +67,11 @@ pub(super) fn validate(model: &Physics) -> Result<()> {
         .keys()
         .chain(model.sensors.keys())
         .chain(model.switches.keys())
-        .chain(model.diode.iter().map(|(label, _)| label))
-        .chain(
-            model
-                .branches
-                .iter()
-                .filter_map(|(name, b)| matches!(b.device, Element::Sine(_)).then_some(name)),
-        )
+        .chain(model.diodes.iter().map(|(label, _)| label))
+        .chain(model.bjts.iter().map(|(label, _)| label))
+        .chain(model.branches.iter().filter_map(|(name, b)| {
+            matches!(b.device, Element::Sine(_) | Element::CurrentSine(_)).then_some(name)
+        }))
         .min();
     if let Some(label) = forbidden {
         return Err(format!(
@@ -374,6 +372,12 @@ impl<'a> Circuit<'a> {
                 }
                 Element::Sine(_) => {
                     return Err("P_DAE_TOPOLOGY invalid sinusoidal branch in DAE".into());
+                }
+                Element::I(_) => {
+                    return Err("P_DAE_TOPOLOGY invalid independent current branch in DAE".into());
+                }
+                Element::CurrentSine(_) => {
+                    return Err("P_DAE_TOPOLOGY invalid sinusoidal current branch in DAE".into());
                 }
             };
             let power = mul(v, current, "DAE oriented physical branch power")?;
@@ -690,6 +694,7 @@ pub(super) fn run(model: &Physics) -> Result<PhysicsRun> {
         waves: Waveforms::new(times, traces.into())?,
         audit,
         json,
+        canonical: false,
     })
 }
 

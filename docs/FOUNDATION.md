@@ -24,7 +24,7 @@
 `Dimension` 的七个指数依次是 kg、m、s、A、K、mol、cd。每项绝对值至多 64。`Unit` 另存比例和偏移，设备参数、初态和扫描值进入模型前转换成相干 SI 数值。输出按 trace 单位转换，check 参考与绝对容差同样用输出单位。原始参数保留输入值与单位。更换 trace 单位时须独立换算参考数据，工具不会自动改写参考值。
 
 - 支持 `kg*m/s^2`、`N/m^2`、`V*A`、`J/K`、`W*s/K` 等无空格乘除式，按从左到右解释，幂为有符号整数。没有括号。常用导出单位及前缀表以 [units.rs](../src/units.rs) 为准。`m` 与 `M` 大小写敏感，微可写 u、µ 或 μ。
-- 角度 deg 按 π/180 换算到 rad。摄氏度 degC、华氏度 degF 仅可单独表示绝对温度。温差和复合温度单位写 K。系统只检查量纲，无法识别每个同维量的物理语义。
+- 角度 deg 按 π/180 换算到 rad。摄氏度 degC、华氏度 degF 仅可单独表示绝对温度。温差和复合温度单位写 K。旧模型直接声明的 K 没有区分温标与温差，原样显示仍可选温标。计算得到的温差只能显示为线性单位（如 K），不能显示成 degC/degF；两个明确声明的绝对温度不能相加，也不能直接参与乘除。方程能区分角度、角速度和周期频率；并非所有同维物理语义都已实现（例如转矩与能量）。
 - 旧四列表保留相干 SI 契约。带前缀的设备使用版本库，例如 `R=1:kohm;C=1:uF`。工作区变量无单位，绑定到旧表须自行提供该条目的数值单位。
 
 ## V0.3.4　独立数值验证
@@ -39,7 +39,7 @@ cargo run --offline --locked --release -- verify out-heat/waveforms.csv validati
 cargo run --offline --locked --release -- sample out-heat/waveforms.csv T linear 0.75
 ```
 
-第三条得到 20.375 °C。`verify` 要求相同时间点、通道名及单位，列可换序。不隐式插值或猜测单位。每个通道使用相同的 ABS 和 REL，混合量纲时需谨慎指定绝对容差。匹配为 pass / 0，误差超限为 fail / 1，结构或数值非法为 error / 2。与自己的输出对照只能检查传输一致性。
+第三条得到 20.375 °C。`verify` 要求相同时间点、通道名及单位，列可换序。不隐式插值或猜测单位。每个通道使用相同的 ABS 和 REL，混合量纲时需谨慎指定绝对容差。波形、模型 check 和工程参考容差不接受会把非零十进制数舍入为零的输入；带指数的真零和可表示的非零次正规数仍可用。匹配为 pass / 0，误差超限为 fail / 1，结构或数值非法为 error / 2。与自己的输出对照只能检查传输一致性。
 
 ## V0.3.5　稀疏矩阵与线性求解
 
@@ -74,3 +74,28 @@ cargo run --offline --locked --release -- sample out-heat/waveforms.csv T linear
 旧 `ruat 1`、`ruat 2`、`ruat-workspace 1` 和纯实数 JSON 保持可读。含复数的工作区升级为 `ruat-workspace 2` 与 JSON schema 2，旧版程序不能读取这种快照。含新版单位的工程也需要新版解析器。Rust 库调用方注意 `Workspace::variables()` 的值类型改为 Numeric，可通过 `as_real()` 显式检查，或继续使用 `Workspace::get` 读取实数。CLI 的仿真 JSON schema 1、退出码及 `unchecked` 含义不变。波形仍单独保存在 CSV。
 
 下一阶段从最小信号图开始。当前没有自适应或隐式求解器、事件调度、PID 工具箱或通用电路拓扑求解。实验数据和跨产品对照边界见[验收记录](VALIDATION.md)。
+
+### Native physical parameters and locked branches
+
+An ordinary native parameter must match both SI dimensions and the net angle
+and cycle exponents of the declared field. Scale conversions remain valid:
+1000 V/A and 1 kohm denote the same resistance. Ohm/rad is a sensitivity,
+not a resistance, even when multiplying its value by one radian would give
+the same number. This rule holds during deck parsing, native database locking
+and migration from a locked equation. Existing sine phase/frequency and
+literal-only element fields retain their own stricter contracts; this is not
+a universal torque/energy classifier or a change to temperature semantics.
+
+
+### Explicit unit conversion
+
+`convert 2 mV/deg V/rad` changes the scale of a sensitivity. Converting the
+same input to `mV` is invalid: multiply by an actual angle instead (2 mV/deg
+over 30 deg gives 60 mV). A nonzero angle or cycle exponent in a compound
+must be preserved, including its sign. The explicitly named Hz ↔ angular-rate
+bridge retains its 2π factor; the legacy ordinary reciprocal-second bridge
+does not imply cycles and applies no 2π. Neither bridge authorizes an implicit
+graph connection, parameter binding or reference comparison. Offset conversion
+requires an absolute temperature scale or the recognized pure-Kelvin form;
+a linear expression merely having Kelvin dimensions cannot acquire a Celsius
+or Fahrenheit origin during conversion.

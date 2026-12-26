@@ -1,0 +1,14 @@
+ruat-feedback-bindings 1
+profile sampled-voltage-RC-P
+solver native-unified-dense-be-zoh-1
+ports ordinary-SI-voltage-directed
+clock coincident-read-state-then-hold-right
+external-observation read-only
+sense storage-to-graph Ct X G
+drive graph-to-source Vsrc U G
+period-reference-gain period@1 setpoint@1 gain@1
+[controller-database]
+id	revision	value	unit	review	source	conditions
+period	1	0.0625	s	demo	Synthetic RC	Controller ZOH sampling
+setpoint	1	1.25	V	demo	Synthetic RC	Desired storage voltage
+gain	1	1.5	1	demo	Synthetic RC	Proportional controller voltage ratio

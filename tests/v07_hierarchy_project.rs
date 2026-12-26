@@ -650,3 +650,46 @@ fn wrong_project_guid_old_edit_paths_and_legacy_opaque_raw_are_distinct() {
         assert!(!dir.join(name).exists());
     }
 }
+
+#[test]
+fn compound_parameter_border_rebuilds_from_primitive_not_ordinary_v2_header() {
+    let dir = scratch();
+    let mut authored = gain("30 deg");
+    authored.draft.root = primitive(
+        "time 0.25 0.75\nsolver rk4\n\
+         node 1 3 0 source constant mV/deg 2\nnode 9 9 -18 output scope V\n",
+    );
+    authored
+        .draft
+        .definitions
+        .get_mut(&DEF)
+        .unwrap()
+        .inputs
+        .insert(1, inlet(17, "V/rad"));
+    let bytes = authored.encode().unwrap();
+    assert!(text(&bytes).contains("in 1 17 0 ordinary 1 1 2 -3 -1 0 0 0\n"));
+    let archive = save_move(&dir, &authored);
+    let moved = dir.join("moved");
+    let stored = read_canvas(&moved, &archive);
+    assert_eq!(stored.encode().unwrap(), bytes);
+    let waves = run_csv(&moved, "frozen.ruaw", "out", 3);
+    for line in text(&waves).lines().skip(1) {
+        let (_, v) = line.split_once(',').unwrap();
+        assert!((v.parse::<f64>().unwrap() - 0.060).abs() < 2e-15);
+    }
+    // Same byte length, physical dimension and old H2 descriptor, different
+    // primitive unit. Decode/save must refuse instead of trusting the header.
+    let wrong = text(&bytes).replace("mV/deg", "mV/1^0");
+    assert_eq!(wrong.len(), bytes.len());
+    let error = result(
+        call(
+            &moved,
+            &["session-hierarchy-save", "invalid-compound.ruaw"],
+            &frame(&archive, wrong.as_bytes()),
+        ),
+        2,
+    );
+    assert!(text(&error).contains("G_TYPE"));
+    assert!(!moved.join("invalid-compound.ruaw").exists());
+    fs::remove_dir_all(dir).unwrap();
+}

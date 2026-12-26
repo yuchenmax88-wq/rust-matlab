@@ -387,3 +387,43 @@ fn concurrent_writers_publish_only_one_complete_project() {
         [expected; 4]
     );
 }
+
+#[test]
+fn invalid_reference_reports_error_without_publishing_workbench_exports() {
+    let dir = isolated();
+    let envelope = dir.join("project.ruaw");
+    let output = dir.join("requested output");
+    let envelope_s = envelope.to_str().unwrap();
+    let output_s = output.to_str().unwrap();
+    let tolerance = "tolerance y 1e-12 0";
+    for (unit, end, message) in [
+        ("mV", ".3", "reference unit differs"),
+        ("V", ".299", "reference time axis mismatch"),
+    ] {
+        let archive = reference(6., unit, end, tolerance).unwrap().encode();
+        fs::write(&envelope, &archive).unwrap();
+        let direct = status(cli(&["workbench", "run", envelope_s, output_s], None), 2);
+        assert!(!output.exists());
+        let session = status(
+            cli(&["workbench", "session-run", output_s], Some(&archive)),
+            2,
+        );
+        assert_eq!(session, direct);
+        assert!(direct.contains(r#""status":"error""#));
+        assert!(direct.contains(message));
+        assert!(!output.exists());
+        assert_eq!(fs::read_to_string(&envelope).unwrap(), archive);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    }
+
+    // A valid comparison with a mismatch is still useful, with explicit fail.
+    let mismatch = reference(7., "V", ".3", tolerance).unwrap().encode();
+    fs::write(&envelope, &mismatch).unwrap();
+    let reported = status(cli(&["workbench", "run", envelope_s, output_s], None), 1);
+    assert!(reported.contains(r#""status":"fail""#));
+    assert!(output.join("waveforms.csv").is_file());
+    assert_eq!(
+        fs::read_to_string(output.join("result.json")).unwrap(),
+        reported.trim_end()
+    );
+}

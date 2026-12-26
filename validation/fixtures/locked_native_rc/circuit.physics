@@ -1,0 +1,9 @@
+ruat-physics 1
+# Authored ideal 5 V step over R=1 kohm and C=1 uF, initially uncharged.
+time 1e-5 s 0.005 s
+ground G
+node Supply
+node N2
+voltage Drive Supply G 5 V
+resistor R Supply N2 1 kohm
+capacitor C N2 G 1 uF 0 V

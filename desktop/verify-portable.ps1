@@ -1,22 +1,31 @@
 param(
     [Parameter(Mandatory=$true)][string] $PackagePath,
     [Parameter(Mandatory=$true)][string] $ExtractDirectory,
+    [Parameter(Mandatory=$true)][ValidateSet('RUAT-DISTRIBUTION-LICENSES 1','legacy-pinned')][string] $LicenseProfile,
+    [Parameter(Mandatory=$true)][ValidatePattern('\A[0-9A-Fa-f]{64}\z')][string] $ExpectedArchiveSha256,
     [switch] $RunNativeTests,
     [string] $NativeTestRoot
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'portable-common.ps1')
 Add-Type -AssemblyName System.IO.Compression
-$archive=Local-PortablePath (Resolve-Path -LiteralPath $PackagePath).Path
+$archive=Local-PortablePath $PackagePath
+Assert-PlainPortableDirectoryChain ([IO.Path]::GetDirectoryName($archive))
+$archiveEntry=Get-Item -LiteralPath $archive -Force
+if($archiveEntry -isnot [IO.FileInfo] -or ($archiveEntry.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Expected a plain archive file.'}
 $dest=Local-PortablePath $ExtractDirectory
 if(Test-Path -LiteralPath $dest){throw 'Extraction requires a new directory.'}
 $parent=[IO.Path]::GetDirectoryName($dest)
 if(!(Test-Path -LiteralPath $parent -PathType Container)){throw 'Extraction parent must exist.'}
-if((Get-Item -LiteralPath $parent).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Not extracting into a redirected parent.'}
+Assert-PlainPortableDirectoryChain $parent
 $entries=[ordered]@{}
 $stream=[IO.File]::Open($archive,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
 try{
     if($stream.Length -gt $PortableArchiveLimit){throw 'Portable archive exceeds the inspection budget.'}
+    $digest=[Security.Cryptography.SHA256]::Create()
+    try{$actualHash=[BitConverter]::ToString($digest.ComputeHash($stream)).Replace('-','')}finally{$digest.Dispose()}
+    if($actualHash -ine $ExpectedArchiveSha256){throw 'Portable archive differs from the independently expected SHA-256.'}
+    $stream.Position=0
     $zip=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Read,$true,$PortableUtf8)
     try{
         if($zip.Entries.Count -ne $PortableRequired.Count){throw 'Unexpected portable inventory.'}
@@ -35,6 +44,20 @@ $canonical=$PortableRequired
 if(($entries.Keys -join '|') -cne ($canonical -join '|')){throw 'Noncanonical package member order.'}
 $recorded=$PortableUtf8.GetString([byte[]]$entries['SHA256SUMS.txt'])
 if($recorded -cne (Portable-Manifest $entries)){throw 'File manifest verification failed.'}
+# Never infer an old package by an absent notice or the archive's own fields.
+# The external archive pin must come from a separately retained approved record.
+$licenseHash=Portable-Hash ([byte[]]$entries['LICENSE.txt'])
+$readme=$PortableUtf8.GetString([byte[]]$entries['README.txt'])
+if($LicenseProfile -ceq $PortableReleaseLicenseProfile){
+    [byte[]]$releaseLicense=Read-PortableReleaseLicense (Join-Path $PSScriptRoot '..')
+    if($licenseHash -cne (Portable-Hash $releaseLicense) -or !$readme.Contains($PortableReleaseLicenseMarker)){
+        throw 'Required independently reviewed distribution notice or explicit profile is missing.'
+    }
+}elseif($LicenseProfile -ceq 'legacy-pinned'){
+    if($licenseHash -cne $PortableLegacyLicenseSha256 -or $readme.Contains($PortableReleaseLicenseMarker)){
+        throw 'This is not a matching legacy root-MIT package.'
+    }
+}else{throw 'Unexpected license profile.'}
 
 [void][IO.Directory]::CreateDirectory($dest)
 foreach($name in $entries.Keys){
@@ -46,7 +69,7 @@ foreach($name in $entries.Keys){
     }finally{$file.Dispose()}
     if((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -cne (Portable-Hash $entries[$name])){throw "Extracted member changed: $name"}
 }
-"Verified manifest and fresh extraction: $dest"
+"Verified external archive pin, exact $LicenseProfile notice and fresh extraction: $dest"
 if($RunNativeTests){
     $temp=Local-PortablePath ([IO.Path]::GetTempPath())
     $scratch=if($NativeTestRoot){

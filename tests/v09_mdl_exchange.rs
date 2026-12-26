@@ -273,3 +273,53 @@ fn trailing_classic_matdata_is_inert_original_metadata_not_a_second_model() {
         );
     }
 }
+
+#[test]
+fn mdl_fixed_clock_uses_exact_decimal_periods_not_binary64_aliases() {
+    let input = PRIMARY
+        .replace("0.25", "0.1")
+        .replace("0.75", "3e-1")
+        .replacen("SampleTime \"0.1\"", "SampleTime \"+0.1000\"", 1);
+    let (archive, _) = Mdl::decode(input.as_bytes())
+        .unwrap()
+        .into_import()
+        .unwrap();
+    let run = EngineeringProject::open(&archive).unwrap().run().unwrap();
+    assert_eq!(run.waves.time(), &[0., 0.1, 0.2, 0.3]);
+    assert_eq!(run.waves.signal("Scope").unwrap().values(), &[-6.; 4]);
+    let max = input.replace("3e-1", "102.4");
+    let (archive, _) = Mdl::decode(max.as_bytes()).unwrap().into_import().unwrap();
+    let max = EngineeringProject::open(&archive).unwrap().run().unwrap();
+    assert_eq!(max.waves.time().len(), 1025);
+    assert_eq!(max.waves.time().last(), Some(&102.4));
+
+    let p = Scratch(std::env::temp_dir().join(format!("ruat-mdl-clock-{}", std::process::id())));
+    fs::create_dir(&p.0).unwrap();
+    fs::write(p.0.join("source.mdl"), &input).unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ruat"))
+            .args(args)
+            .current_dir(&p.0)
+            .output()
+            .unwrap()
+    };
+    let imported = invoke(&["model-exchange", "import", "source.mdl", "out.ruaw"]);
+    assert_eq!(imported.status.code(), Some(0), "{imported:?}");
+    let replay = invoke(&["workbench", "run", "out.ruaw", "result"]);
+    assert_eq!(replay.status.code(), Some(3), "{replay:?}");
+    let csv = fs::read_to_string(p.0.join("result/waveforms.csv")).unwrap();
+    assert_eq!(
+        csv.lines().skip(1).collect::<Vec<_>>(),
+        ["0,-6", "0.1,-6", "0.2,-6", "0.3,-6"]
+    );
+    assert_eq!(fs::read_to_string(p.0.join("source.mdl")).unwrap(), input);
+
+    for bad in [
+        input.replace("3e-1", "102.5"),
+        input.replace("3e-1", "0.31"),
+        input.replace("3e-1", "0.30000000000000001"),
+        input.replacen("+0.1000", "0.100000000000000001", 1),
+    ] {
+        assert!(Mdl::decode(bad.as_bytes()).unwrap().into_import().is_err());
+    }
+}

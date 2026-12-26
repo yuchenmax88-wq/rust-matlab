@@ -1,0 +1,12 @@
+id	revision	value	unit	review	source	conditions
+step	1	0.0009765625	s	demo	analytic-NPN-bias	synthetic SI; currents enter C/B/E
+end	1	.00390625	s	demo	analytic-NPN-bias	synthetic SI; currents enter C/B/E
+railC	1	.85	V	demo	analytic-NPN-bias	synthetic SI; currents enter C/B/E
+railE	1	.1	V	demo	analytic-NPN-bias	synthetic SI; currents enter C/B/E
+railS	1	.75	V	demo	analytic-NPN-bias	synthetic SI; currents enter C/B/E
+rb	1	10000	ohm	demo	analytic-NPN-bias	synthetic SI; currents enter C/B/E
+Qis	1	1e-12	A	demo	analytic-NPN-bias	synthetic SI; currents enter C/B/E
+Qvt	1	.026	V	demo	analytic-NPN-bias	synthetic SI; currents enter C/B/E
+Qaf	1	.985	1	demo	analytic-NPN-bias	synthetic SI; currents enter C/B/E
+Qar	1	.60	1	demo	analytic-NPN-bias	synthetic SI; currents enter C/B/E
+Qbudget	1	64	1	demo	analytic-NPN-bias	synthetic SI; currents enter C/B/E

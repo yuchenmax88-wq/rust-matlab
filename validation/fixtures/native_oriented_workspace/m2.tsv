@@ -1,0 +1,14 @@
+id	revision	value	unit	review	source	conditions
+step	1	4.76837158203125e-07	s	demo	G2-M2-frozen-synthetic	Zero supply; finite authored switch schedule
+endTime	1	0.0006103515625	s	demo	G2-M2-frozen-synthetic	Zero supply; finite authored switch schedule
+cap	1	0.00001	F	demo	G2-M2-frozen-synthetic	Zero supply; finite authored switch schedule
+capInit	1	1	V	demo	G2-M2-frozen-synthetic	Zero supply; finite authored switch schedule
+coil	1	0.001	H	demo	G2-M2-frozen-synthetic	Zero supply; finite authored switch schedule
+coilInit	1	0	A	demo	G2-M2-frozen-synthetic	Zero supply; finite authored switch schedule
+shunt	1	220	ohm	demo	G2-M2-frozen-synthetic	Zero supply; finite authored switch schedule
+damp	1	8	ohm	demo	G2-M2-frozen-synthetic	Zero supply; finite authored switch schedule
+initialClosed	1	0	1	demo	G2-M2-frozen-synthetic	Zero supply; finite authored switch schedule
+eventOneTime	1	0.00007337	s	demo	G2-M2-frozen-synthetic	Zero supply; finite authored switch schedule
+eventOneState	1	1	1	demo	G2-M2-frozen-synthetic	Zero supply; finite authored switch schedule
+eventTwoTime	1	0.00024361	s	demo	G2-M2-frozen-synthetic	Zero supply; finite authored switch schedule
+eventTwoState	1	0	1	demo	G2-M2-frozen-synthetic	Zero supply; finite authored switch schedule

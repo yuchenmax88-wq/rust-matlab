@@ -1,0 +1,7 @@
+id	revision	value	unit	review	source	conditions
+dt	2	0.0009765625	s	demo	Synthetic PI	clock:step
+endTime	1	0.25	s	demo	Synthetic PI	clock:end
+startup	1	-0.3125	V	demo	Synthetic PI	Vsrc:U:G:dc-voltage
+res	1	4.25	ohm	demo	Synthetic PI	Feed:U:X:resistance
+cap	1	0.0625	F	demo	Synthetic PI	Ct:X:G:capacitance
+initialV	1	-0.21875	V	demo	Synthetic PI	Ct:X:G:initial-voltage

@@ -6,6 +6,11 @@ const MAX: usize = 1 << 20;
 const MAGIC: &[u8] = b"MATLAB 5.0 MAT-file";
 const MINI: &[u8] = b"\0\x01IM\0\0\0\0";
 const MAT: u16 = 14;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Profile {
+    LegacyV6,
+    WindowsV7,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Rejected(pub &'static str);
@@ -167,6 +172,15 @@ pub fn profile_envelope(bytes: &[u8]) -> Result<Envelope> {
     if anchor != sub.at as u64 {
         return Err(Rejected("subsystem-pointer"));
     }
+    let (primary, terminal) = subsystem_parts(sub)?;
+    Ok(Envelope {
+        graph: graph.payload_at..graph.payload_at + graph.data.len(),
+        subsystem: primary.payload_at..primary.payload_at + primary.data.len(),
+        terminal: terminal.payload_at..terminal.payload_at + terminal.data.len(),
+    })
+}
+
+fn subsystem_parts(sub: Tag<'_>) -> Result<(Tag<'_>, Tag<'_>)> {
     let r = byte_row(sub)?;
     let body = r
         .data
@@ -177,11 +191,7 @@ pub fn profile_envelope(bytes: &[u8]) -> Result<Envelope> {
         return Err(Rejected("missing-primary-matrix"));
     }
     terminal_empty(terminal)?;
-    Ok(Envelope {
-        graph: graph.payload_at..graph.payload_at + graph.data.len(),
-        subsystem: primary.payload_at..primary.payload_at + primary.data.len(),
-        terminal: terminal.payload_at..terminal.payload_at + terminal.data.len(),
-    })
+    Ok((primary, terminal))
 }
 
 pub use wrapper::{CurveView, project_xy};
@@ -228,4 +238,46 @@ mod wrapper;
 /// Returning success conveys no authority to project or import a FIG.
 pub fn preflight_wrapper(bytes: &[u8]) -> Result<()> {
     wrapper::preflight(bytes)
+}
+
+/// Semantic-only view of already-decoded v7 members. Its offsets are within
+/// decoded member 4, never original archive offsets or a carrier receipt.
+pub struct DecodedV7CurveView<'a> {
+    curve: CurveView<'a>,
+}
+impl DecodedV7CurveView<'_> {
+    pub fn pairs(&self) -> impl ExactSizeIterator<Item = (u64, u64)> + '_ {
+        self.curve.pairs()
+    }
+    pub fn decoded_spans(&self) -> [Range<usize>; 2] {
+        self.curve.source_spans()
+    }
+}
+
+/// Explicit shared semantic gate only, not compressed-carrier authorization.
+/// The companion v7 transport must separately verify original framing,
+/// checksums, exact one-stream/member, shared budgets, and byte identities.
+pub fn validate_v7_decoded_parts<'a>(parts: [&'a [u8]; 4]) -> Result<DecodedV7CurveView<'a>> {
+    let mut expanded = 0usize;
+    for p in parts {
+        if p.is_empty() {
+            return Err(Rejected("empty-decoded-member"));
+        }
+        expanded = expanded
+            .checked_add(p.len())
+            .filter(|n| *n <= MAX)
+            .ok_or(Rejected("decoded-member-budget"))?;
+    }
+    let tagged = parts.map(|p| exact::<1>(p, 0).map(|[t]| t));
+    let [legacy, graph, meta, sub] = tagged;
+    let (legacy, graph, meta, sub) = (legacy?, graph?, meta?, sub?);
+    struct_role(legacy, b"hgS_080000", 0)?;
+    struct_role(graph, b"hgM_080000", 1)?;
+    struct_role(meta, b"meta_data", 1)?;
+    let (primary, _terminal) = subsystem_parts(sub)?;
+    let curve = wrapper::project_tagged(legacy, graph, meta, primary, Profile::WindowsV7)?;
+    if curve.source_spans().iter().any(|s| s.end > parts[3].len()) {
+        return Err(Rejected("coordinate-decoded-span"));
+    }
+    Ok(DecodedV7CurveView { curve })
 }

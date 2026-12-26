@@ -1,0 +1,15 @@
+id	revision	value	unit	review	source	conditions
+step	1	0.000003814697265625	s	demo	closed-form-meter-RC	Ideal through-meter; signed synthetic terminals
+end	1	.00390625	s	demo	closed-form-meter-RC	Ideal through-meter; signed synthetic terminals
+offset	1	.5	V	demo	closed-form-meter-RC	Ideal through-meter; signed synthetic terminals
+peak	1	.75	V	demo	closed-form-meter-RC	Ideal through-meter; signed synthetic terminals
+rate	1	125	Hz	demo	closed-form-meter-RC	Ideal through-meter; signed synthetic terminals
+phase	1	-90	deg	demo	closed-form-meter-RC	Ideal through-meter; signed synthetic terminals
+feed	1	200	ohm	demo	closed-form-meter-RC	Ideal through-meter; signed synthetic terminals
+ii	1	.002	A	demo	closed-form-meter-RC	Ideal through-meter; signed synthetic terminals
+rw	1	600	ohm	demo	closed-form-meter-RC	Ideal through-meter; signed synthetic terminals
+ry	1	400	ohm	demo	closed-form-meter-RC	Ideal through-meter; signed synthetic terminals
+cy	1	.000025	F	demo	closed-form-meter-RC	Ideal through-meter; signed synthetic terminals
+ic	1	.09	V	demo	closed-form-meter-RC	Ideal through-meter; signed synthetic terminals
+gain	1	-1.25	1	demo	closed-form-meter-RC	Ideal through-meter; signed synthetic terminals
+trans	1	-300	V/A	demo	closed-form-meter-RC	Ideal through-meter; signed synthetic terminals

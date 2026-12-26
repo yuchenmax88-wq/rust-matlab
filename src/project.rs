@@ -112,8 +112,37 @@ impl Project {
         }
         Ok(project)
     }
+    pub(crate) fn verify_carried_review(
+        &self,
+        decisions: &str,
+        receipt: &str,
+    ) -> Result<(usize, usize)> {
+        Database::parse(&self.data)?.verify_carried_review(decisions, receipt)
+    }
+    pub(crate) fn check_source_edit(&self, next: &Self) -> Result<()> {
+        Database::parse(&self.data)?.check_shared_revisions(&Database::parse(&next.data)?)?;
+        if let Some(old) = self.workspace() {
+            let Some(new) = next.workspace() else {
+                return Err("C23_LOCKED_WORKSPACE source edit would drop the embedded workspace; retain it or explicitly repack a separate project".into());
+            };
+            if old.encode() != new.encode() {
+                return Err("C23_LOCKED_WORKSPACE source edit would change embedded variables or history; explicitly repack a separate project".into());
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn bindings_for_inspection(&self) -> &[crate::model::Binding] {
         &self.compiled.bindings
+    }
+    pub(crate) fn trace_definition(
+        &self,
+        name: &str,
+    ) -> Option<(usize, &str, crate::units::Quantity)> {
+        self.compiled
+            .traces
+            .iter()
+            .find(|obs| obs.name == name)
+            .map(|obs| (self.compiled.steps + 1, obs.unit.as_str(), obs.quantity))
     }
     pub fn run(&self) -> Result<Run> {
         self.compiled.run()
@@ -159,9 +188,7 @@ impl Project {
             let u = crate::Unit::parse(axis.unit)?;
             for item in model.bindings.iter().filter(|p| p.id == axis.slot) {
                 let target = crate::Unit::parse(&item.unit)?;
-                if u.dimension != target.dimension
-                    || u.legacy_parameter_kind() != target.legacy_parameter_kind()
-                {
+                if u.parameter_unit() != target.parameter_unit() {
                     return Err(format!("unit mismatch for {}", axis.slot));
                 }
                 for &v in axis.values.values() {

@@ -1,0 +1,17 @@
+ruat-feedback-bindings 5
+profile sampled-current-RL-PI
+solver native-unified-dense-be-zoh-1
+ports ordinary-SI-current-to-voltage-directed
+clock coincident-read-state-then-hold-right
+integrator native-discrete-delayed-rectangle
+external-observation read-only
+sense storage-to-graph Lc X G
+drive graph-to-source Vsrc U G
+period-reference-kp-ki-integral0 period@1 setpoint@1 kp@1 ki@1 bias@1
+[controller-database]
+id	revision	value	unit	review	source	conditions
+period	1	0.03125	s	demo	Synthetic PI	Fixed sample period
+setpoint	1	0.2125	A	demo	Synthetic PI	Oriented coil current target
+kp	1	2.625	V/A	demo	Synthetic PI	Signed transresistance
+ki	1	4.75	V/A/s	demo	Synthetic PI	Voltage per ampere per second
+bias	1	-0.145	V	demo	Synthetic PI	Integrator contribution at first tick

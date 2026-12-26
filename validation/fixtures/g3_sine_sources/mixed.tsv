@@ -1,0 +1,15 @@
+id	revision	value	unit	review	source	conditions
+step	1	0.000030517578125	s	demo	Closed-form-sine-RC	Ideal smooth transient; SI orientations
+horizon	1	0.03125	s	demo	Closed-form-sine-RC	Ideal smooth transient; SI orientations
+feed	1	250	ohm	demo	Closed-form-sine-RC	Ideal smooth transient; SI orientations
+cap	1	20	uF	demo	Closed-form-sine-RC	Ideal smooth transient; SI orientations
+ic	1	-0.25	V	demo	Closed-form-sine-RC	Ideal smooth transient; SI orientations
+load	1	1000	ohm	demo	Closed-form-sine-RC	Ideal smooth transient; SI orientations
+vOffset	1	0.2	V	demo	Closed-form-sine-RC	Ideal smooth transient; SI orientations
+vPeak	1	1.3	V	demo	Closed-form-sine-RC	Ideal smooth transient; SI orientations
+vRate	1	47	Hz	demo	Closed-form-sine-RC	Ideal smooth transient; SI orientations
+vPhase	1	30	deg	demo	Closed-form-sine-RC	Ideal smooth transient; SI orientations
+iOffset	1	-0.4	mA	demo	Closed-form-sine-RC	Ideal smooth transient; SI orientations
+iPeak	1	1.2	mA	demo	Closed-form-sine-RC	Ideal smooth transient; SI orientations
+iRate	1	240	rad/s	demo	Closed-form-sine-RC	Ideal smooth transient; SI orientations
+iPhase	1	-0.75	rad	demo	Closed-form-sine-RC	Ideal smooth transient; SI orientations

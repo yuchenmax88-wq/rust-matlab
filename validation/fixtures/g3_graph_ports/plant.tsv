@@ -1,0 +1,7 @@
+id	revision	value	unit	review	source	conditions
+dt	2	0.0009765625	s	demo	Synthetic composed plant	clock:step
+endTime	1	0.25	s	demo	Synthetic composed plant	clock:end
+startup	1	-0.3125	V	demo	Synthetic composed plant	Vsrc:U:G:dc-voltage
+res	1	4.25	ohm	demo	Synthetic composed plant	Feed:U:X:resistance
+storage	1	0.0625	F	demo	Synthetic composed plant	Cmain:X:G:capacitance
+initial	1	-0.21875	V	demo	Synthetic composed plant	Cmain:X:G:initial-voltage

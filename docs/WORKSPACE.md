@@ -16,7 +16,7 @@ cargo run --locked --offline --release -- run data/catalog.tsv projects/rc.ruat 
 ## 三种入口
 
 - 命令行交互用 `cargo run --offline -- repl`。逐行输入脚本，分号抑制回显，未赋名的结果保存在 ans。用 :vars 查看变量，:history 查看本次会话成功执行的命令，:clear 清空变量和历史，:quit 退出。历史上限 100 条及 256 KiB。某行计算失败会回滚该行内的所有赋值。
-- 批处理用 `ruat calc SCRIPT.m [NEW_OUTPUT_DIR [INPUT.csv]]`。指定无表头数值 CSV 时，脚本可用 data(:,1) 访问第一列。每次都新建工作区。成功时退出码 0，标准输出 JSON 的 status 为 computed，只表示完成了计算。失败时退出码 2，status 为 error。若给了输出目录，会为每个变量生成 CSV，索引前缀防止 Windows 大小写文件名冲突。workspace.json 中的 data 按行存储，脚本中的线性索引按列计算。
+- 批处理用 `ruat calc SCRIPT.m [NEW_OUTPUT_DIR [INPUT.csv]]`。指定无表头数值 CSV 时，脚本可用 data(:,1) 访问第一列。每次都新建工作区。成功时退出码 0，标准输出 JSON 的 status 为 computed，只表示完成了计算。失败时退出码 2，status 为 error。若给了输出目录，会为每个变量生成 CSV，索引前缀防止 Windows 大小写文件名冲突。每个导出的实部/虚部 CSV 都能按同一条命令的 4 MiB 输入限制重读：若原十进制文本能放下则逐字保留，否则用可逐位还原的科学计数法，不减少精度或采样点。workspace.json 中的 data 按行存储，脚本中的线性索引按列计算。
 - 离线工作区由 Rust 内核编译到 WebAssembly，HTML、CSS 和 JavaScript 负责交互及绘图。运行下面两条命令后在浏览器打开 target/RUAT.html。首次安装目标平台需要可用的 Rust 下载源。生成后可离线复制使用，不依赖后台服务。也可在单独的设备上打开文件。
 
 ```sh
@@ -26,7 +26,7 @@ cargo run --offline --locked --example offline
 
 打开离线页面时默认展示带参数快照的 RC 工程。用“打开工程 / 工作区”读取 .ruat 工程或 .ruws 文件。在本地文件页签，每次运行从原文件保存的变量重新开始，不会回放历史。另存可得到包含更新后工作区的工程副本，模型绑定保持不变。浏览器波形导出限制为所有通道合计 25 万个数据点，更大的模型请用命令行。参阅[工程与扫描](PROJECT.md)。
 
-每次点击运行都从头计算当前页签。切换示例保留草稿，刷新网页会清空未导出的修改。普通脚本示例和 CSV 页签有名为 Rfit 的变量时默认绑定 5 V、1 μF 的 RC 模型。0.3.9 起页面另有 RC 频响（`H` 复数、幅值/相位曲线）与稀疏方程（`spmv`/`cg`）两个示例；含复数的变量可分开导出实部与虚部，快照使用 `ruat-workspace 2`。修改拟合值会使固定的基准点偏离，不能据此判定新参数错误。变量名、CSV、JSON 和波形均可单独查看或导出。CSV 页签可以用下面的脚本处理两列电流、电压读数。
+打开工程、工作区或 CSV 时，先由 Rust 校验并计算候选文件，成功才替换页面内容。取消、读取失败或数据无效时，当前工程、草稿和已有结果保留。读取期间修改草稿、换页签或重新选文件，会取消旧选择。每次点击运行都从头计算当前页签。切换示例保留草稿，刷新网页会清空未导出的修改。普通脚本示例和 CSV 页签有名为 Rfit 的变量时默认绑定 5 V、1 μF 的 RC 模型。0.3.9 起页面另有 RC 频响（`H` 复数、幅值/相位曲线）与稀疏方程（`spmv`/`cg`）两个示例；含复数的变量可分开导出实部与虚部，快照使用 `ruat-workspace 2`。修改拟合值会使固定的基准点偏离，不能据此判定新参数错误。变量名、CSV、JSON 和波形均可单独查看或导出。网页导出的数值 CSV 和工作区 JSON 保留 IEEE 754 的负零。在负实轴上，复数虚部的 −0 与 +0 会使相位分别取 −π 与 +π。CSV 页签可以用下面的脚本处理两列电流、电压读数。
 
 ```matlab
 I = data(:,1);
@@ -47,4 +47,42 @@ residual = V - predicted;
 | 函数 | sin、cos、exp、log、sqrt、abs、sum、mean、size、numel、transpose、inv、向量 norm、ones、zeros、eye、三参数 linspace、常量 pi |
 | 左除 | 方阵采用部分选主元的高斯消元。高矩阵采用 Householder QR，支持多个右端项。欠定、秩亏或过小主元显式报错。阈值为 16 × 行数 × f64 机器精度，作用于按最大绝对元素归一化的系数矩阵。该阈值是诊断规则，不能替代条件数估计 |
 
-脚本和仿真模型有各自的解析器。两者共享数值扫描和基础运算优先级。脚本支持实数与复数矩阵（`complex`、`real`、`imag`、`abs`、`angle`、共轭转置 `'`）及三列坐标的 `spmv`/`cg`，但仍不支持通用稀疏变量、一般广播、任意函数、循环、图形命令或完整 .m 工程。CSV 输入仅接受无表头、无引号、无空值的矩形数值表。单个矩阵最多 10 万个元素，工作区合计最多 20 万个 f64 分量（复数占两个）和 128 个变量。每次脚本最多 128 KiB、512 个语句，单条 8192 个 ASCII 字节。求解与乘法受工作量限制。较大的计算会占用浏览器主线程。
+脚本和仿真模型有各自的解析器。两者共享数值扫描和基础运算优先级。脚本支持实数与复数矩阵（`complex`、`real`、`imag`、`abs`、`angle`、共轭转置 `'`）及三列坐标的 `spmv`/`cg`，但仍不支持通用稀疏变量、一般广播、任意函数、循环、图形命令或完整 .m 工程。CSV 输入仅接受无表头、无引号、无空值的矩形数值表。单个矩阵最多 10 万个元素，工作区合计最多 20 万个 f64 分量（复数占两个）和 128 个变量。每次脚本最多 128 KiB、512 个语句，单条 8192 个 ASCII 字节。求解与乘法受工作量限制。 原生脚本的 cg 对原方程逐行检查相对后向误差；原路径未满足时，在剩余工作预算内可用对称对角平衡再求解。原方程检查仍不可靠时拒绝输出。它不是一般非对称求解器，也不证明正定性或前向误差。较大的计算会占用浏览器主线程。
+
+
+### 原生工作区的 `sum` 和 `mean`
+
+行向量沿行归约为一个标量；多行矩阵逐列归约为一行。复数的实部、虚部分别归约，结果仍保留复数类型。对**已经读入的有限 binary64 数值**按等权计数求精确和，均值再除以数量，最后舍入一次（最近值，正中取偶）。不同采样间隔不改变这个普通均值；它不是时间加权平均。
+
+`sum([1e16 1 -1e16])` 为 1，`mean` 为 1/3 的 binary64 表示。精确和的绝对值一旦**最终**超过最大有限值即拒绝，哪怕逐项浮点相加会显示为最大值；中途越界后又抵消不构成拒绝。均值不按未除数量的和判越界。真非零均值若最终只会舍入零，拒绝整次求值；精确抵消为零则正常。这是 RUAT 的原生数值合同，不承诺与 MATLAB 的舍入逐位一致。未改变矩阵乘法、求解器或其他逐元素运算。
+
+### 非标量矩阵乘法的内积
+
+两个非标量数组的 `A * B` 对每个输出元素计算已读入二进制浮点数的精确乘积和。复数的实、虚部各自组成一个完整内积，最后各舍入一次（最近值，正中取偶），不是把四个实矩阵先各自舍入。例：`[1e16 1 -1e16] * [1;1;1]` 等于 1。中段乘积溢出但最终抵消可以得到有限值；最终精确分量绝对值超过最大有限值，或分量非零却只能舍入零，则整次拒绝。输入形状、输出形状和既有资源上限没有扩大。这个约定不覆盖标量缩放、逐元素点乘、稀疏矩阵或方程求解；舍入不以复刻 MATLAB 的某个 BLAS 实现为目标。
+
+### 脚本方阵求解中的高增长报警
+
+非标量方阵左除、实方阵的逆和负整数幂沿用部分选主元；复数左除检查原算法使用的等价实数分块系统。若归一化把非零输入变成零，或归一化后上三角因子中有元素满足 `16·n·eps·|u| ≥ 1`（实系统阶数 n，eps = 2⁻⁵²），先对原方程每行、每一右端检验：
+
+`|bᵢ − Σ aᵢₖ xₖ| ≤ 16·n·eps·(|bᵢ| + Σ |aᵢₖ xₖ|)`。
+
+核验对已读入的 binary64 数值用精确整数计算，过则保留原结果。未过时，在原表达式预算中使用行列交替寻找主元的 rook 策略重试一次，仍须满足同一判据。预算不足或核验不过则拒绝。已有奇异/近奇异拒绝不改。未报警的普通方阵不作额外核验，后向误差也不证明每个分量的前向精度。该策略不改变标量除法、高矩阵 QR 或物理/ODE 引擎直接调用的内部解算器。
+
+
+### 矩形最小二乘：不参与拟合的观测
+
+原生脚本 `X=A\B` 的高矩阵求解中，如果输入 A 的一整行确实为零，对应 B 的读数只增加一个与 X 无关的常数。求解器在自己的右端副本里把这一行置零，再做原有 Householder QR；不会删除原始观测。例如用电流 `[0;1]` 拟合电压 `[1e250;2]`，电阻是 2 Ω，第一行的不匹配仍在原始残差中。多右端和复数实分块遵循同一规则。零行按归一化**之前**的系数逐项判断，不把弱但非零的测量当作零。原始行数、秩阈值和工作量上限不变；这不是所有最小二乘问题的精度保证。
+
+### 单个未知系数的拟合
+
+原生脚本的高矩阵 `a\B` 在 **a 只有一列**时直接求列空间的正交投影。基于读入的二进制数，逐右端计算精确的 `sum(conj(a)*b)/sum(|a|²)`，复数实部、虚部分别将最终比例舍入一次（最近值，正中取偶）。中间内积超出浮点范围不代表最终比例越界；比例确实超出最大有限值，或非零却会舍入零，则整次拒绝。零设计列仍不允许。比如三次读数 `1e16, 1, -1e16` 以常数 1 为设计列，拟合值为 1/3。这个一维公式不求逆，也不以正规方程替换多列 Householder QR；不改变多列问题的秩判据或精度承诺。
+
+#### Rectangular solves with disjoint observation supports
+
+For a tall native real or complex script design with at least two predictors, RUAT recognizes one sufficient test of exact column orthogonality: every original nonzero design row involves only one predictor. This test is made **before** scaling; even a tiny nonzero entry in another column disables it. For a complex predictor both its real and imaginary components belong to that one predictor. The original full coefficient QR and its rank threshold still run. In a right-hand side containing mixed-sign contributions to at least one coefficient, the fit reduces to independent projections: each uses the exact original signed numerator (conjugated for complex data) and positive squared norm, and rounds their ratio once. True zero is preserved; a nonzero ratio below rounding range or outside finite range is rejected. Other right-hand sides follow their previous QR updates. This is not general detection of orthogonality by cancellation, a normal-equation solver, or certification of coupled designs. Original observations and residual data are unchanged.
+
+The expression still charges the original real-block dimensions under the 40-million work policy. Selected right-hand sides do not also run their QR reflector updates and back substitutions. With real-block dimensions m,n, q selected right-hand sides, and t=1 (real) or 2 (complex), at most m(1+tq) original product terms are needed for these projections versus mnq omitted interactions (n≥2t). A one-owner row map records at most m/t indices; a temporary sign table uses n×p bytes and each line's inputs are copied only for that line. Limb arithmetic can cost more per term than binary64, so the operation budget is not a CPU-time guarantee.
+
+For overlapping predictors, a separate bounded check can correct a *whole* right-hand side after the original rank gate and a finite QR result. Already-zero outputs need no change. Before probing a lane, RUAT reserves enough of the remaining expression budget for a complete check. A nonzero original first-column loading excludes that lane exactly; when it is zero, all remaining loadings must be checked. All original binary64 coefficients and observations are used in exact integer-accumulated column dot products: no coordinate is replaced unless **every** loading of Aᵀb is exactly zero (both real and imaginary conjugate loadings for complex input). Then zero minimizes the original residual; uniqueness requires mathematical full column rank, not just a floating-point rank test. Other right-hand sides and incompletely verified candidates retain their prior result. There is no error just because this optional check was inconclusive.
+
+With expanded real dimensions m×n and p right-hand sides, let H=Σₖ(m−k)(n−k), k=0..n−1. The full original factor/update and substitution reserve is H+mnp. Only the difference from the original mn(n+p) charge is available for screening and proof. Reading the n candidate components and every inspected original matrix/observation term (including zeros, including the first column) debit that remainder. Selected columns are processed in existing index order; insufficient budget leaves unproved results unchanged. Fixed-width exact integer arithmetic can be slower per term. This does not certify nonzero projections, all coupled fits, or rank-deficient problems.

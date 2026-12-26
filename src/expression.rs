@@ -1,14 +1,15 @@
 //! Arithmetic is compiled once. Only numeric slots are accessed in the time loop.
 use crate::{
-    Result, number,
-    units::{Dimension as Unit, ONE},
+    Result,
+    units::{ONE, Quantity},
+    validation::finite_decimal,
 };
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Slot {
     pub index: usize,
-    pub unit: Unit,
+    pub unit: Quantity,
 }
 pub(crate) type Names = BTreeMap<String, Slot>;
 #[derive(Debug)]
@@ -25,7 +26,7 @@ pub(crate) struct Program {
 }
 
 impl Program {
-    pub fn push(&mut self, value: f64, unit: Unit) -> Slot {
+    pub fn push(&mut self, value: f64, unit: Quantity) -> Slot {
         let index = self.initial.len();
         self.initial.push(value);
         Slot { index, unit }
@@ -108,14 +109,14 @@ impl Reader<'_> {
             b'-' => {
                 self.s = &self.s[1..];
                 let arg = self.expr(3, depth + 1)?;
-                let minus = self.p.push(-1., ONE);
+                let minus = self.p.push(-1., Quantity::linear(ONE));
                 self.binary(minus, b'*', arg)?
             }
             b'0'..=b'9' | b'.' => {
                 let (raw, rest) = crate::number_prefix(self.s);
-                let n = number(raw)?;
+                let n = finite_decimal(raw)?;
                 self.s = rest;
-                self.p.push(n, ONE)
+                self.p.push(n, Quantity::linear(ONE))
             }
             b'a'..=b'z' | b'A'..=b'Z' => {
                 let len = self

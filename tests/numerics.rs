@@ -1,4 +1,4 @@
-use ruat::{Catalog, Model, Run};
+use ruat::{Catalog, Matrix, Model, Run};
 const DATA: &str = include_str!("../data/catalog.tsv");
 const RC: &str = include_str!("../projects/rc.ruat");
 const RL: &str = include_str!("../projects/rl.ruat");
@@ -86,4 +86,197 @@ fn new_references_required_after_part_change() {
     let db = Catalog::parse(&format!("{DATA}R2k\t2000\tohm\tfixture\n")).unwrap();
     let m = Model::parse(&db, &RC.replace("R1k", "R2k")).unwrap();
     assert_eq!(m.run().unwrap().status(), "fail");
+}
+
+#[test]
+fn matrix_contractions_round_the_complete_component_only() {
+    let a = Matrix::new(1, 3, vec![1e16, 1., -1e16]).unwrap();
+    assert_eq!(
+        a.product(&Matrix::new(3, 1, vec![1.; 3]).unwrap())
+            .unwrap()
+            .values(),
+        &[1.]
+    );
+    let dot = |x: Vec<f64>, y: Vec<f64>| {
+        Matrix::new(1, x.len(), x)
+            .unwrap()
+            .product(&Matrix::new(y.len(), 1, y).unwrap())
+    };
+    let m = f64::MAX;
+    let u = f64::from_bits(1);
+    assert_eq!(
+        dot(vec![m, m, 1.], vec![2., -2., 1.]).unwrap().values(),
+        &[1.]
+    );
+    assert!(dot(vec![m, 1.], vec![1., 1.]).is_err());
+    assert!(dot(vec![u, 0.], vec![0.5, 2.]).is_err());
+    assert_eq!(dot(vec![u, u], vec![0.5, 0.5]).unwrap().values(), &[u]);
+    assert_eq!(dot(vec![m, m], vec![1., -1.]).unwrap().values(), &[0.]);
+    let small = 2f64.powi(-27);
+    assert_eq!(
+        dot(vec![1. + small, -1.], vec![1. - small, 1.])
+            .unwrap()
+            .values(),
+        &[-small * small]
+    );
+    let c = |r, n, x, y| {
+        ruat::Numeric::complex(Matrix::new(r, n, x).unwrap(), Matrix::new(r, n, y).unwrap())
+            .unwrap()
+    };
+    let z = c(1, 2, vec![u, 0.], vec![u, 0.])
+        .binary("*", c(2, 1, vec![0.5, 0.], vec![-0.5, 0.]))
+        .unwrap();
+    assert_eq!(z.real().values(), &[u]);
+    assert_eq!(z.imaginary().unwrap().values(), &[0.]);
+}
+
+#[test]
+fn matrix_contractions_keep_input_shape_and_full_product_resource_limits() {
+    let f = |m, n| Matrix::new(m, n, vec![1.; m * n]).unwrap();
+    // Maximum possible legal work is strictly below the public 40M cap:
+    // (m*k)*(k*n)*(m*n) <= 100000^3. All three shapes must fit separately.
+    assert_eq!(f(316, 316).product(&f(316, 316)).unwrap().values()[0], 316.);
+    assert!(f(317, 1).product(&f(1, 316)).is_err());
+    assert!(f(3, 2).product(&f(3, 4)).is_err());
+    let mut ws = ruat::Workspace::default();
+    ws.eval("guard=17;").unwrap();
+    let old = ws.json();
+    let history = ws.history().to_vec();
+    assert!(
+        ws.eval("guard=0; result=[1.7976931348623157e308 1]*[1;1];")
+            .is_err()
+    );
+    assert_eq!(ws.json(), old);
+    assert_eq!(ws.history(), history);
+}
+
+#[test]
+fn native_guard_recovers_fixture_without_changing_unguarded_physics_or_workspace_on_failure() {
+    let n = 128;
+    let a = ruat::Matrix::new(
+        n,
+        n,
+        (0..n * n)
+            .map(|q| {
+                let (i, j) = (q / n, q % n);
+                if i == j || j == n - 1 {
+                    1.
+                } else if i > j {
+                    -1.
+                } else {
+                    0.
+                }
+            })
+            .collect(),
+    )
+    .unwrap();
+    let b =
+        ruat::Matrix::new(n, 1, a.values().chunks(n).map(|r| r.iter().sum()).collect()).unwrap();
+    let mut w = ruat::Workspace::default();
+    w.insert("A", a.clone()).unwrap();
+    w.insert("b", b.clone()).unwrap();
+    w.eval("x=A\\b;").unwrap();
+    assert!(w.get("x").unwrap().values().iter().all(|&v| v == 1.));
+    // Legacy direct lower-layer driver not replaced by the script guard.
+    assert!(a.solve(&b).is_ok());
+    let old = w.json();
+    let h = w.history().to_vec();
+    assert!(w.eval("z=12; bad=[1 1;1 1]\\[1;1];").is_err());
+    assert_eq!(w.json(), old);
+    assert_eq!(w.history(), h);
+}
+
+#[test]
+fn tall_script_zero_design_rows_cannot_change_minimizer_or_erase_observations() {
+    let mut w = ruat::Workspace::default();
+    w.eval("A=[0 0;1 0;0 1]; B=[1e250 -1e250;2 -3;4 5]; X=A\\B; E=B-A*X;")
+        .unwrap();
+    assert_eq!(w.get("X").unwrap().values(), &[2., -3., 4., 5.]);
+    assert_eq!(
+        w.get("E").unwrap().values(),
+        &[1e250, -1e250, 0., 0., 0., 0.]
+    );
+    w.eval("Z=complex(A,A)\\complex(B,B);").unwrap();
+    let z = w.numeric("Z").unwrap();
+    for (&actual, expected) in z.real().values().iter().zip([2., -3., 4., 5.]) {
+        assert!((actual - expected).abs() < 1e-13);
+    }
+    assert!(
+        z.imaginary()
+            .unwrap()
+            .values()
+            .iter()
+            .all(|v| v.abs() < 1e-13)
+    );
+}
+
+#[test]
+fn tall_script_preserves_original_rows_for_rank_and_keeps_nonzero_design_coefficients() {
+    let mut w = ruat::Workspace::default();
+    let s = 2f64.powi(-100);
+    w.insert("A", Matrix::new(3, 1, vec![1., s, 0.]).unwrap())
+        .unwrap();
+    w.insert(
+        "B",
+        Matrix::new(3, 1, vec![2., s.recip(), 2f64.powi(900)]).unwrap(),
+    )
+    .unwrap();
+    w.eval("X=A\\B;").unwrap();
+    assert_eq!(w.get("X").unwrap().values(), &[3.]);
+    let mut a = vec![0.; 24];
+    a[0] = 1.;
+    a[3] = 2f64.powi(-45);
+    w.insert("A", Matrix::new(12, 2, a).unwrap()).unwrap();
+    let old = w.json();
+    assert!(
+        w.eval("B=ones(12,1); X=A\\B;")
+            .unwrap_err()
+            .contains("rank deficient")
+    );
+    assert_eq!(old, w.json());
+}
+
+#[test]
+fn single_regressor_projects_weak_nonzero_rows_and_cancelling_rhs() {
+    let mut w = ruat::Workspace::default();
+    w.eval("V=[1e16 1;1 -1e16;-1e16 1e16]; X=ones(3,1)\\V;")
+        .unwrap();
+    assert_eq!(w.get("X").unwrap().values(), &[1. / 3., 1. / 3.]);
+    let s = 2f64.powi(-900);
+    w.insert("a", Matrix::new(2, 1, vec![s, 1.]).unwrap())
+        .unwrap();
+    w.insert(
+        "b",
+        Matrix::new(2, 2, vec![s.recip(), -s.recip(), 2., 2.]).unwrap(),
+    )
+    .unwrap();
+    w.eval("X=a\\b; Z=complex(a,a)\\complex(b,-b);").unwrap();
+    assert_eq!(w.get("X").unwrap().values(), &[3., 1.]);
+    let z = w.numeric("Z").unwrap();
+    assert_eq!(z.real().values(), &[0., 0.]);
+    assert_eq!(z.imaginary().unwrap().values(), &[-3., -1.]);
+}
+#[test]
+fn single_regressor_rounds_the_ratio_once_and_rejects_unrepresentable_solutions_atomically() {
+    let mut w = ruat::Workspace::default();
+    let u = f64::from_bits(1);
+    for (a, b, want) in [
+        (vec![f64::MAX; 2], vec![f64::MAX; 2], Some(1.)),
+        (vec![u; 2], vec![u; 2], Some(1.)),
+        (vec![2.; 2], vec![u, 2. * u], Some(u)),
+        (vec![2.; 2], vec![u, u], None),
+        (vec![1., 2f64.powi(-65)], vec![f64::MAX; 2], None),
+    ] {
+        w.insert("a", Matrix::new(2, 1, a).unwrap()).unwrap();
+        w.insert("b", Matrix::new(2, 1, b).unwrap()).unwrap();
+        let old = w.json();
+        let x = w.eval("X=a\\b;");
+        if let Some(y) = want {
+            x.unwrap();
+            assert_eq!(w.get("X").unwrap().values(), &[y]);
+        } else {
+            assert!(x.is_err());
+            assert_eq!(w.json(), old);
+        }
+    }
 }

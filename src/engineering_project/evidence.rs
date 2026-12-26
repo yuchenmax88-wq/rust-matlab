@@ -36,7 +36,10 @@ impl Evidence {
                     let [name, abs, rel] = vals.as_slice() else {
                         return Err(invalid());
                     };
-                    let (abs, rel) = (crate::number(abs)?, crate::number(rel)?);
+                    let (abs, rel) = (
+                        crate::validation::finite_decimal(abs)?,
+                        crate::validation::finite_decimal(rel)?,
+                    );
                     crate::validation::Tolerance::new(abs, rel)?;
                     if !crate::identifier(name)
                         || tolerances.len() >= crate::limits::CHANNELS

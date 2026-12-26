@@ -1,0 +1,15 @@
+[package]
+name = "ruat-mat7-exact"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+ruat = { path = "../..", features = ["mat5-mxdouble-experimental"] }
+ruat-zlib-bounded = { path = "../zlib-bounded" }
+
+[lints.rust]
+unsafe_code = "forbid"

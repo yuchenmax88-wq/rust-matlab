@@ -1,5 +1,19 @@
 # 变更记录
 
+## 1.0.0-rc.1 (pre-release)
+
+- Verified offline Numveris candidate; compiled executables remain 1.0.0.
+- See [release notes](docs/RELEASE-1.0.0-rc.1.md) for supported packages, verification evidence, and remaining limitations.
+
+
+## 1.0.0（私有源码候选，未发布）
+
+- 公共品牌计划为 Numveris（数理求真），继续保留 `ruat` 命令、crate/API 标识、工程扩展名、文件格式、数学与物理回执及历史证据。
+- 仅暂存包版本与相关本地依赖锁、构建验收的版本身份及双语说明；不改变算法、资源门槛、求解器默认策略或许可正文。
+- 计划 Linux Compact / Speed 原生核心及共用 Compact 离线页面，Windows 初期仅以 Compact 原生核心为目标；可选交换与记录观测工具独立验收。此新源码版本尚未构建、实测或发布，旧候选的验收不能代替新版。
+
+- 修正 v2 原生 BJT 回归的跨平台工作量假设：严格区分实测 x86-64 GNU Windows（REFUTED 5449 / 259）和 Linux（5457 / 259），UNPROVEN 仍固定 3504 / 255；未验证的目标明确失败。保留旧失败记录，显式 v3 仍使用原 5457 / 259 严格契约；新建受支持工程明确选择已有 v3 声明。不修改算术、求解器、计费、容差、拒绝策略或旧封存内容，不自动迁移。
+
 ## 0.9.0
 
 - 新增有界 MAT Level 4/5 文件交换，以及 MDL、SLX、FIG、MLX、PRJ 的限定导入或只读检查。不执行 MATLAB 脚本或回调。

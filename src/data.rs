@@ -12,6 +12,7 @@ use std::{
 };
 
 mod capture;
+mod exact_mean;
 pub use capture::{
     MAX_SCIENCE_CAPTURE_BYTES, MAX_SCIENCE_CAPTURE_CELLS, MAX_SCIENCE_CAPTURE_INPUT,
     MAX_SCIENCE_CAPTURE_TIMES, ScienceCapture, ScienceCaptureOptions,
@@ -234,6 +235,11 @@ pub struct Row<'a> {
 }
 
 trait GridRows {
+    // A mapped stream presents one logical value to the accumulator. Errors
+    // still refer to the actual input column and original header policy.
+    fn mapped_position(&self) -> Option<(usize, bool)> {
+        None
+    }
     fn channels(&self) -> &[Channel];
     fn time_axis(&self) -> TimeAxis;
     fn next_row(&mut self) -> DataResult<Option<Row<'_>>>;
@@ -589,13 +595,142 @@ pub struct Statistics {
 #[derive(Default)]
 struct Accumulator {
     counts: Bin,
-    mean: f64,
-    m2: f64,
+    sum: crate::dyadic::ExactSum,
+    spread: Spread,
+    squared_samples: exact_mean::SquareSum,
+    last_numeric: (u64, usize),
     last: Option<Sample>,
-    integral: f64,
+    trapezoids: exact_mean::Trapezoids,
+    last_interval: (u64, usize),
+    range_sum: f64,
     residual: f64,
     covered_s: f64,
 }
+
+// Center differences on an actual reading rather than the rounded absolute
+// mean. A common power-of-two scale keeps squares of tiny differences from
+// vanishing. Only positive Welford increments are accumulated, without a
+// negative-variance clamp. All state is bounded independently of row count.
+#[derive(Default)]
+struct Spread {
+    origin: f64,
+    scale: f64,
+    center: f64,
+    squares: f64,
+    correction: f64,
+    tiny: TinySpread,
+}
+impl Spread {
+    fn push(&mut self, x: f64, count: u64) -> bool {
+        if count == 1 {
+            self.origin = x;
+            return true;
+        }
+        let offset = x - self.origin;
+        if !offset.is_finite() {
+            return false;
+        }
+        self.tiny.push(offset);
+        if self.scale == 0. && offset == 0. {
+            return true;
+        }
+        let magnitude = offset.abs();
+        if self.scale == 0. || magnitude >= 2. * self.scale {
+            // Normal power of two <= magnitude, except that all subnormals
+            // use MIN_POSITIVE (scaled differences are still at least 2^-52).
+            let next =
+                f64::from_bits(magnitude.to_bits() & (0x7ff_u64 << 52)).max(f64::MIN_POSITIVE);
+            let ratio = self.scale / next;
+            self.center *= ratio;
+            self.squares *= ratio * ratio;
+            self.correction *= ratio * ratio;
+            self.scale = next;
+        }
+        let n = count as f64;
+        let delta = offset / self.scale - self.center;
+        self.center += delta / n;
+        // M2_new = M2_old + ((n-1)/n) * (x - old_mean)^2.
+        let term = (delta * delta) * ((n - 1.) / n);
+        let adjusted = term - self.correction;
+        let sum = self.squares + adjusted;
+        self.correction = (sum - self.squares) - adjusted;
+        self.squares = sum;
+        true
+    }
+    fn needs_exact_range(&self, n: u64) -> bool {
+        if self.scale == 0. {
+            return false;
+        }
+        // Every true |x-origin| is <4*scale (the finite rounded offset
+        // is <2*scale). M2 <= sum((x-origin)^2) < n*16*scale^2.
+        // If this is <=2^1023 no exact upper limit comparison is necessary.
+        let e = ((self.scale.to_bits() >> 52) & 0x7ff) as i32 - 1023;
+        let ceil_log_n = 64 - (n - 1).leading_zeros() as i32;
+        ceil_log_n + 4 + 2 * e > 1023
+    }
+    fn deviation(&self, count: u64) -> Option<f64> {
+        if self.scale == 0. {
+            return Some(0.);
+        }
+        if !self.tiny.disabled {
+            return self.tiny.deviation(count);
+        }
+        let result = (self.squares / count as f64).sqrt() * self.scale;
+        (result.is_finite() && result > 0.).then_some(result)
+    }
+}
+
+// In units of 2^-1074. Two samples separated by D imply M2 >= D²/2.
+// After at most MAX_ROWS, D>4096 units guarantees a standard deviation
+// above half a unit. Beyond that point the tiny rounding guard is unnecessary.
+// Offset subtraction is exact whenever its magnitude is this small.
+#[derive(Default)]
+struct TinySpread {
+    sum: i64,
+    squares: u64,
+    disabled: bool,
+}
+impl TinySpread {
+    fn push(&mut self, offset: f64) {
+        if self.disabled || offset == 0. {
+            return;
+        }
+        let units = offset.abs().to_bits();
+        if units > 4096 {
+            self.disabled = true;
+            return;
+        }
+        self.sum += if offset < 0. {
+            -(units as i64)
+        } else {
+            units as i64
+        };
+        self.squares += units * units;
+    }
+    fn deviation(&self, count: u64) -> Option<f64> {
+        // 10^7 samples, |d|<=4096: nQ and S² both fit in u128.
+        let n = u128::from(count);
+        let s = u128::from(self.sum.unsigned_abs());
+        let d = n * u128::from(self.squares) - s * s;
+        if d == 0 {
+            return Some(0.);
+        }
+        let mut lo = 0u128;
+        let mut hi = 4097u128;
+        while lo + 1 < hi {
+            let m = (lo + hi) / 2;
+            if (n * m).pow(2) <= d {
+                lo = m;
+            } else {
+                hi = m;
+            }
+        }
+        let mid = (n * (2 * lo + 1)).pow(2);
+        let units = lo + u128::from(4 * d > mid || 4 * d == mid && lo & 1 != 0);
+        (units != 0).then(|| f64::from_bits(units as u64))
+    }
+}
+const _: () = assert!(MAX_ROWS <= 10_000_000 && 4096_u64.pow(2) * 2 > MAX_ROWS);
 
 impl Accumulator {
     fn push(&mut self, next: Option<Sample>, line: u64, field: usize) -> DataResult<()> {
@@ -605,50 +740,89 @@ impl Accumulator {
             return Ok(());
         };
         let overflow = Error::new(ErrorKind::MetricRange, Some(line), Some(field));
-        if self.counts.valid == 1 {
-            self.mean = p.value;
-        } else {
-            let delta = p.value - self.mean;
-            self.mean += delta / self.counts.valid as f64;
-            self.m2 = delta.mul_add(p.value - self.mean, self.m2);
-            if !self.mean.is_finite() || !self.m2.is_finite() {
-                return Err(overflow);
-            }
+        self.last_numeric = (line, field);
+        if !self.spread.push(p.value, self.counts.valid) {
+            return Err(overflow);
+        }
+        self.sum.push(p.value);
+        self.squared_samples.push(p.value);
+        if self.spread.needs_exact_range(self.counts.valid)
+            && !self
+                .squared_samples
+                .centered_fits(&self.sum, self.counts.valid)
+        {
+            return Err(overflow);
         }
         if let Some(last) = self.last {
             let dt = p.time_s - last.time_s;
             let area = dt * (0.5 * last.value + 0.5 * p.value);
-            // Kahan summation keeps contributions from short sampling intervals.
+            // Retain the prior finite intermediate/rejection boundary; its
+            // rounded result is not the reported integral.
             let y = area - self.residual;
-            let sum = self.integral + y;
-            self.residual = (sum - self.integral) - y;
-            self.integral = sum;
+            let sum = self.range_sum + y;
+            self.residual = (sum - self.range_sum) - y;
+            self.range_sum = sum;
             self.covered_s += dt;
             if !sum.is_finite() || !self.residual.is_finite() || !self.covered_s.is_finite() {
                 return Err(overflow);
             }
+            if !self
+                .trapezoids
+                .push(last.time_s, p.time_s, last.value, p.value, dt)
+            {
+                return Err(overflow);
+            }
+            self.last_interval = (line, field);
         }
         self.last = Some(p);
         Ok(())
     }
 
-    fn finish(self) -> Statistics {
+    fn finish(self) -> DataResult<Statistics> {
         let Bin {
             valid,
             missing,
             min,
             max,
         } = self.counts;
-        Statistics {
+        let range_error = || {
+            Error::new(
+                ErrorKind::MetricRange,
+                Some(self.last_numeric.0),
+                Some(self.last_numeric.1),
+            )
+        };
+        let deviation = if valid == 0 {
+            None
+        } else {
+            Some(self.spread.deviation(valid).ok_or_else(range_error)?)
+        };
+        let mean = match valid {
+            0 => None,
+            1 => min.map(|sample| sample.value),
+            _ => Some(self.sum.mean(valid).map_err(|_| range_error())?),
+        };
+        let integral = if self.covered_s > 0. {
+            Some(self.trapezoids.area().map_err(|_| {
+                Error::new(
+                    ErrorKind::MetricRange,
+                    Some(self.last_interval.0),
+                    Some(self.last_interval.1),
+                )
+            })?)
+        } else {
+            None
+        };
+        Ok(Statistics {
             valid,
             missing,
             min,
             max,
-            mean: (valid > 0).then_some(self.mean),
-            population_stddev: (valid > 0).then(|| (self.m2.max(0.) / valid as f64).sqrt()),
-            integral: (self.covered_s > 0.).then_some(self.integral),
+            mean,
+            population_stddev: deviation,
+            integral,
             covered_s: self.covered_s,
-        }
+        })
     }
 }
 
@@ -674,6 +848,7 @@ pub fn analyze(input: impl BufRead, window: Window) -> DataResult<Analysis> {
 }
 
 fn analyze_rows(mut reader: impl GridRows, window: Window) -> DataResult<Analysis> {
+    let mapped_position = reader.mapped_position();
     let channels = reader.channels().to_vec();
     let count = channels.len();
     if count * window.bins > MAX_BIN_CELLS {
@@ -696,9 +871,13 @@ fn analyze_rows(mut reader: impl GridRows, window: Window) -> DataResult<Analysi
                 time_s: row.time_s,
                 value,
             });
-            let position = channels[i]
-                .source_row
-                .map_or((rows + 1, i + 2), |r| (r as u64, rows as usize + 1));
+            let position = if let Some((column, has_header)) = mapped_position {
+                (rows + u64::from(has_header), column)
+            } else {
+                channels[i]
+                    .source_row
+                    .map_or((rows + 1, i + 2), |r| (r as u64, rows as usize + 1))
+            };
             accumulators[i].push(point, position.0, position.1)?;
             if let Some(bin) = index {
                 envelopes[i][bin].push(point);
@@ -715,12 +894,14 @@ fn analyze_rows(mut reader: impl GridRows, window: Window) -> DataResult<Analysi
             .into_iter()
             .zip(accumulators)
             .zip(envelopes)
-            .map(|((channel, acc), envelope)| Series {
-                channel,
-                statistics: acc.finish(),
-                envelope,
+            .map(|((channel, acc), envelope)| {
+                Ok(Series {
+                    channel,
+                    statistics: acc.finish()?,
+                    envelope,
+                })
             })
-            .collect(),
+            .collect::<DataResult<_>>()?,
     })
 }
 

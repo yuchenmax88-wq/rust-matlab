@@ -1,0 +1,15 @@
+[package]
+name = "ruat-fig-r2024b-v7"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+ruat-fig-r2024b = { path = "../fig-r2024b" }
+ruat-zlib-bounded = { path = "../zlib-bounded" }
+
+[lints.rust]
+unsafe_code = "forbid"

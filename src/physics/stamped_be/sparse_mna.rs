@@ -10,6 +10,7 @@ use crate::physics::{
     PhysicsRun,
     sparse_dc::{AuxiliaryLaw, Deck, FullLaw},
 };
+use crate::portable_float::PortableFloat;
 use std::collections::{BTreeMap, BTreeSet};
 
 const COORD_CAP: usize = 1536;
@@ -160,7 +161,7 @@ fn exact_product(a: f64, b: f64, product: f64) -> bool {
     (a == 0. || b == 0.) && product == 0.
         || product != 0.
             && [a, b, product].into_iter().all(exact_window)
-            && a.mul_add(b, -product) == 0.
+            && a.fused_add(b, -product) == 0.
 }
 
 fn exact_sum(a: f64, b: f64, sum: f64) -> bool {
@@ -793,6 +794,7 @@ pub(in crate::physics) fn run(deck: &Deck, ground: &str, times: Vec<f64>) -> Res
         waves: Waveforms::new(times, Vec::from(traces))?,
         audit,
         json: report,
+        canonical: false,
     })
 }
 

@@ -17,3 +17,8 @@ Validation of this scope used authenticated MATLAB specimens and file mutations
 on Linux. Private samples are not distributed. The Python acceptance runner in
 tests takes an executable and the independently authenticated A/B samples.
 Windows and release packaging require separate validation.
+
+The separate optional [R2024b Windows v7 passive companion](../fig-r2024b-v7/README.md)
+shares the closed decoded-semantic validator without adding any dependency to
+this crate or changing its CLI. A v7 decoded-coordinate span is not an original
+v6 physical span, so the new transport uses a separate output schema/executable.

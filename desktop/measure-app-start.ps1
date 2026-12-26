@@ -2,6 +2,7 @@ param(
     [switch] $SelfTest,
     [string] $PackagePath,
     [ValidatePattern('\A[0-9A-Fa-f]{64}\z')][string] $ExpectedZipSha256,
+    [ValidateSet('RUAT-DISTRIBUTION-LICENSES 1','legacy-pinned')][string] $LicenseProfile='RUAT-DISTRIBUTION-LICENSES 1',
     [ValidateRange(2,12)][int] $Pairs=8
 )
 $ErrorActionPreference='Stop'
@@ -239,8 +240,8 @@ Need ([Diagnostics.Stopwatch]::IsHighResolution) 'A monotonic high-resolution cl
 No-OtherWork
 $verify=Join-Path $PSScriptRoot 'verify-portable.ps1'
 $common=Join-Path $PSScriptRoot 'portable-common.ps1'
-Need ((Get-FileHash -LiteralPath $verify).Hash -ceq 'E5F220862207B2212885C5630AF9AA7E996448A6C74B14E1537F8DEF6426AE31' -and
-    (Get-FileHash -LiteralPath $common).Hash -ceq '468FD0E68137B83DB4F6F62F6854E4B85C9FB6C6BA6635234AD74C07C6428487') 'Use the reviewed portable verifier and helper bytes.'
+Need ((Get-FileHash -LiteralPath $verify).Hash -ceq 'D91ADF6B3FE5AF1DCAB4BC2C0BA1D3F56AFC20E9993F985354ACD337D57FD3B1' -and
+    (Get-FileHash -LiteralPath $common).Hash -ceq '208D00E7DBEB66B400C1BDF3A32D34BF2CD465933923A9938EEA1416079A91EC') 'Use the reviewed portable verifier and helper bytes.'
 . $common
 $zip=Local-PortablePath $PackagePath
 Require-PlainParents $zip
@@ -257,7 +258,7 @@ $sourceBytes=$file.Length
 $workZip=Join-Path $session 'approved.zip'
 [IO.File]::Copy($zip,$workZip,$false)
 Need ((Get-FileHash -LiteralPath $workZip).Hash -ieq $ExpectedZipSha256) 'Isolated copied ZIP differs.'
-$metadata=[ordered]@{schema='ruat-app-start/protocol/1';start_utc=[DateTimeOffset]::UtcNow.ToString('o');zip_sha256=$ExpectedZipSha256.ToUpperInvariant();
+$metadata=[ordered]@{schema='ruat-app-start/protocol/2';license_profile=$LicenseProfile;start_utc=[DateTimeOffset]::UtcNow.ToString('o');zip_sha256=$ExpectedZipSha256.ToUpperInvariant();
     zip_bytes=$sourceBytes;pair_count=$Pairs;stopwatch_frequency=[Diagnostics.Stopwatch]::Frequency;
     os_version=[Environment]::OSVersion.Version.ToString();logical_processors=[Environment]::ProcessorCount;
     scope='Same package bytes. Blank actual native Workbench with isolated defaults; prototype hidden/nonactivating. Parent receipts include IPC and scheduling. Single Workbench PID only.';
@@ -269,7 +270,7 @@ for($i=1;$i -le $Pairs;$i++){
     $where=Join-Path (Join-Path $session 'apps') $name
     Need ((Get-FileHash -LiteralPath $workZip).Hash -ieq $ExpectedZipSha256) 'Isolated ZIP changed during sampling.'
     # Data-only verification and extraction; never RunNativeTests here.
-    & $verify -PackagePath $workZip -ExtractDirectory $where
+    & $verify -PackagePath $workZip -ExtractDirectory $where -LicenseProfile $LicenseProfile -ExpectedArchiveSha256 $ExpectedZipSha256
     $app=Join-Path $where 'RUAT.Workbench.exe';$cli=Join-Path $where 'ruat.exe'
     $appSha=(Get-FileHash -LiteralPath $app).Hash;$cliSha=(Get-FileHash -LiteralPath $cli).Hash
     if($i -eq 1){$expectedApp=$appSha;$expectedCli=$cliSha}
@@ -290,7 +291,7 @@ foreach($tag in @('first_new_extract','same_extract_repeat_process')){
         per_process_idle_median_private_bytes=Stats @($rows|ForEach-Object{(Stats @($_.idle_samples|ForEach-Object private_bytes)).median})
     }
 }
-$report=[ordered]@{schema='ruat-app-start/report/1';scope=$metadata;workbench_sha256=$expectedApp;cli_sha256=$expectedCli;
+$report=[ordered]@{schema='ruat-app-start/report/2';scope=$metadata;workbench_sha256=$expectedApp;cli_sha256=$expectedCli;
     cohorts=$cohorts;samples=$records}
 $destination=Join-Path $session 'measurement.json'
 Write-OnceJson $destination $report

@@ -12,7 +12,7 @@ use std::{
 };
 
 #[derive(Debug)]
-enum Law {
+pub(super) enum Law {
     Vcvs([String; 2]),
     Vccs([String; 2]),
     Ccvs(String),
@@ -40,9 +40,9 @@ impl Law {
 
 #[derive(Debug)]
 pub(super) struct Control {
-    out: [String; 2],
-    law: Law,
-    gain: f64,
+    pub(super) out: [String; 2],
+    pub(super) law: Law,
+    pub(super) gain: f64,
 }
 
 pub(super) struct VccsTerminals<'a> {
@@ -385,7 +385,7 @@ fn dot_witness(witness: &[f64], a: &[f64], label: &str) -> Result<(f64, f64)> {
 // A rank diagnostic only. No unknowns from this elimination may ever enter
 // the accepted operating point. Preserve the original normalized system so
 // the candidate left dependencies can be tested against its actual rows.
-fn rank_witness(a: &[f64], b: &[f64], n: usize) -> Result<Option<&'static str>> {
+pub(super) fn rank_witness(a: &[f64], b: &[f64], n: usize) -> Result<Option<&'static str>> {
     let mut work = a.to_vec();
     let mut proof = vec![0.; n * n];
     let mut col = (0..n).collect::<Vec<_>>();
@@ -999,5 +999,6 @@ pub(super) fn run(model: &Physics) -> Result<PhysicsRun> {
         waves: Waveforms::new(times, traces.into())?,
         audit,
         json,
+        canonical: false,
     })
 }
