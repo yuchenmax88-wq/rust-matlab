@@ -841,6 +841,9 @@ impl Value {
     }
 }
 
+#[path = "value_views.rs"]
+pub(super) mod views;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1425,6 +1428,3 @@ mod tests {
         );
     }
 }
-
-#[path = "value_views.rs"]
-pub(super) mod views;

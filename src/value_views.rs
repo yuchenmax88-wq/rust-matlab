@@ -427,6 +427,190 @@ impl View {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DenseBacking {
+    pub capacity: u64,
+    pub shape: Shape,
+    pub backing_shape: Shape,
+    pub offset: u64,
+    pub strides: [i64; 8],
+}
+impl ViewReject {
+    pub(super) fn into_value(self) -> Reject {
+        match self {
+            Self::Value(r) => r,
+            Self::Overflow => Reject::PayloadOverflow,
+            Self::ResidentLimit => Reject::PayloadLimit,
+            Self::Layout | Self::Slice | Self::Reshape => Reject::LegacyShape,
+            #[cfg(test)]
+            Self::Permutation | Self::Broadcast => Reject::LegacyShape,
+        }
+    }
+}
+impl View {
+    pub(crate) fn from_shared(backing: Arc<Dense>, b: ViewBudget) -> VResult<Self> {
+        let shape = backing.shape;
+        let quote = dense_quote(shape, backing.dtype, b.value)?;
+        if backing.raw.len() != count(raw_bytes(shape, backing.dtype)?)? || backing.quote != quote {
+            return Err(ViewReject::Layout);
+        }
+        admit_resident(cap_bytes(&backing)?, b)?;
+        let strides = canonical_strides(shape)?;
+        extent(0, shape, strides, backing.shape.logical())?;
+        Ok(Self {
+            backing,
+            shape,
+            offset: 0,
+            strides,
+            quote,
+        })
+    }
+    pub(crate) fn shape(&self) -> Shape {
+        self.shape
+    }
+    pub(crate) fn dtype(&self) -> DType {
+        self.backing.dtype
+    }
+    pub(crate) fn finite_policy(&self) -> bool {
+        self.backing.finite_policy()
+    }
+    pub(crate) fn quote(&self) -> Quote {
+        self.quote
+    }
+    pub(crate) fn backing_info(&self, p: Policy) -> VResult<DenseBacking> {
+        if dense_quote(self.shape, self.dtype(), p)? != self.quote {
+            return Err(ViewReject::Layout);
+        }
+        extent(
+            self.offset,
+            self.shape,
+            self.strides,
+            self.backing.shape.logical(),
+        )?;
+        Ok(DenseBacking {
+            capacity: cap_bytes(&self.backing)?,
+            shape: self.shape,
+            backing_shape: self.backing.shape,
+            offset: self.offset,
+            strides: self.strides,
+        })
+    }
+    pub(crate) fn checked_clone(&self, b: ViewBudget) -> VResult<Self> {
+        admit_resident(self.backing_info(b.value)?.capacity, b)?;
+        Ok(self.clone())
+    }
+    pub(crate) fn backing_ptr(&self) -> *const Dense {
+        Arc::as_ptr(&self.backing)
+    }
+    pub(crate) fn column2(&self, col: u64, b: ViewBudget) -> VResult<Self> {
+        if self.shape.axes().len() != 2 {
+            return Err(ViewReject::Layout);
+        }
+        self.slice(1, col, 1, 1, b)
+    }
+    pub(crate) fn canonical_plane_span(&self, plane: u64, b: ViewBudget) -> VResult<&[u8]> {
+        let info = self.backing_info(b.value)?;
+        admit_resident(info.capacity, b)?;
+        let dtype = self.dtype();
+        if plane >= dtype.planes() {
+            return Err(Reject::Index.into());
+        }
+        if self.shape.logical() == 0 {
+            return Ok(&self.backing.raw[..0]);
+        }
+        let expected = canonical_strides(self.shape)?;
+        if self
+            .shape
+            .axes()
+            .iter()
+            .enumerate()
+            .any(|(i, &d)| d > 1 && self.strides[i] != expected[i])
+        {
+            return Err(ViewReject::Layout);
+        }
+        let end = plus(self.offset, self.shape.logical())?;
+        if end > self.backing.shape.logical() {
+            return Err(ViewReject::Layout);
+        }
+        let first = plus(times(plane, self.backing.shape.logical())?, self.offset)?;
+        let last = plus(first, self.shape.logical())?;
+        self.backing
+            .raw
+            .get(count(times(first, dtype.width())?)?..count(times(last, dtype.width())?)?)
+            .ok_or(ViewReject::Layout)
+    }
+    #[cfg(test)]
+    pub(crate) fn canonical_bytes(&self, b: ViewBudget) -> VResult<&[u8]> {
+        let plane = self.canonical_plane_span(0, b)?;
+        if self.dtype().planes() == 1 || self.shape.logical() == 0 {
+            return Ok(plane);
+        }
+        if self.offset != 0 || self.shape.logical() != self.backing.shape.logical() {
+            return Err(ViewReject::Layout);
+        }
+        self.canonical_plane_span(1, b)?;
+        Ok(&self.backing.raw)
+    }
+    pub(crate) fn to_numeric_checked(
+        &self,
+        p: Policy,
+        capacity_bound: u64,
+    ) -> VResult<(Numeric, u64)> {
+        if !matches!(self.dtype(), DType::F64 | DType::C64) {
+            return Err(Reject::LegacyType.into());
+        }
+        let [r, c] = self.shape.axes() else {
+            return Err(Reject::LegacyShape.into());
+        };
+        if self.shape.logical() == 0 || self.shape.logical() > crate::limits::MATRIX_ELEMENTS as u64
+        {
+            return Err(Reject::LegacyShape.into());
+        }
+        let b = ViewBudget {
+            value: p,
+            resident: capacity_bound,
+        };
+        for plane in 0..self.dtype().planes() {
+            validate_words(
+                self.dtype(),
+                self.canonical_plane_span(plane, b)?,
+                Endian::Little,
+                FloatPolicy::Finite,
+            )?;
+        }
+        let (r, c) = (count(*r)?, count(*c)?);
+        let lane = |plane: u64| -> VResult<Matrix> {
+            let raw = self.canonical_plane_span(plane, b)?;
+            let mut row_major = reserve(count(self.shape.logical())?)?;
+            if row_major.capacity() > count(self.shape.logical())? {
+                return Err(ViewReject::ResidentLimit);
+            }
+            for i in 0..r {
+                for j in 0..c {
+                    let offset = j
+                        .checked_mul(r)
+                        .and_then(|v| v.checked_add(i))
+                        .and_then(|v| v.checked_mul(8))
+                        .ok_or(ViewReject::Overflow)?;
+                    let end = offset.checked_add(8).ok_or(ViewReject::Overflow)?;
+                    let word = raw.get(offset..end).ok_or(ViewReject::Layout)?;
+                    row_major.push(f64::from_le_bytes(
+                        word.try_into().map_err(|_| ViewReject::Layout)?,
+                    ));
+                }
+            }
+            Matrix::new(r, c, row_major).map_err(|_| Reject::LegacyKernel.into())
+        };
+        let re = lane(0)?;
+        let v = if self.dtype() == DType::C64 {
+            Numeric::complex(re, lane(1)?).map_err(|_| ViewReject::Value(Reject::LegacyKernel))?
+        } else {
+            re.into()
+        };
+        Ok((v, raw_bytes(self.shape, self.dtype())?))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -969,189 +1153,5 @@ mod tests {
             inert.dense_canonical_bytes(p, 16),
             Err(ViewReject::Value(Reject::LegacyType))
         );
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DenseBacking {
-    pub capacity: u64,
-    pub shape: Shape,
-    pub backing_shape: Shape,
-    pub offset: u64,
-    pub strides: [i64; 8],
-}
-impl ViewReject {
-    pub(super) fn into_value(self) -> Reject {
-        match self {
-            Self::Value(r) => r,
-            Self::Overflow => Reject::PayloadOverflow,
-            Self::ResidentLimit => Reject::PayloadLimit,
-            Self::Layout | Self::Slice | Self::Reshape => Reject::LegacyShape,
-            #[cfg(test)]
-            Self::Permutation | Self::Broadcast => Reject::LegacyShape,
-        }
-    }
-}
-impl View {
-    pub(crate) fn from_shared(backing: Arc<Dense>, b: ViewBudget) -> VResult<Self> {
-        let shape = backing.shape;
-        let quote = dense_quote(shape, backing.dtype, b.value)?;
-        if backing.raw.len() != count(raw_bytes(shape, backing.dtype)?)? || backing.quote != quote {
-            return Err(ViewReject::Layout);
-        }
-        admit_resident(cap_bytes(&backing)?, b)?;
-        let strides = canonical_strides(shape)?;
-        extent(0, shape, strides, backing.shape.logical())?;
-        Ok(Self {
-            backing,
-            shape,
-            offset: 0,
-            strides,
-            quote,
-        })
-    }
-    pub(crate) fn shape(&self) -> Shape {
-        self.shape
-    }
-    pub(crate) fn dtype(&self) -> DType {
-        self.backing.dtype
-    }
-    pub(crate) fn finite_policy(&self) -> bool {
-        self.backing.finite_policy()
-    }
-    pub(crate) fn quote(&self) -> Quote {
-        self.quote
-    }
-    pub(crate) fn backing_info(&self, p: Policy) -> VResult<DenseBacking> {
-        if dense_quote(self.shape, self.dtype(), p)? != self.quote {
-            return Err(ViewReject::Layout);
-        }
-        extent(
-            self.offset,
-            self.shape,
-            self.strides,
-            self.backing.shape.logical(),
-        )?;
-        Ok(DenseBacking {
-            capacity: cap_bytes(&self.backing)?,
-            shape: self.shape,
-            backing_shape: self.backing.shape,
-            offset: self.offset,
-            strides: self.strides,
-        })
-    }
-    pub(crate) fn checked_clone(&self, b: ViewBudget) -> VResult<Self> {
-        admit_resident(self.backing_info(b.value)?.capacity, b)?;
-        Ok(self.clone())
-    }
-    pub(crate) fn backing_ptr(&self) -> *const Dense {
-        Arc::as_ptr(&self.backing)
-    }
-    pub(crate) fn column2(&self, col: u64, b: ViewBudget) -> VResult<Self> {
-        if self.shape.axes().len() != 2 {
-            return Err(ViewReject::Layout);
-        }
-        self.slice(1, col, 1, 1, b)
-    }
-    pub(crate) fn canonical_plane_span(&self, plane: u64, b: ViewBudget) -> VResult<&[u8]> {
-        let info = self.backing_info(b.value)?;
-        admit_resident(info.capacity, b)?;
-        let dtype = self.dtype();
-        if plane >= dtype.planes() {
-            return Err(Reject::Index.into());
-        }
-        if self.shape.logical() == 0 {
-            return Ok(&self.backing.raw[..0]);
-        }
-        let expected = canonical_strides(self.shape)?;
-        if self
-            .shape
-            .axes()
-            .iter()
-            .enumerate()
-            .any(|(i, &d)| d > 1 && self.strides[i] != expected[i])
-        {
-            return Err(ViewReject::Layout);
-        }
-        let end = plus(self.offset, self.shape.logical())?;
-        if end > self.backing.shape.logical() {
-            return Err(ViewReject::Layout);
-        }
-        let first = plus(times(plane, self.backing.shape.logical())?, self.offset)?;
-        let last = plus(first, self.shape.logical())?;
-        self.backing
-            .raw
-            .get(count(times(first, dtype.width())?)?..count(times(last, dtype.width())?)?)
-            .ok_or(ViewReject::Layout)
-    }
-    #[cfg(test)]
-    pub(crate) fn canonical_bytes(&self, b: ViewBudget) -> VResult<&[u8]> {
-        let plane = self.canonical_plane_span(0, b)?;
-        if self.dtype().planes() == 1 || self.shape.logical() == 0 {
-            return Ok(plane);
-        }
-        if self.offset != 0 || self.shape.logical() != self.backing.shape.logical() {
-            return Err(ViewReject::Layout);
-        }
-        self.canonical_plane_span(1, b)?;
-        Ok(&self.backing.raw)
-    }
-    pub(crate) fn to_numeric_checked(
-        &self,
-        p: Policy,
-        capacity_bound: u64,
-    ) -> VResult<(Numeric, u64)> {
-        if !matches!(self.dtype(), DType::F64 | DType::C64) {
-            return Err(Reject::LegacyType.into());
-        }
-        let [r, c] = self.shape.axes() else {
-            return Err(Reject::LegacyShape.into());
-        };
-        if self.shape.logical() == 0 || self.shape.logical() > crate::limits::MATRIX_ELEMENTS as u64
-        {
-            return Err(Reject::LegacyShape.into());
-        }
-        let b = ViewBudget {
-            value: p,
-            resident: capacity_bound,
-        };
-        for plane in 0..self.dtype().planes() {
-            validate_words(
-                self.dtype(),
-                self.canonical_plane_span(plane, b)?,
-                Endian::Little,
-                FloatPolicy::Finite,
-            )?;
-        }
-        let (r, c) = (count(*r)?, count(*c)?);
-        let lane = |plane: u64| -> VResult<Matrix> {
-            let raw = self.canonical_plane_span(plane, b)?;
-            let mut row_major = reserve(count(self.shape.logical())?)?;
-            if row_major.capacity() > count(self.shape.logical())? {
-                return Err(ViewReject::ResidentLimit);
-            }
-            for i in 0..r {
-                for j in 0..c {
-                    let offset = j
-                        .checked_mul(r)
-                        .and_then(|v| v.checked_add(i))
-                        .and_then(|v| v.checked_mul(8))
-                        .ok_or(ViewReject::Overflow)?;
-                    let end = offset.checked_add(8).ok_or(ViewReject::Overflow)?;
-                    let word = raw.get(offset..end).ok_or(ViewReject::Layout)?;
-                    row_major.push(f64::from_le_bytes(
-                        word.try_into().map_err(|_| ViewReject::Layout)?,
-                    ));
-                }
-            }
-            Matrix::new(r, c, row_major).map_err(|_| Reject::LegacyKernel.into())
-        };
-        let re = lane(0)?;
-        let v = if self.dtype() == DType::C64 {
-            Numeric::complex(re, lane(1)?).map_err(|_| ViewReject::Value(Reject::LegacyKernel))?
-        } else {
-            re.into()
-        };
-        Ok((v, raw_bytes(self.shape, self.dtype())?))
     }
 }
