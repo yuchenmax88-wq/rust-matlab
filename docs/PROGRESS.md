@@ -1,5 +1,9 @@
 # RUAT 当前进度与交接记录
 
+## 2026-12-26：Windows 稀疏 CLI 测试隔离
+
+提交 dab49b8 的 Windows 默认任务 160494257906 在已有测试 `v10_sparse_experimental_cli` 创建临时目录时触发 OS 183 AlreadyExists；同提交 Linux 默认和可选特性/交换双平台均通过。只修测试目录预留，新增16个并发相同时钟值的独立所有权检查，`cargo test --offline --locked --test v10_sparse_experimental_cli` 实跑5/5。原数值断言、求解器和发布包保持不变；下一步核验修复后全套 CI。
+
 ## 2026-12-26：RC 后续波形积分统一精确核
 
 `src/signal.rs` 的 `Signal::integral` 原先单独使用普通浮点梯形累计：独立冻结的 204 组有理数参考实测 30 组不一致。将 `src/data/exact_mean.rs` 已验收的梯形累加器原样移动到 `src/dyadic.rs`，两入口共享；保留旧有限中间值拒绝边界，不改变数据统计的判断与来源。新结果 201 个逐位相等、3 个严格拒绝均符合；独立补充验证接近 MAX、前缀与区间溢出、临时下溢恢复、单步有限但总时长超范围。参考由 `python tools/signal-integral/fraction_reference.py` 复现，冻结文件 `tests/fixtures/signal-integral-fraction-v1.txt` 字节不变。Linux 实跑 `cargo run --locked --offline --example quality -- --full --no-bench` 641/0/2、49/49、原生 CLI 与 Node/WASM 通过。详见 [RC 后续研发](POST_RC_DEVELOPMENT.md)，下一步核对同一源码 Windows/可选特性 CI，继续认证求解及频谱研究；不替换 RC 下载包或宣称 MATLAB 性能优势。

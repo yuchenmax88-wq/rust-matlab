@@ -5,18 +5,35 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 use strict_json::Json;
 struct Scratch(PathBuf);
+static NEXT_SCRATCH: AtomicUsize = AtomicUsize::new(0);
 impl Scratch {
     fn new() -> Self {
         let t = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let p = std::env::temp_dir().join(format!("ruat-sparse-entry-{}-{t}", std::process::id()));
-        fs::create_dir(&p).unwrap();
-        Self(p)
+        Self::new_with_stamp(t)
+    }
+    fn new_with_stamp(stamp: u128) -> Self {
+        // Windows can give concurrent tests the same clock tick. Reserve the
+        // directory instead of assuming a timestamp implies uniqueness.
+        for _ in 0..128 {
+            let seq = NEXT_SCRATCH.fetch_add(1, Ordering::Relaxed);
+            let p = std::env::temp_dir().join(format!(
+                "ruat-sparse-entry-{}-{stamp}-{seq}",
+                std::process::id()
+            ));
+            match fs::create_dir(&p) {
+                Ok(()) => return Self(p),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("reserve test scratch: {e}"),
+            }
+        }
+        panic!("could not reserve test scratch within bounded attempts");
     }
     fn input(&self, name: &str, deck: &str) -> PathBuf {
         let file = self.0.join(name);
@@ -185,4 +202,33 @@ fn sparse_refusal_does_not_substitute_a_successful_dense_solution() {
     let dir = scratch.0.join("sparse");
     assert!(refusal(&cli(&SEL, &file, &dir)).contains("P_SOLVE_SPARSE_TRIAL Range"));
     assert!(!dir.exists());
+}
+
+#[test]
+fn parallel_scratch_reservation_survives_identical_clock_stamps() {
+    let reserved = std::thread::scope(|scope| {
+        (0..16)
+            .map(|i| {
+                scope.spawn(move || {
+                    let scratch = Scratch::new_with_stamp(0);
+                    fs::write(scratch.0.join("owner"), i.to_string()).unwrap();
+                    (i, scratch)
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let paths = reserved
+        .iter()
+        .map(|(_, scratch)| &scratch.0)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(paths.len(), 16);
+    for (owner, scratch) in &reserved {
+        assert_eq!(
+            fs::read_to_string(scratch.0.join("owner")).unwrap(),
+            owner.to_string()
+        );
+    }
 }
