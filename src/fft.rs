@@ -4,12 +4,12 @@ mod roots;
 mod zero;
 use crate::dyadic::{Bins, add_product};
 use crate::{Matrix, Numeric, Result};
-use grid::{Grid, W};
+use grid::{Grid, S, W};
 use std::cmp::Ordering;
 use zero::{group_cost, grouped_flags};
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct I([Grid; 2]);
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct C([I; 2]);
 type Root = [[i128; 2]; 2];
 impl I {
@@ -24,6 +24,16 @@ impl I {
         Self([self.0[1].minus(), self.0[0].minus()])
     }
     fn mul(self, b: [i128; 2]) -> Option<Self> {
+        if b.iter().any(|&x| !(-S..=S).contains(&x)) {
+            return None;
+        }
+        // Exact zero interval: the four directed products are all zero.
+        if b == [0, 0] || self.0.iter().all(|x| x.sign() == Ordering::Equal) {
+            return Self::from_float(0.);
+        }
+        self.mul_direct(b)
+    }
+    fn mul_direct(self, b: [i128; 2]) -> Option<Self> {
         let mut lo: Option<Grid> = None;
         let mut hi: Option<Grid> = None;
         for a in self.0 {
@@ -50,6 +60,20 @@ impl C {
     }
     fn mul(self, w: Root) -> Option<Self> {
         let [a, b] = self.0;
+        // Exact unit roots only. Signed endpoint permutation is identical
+        // to directed products by 0 and ±1, including canonical grid zero.
+        if w == [[S, S], [0, 0]] {
+            return Some(self);
+        }
+        if w == [[0, 0], [S, S]] {
+            return Some(Self([b.neg(), a]));
+        }
+        if w == [[-S, -S], [0, 0]] {
+            return Some(self.neg());
+        }
+        if w == [[0, 0], [-S, -S]] {
+            return Some(Self([b, a.neg()]));
+        }
         let [c, d] = w;
         Some(Self([
             a.mul(c)?.add(b.mul(d)?.neg())?,
@@ -202,5 +226,73 @@ mod tests {
                 .collect::<String>(),
             "f5f5c57acbef40600bfc7132c227d1698c0a7201816a207a36dfc67b787aae30"
         );
+    }
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+    fn read(s: &str) -> Grid {
+        let (neg, s) = if let Some(x) = s.strip_prefix('-') {
+            (true, x)
+        } else {
+            (false, s)
+        };
+        let mut words = [0; W];
+        let mut end = s.len();
+        let mut i = 0;
+        while end > 0 {
+            let start = end.saturating_sub(16);
+            words[i] = u64::from_str_radix(&s[start..end], 16).unwrap();
+            end = start;
+            i += 1;
+        }
+        Grid {
+            neg: neg && words.iter().any(|&x| x != 0),
+            words,
+        }
+    }
+    fn old_mul(z: C, w: Root) -> Option<C> {
+        let [a, b] = z.0;
+        let [c, d] = w;
+        Some(C([
+            a.mul_direct(c)?.add(b.mul_direct(d)?.neg())?,
+            a.mul_direct(d)?.add(b.mul_direct(c)?)?,
+        ]))
+    }
+    #[test]
+    fn exact_axis_fixture_and_generic_endpoint_equivalence() {
+        let mut n = 0;
+        for line in include_str!("../validation/fft-shortcuts/axis.tsv").lines() {
+            let f = line.split('\t').collect::<Vec<_>>();
+            let p = f[0].parse::<usize>().unwrap();
+            let z = C([I([read(f[1]), read(f[2])]), I([read(f[3]), read(f[4])])]);
+            let expected = C([I([read(f[5]), read(f[6])]), I([read(f[7]), read(f[8])])]);
+            let w = roots::ROOTS[p * 256];
+            assert_eq!(z.mul(w), Some(expected), "axis {n}");
+            assert_eq!(z.mul(w), old_mul(z, w), "old axis {n}");
+            n += 1;
+        }
+        assert_eq!(n, 384);
+        // All frozen root phases, including non-axis with zero and wide
+        // intervals. Old generic path can refuse on out-of-range endpoints.
+        let zero = I::from_float(0.).unwrap();
+        let huge = I([read("-ffffffffffffffff"), read("ffffffffffffffff")]);
+        let max = I([
+            Grid::from_float(-f64::MAX).unwrap(),
+            Grid::from_float(f64::MAX).unwrap(),
+        ]);
+        for w in roots::ROOTS {
+            for z in [
+                C([zero, zero]),
+                C([zero, max]),
+                C([max, zero]),
+                C([huge, max]),
+            ] {
+                assert_eq!(z.mul(w), old_mul(z, w));
+            }
+        }
+        assert!(zero.mul([S + 1, S + 1]).is_none());
+        assert_eq!(zero.mul([S + 1, S + 1]), zero.mul_direct([S + 1, S + 1]));
     }
 }
