@@ -31,7 +31,34 @@ impl I {
         if b == [0, 0] || self.0.iter().all(|x| x.sign() == Ordering::Equal) {
             return Self::from_float(0.);
         }
+        // Both coefficient endpoints must be strictly same-sign and ordered;
+        // otherwise keep the existing four-corner path (including zero-touch,
+        // zero-straddle, reversed research intervals).
+        if b[0] <= b[1] && self.0[0].cmp(&self.0[1]).is_le() {
+            if b[0] > 0 {
+                return self.mul_positive_extrema(b);
+            }
+            if b[1] < 0 {
+                return Some(self.mul_positive_extrema([-b[1], -b[0]])?.neg());
+            }
+        }
         self.mul_direct(b)
+    }
+    fn mul_positive_extrema(self, b: [i128; 2]) -> Option<Self> {
+        debug_assert!(0 < b[0] && b[0] <= b[1] && b[1] <= S);
+        let [l, h] = self.0;
+        // Positive multiplier: choose exact mathematical extrema before
+        // outward rounding. Omitted products cannot overflow grid since |b|<=1.
+        let (cl, ch) = if l.sign() != Ordering::Less {
+            (b[0], b[1])
+        } else if h.sign() != Ordering::Greater {
+            (b[1], b[0])
+        } else {
+            (b[1], b[1])
+        };
+        let low = l.mul_coeff_bounds(cl)?[0];
+        let high = h.mul_coeff_bounds(ch)?[1];
+        Some(Self([low, high]))
     }
     fn mul_direct(self, b: [i128; 2]) -> Option<Self> {
         let mut lo: Option<Grid> = None;
@@ -335,5 +362,50 @@ mod shortcut_tests {
             count += 1;
         }
         assert_eq!((count, rejected), (463, 44));
+    }
+    #[test]
+    fn signed_extrema_frozen_four_corner_equivalence() {
+        let mut count = 0;
+        let mut rejected = 0;
+        for line in include_str!("../validation/fft-signed-extrema/extrema.tsv").lines() {
+            let f = line.split('\t').collect::<Vec<_>>();
+            let a = I([read(f[0]), read(f[1])]);
+            let b = [f[2].parse::<i128>().unwrap(), f[3].parse::<i128>().unwrap()];
+            let got = a.mul(b);
+            assert_eq!(got, old_interval(a, b), "old four directed case {count}");
+            assert_eq!(got, a.mul_direct(b), "old paired four corner case {count}");
+            if f[4] == "ERR" {
+                assert!(got.is_none());
+                rejected += 1;
+            } else {
+                let e = f[4].split(',').map(read).collect::<Vec<_>>();
+                assert_eq!(
+                    got,
+                    Some(I([e[0], e[1]])),
+                    "independent integer case {count}"
+                );
+            }
+            count += 1;
+        }
+        assert_eq!((count, rejected), (1665, 90));
+        let mut axes = 0;
+        let mut nonaxis = 0;
+        for (k, w) in roots::ROOTS.iter().enumerate() {
+            if k % 256 == 0 {
+                axes += 1;
+                continue;
+            }
+            for b in w {
+                assert!(
+                    (-S..=S).contains(&b[0])
+                        && (-S..=S).contains(&b[1])
+                        && b[0] <= b[1]
+                        && (b[0] > 0 || b[1] < 0),
+                    "root {k}"
+                );
+            }
+            nonaxis += 1;
+        }
+        assert_eq!((axes, nonaxis), (4, 1020));
     }
 }
