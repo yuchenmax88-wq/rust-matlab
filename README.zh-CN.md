@@ -64,6 +64,8 @@ cargo build --locked --offline --release --features runtime-foundation-experimen
 
 合成算例返回带类型、形状与原始 binary64 位值的列优先结果，以及限定范围的计算收据。[实验运行时说明](docs/runtime-foundation-experimental.md) · [独立 CLI 验收](validation/runtime-foundation-experimental.py)。这是有限原生语法的预览，不代表任意 MATLAB 脚本兼容、速度优势或稳定 API。
 
+[原生执行计划架构与实际性能记录](docs/RUNTIME-NATIVE-PLAN.md)（固定合成算例的新旧版本对拍，不是 MATLAB 性能对拍）。
+
 ## 技术架构
 
 ![Numveris 架构概念示意：原生命令行、Windows 工作台和离线 WASM，Rust 数值内核、工程数据、结果和独立限定交换](docs/assets/numveris-architecture.svg)

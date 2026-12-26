@@ -138,7 +138,7 @@ fn region(
         plan: Plan {
             version: 1,
             source: source.to_owned(),
-            source_digest: crate::content_digest::sha256(source.as_bytes()),
+            source_digest: crate::content_digest::sha256_direct(source.as_bytes()),
             seal: [0; 32],
             inputs: vector(inputs),
             inst: vec![],
@@ -224,7 +224,7 @@ fn verify_branch(p: &BranchPlan, base: &Session, l: Limits) -> R<Estimate> {
         || !p.source.is_ascii()
         || !valid_span(s, &p.source)
         || s.start == s.end
-        || p.source_digest != crate::content_digest::sha256(p.source.as_bytes())
+        || p.source_digest != crate::content_digest::sha256_direct(p.source.as_bytes())
         || p.seal != seal(p)
     {
         return Err(err("R2_IDENTITY", s));
@@ -239,6 +239,13 @@ fn verify_branch(p: &BranchPlan, base: &Session, l: Limits) -> R<Estimate> {
         || p.no.binds.is_empty()
     {
         return Err(err("R2_PLAN_SHAPE", s));
+    }
+    let mut words = 0;
+    for q in regions {
+        words = checked_add(words, literal_words(q)?, s)?;
+    }
+    if words > MAX_LITERAL_WORDS {
+        return Err(err("R_IR_LITERAL", s));
     }
     let a = verify_signature(&p.pre, &vector(&session_sig(base)?), l)?;
     if !scalar_desc(reg(&p.pre.inst, p.left, s)?.desc)
@@ -291,7 +298,7 @@ fn compile_branch(source: &str, base: &Session, l: Limits) -> R<BranchPlan> {
     let mut p = BranchPlan {
         version: 2,
         source: source.to_owned(),
-        source_digest: crate::content_digest::sha256(source.as_bytes()),
+        source_digest: crate::content_digest::sha256_direct(source.as_bytes()),
         seal: [0; 32],
         pre,
         yes,
@@ -378,14 +385,9 @@ fn scalar(v: &Value, s: Span) -> R<f64> {
     if !scalar_desc(desc(v, s)?) {
         return Err(err("R2_PREDICATE_TYPE", s));
     }
-    let Value::Dense(d) = v else {
-        return Err(err("R2_PREDICATE_TYPE", s));
-    };
-    let x = f64::from_le_bytes(
-        d.raw()
-            .try_into()
-            .map_err(|_| err("R2_PREDICATE_TYPE", s))?,
-    );
+    let x = *v
+        .dense_f64_at(&[0, 0])
+        .map_err(|_| err("R2_PREDICATE_TYPE", s))?;
     if !x.is_finite() {
         return Err(err("R2_PREDICATE_TYPE", s));
     }
@@ -450,7 +452,12 @@ fn execute_branch_with_probe(
     else {
         unreachable!()
     };
-    r.taken_then = match logical.raw() {
+    let word = logical.word(&[0, 0], 0).map_err(|_| Failure {
+        kind: "R2_LOGICAL",
+        span: p.span,
+        kernels_started: r.kernels,
+    })?;
+    r.taken_then = match word.as_bytes() {
         [0] => false,
         [1] => true,
         _ => {
@@ -736,4 +743,32 @@ fn runtime_r4_legacy_branch_has_no_ordinary_gemm() {
     let source = "if lt(0,1);Y=gemm_f64([1],[2]);else;Y=0;end;";
     let f = compile_branch(source, &Session::default(), l).unwrap_err();
     assert_eq!((f.kind, f.kernels_started), ("R_UNSUPPORTED_CALL", 0));
+}
+
+#[test]
+fn runtime_r7_literal_branch_aggregate_bound() {
+    let l = Limits::default();
+    let base = Session::default();
+    let mut p = compile_branch(
+        "if lt(1,2)\nY=[1 2 3 4 5 6];\nelse\nY=[1 2 3 4 5 6];\nend\n",
+        &base,
+        l,
+    )
+    .unwrap();
+    for q in [&mut p.yes, &mut p.no] {
+        let one = q
+            .inst
+            .iter()
+            .find(|i| matches!(&i.op,Op::Literal(l) if l.shape.logical()==6))
+            .unwrap()
+            .clone();
+        for _ in 0..700 {
+            q.inst.push(one.clone());
+        }
+        assert!(literal_words(q).unwrap() <= MAX_LITERAL_WORDS);
+        q.seal = fingerprint(q);
+    }
+    p.seal = seal(&p);
+    let e = verify_branch(&p, &base, l).unwrap_err();
+    assert_eq!((e.kind, e.kernels_started), ("R_IR_LITERAL", 0));
 }

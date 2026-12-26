@@ -43,6 +43,8 @@ struct StorageReceipt {
     view_numeric_bytes_copied: u64,
     created_dense_buffers: usize,
     created_dense_capacity: u64,
+    plan_literal_refs: usize,
+    plan_literal_capacity: u64,
     view_adapter_calls: usize,
     view_adapter_bytes: u64,
     gemm_calls: usize,
@@ -134,6 +136,7 @@ fn seal(p: &ViewPlan) -> [u8; 32] {
 fn verify_views(p: &ViewPlan, base: &Session, l: ViewLimits) -> R<(ViewEstimate, Vec<u64>)> {
     let q = &p.linear;
     if !matches!((p.version, q.version), (3, 1) | (4, 4))
+        || p.guards.len() > 128
         || p.seal != seal(p)
         || q.source.len() > 128 * 1024
         || !q.source.is_ascii()
@@ -169,7 +172,7 @@ fn verify_views(p: &ViewPlan, base: &Session, l: ViewLimits) -> R<(ViewEstimate,
                 extra_work = checked_add(extra_work, 8, s)?;
                 *bounds.get(*i).ok_or(err("R_IR_REGISTER", s))?
             }
-            Op::Literal { .. } | Op::Scalar(..) | Op::Spmv { .. } | Op::GemmF64 { .. } => {
+            Op::Literal(_) | Op::Scalar(..) | Op::Spmv { .. } | Op::GemmF64 { .. } => {
                 let n = checked_mul(ins.desc.shape.logical(), 8, s)?;
                 retained = checked_add(retained, n, s)?;
                 n
@@ -268,26 +271,30 @@ impl EvalState {
                 return Err(err("R4_GEMM_RESOURCE", s));
             }
             let ar = a
-                .dense_canonical_bytes(l.value, self.bounds[left])
+                .dense_canonical_f64(l.value, self.bounds[left])
                 .map_err(|_| err("R4_GEMM_LAYOUT", s))?;
             let br = b
-                .dense_canonical_bytes(l.value, self.bounds[right])
+                .dense_canonical_f64(l.value, self.bounds[right])
                 .map_err(|_| err("R4_GEMM_LAYOUT", s))?;
-            if ar.as_ptr()
-                != a.dense_word(&[0, 0], 0)
-                    .map_err(|_| err("R4_GEMM_LAYOUT", s))?
-                    .as_ptr()
-                || br.as_ptr()
-                    != b.dense_word(&[0, 0], 0)
-                        .map_err(|_| err("R4_GEMM_LAYOUT", s))?
-                        .as_ptr()
-                || ar.len() as u64 != checked_mul(ad.shape.logical(), 8, s)?
-                || br.len() as u64 != checked_mul(bd.shape.logical(), 8, s)?
-                || ar.len().checked_add(br.len()) != Some(q.borrowed_input_bytes)
+            if !std::ptr::eq(
+                ar.as_ptr(),
+                a.dense_f64_at(&[0, 0])
+                    .map_err(|_| err("R4_GEMM_LAYOUT", s))?,
+            ) || !std::ptr::eq(
+                br.as_ptr(),
+                b.dense_f64_at(&[0, 0])
+                    .map_err(|_| err("R4_GEMM_LAYOUT", s))?,
+            ) || ar.len() as u64 != ad.shape.logical()
+                || br.len() as u64 != bd.shape.logical()
+                || ar
+                    .len()
+                    .checked_add(br.len())
+                    .and_then(|n| n.checked_mul(8))
+                    != Some(q.borrowed_input_bytes)
             {
                 return Err(err("R4_GEMM_LAYOUT", s));
             }
-            let actual = ordinary::ordinary_f64_v1(
+            let actual = ordinary::ordinary_f64_v1_typed(
                 ordinary_dims(ad, s)?,
                 ar,
                 ordinary_dims(bd, s)?,
@@ -300,20 +307,20 @@ impl EvalState {
             if actual.quote != q
                 || actual.scratch_heap_bytes != 0
                 || actual.copied_input_bytes != 0
-                || actual.output.len() != q.output_bytes
-                || actual.output.capacity() != q.output_bytes
+                || actual.output.len().checked_mul(8) != Some(q.output_bytes)
+                || actual.output.capacity().checked_mul(8) != Some(q.output_bytes)
                 || actual.scale_multiplier_2pow_minus53 != coeff
                 || actual.additive_multiplier_2pow_minus1075 != coeff
             {
                 return Err(err("R4_GEMM_RECEIPT", s));
             }
             let ptr = actual.output.as_ptr();
-            let result = Value::from_owned_dense_wire(d.shape, DType::F64, actual.output, l.value)
+            let result = Value::from_owned_dense_f64(d.shape, actual.output, l.value)
                 .map_err(|_| err("R4_GEMM_ADOPT", s))?;
             let borrowed = result
-                .dense_canonical_bytes(l.value, self.bounds[at])
+                .dense_canonical_f64(l.value, self.bounds[at])
                 .map_err(|_| err("R4_GEMM_ADOPT", s))?;
-            if borrowed.as_ptr() != ptr || borrowed.len() != q.output_bytes {
+            if borrowed.as_ptr() != ptr || borrowed.len().checked_mul(8) != Some(q.output_bytes) {
                 return Err(err("R4_GEMM_ADOPT", s));
             }
             self.storage.gemm_calls += 1;
@@ -379,7 +386,7 @@ impl EvalState {
         at: usize,
         ins: &Inst,
         regs: &[Arc<Value>],
-        value: &Value,
+        value: &Arc<Value>,
         l: Limits,
         k: usize,
     ) -> R<Desc> {
@@ -405,7 +412,7 @@ impl EvalState {
                     }
                     _ => old.offset,
                 };
-                if !matches!(value, Value::DenseView(_))
+                if !matches!(value.as_ref(), Value::DenseView(_))
                     || !value.shares_dense_backing(&regs[*i])
                     || b.capacity != old.capacity
                     || b.backing_shape != old.backing_shape
@@ -415,9 +422,21 @@ impl EvalState {
                 }
                 self.storage.view_ops += 1;
             }
-            Op::Literal { .. } | Op::Scalar(..) | Op::Spmv { .. } | Op::GemmF64 { .. } => {
+            Op::Literal(lit) => {
                 let b = b.ok_or(failure("R3_BACKING_BOUND", s, k))?;
-                if !matches!(value, Value::Dense(_)) {
+                if !matches!(value.as_ref(), Value::Dense(_))
+                    || !Arc::ptr_eq(value, &lit.value)
+                    || b.capacity != self.bounds[at]
+                {
+                    return Err(failure("R3_BACKING_BOUND", s, k));
+                }
+                self.storage.plan_literal_refs += 1;
+                self.storage.plan_literal_capacity =
+                    checked_add(self.storage.plan_literal_capacity, b.capacity, s)?;
+            }
+            Op::Scalar(..) | Op::Spmv { .. } | Op::GemmF64 { .. } => {
+                let b = b.ok_or(failure("R3_BACKING_BOUND", s, k))?;
+                if !matches!(value.as_ref(), Value::Dense(_)) {
                     return Err(failure("R3_BACKING_BOUND", s, k));
                 }
                 self.storage.created_dense_buffers += 1;
@@ -538,7 +557,7 @@ mod public_api {
         p: &ViewPlan,
         name: &str,
         shape: Shape,
-        raw: &[u8],
+        lanes: &[f64],
         r: ViewReceipt,
         cancel: &AtomicBool,
     ) -> Out<String> {
@@ -548,7 +567,7 @@ mod public_api {
             return Err(diag("R5_RESULT_TYPE", ROOT, k));
         };
         let n = usize::try_from(shape.logical()).map_err(|_| fail())?;
-        if n == 0 || n.checked_mul(8) != Some(raw.len()) {
+        if n == 0 || n != lanes.len() {
             return Err(diag("R5_RESULT_ENCODING", ROOT, k));
         }
         let bound = n
@@ -562,14 +581,15 @@ mod public_api {
         j.write_str(r#"{"schema":1,"status":"computed","scope":"dense-runtime-experimental","profile":"ordinary-f64-v1","plan_version":4,"source_sha256":""#).map_err(|_|fail())?;
         hex(&mut j, p.linear.source_digest).map_err(|_| fail())?;
         write!(&mut j,r#"","result":{{"name":"{name}","dtype":"f64","shape":[{rows},{cols}],"order":"column-major","encoding":"ieee754-binary64-hex-word","raw_le_sha256":""#).map_err(|_|fail())?;
-        hex(&mut j, crate::content_digest::sha256_direct(raw)).map_err(|_| fail())?;
+        let digest = crate::content_digest::sha256_f64_le(lanes).ok_or_else(fail)?;
+        hex(&mut j, digest).map_err(|_| fail())?;
         j.write_str(r#"","bits":["#).map_err(|_| fail())?;
-        for (i, word) in raw.as_chunks::<8>().0.iter().enumerate() {
+        for (i, &word) in lanes.iter().enumerate() {
             if i.is_multiple_of(1024) && cancel.load(Ordering::Acquire) {
                 return Err(diag("R_CANCELLED", ROOT, k));
             }
-            let bits = u64::from_le_bytes(*word);
-            if !f64::from_bits(bits).is_finite() {
+            let bits = word.to_bits();
+            if !word.is_finite() {
                 return Err(diag("R5_RESULT_ENCODING", ROOT, k));
             }
             if i != 0 {
@@ -579,8 +599,19 @@ mod public_api {
         }
         let st = r.storage;
         let e = r.estimate;
+        // One-shot receipt includes literal backing allocations during compilation;
+        // internal replay receipt distinguishes reused constants from execution allocations.
+        let created_buffers = st
+            .created_dense_buffers
+            .checked_add(st.plan_literal_refs)
+            .ok_or_else(fail)?;
+        let created_capacity = st
+            .created_dense_capacity
+            .checked_add(st.plan_literal_capacity)
+            .ok_or_else(fail)?;
+
         write!(&mut j,r#"]}},"receipt":{{"kernels_started":{},"gemm_calls":{},"gemm_work":{},"gemm_borrowed_bytes":{},"gemm_input_copy_bytes":{},"gemm_scratch_heap_peak":{},"gemm_output_bytes":{},"gemm_adopted_buffers":{},"view_ops":{},"view_numeric_bytes_copied":{},"created_dense_buffers":{},"created_dense_capacity":{},"estimated_work":{},"estimated_payload":{},"retained_dense_backing_bound":{},"adapter_input_peak":{},"response_bound_bytes":{}"#,
-            k,st.gemm_calls,st.gemm_work,st.gemm_borrowed_bytes,st.gemm_input_copy_bytes,st.gemm_scratch_heap_peak,st.gemm_output_bytes,st.gemm_adopted_buffers,st.view_ops,st.view_numeric_bytes_copied,st.created_dense_buffers,st.created_dense_capacity,e.work,e.payload,e.retained_dense_bound,e.adapter_peak,bound).map_err(|_|fail())?;
+            k,st.gemm_calls,st.gemm_work,st.gemm_borrowed_bytes,st.gemm_input_copy_bytes,st.gemm_scratch_heap_peak,st.gemm_output_bytes,st.gemm_adopted_buffers,st.view_ops,st.view_numeric_bytes_copied,created_buffers,created_capacity,e.work,e.payload,e.retained_dense_bound,e.adapter_peak,bound).map_err(|_|fail())?;
         j.write_str("}}").map_err(|_| fail())?;
         if cancel.load(Ordering::Acquire) {
             return Err(diag("R_CANCELLED", ROOT, k));
@@ -605,7 +636,7 @@ mod public_api {
             !matches!(
                 &i.op,
                 Op::Input(_)
-                    | Op::Literal { .. }
+                    | Op::Literal(_)
                     | Op::Flatten(_)
                     | Op::Column(..)
                     | Op::Scalar(..)
@@ -643,10 +674,10 @@ mod public_api {
         {
             return Err(diag("R5_RESULT_TYPE", s, k));
         }
-        let raw = v
-            .dense_canonical_bytes(l.legacy.value, b.capacity)
+        let lanes = v
+            .dense_canonical_f64(l.legacy.value, b.capacity)
             .map_err(|_| diag("R5_RESULT_ENCODING", s, k))?;
-        serialize(&p, result, shape, raw, r, cancel)
+        serialize(&p, result, shape, lanes, r, cancel)
     }
 }
 #[cfg(feature = "runtime-foundation-experimental")]
@@ -675,9 +706,7 @@ mod tests {
         let mut out = vec![];
         for j in 0..*c {
             for i in 0..*r {
-                out.push(u64::from_le_bytes(
-                    v.dense_word(&[i, j], 0).unwrap().try_into().unwrap(),
-                ));
+                out.push(v.dense_f64_at(&[i, j]).unwrap().to_bits());
             }
         }
         out
@@ -729,12 +758,12 @@ mod tests {
             assert!(!a.shares_dense_backing(&legacy.bindings[n]));
         }
         assert_eq!(
-            base.bindings["B"].dense_word(&[2, 0], 0).unwrap().as_ptr(),
-            a.dense_word(&[0, 1], 0).unwrap().as_ptr()
+            base.bindings["B"].dense_f64_at(&[2, 0]).unwrap() as *const f64,
+            a.dense_f64_at(&[0, 1]).unwrap() as *const f64
         );
         assert_eq!(
-            base.bindings["C"].dense_word(&[1, 0], 0).unwrap().as_ptr(),
-            a.dense_word(&[1, 1], 0).unwrap().as_ptr()
+            base.bindings["C"].dense_f64_at(&[1, 0]).unwrap() as *const f64,
+            a.dense_f64_at(&[1, 1]).unwrap() as *const f64
         );
         assert_eq!(
             base.bindings["C"]
@@ -762,7 +791,15 @@ mod tests {
             ),
             (1, 1, 1)
         );
-        assert_eq!(r.storage.created_dense_buffers, 3);
+        assert_eq!(
+            (
+                r.storage.created_dense_buffers,
+                r.storage.created_dense_capacity,
+                r.storage.plan_literal_refs,
+                r.storage.plan_literal_capacity
+            ),
+            (2, 24, 1, 48)
+        );
         assert_eq!(bits(&base, "A"), bits(&legacy, "A"));
         println!(
             "RUNTIME_R3 two actual VM views share original backing/word addresses; old copy mode independent equality; one view→legacy adapter16B and sparse result[6,12]: {r:?}"
@@ -799,8 +836,8 @@ mod tests {
             assert!(a.shares_dense_backing(&base.bindings[n]));
         }
         assert_eq!(
-            base.bindings["D"].dense_word(&[0, 0], 0).unwrap().as_ptr(),
-            a.dense_word(&[0, 1], 0).unwrap().as_ptr()
+            base.bindings["D"].dense_f64_at(&[0, 0]).unwrap() as *const f64,
+            a.dense_f64_at(&[0, 1]).unwrap() as *const f64
         );
         assert_eq!(
             (
@@ -996,8 +1033,8 @@ mod tests {
         assert!(a.shares_dense_backing(&s.bindings["C"]));
         assert!(s.bindings["Y"].shares_dense_backing(&s.bindings["P"]));
         assert_eq!(
-            s.bindings["P"].dense_word(&[2, 0], 0).unwrap().as_ptr(),
-            s.bindings["Y"].dense_word(&[0, 1], 0).unwrap().as_ptr()
+            s.bindings["P"].dense_f64_at(&[2, 0]).unwrap() as *const f64,
+            s.bindings["Y"].dense_f64_at(&[0, 1]).unwrap() as *const f64
         );
         for (n, x) in [("A", a), ("B", b), ("D", d)] {
             assert!(Arc::ptr_eq(&s.bindings[n], &x));
@@ -1186,5 +1223,215 @@ mod tests {
         println!(
             "RUNTIME_R4 type/shape/output-size, forged old profile, one-short work/payload/resident refuse, cancellation/finite-output overflow rollback entire staged workspace"
         );
+    }
+    #[test]
+    fn runtime_r7_literal_plan_replay_and_raw_identity() {
+        let l = ViewLimits::default();
+        let cancel = AtomicBool::new(false);
+        let src = "A=[1 -0 3;4 5 6]; C=A(:,2); F=C(:); Z=F(1);";
+        let p = compile_views(src, &Session::default(), l).unwrap();
+        let q = p.clone();
+        let independently = compile_views(src, &Session::default(), l).unwrap();
+        assert_eq!(independently.linear.seal, p.linear.seal);
+        // Independent Python hashlib canonical record encoding witness.
+        assert_eq!(
+            p.linear.seal,
+            [
+                0x29, 0xb5, 0x7a, 0xf2, 0x62, 0xe4, 0x49, 0xa6, 0xf5, 0x7f, 0x6c, 0x68, 0xc1, 0x04,
+                0x32, 0x5a, 0xe3, 0x11, 0xdd, 0x67, 0x6c, 0x1c, 0x51, 0x5d, 0xa7, 0xc1, 0xc8, 0xb6,
+                0x9c, 0x19, 0xb0, 0x90
+            ]
+        );
+        let (Op::Literal(a), Op::Literal(b), Op::Literal(c)) = (
+            &p.linear.inst[0].op,
+            &q.linear.inst[0].op,
+            &independently.linear.inst[0].op,
+        ) else {
+            panic!("literal");
+        };
+        assert!(Arc::ptr_eq(&a.value, &b.value));
+        assert!(!Arc::ptr_eq(&a.value, &c.value));
+        assert_eq!(
+            a.raw_le_sha,
+            [
+                0x74, 0x0b, 0x6d, 0x9a, 0xf5, 0x05, 0xfc, 0xc8, 0x07, 0xbb, 0x58, 0xe2, 0xd5, 0x33,
+                0xcc, 0x9c, 0x6d, 0x86, 0x5f, 0x66, 0x7b, 0xa3, 0xd8, 0x28, 0x7d, 0x76, 0x11, 0x06,
+                0x3b, 0x3d, 0xb4, 0xab
+            ]
+        );
+        let ptr = a.value.dense_f64_at(&[0, 1]).unwrap() as *const f64;
+        let mut x = Session::default();
+        let mut y = Session::default();
+        let ra = execute_views(&p, &mut x, l, &cancel).unwrap();
+        let rb = execute_views(&q, &mut y, l, &cancel).unwrap();
+        assert_eq!(ra, rb);
+        assert_eq!(
+            (
+                ra.estimate.legacy.work,
+                ra.estimate.legacy.payload,
+                ra.estimate.retained_dense_bound,
+                ra.estimate.adapter_peak,
+                ra.estimate.work,
+                ra.estimate.payload
+            ),
+            (19, 304, 56, 0, 35, 360)
+        );
+        assert_eq!(
+            (
+                ra.legacy.kernels,
+                ra.storage.view_ops,
+                ra.storage.created_dense_buffers,
+                ra.storage.created_dense_capacity,
+                ra.storage.plan_literal_refs,
+                ra.storage.plan_literal_capacity
+            ),
+            (4, 2, 1, 8, 1, 48)
+        );
+        let words = [
+            1_f64.to_bits(),
+            4_f64.to_bits(),
+            (-0_f64).to_bits(),
+            5_f64.to_bits(),
+            3_f64.to_bits(),
+            6_f64.to_bits(),
+        ];
+        for s in [&x, &y] {
+            assert!(Arc::ptr_eq(&s.bindings["A"], &a.value));
+            assert_eq!(bits(s, "A"), words);
+            for name in ["C", "F"] {
+                assert_eq!(bits(s, name), words[2..4]);
+                assert!(s.bindings[name].shares_dense_backing(&s.bindings["A"]));
+                assert_eq!(
+                    s.bindings[name].dense_f64_at(&[0, 0]).unwrap() as *const f64,
+                    ptr
+                );
+            }
+            assert_eq!(bits(s, "Z"), words[2..3]);
+            assert!(!s.bindings["Z"].shares_dense_backing(&s.bindings["A"]));
+        }
+        assert!(!Arc::ptr_eq(&x.bindings["Z"], &y.bindings["Z"]));
+        let owners = Arc::strong_count(&a.value);
+        let mut clean = Session::default();
+        for (point, kernels) in [(Point::Entry, 0), (Point::BeforeCommit, 4)] {
+            let e =
+                execute_views_with_probe(&p, &mut clean, l, &mut |c, _| c == point).unwrap_err();
+            assert_eq!((e.kind, e.kernels_started), ("R_CANCELLED", kernels));
+            assert!(clean.bindings.is_empty());
+            assert_eq!(Arc::strong_count(&a.value), owners);
+        }
+        for (tight, kind) in [
+            (ViewLimits { resident: 55, ..l }, "R3_RESIDENT_LIMIT"),
+            (
+                ViewLimits {
+                    legacy: Limits {
+                        work: 34,
+                        ..l.legacy
+                    },
+                    ..l
+                },
+                "R_WORK_LIMIT",
+            ),
+            (
+                ViewLimits {
+                    legacy: Limits {
+                        payload: 359,
+                        ..l.legacy
+                    },
+                    ..l
+                },
+                "R_PAYLOAD_LIMIT",
+            ),
+        ] {
+            let e = execute_views(&p, &mut clean, tight, &cancel).unwrap_err();
+            assert_eq!((e.kind, e.kernels_started), (kind, 0));
+            assert!(clean.bindings.is_empty());
+        }
+        let tight = ViewLimits {
+            resident: 56,
+            legacy: Limits {
+                work: 35,
+                payload: 360,
+                ..l.legacy
+            },
+        };
+        let actual = execute_views(&p, &mut clean, tight, &cancel).unwrap();
+        assert_eq!(actual, ra);
+        drop(q);
+        drop(p);
+        drop(independently);
+        assert_eq!(bits(&x, "A"), words);
+        assert_eq!(bits(&x, "C"), words[2..4]);
+    }
+
+    #[test]
+    fn runtime_r7_literal_resealed_mutations_and_total_budget() {
+        let l = ViewLimits::default();
+        let cancel = AtomicBool::new(false);
+        let mut base = Session::default();
+        let p = compile_views("A=[0 -0 1;2 3 4];", &base, l).unwrap();
+        let mut bad = p.clone();
+        let Op::Literal(lit) = &mut bad.linear.inst[0].op else {
+            panic!()
+        };
+        lit.raw_le_sha[0] ^= 1;
+        assert_eq!(
+            execute_views(&bad, &mut base, l, &cancel).unwrap_err().kind,
+            "R_PLAN_IDENTITY"
+        );
+        bad.linear.seal = fingerprint(&bad.linear);
+        bad.seal = seal(&bad);
+        let e = execute_views(&bad, &mut base, l, &cancel).unwrap_err();
+        assert_eq!((e.kind, e.kernels_started), ("R_IR_LITERAL", 0));
+        let mut bad = p.clone();
+        let Op::Literal(lit) = &mut bad.linear.inst[0].op else {
+            panic!()
+        };
+        lit.value = Arc::new(
+            Value::from_owned_dense_f64(lit.shape, vec![0., 2., 0., 3., 1., 4.], l.legacy.value)
+                .unwrap(),
+        );
+        bad.linear.seal = fingerprint(&bad.linear);
+        bad.seal = seal(&bad);
+        let e = execute_views(&bad, &mut base, l, &cancel).unwrap_err();
+        assert_eq!((e.kind, e.kernels_started), ("R_IR_LITERAL", 0));
+        let mut bad = p.clone();
+        let Op::Literal(lit) = &mut bad.linear.inst[0].op else {
+            panic!()
+        };
+        lit.value = Arc::new(Value::dense(
+            Dense::from_wire(
+                lit.shape,
+                DType::U64,
+                &[0; 48],
+                Endian::Little,
+                FloatPolicy::Finite,
+                l.legacy.value,
+            )
+            .unwrap(),
+        ));
+        bad.linear.seal = fingerprint(&bad.linear);
+        bad.seal = seal(&bad);
+        let e = execute_views(&bad, &mut base, l, &cancel).unwrap_err();
+        assert_eq!((e.kind, e.kernels_started), ("R_IR_LITERAL", 0));
+        let mut bad = p.clone();
+        let Op::Literal(lit) = &mut bad.linear.inst[0].op else {
+            panic!()
+        };
+        lit.value = Arc::new(lit.value.view_column(1, l.legacy.value, 48).unwrap());
+        bad.linear.seal = fingerprint(&bad.linear);
+        bad.seal = seal(&bad);
+        let e = execute_views(&bad, &mut base, l, &cancel).unwrap_err();
+        assert_eq!((e.kind, e.kernels_started), ("R_IR_LITERAL", 0));
+        let mut bad = p.clone();
+        let one = bad.linear.inst[0].clone();
+        for _ in 0..1365 {
+            bad.linear.inst.push(one.clone());
+        }
+        assert_eq!(bad.linear.inst.len(), 1366);
+        bad.linear.seal = fingerprint(&bad.linear);
+        bad.seal = seal(&bad);
+        let e = execute_views(&bad, &mut base, l, &cancel).unwrap_err();
+        assert_eq!((e.kind, e.kernels_started), ("R_IR_LITERAL", 0));
+        assert!(base.bindings.is_empty());
     }
 }

@@ -60,6 +60,16 @@ MATLAB 生成样本。
 或精确数学范围；非有限输出整体拒绝。脚本中不支持任意 MATLAB 语法、稀疏
 运算、文件 I/O、外部运行时或隐式类型转换。
 
+## Native plan backing / 原生执行计划
+
+See the [R6–R7 design and fixed synthetic benchmark](RUNTIME-NATIVE-PLAN.md).
+Finite typed literals are shared by immutable plans and execution; the
+verifier hashes their native raw bits independently. The one-shot allocation
+receipt includes compilation literal backing as well as execution backing.
+
+原生常量共享 backing，验证器独立核对原始位值；一键运行收据包括编译与执行。
+详细架构、原性能失败和新候选实测见[完整记录](RUNTIME-NATIVE-PLAN.md)。
+
 ## Machine-readable result / 结果协议
 
 Success writes one JSON record and exits 0; `status: "computed"` means

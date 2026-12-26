@@ -2,8 +2,10 @@
 //! verified register IR and transactional CPU execution. Not MATLAB syntax
 //! compatibility; the feature-gated facade is separate from Workspace::eval.
 use crate::value_foundation::{
-    Csc, DType, Dense, Endian, FloatPolicy, Policy, Quote, Shape, Value, csc_quote, dense_quote,
+    Csc, DType, Dense, Policy, Quote, Shape, Value, csc_quote, dense_quote,
 };
+#[cfg(test)]
+use crate::value_foundation::{Endian, FloatPolicy};
 use crate::{CsrMatrix, Numeric};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -301,7 +303,12 @@ impl Parser {
                 })
             }
             Tok::LB => {
-                let mut values = Vec::new();
+                let n = self.tokens[self.at..]
+                    .iter()
+                    .take_while(|t| !matches!(&t.kind, Tok::RB))
+                    .filter(|t| matches!(&t.kind, Tok::Num(_)))
+                    .count();
+                let mut values = literal_reserve(n, t.span)?;
                 let mut cols = 0;
                 let mut ncol = 0;
                 let mut rows = 0;
@@ -423,13 +430,97 @@ fn dense_desc(r: u64, c: u64, p: Policy, s: Span) -> R<Desc> {
 enum GemmProfile {
     OrdinaryF64V1,
 }
+
+const MAX_LITERAL_WORDS: u64 = 8192;
+#[derive(Clone)]
+struct Literal {
+    shape: Shape,
+    value: Arc<Value>,
+    raw_le_sha: [u8; 32],
+}
+impl std::fmt::Debug for Literal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Literal")
+            .field("shape", &self.shape)
+            .field("raw_le_sha", &self.raw_le_sha)
+            .finish()
+    }
+}
+impl Literal {
+    fn from_owned(shape: Shape, values: Vec<f64>, p: Policy, s: Span) -> R<Self> {
+        let value = Arc::new(
+            Value::from_owned_dense_f64(shape, values, p).map_err(|_| err("R_LITERAL", s))?,
+        );
+        let cap = checked_mul(shape.logical(), 8, s)?;
+        let v = value
+            .dense_canonical_f64(p, cap)
+            .map_err(|_| err("R_IR_LITERAL", s))?;
+        let raw_le_sha = crate::content_digest::sha256_f64_le(v).ok_or(err("R_IR_LITERAL", s))?;
+        Ok(Self {
+            shape,
+            value,
+            raw_le_sha,
+        })
+    }
+    fn lanes(&self, p: Policy, s: Span) -> R<&[f64]> {
+        let shape = self.shape;
+        if shape.axes().len() != 2
+            || shape.logical() == 0
+            || self.value.shape() != shape
+            || !matches!(self.value.as_ref(),Value::Dense(d) if d.dtype()==DType::F64&&d.finite_policy())
+        {
+            return Err(err("R_IR_LITERAL", s));
+        }
+        dense_quote(shape, DType::F64, p).map_err(|_| err("R_VALUE_RESOURCE", s))?;
+        let cap = checked_mul(shape.logical(), 8, s)?;
+        let b = self
+            .value
+            .dense_backing_info(p)
+            .map_err(|_| err("R_IR_LITERAL", s))?;
+        if b.capacity != cap || b.shape != shape || b.backing_shape != shape || b.offset != 0 {
+            return Err(err("R_IR_LITERAL", s));
+        }
+        self.value
+            .dense_canonical_f64(p, cap)
+            .map_err(|_| err("R_IR_LITERAL", s))
+    }
+    fn validate(&self, p: Policy, s: Span) -> R<()> {
+        let v = self.lanes(p, s)?;
+        if crate::content_digest::sha256_f64_le(v) != Some(self.raw_le_sha) {
+            return Err(err("R_IR_LITERAL", s));
+        }
+        Ok(())
+    }
+}
+fn literal_words(plan: &Plan) -> R<u64> {
+    let mut words = 0;
+    for ins in &plan.inst {
+        if let Op::Literal(lit) = &ins.op {
+            words = checked_add(words, lit.shape.logical(), ins.span)?;
+            if words > MAX_LITERAL_WORDS {
+                return Err(err("R_IR_LITERAL", ins.span));
+            }
+        }
+    }
+    Ok(words)
+}
+fn literal_reserve(n: usize, s: Span) -> R<Vec<f64>> {
+    if n as u64 > MAX_LITERAL_WORDS {
+        return Err(err("R_IR_LITERAL", s));
+    }
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(n)
+        .map_err(|_| err("R_LITERAL", s))?;
+    if values.capacity() != n {
+        return Err(err("R_VALUE_RESOURCE", s));
+    }
+    Ok(values)
+}
 #[derive(Clone, Debug)]
 enum Op {
     Input(usize),
-    Literal {
-        shape: Shape,
-        bytes: Vec<u8>,
-    },
+    Literal(Literal),
     Flatten(usize),
     Column(usize, u64),
     Scalar(usize, u64, u64),
@@ -481,7 +572,9 @@ fn gemm_failure(e: ordinary::Reject, s: Span, k: usize) -> Failure {
             Shape => "R4_GEMM_SHAPE",
             Work => "R4_GEMM_WORK",
             Size | OutputCapacity | Allocation => "R4_GEMM_RESOURCE",
-            Length | Layout => "R4_GEMM_LAYOUT",
+            Length => "R4_GEMM_LAYOUT",
+            #[cfg(test)]
+            Layout => "R4_GEMM_LAYOUT",
             NonFiniteInput => "R4_GEMM_NONFINITE_INPUT",
             NonFiniteOutput => "R4_GEMM_NONFINITE_OUTPUT",
         },
@@ -524,27 +617,14 @@ fn infer(
             let d = inputs.get(*i).ok_or(err("R_IR_INPUT", s))?.1;
             (d, 0, 0, 0)
         }
-        Op::Literal { shape, bytes } => {
-            if shape.axes().len() != 2
-                || shape.logical() == 0
-                || !bytes.len().is_multiple_of(8)
-                || bytes
-                    .as_chunks::<8>()
-                    .0
-                    .iter()
-                    .any(|w| !f64::from_bits(u64::from_le_bytes(*w)).is_finite())
-            {
-                return Err(err("R_IR_LITERAL", s));
-            }
+        Op::Literal(lit) => {
+            lit.validate(p, s)?;
             let d = Desc {
                 kind: Kind::DenseF64,
-                shape: *shape,
+                shape: lit.shape,
                 nnz: 0,
             };
             let q = d.quote(p, s)?;
-            if bytes.len() as u64 != checked_mul(shape.logical(), 8, s)? {
-                return Err(err("R_IR_LITERAL", s));
-            }
             (d, 0, q.validation_words, q.payload_bytes)
         }
         Op::Flatten(i) | Op::Column(i, _) | Op::Scalar(i, _, _) => {
@@ -694,13 +774,139 @@ fn infer(
         },
     ))
 }
+
+struct SealRecord {
+    buf: [u8; 256],
+    len: usize,
+}
+impl SealRecord {
+    fn new() -> Self {
+        Self {
+            buf: [0; 256],
+            len: 0,
+        }
+    }
+    fn push(&mut self, v: &[u8]) {
+        let end = self.len + v.len();
+        self.buf[self.len..end].copy_from_slice(v);
+        self.len = end;
+    }
+    fn tag(&mut self, v: u8) {
+        self.push(&[v]);
+    }
+    fn uint(&mut self, v: u64) {
+        self.push(&v.to_le_bytes());
+    }
+    fn shape(&mut self, s: Shape) {
+        self.tag(s.axes().len() as u8);
+        self.uint(s.logical());
+        for &a in s.axes() {
+            self.uint(a);
+        }
+    }
+    fn desc(&mut self, d: Desc) {
+        self.tag(match d.kind {
+            Kind::DenseF64 => 1,
+            Kind::CscF64 => 2,
+        });
+        self.shape(d.shape);
+        self.uint(d.nnz);
+    }
+    fn name(&mut self, s: &str) {
+        self.uint(s.len() as u64);
+        self.push(&crate::content_digest::sha256_direct(s.as_bytes()));
+    }
+    fn bytes(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+}
+fn seal_step(state: &mut [u8; 32], tag: u8, index: u64, r: &SealRecord) {
+    let mut block = [0u8; 73];
+    block[..32].copy_from_slice(state);
+    block[32] = tag;
+    block[33..41].copy_from_slice(&index.to_le_bytes());
+    block[41..].copy_from_slice(&crate::content_digest::sha256_direct(r.bytes()));
+    *state = crate::content_digest::sha256_direct(&block);
+}
 fn fingerprint(p: &Plan) -> [u8; 32] {
-    // In-process private plan integrity, not a portable serialized ABI.
-    let text = format!(
-        "{:?}{:?}{:?}{:?}{:?}",
-        p.version, p.source_digest, p.inputs, p.inst, p.binds
-    );
-    crate::content_digest::sha256(text.as_bytes())
+    let mut state =
+        crate::content_digest::sha256_direct(b"NUMVERIS-PLAN-INTEGRITY\0typed-literal-v1\0");
+    let mut head = SealRecord::new();
+    head.uint(u64::from(p.version));
+    head.push(&p.source_digest);
+    head.uint(p.inputs.len() as u64);
+    head.uint(p.inst.len() as u64);
+    head.uint(p.binds.len() as u64);
+    seal_step(&mut state, 0, 0, &head);
+    for (i, (name, d)) in p.inputs.iter().enumerate() {
+        let mut r = SealRecord::new();
+        r.name(name);
+        r.desc(*d);
+        seal_step(&mut state, 1, i as u64, &r);
+    }
+    for (i, ins) in p.inst.iter().enumerate() {
+        let mut r = SealRecord::new();
+        r.desc(ins.desc);
+        r.uint(ins.span.start as u64);
+        r.uint(ins.span.end as u64);
+        match &ins.op {
+            Op::Input(i) => {
+                r.tag(1);
+                r.uint(*i as u64);
+            }
+            Op::Literal(l) => {
+                r.tag(2);
+                r.shape(l.shape);
+                r.push(&l.raw_le_sha);
+            }
+            Op::Flatten(i) => {
+                r.tag(3);
+                r.uint(*i as u64);
+            }
+            Op::Column(i, c) => {
+                r.tag(4);
+                r.uint(*i as u64);
+                r.uint(*c);
+            }
+            Op::Scalar(i, a, b) => {
+                r.tag(5);
+                r.uint(*i as u64);
+                r.uint(*a);
+                r.uint(*b);
+            }
+            Op::MakeCsc { source, rows, cols } => {
+                r.tag(6);
+                r.uint(*source as u64);
+                r.uint(*rows);
+                r.uint(*cols);
+            }
+            Op::Spmv { matrix, rhs } => {
+                r.tag(7);
+                r.uint(*matrix as u64);
+                r.uint(*rhs as u64);
+            }
+            Op::GemmF64 {
+                left,
+                right,
+                profile,
+            } => {
+                r.tag(8);
+                r.uint(*left as u64);
+                r.uint(*right as u64);
+                r.tag(match profile {
+                    GemmProfile::OrdinaryF64V1 => 1,
+                });
+            }
+        }
+        seal_step(&mut state, 2, i as u64, &r);
+    }
+    for (i, (name, reg)) in p.binds.iter().enumerate() {
+        let mut r = SealRecord::new();
+        r.name(name);
+        r.uint(*reg as u64);
+        seal_step(&mut state, 3, i as u64, &r);
+    }
+    state
 }
 #[derive(Default)]
 struct Session {
@@ -727,11 +933,11 @@ impl Compiler {
             ExprKind::Name(name) => self.env.get(&name).copied().ok_or(err("R_UNKNOWN_NAME", s)),
             ExprKind::Number(v) => {
                 let shape = Shape::new(&[1, 1], self.p).map_err(|_| err("R_SHAPE", s))?;
+                dense_quote(shape, DType::F64, self.p).map_err(|_| err("R_VALUE_RESOURCE", s))?;
+                let mut values = literal_reserve(1, s)?;
+                values.push(v);
                 self.emit(
-                    Op::Literal {
-                        shape,
-                        bytes: v.to_bits().to_le_bytes().to_vec(),
-                    },
+                    Op::Literal(Literal::from_owned(shape, values, self.p, s)?),
                     s,
                 )
             }
@@ -743,15 +949,29 @@ impl Compiler {
                 let shape = Shape::new(&[rows as u64, cols as u64], self.p)
                     .map_err(|_| err("R_SHAPE", s))?;
                 dense_quote(shape, DType::F64, self.p).map_err(|_| err("R_VALUE_RESOURCE", s))?;
-                let mut bytes = Vec::with_capacity(row_major.len() * 8);
-                for col in 0..cols {
-                    for row in 0..rows {
-                        bytes.extend_from_slice(
-                            &row_major[row * cols + col].to_bits().to_le_bytes(),
-                        );
-                    }
+                if rows == 0
+                    || cols == 0
+                    || rows.checked_mul(cols) != Some(row_major.len())
+                    || row_major.len() as u64 > MAX_LITERAL_WORDS
+                {
+                    return Err(err("R_IR_LITERAL", s));
                 }
-                self.emit(Op::Literal { shape, bytes }, s)
+                let values = if (rows == 1 || cols == 1) && row_major.capacity() == row_major.len()
+                {
+                    row_major
+                } else {
+                    let mut values = literal_reserve(row_major.len(), s)?;
+                    for col in 0..cols {
+                        for row in 0..rows {
+                            values.push(row_major[row * cols + col]);
+                        }
+                    }
+                    values
+                };
+                self.emit(
+                    Op::Literal(Literal::from_owned(shape, values, self.p, s)?),
+                    s,
+                )
             }
             ExprKind::Apply(name, args) => {
                 if let Some(&i) = self.env.get(&name) {
@@ -893,7 +1113,7 @@ fn compile_ast_version(
     let plan = Plan {
         version,
         source: source.to_owned(),
-        source_digest: crate::content_digest::sha256(source.as_bytes()),
+        source_digest: crate::content_digest::sha256_direct(source.as_bytes()),
         seal: [0; 32],
         inputs,
         inst: vec![],
@@ -938,9 +1158,21 @@ fn verify_signature_version(
 ) -> R<Estimate> {
     if !matches!(version, 1 | 4)
         || plan.version != version
-        || plan.source_digest != crate::content_digest::sha256(plan.source.as_bytes())
-        || plan.seal != fingerprint(plan)
+        || plan.source.len() > 128 * 1024
+        || !plan.source.is_ascii()
+        || plan.source_digest != crate::content_digest::sha256_direct(plan.source.as_bytes())
     {
+        return Err(err("R_PLAN_IDENTITY", ROOT));
+    }
+    if plan.inputs.len() > 128
+        || plan.inst.len() > 4096
+        || plan.binds.len() > 512
+        || plan.inputs.iter().any(|(n, _)| !crate::identifier(n))
+        || plan.binds.iter().any(|(n, _)| !crate::identifier(n))
+    {
+        return Err(err("R_PLAN_SHAPE", ROOT));
+    }
+    if plan.seal != fingerprint(plan) {
         return Err(err("R_PLAN_IDENTITY", ROOT));
     }
     if version == 1
@@ -972,6 +1204,7 @@ fn verify_signature_version(
     {
         return Err(err("R_PLAN_SHAPE", ROOT));
     }
+    literal_words(plan)?;
     let mut payload = 0;
     let mut work = 0;
     let mut scratch = 0;
@@ -1013,9 +1246,21 @@ fn verify_signature_version(
 #[cfg(test)]
 fn verify(plan: &Plan, base: &Session, l: Limits) -> R<Estimate> {
     if plan.version != 1
-        || plan.source_digest != crate::content_digest::sha256(plan.source.as_bytes())
-        || plan.seal != fingerprint(plan)
+        || plan.source.len() > 128 * 1024
+        || !plan.source.is_ascii()
+        || plan.source_digest != crate::content_digest::sha256_direct(plan.source.as_bytes())
     {
+        return Err(err("R_PLAN_IDENTITY", ROOT));
+    }
+    if plan.inputs.len() > 128
+        || plan.inst.len() > 4096
+        || plan.binds.len() > 512
+        || plan.inputs.iter().any(|(n, _)| !crate::identifier(n))
+        || plan.binds.iter().any(|(n, _)| !crate::identifier(n))
+    {
+        return Err(err("R_PLAN_SHAPE", ROOT));
+    }
+    if plan.seal != fingerprint(plan) {
         return Err(err("R_PLAN_IDENTITY", ROOT));
     }
     let actual = base
@@ -1072,24 +1317,14 @@ fn eval_verified_mode(
         };
         let value: Arc<Value> = match &ins.op {
             Op::Input(i) => base.bindings[&plan.inputs[*i].0].clone(),
+            Op::Literal(lit) => {
+                receipt.kernels += 1;
+                Arc::clone(&lit.value)
+            }
             op => {
                 receipt.kernels += 1;
                 let value = match op {
-                    Op::Literal { shape, bytes } => Value::dense(
-                        Dense::from_wire(
-                            *shape,
-                            DType::F64,
-                            bytes,
-                            Endian::Little,
-                            FloatPolicy::Finite,
-                            l.value,
-                        )
-                        .map_err(|_| Failure {
-                            kind: "R_LITERAL",
-                            span: s,
-                            kernels_started: receipt.kernels,
-                        })?,
-                    ),
+                    Op::Literal(_) => unreachable!(),
                     Op::Flatten(i) => {
                         if let Some(v) = view.as_deref_mut() {
                             regs[*i]
@@ -1101,21 +1336,13 @@ fn eval_verified_mode(
                                 })?
                         } else {
                             let d = dense(*i)?;
-                            Value::dense(
-                                Dense::from_wire(
-                                    ins.desc.shape,
-                                    DType::F64,
-                                    d.raw(),
-                                    Endian::Little,
-                                    FloatPolicy::Finite,
-                                    l.value,
-                                )
-                                .map_err(|_| Failure {
+                            Value::dense(d.copy_with_shape(ins.desc.shape, l.value).map_err(
+                                |_| Failure {
                                     kind: "R_FLATTEN",
                                     span: s,
                                     kernels_started: receipt.kernels,
-                                })?,
-                            )
+                                },
+                            )?)
                         }
                     }
                     Op::Column(i, col) => {
@@ -1136,30 +1363,29 @@ fn eval_verified_mode(
                         }
                     }
                     Op::Scalar(i, r, c) => {
-                        let w = if view.is_some() {
-                            regs[*i].dense_word(&[*r, *c], 0)
-                        } else {
-                            dense(*i)?.word(&[*r, *c], 0)
+                        if view.is_none() {
+                            dense(*i)?;
                         }
-                        .map_err(|_| Failure {
+                        let x = *regs[*i].dense_f64_at(&[*r, *c]).map_err(|_| Failure {
                             kind: "R_INDEX",
                             span: s,
                             kernels_started: receipt.kernels,
                         })?;
+                        let mut lanes = Vec::new();
+                        lanes.try_reserve_exact(1).map_err(|_| Failure {
+                            kind: "R_INDEX",
+                            span: s,
+                            kernels_started: receipt.kernels,
+                        })?;
+                        lanes.push(x);
                         Value::dense(
-                            Dense::from_wire(
-                                ins.desc.shape,
-                                DType::F64,
-                                w,
-                                Endian::Little,
-                                FloatPolicy::Finite,
-                                l.value,
-                            )
-                            .map_err(|_| Failure {
-                                kind: "R_INDEX",
-                                span: s,
-                                kernels_started: receipt.kernels,
-                            })?,
+                            Dense::from_owned_f64(ins.desc.shape, lanes, l.value).map_err(
+                                |_| Failure {
+                                    kind: "R_INDEX",
+                                    span: s,
+                                    kernels_started: receipt.kernels,
+                                },
+                            )?,
                         )
                     }
                     Op::MakeCsc { source, rows, cols } => {

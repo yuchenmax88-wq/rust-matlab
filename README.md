@@ -64,6 +64,8 @@ cargo build --locked --offline --release --features runtime-foundation-experimen
 
 The example returns a typed, column-major result with exact raw binary64 words and a scoped computation receipt. [Experimental runtime guide](docs/runtime-foundation-experimental.md) · [Independent CLI validation](validation/runtime-foundation-experimental.py). This is a limited native-language preview, not arbitrary MATLAB execution, a speed benchmark, or a stable runtime API.
 
+[Native execution-plan design and observed performance](docs/RUNTIME-NATIVE-PLAN.md) (fixed synthetic R5/R7 comparisons, not a MATLAB benchmark).
+
 ## Architecture
 
 ![Conceptual overview: CLI, Windows workbench and offline WASM over the Rust numerical core, engineering records, outputs and separate bounded exchange](docs/assets/numveris-architecture.svg)

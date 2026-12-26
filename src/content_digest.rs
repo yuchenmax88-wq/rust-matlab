@@ -27,7 +27,31 @@ pub(crate) fn sha256_direct(data: &[u8]) -> [u8; 32] {
     digest_blocks(full.iter().chain(tail[..end].as_chunks::<64>().0.iter()))
 }
 
-fn digest_blocks<'a>(blocks: impl Iterator<Item = &'a [u8; 64]>) -> [u8; 32] {
+/// Canonical little-endian digest of native binary64 with stack blocks.
+#[cfg(any(test, feature = "runtime-foundation-experimental"))]
+pub(crate) fn sha256_f64_le(words: &[f64]) -> Option<[u8; 32]> {
+    let bit_count = u64::try_from(words.len()).ok()?.checked_mul(64)?;
+    let (full, rem) = words.as_chunks::<8>();
+    let blocks = full.iter().map(|group| {
+        let mut b = [0u8; 64];
+        for (dst, x) in b.as_chunks_mut::<8>().0.iter_mut().zip(group) {
+            *dst = x.to_bits().to_le_bytes();
+        }
+        b
+    });
+    let mut tail = [0u8; 128];
+    for (dst, x) in tail.as_chunks_mut::<8>().0.iter_mut().zip(rem) {
+        *dst = x.to_bits().to_le_bytes();
+    }
+    let r = rem.len() * 8;
+    tail[r] = 0x80;
+    let end = if r <= 55 { 64 } else { 128 };
+    tail[end - 8..end].copy_from_slice(&bit_count.to_be_bytes());
+    Some(digest_blocks(
+        blocks.chain(tail[..end].as_chunks::<64>().0.iter().copied()),
+    ))
+}
+fn digest_blocks<B: std::borrow::Borrow<[u8; 64]>>(blocks: impl Iterator<Item = B>) -> [u8; 32] {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
@@ -45,6 +69,7 @@ fn digest_blocks<'a>(blocks: impl Iterator<Item = &'a [u8; 64]>) -> [u8; 32] {
         0x5be0cd19,
     ];
     for block in blocks {
+        let block = block.borrow();
         let mut w = [0u32; 64];
         for (i, word) in block.as_chunks::<4>().0.iter().enumerate() {
             w[i] = u32::from_be_bytes(*word);
@@ -179,4 +204,39 @@ mod tests {
             assert_eq!(sha256(data), *want);
         }
     }
+}
+
+#[test]
+fn native_f64_le_digest_padding_and_bits() {
+    let words = [
+        0.,
+        -0.,
+        f64::from_bits(1),
+        f64::MAX,
+        -1.,
+        1.25,
+        2.,
+        3.,
+        4.,
+        5.,
+        6.,
+        7.,
+        8.,
+        9.,
+        10.,
+        11.,
+        12.,
+    ];
+    for n in 0..=words.len() {
+        let raw: Vec<u8> = words[..n]
+            .iter()
+            .flat_map(|x| x.to_bits().to_le_bytes())
+            .collect();
+        assert_eq!(sha256_f64_le(&words[..n]), Some(sha256_direct(&raw)));
+    }
+    assert_eq!(
+        sha256_f64_le(&[-0.]),
+        Some(sha256_direct(&0x8000000000000000u64.to_le_bytes()))
+    );
+    assert_ne!(sha256_f64_le(&[-0.]), sha256_f64_le(&[0.]));
 }

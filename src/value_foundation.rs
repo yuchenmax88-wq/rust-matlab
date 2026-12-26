@@ -320,44 +320,150 @@ fn canonical_bytes(dtype: DType, raw: &[u8], endian: Endian) -> R<Vec<u8>> {
     }
     Ok(out)
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Word {
+    bytes: [u8; 8],
+    width: usize,
+}
+impl Word {
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.width]
+    }
+}
+#[derive(Clone, Debug)]
+enum DenseStorage {
+    F64(Vec<f64>),
+    Wire(Vec<u8>),
+}
+impl PartialEq for DenseStorage {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::F64(a), Self::F64(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+            }
+            (Self::Wire(a), Self::Wire(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+impl Eq for DenseStorage {}
+fn reserve_dense<T>(n: usize) -> R<Vec<T>> {
+    let v = reserve(n)?;
+    if v.capacity() != n {
+        return Err(Reject::PayloadLimit);
+    }
+    Ok(v)
+}
+impl DenseStorage {
+    fn capacity_bytes(&self) -> R<u64> {
+        match self {
+            Self::F64(v) => times(
+                u64::try_from(v.capacity()).map_err(|_| Reject::PayloadOverflow)?,
+                8,
+            ),
+            Self::Wire(v) => u64::try_from(v.capacity()).map_err(|_| Reject::PayloadOverflow),
+        }
+    }
+    fn len_bytes(&self) -> R<u64> {
+        match self {
+            Self::F64(v) => times(
+                u64::try_from(v.len()).map_err(|_| Reject::PayloadOverflow)?,
+                8,
+            ),
+            Self::Wire(v) => u64::try_from(v.len()).map_err(|_| Reject::PayloadOverflow),
+        }
+    }
+    fn zero_copy_f64(&self) -> R<&[f64]> {
+        match self {
+            Self::F64(v) => Ok(v),
+            Self::Wire(_) => Err(Reject::LegacyType),
+        }
+    }
+    fn wire_bytes(&self) -> R<&[u8]> {
+        match self {
+            Self::Wire(v) => Ok(v),
+            Self::F64(_) => Err(Reject::LegacyType),
+        }
+    }
+    fn word(&self, words: u64, width: u64) -> R<Word> {
+        match self {
+            Self::F64(v) => {
+                if width != 8 {
+                    return Err(Reject::Length);
+                }
+                let x = v.get(count(words)?).ok_or(Reject::Index)?;
+                Ok(Word {
+                    bytes: x.to_bits().to_le_bytes(),
+                    width: 8,
+                })
+            }
+            Self::Wire(v) => {
+                let a = count(times(words, width)?)?;
+                let b = a
+                    .checked_add(count(width)?)
+                    .ok_or(Reject::PayloadOverflow)?;
+                let w = v.get(a..b).ok_or(Reject::Index)?;
+                Ok(Word {
+                    bytes: word_le(w, Endian::Little),
+                    width: w.len(),
+                })
+            }
+        }
+    }
+    #[cfg(test)]
+    fn set_word(&mut self, words: u64, width: u64, word: &[u8]) -> R<()> {
+        match self {
+            Self::F64(v) => {
+                if width != 8 || word.len() != 8 {
+                    return Err(Reject::Length);
+                }
+                *v.get_mut(count(words)?).ok_or(Reject::Index)? =
+                    f64::from_le_bytes(word.try_into().map_err(|_| Reject::Length)?);
+            }
+            Self::Wire(v) => {
+                let a = count(times(words, width)?)?;
+                let b = a
+                    .checked_add(count(width)?)
+                    .ok_or(Reject::PayloadOverflow)?;
+                v.get_mut(a..b).ok_or(Reject::Index)?.copy_from_slice(word);
+            }
+        }
+        Ok(())
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Dense {
     shape: Shape,
     dtype: DType,
-    // Canonical little-endian column-major. C64 keeps complete real plane
-    // followed by the complete imaginary plane. No reinterpretation as f64.
-    raw: Vec<u8>,
+    storage: DenseStorage,
     float_policy: FloatPolicy,
     quote: Quote,
 }
 impl Dense {
-    /// Take ownership of the finite F64 backend's canonical column-major bytes.
-    /// Caller must prepay/reserve the exact destination capacity.
-    pub fn from_owned_canonical(shape: Shape, dtype: DType, raw: Vec<u8>, p: Policy) -> R<Self> {
-        if dtype != DType::F64 {
-            return Err(Reject::LegacyType);
-        }
+    pub fn from_owned_f64(shape: Shape, values: Vec<f64>, p: Policy) -> R<Self> {
         if shape.axes().len() != 2 || shape.logical() == 0 {
             return Err(Reject::LegacyShape);
         }
-        let quote = dense_quote(shape, dtype, p)?;
-        let expected = count(times(shape.logical(), dtype.width())?)?;
-        if raw.len() != expected {
+        let quote = dense_quote(shape, DType::F64, p)?;
+        let n = count(shape.logical())?;
+        if values.len() != n {
             return Err(Reject::Length);
         }
-        if raw.capacity() != expected {
+        if values.capacity() != n {
             return Err(Reject::PayloadLimit);
         }
-        validate_words(dtype, &raw, Endian::Little, FloatPolicy::Finite)?;
+        if values.iter().any(|v| !v.is_finite()) {
+            return Err(Reject::NonFinite);
+        }
         Ok(Self {
             shape,
-            dtype,
-            raw,
+            dtype: DType::F64,
+            storage: DenseStorage::F64(values),
             float_policy: FloatPolicy::Finite,
             quote,
         })
     }
-
+    #[cfg(test)]
     pub fn from_wire(
         shape: Shape,
         dtype: DType,
@@ -372,17 +478,41 @@ impl Dense {
             return Err(Reject::Length);
         }
         validate_words(dtype, raw, endian, float_policy)?;
-        let raw = canonical_bytes(dtype, raw, endian)?;
+        let storage = if dtype == DType::F64 && float_policy == FloatPolicy::Finite {
+            let mut values = reserve_dense(count(shape.logical())?)?;
+            values.extend(
+                raw.as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|w| f64::from_le_bytes(word_le(w, endian))),
+            );
+            DenseStorage::F64(values)
+        } else {
+            let mut out = reserve_dense(raw.len())?;
+            match endian {
+                Endian::Little => out.extend_from_slice(raw),
+                Endian::Big => {
+                    for w in raw.chunks_exact(count(dtype.width())?) {
+                        out.extend(w.iter().rev().copied());
+                    }
+                }
+            }
+            DenseStorage::Wire(out)
+        };
         Ok(Self {
             shape,
             dtype,
-            raw,
+            storage,
             float_policy,
             quote,
         })
     }
-    pub fn raw(&self) -> &[u8] {
-        &self.raw
+    #[cfg(test)]
+    fn raw(&self) -> Vec<u8> {
+        match &self.storage {
+            DenseStorage::F64(v) => v.iter().flat_map(|x| x.to_bits().to_le_bytes()).collect(),
+            DenseStorage::Wire(v) => v.clone(),
+        }
     }
     pub fn quote(&self) -> Quote {
         self.quote
@@ -396,7 +526,13 @@ impl Dense {
     pub fn dtype(&self) -> DType {
         self.dtype
     }
-    pub fn word(&self, coords: &[u64], plane: u64) -> R<&[u8]> {
+    fn f64_at(&self, coords: &[u64]) -> R<&f64> {
+        self.storage
+            .zero_copy_f64()?
+            .get(count(self.shape.column_offset(coords)?)?)
+            .ok_or(Reject::Index)
+    }
+    pub fn word(&self, coords: &[u64], plane: u64) -> R<Word> {
         if plane >= self.dtype.planes() {
             return Err(Reject::Index);
         }
@@ -404,11 +540,7 @@ impl Dense {
             times(plane, self.shape.logical)?,
             self.shape.column_offset(coords)?,
         )?;
-        let a = count(times(off, self.dtype.width())?)?;
-        let b = a
-            .checked_add(count(self.dtype.width())?)
-            .ok_or(Reject::PayloadOverflow)?;
-        self.raw.get(a..b).ok_or(Reject::Index)
+        self.storage.word(off, self.dtype.width())
     }
     #[cfg(test)]
     pub fn flatten(self, p: Policy) -> R<Self> {
@@ -418,6 +550,31 @@ impl Dense {
             shape,
             quote,
             ..self
+        })
+    }
+    pub fn copy_with_shape(&self, shape: Shape, p: Policy) -> R<Self> {
+        if shape.logical() != self.shape.logical() {
+            return Err(Reject::LegacyShape);
+        }
+        let quote = dense_quote(shape, self.dtype, p)?;
+        let storage = match &self.storage {
+            DenseStorage::F64(v) => {
+                let mut out = reserve_dense(v.len())?;
+                out.extend_from_slice(v);
+                DenseStorage::F64(out)
+            }
+            DenseStorage::Wire(v) => {
+                let mut out = reserve_dense(v.len())?;
+                out.extend_from_slice(v);
+                DenseStorage::Wire(out)
+            }
+        };
+        Ok(Self {
+            shape,
+            dtype: self.dtype,
+            storage,
+            float_policy: self.float_policy,
+            quote,
         })
     }
     pub fn column(&self, col: u64, p: Policy) -> R<Self> {
@@ -430,24 +587,35 @@ impl Dense {
         }
         let shape = Shape::new(&[nr, 1], p)?;
         let quote = dense_quote(shape, self.dtype, p)?;
-        let bytes = times(times(nr, self.dtype.planes())?, self.dtype.width())?;
-        let mut raw = reserve(count(bytes)?)?;
-        let stride = times(nr, self.dtype.width())?;
-        for plane in 0..self.dtype.planes() {
-            let off = plus(
-                times(times(plane, self.shape.logical)?, self.dtype.width())?,
-                times(col, stride)?,
-            )?;
-            raw.extend_from_slice(
-                self.raw
-                    .get(count(off)?..count(plus(off, stride)?)?)
-                    .ok_or(Reject::Length)?,
-            );
-        }
+        let storage = match &self.storage {
+            DenseStorage::F64(v) => {
+                let a = times(col, nr)?;
+                let z = plus(a, nr)?;
+                let mut out = reserve_dense(count(nr)?)?;
+                out.extend_from_slice(v.get(count(a)?..count(z)?).ok_or(Reject::Length)?);
+                DenseStorage::F64(out)
+            }
+            DenseStorage::Wire(v) => {
+                let bytes = times(times(nr, self.dtype.planes())?, self.dtype.width())?;
+                let mut out = reserve_dense(count(bytes)?)?;
+                let stride = times(nr, self.dtype.width())?;
+                for plane in 0..self.dtype.planes() {
+                    let off = plus(
+                        times(times(plane, self.shape.logical)?, self.dtype.width())?,
+                        times(col, stride)?,
+                    )?;
+                    out.extend_from_slice(
+                        v.get(count(off)?..count(plus(off, stride)?)?)
+                            .ok_or(Reject::Length)?,
+                    );
+                }
+                DenseStorage::Wire(out)
+            }
+        };
         Ok(Self {
             shape,
             dtype: self.dtype,
-            raw,
+            storage,
             float_policy: self.float_policy,
             quote,
         })
@@ -461,7 +629,6 @@ impl Dense {
             DType::F64
         };
         let quote = dense_quote(shape, dtype, p)?;
-        // Validate borrowed source before any destination allocation.
         if x.real()
             .values()
             .iter()
@@ -470,19 +637,29 @@ impl Dense {
         {
             return Err(Reject::NonFinite);
         }
-        let bytes = count(times(times(shape.logical, dtype.planes())?, 8)?)?;
-        let mut raw = reserve(bytes)?;
-        for m in std::iter::once(x.real()).chain(x.imaginary()) {
+        let storage = if dtype == DType::F64 {
+            let mut values = reserve_dense(count(shape.logical())?)?;
             for col in 0..c {
                 for row in 0..r {
-                    raw.extend_from_slice(&m[(row, col)].to_bits().to_le_bytes());
+                    values.push(x.real()[(row, col)]);
                 }
             }
-        }
+            DenseStorage::F64(values)
+        } else {
+            let mut raw = reserve_dense(count(times(times(shape.logical, dtype.planes())?, 8)?)?)?;
+            for m in std::iter::once(x.real()).chain(x.imaginary()) {
+                for col in 0..c {
+                    for row in 0..r {
+                        raw.extend_from_slice(&m[(row, col)].to_bits().to_le_bytes());
+                    }
+                }
+            }
+            DenseStorage::Wire(raw)
+        };
         Ok(Self {
             shape,
             dtype,
-            raw,
+            storage,
             float_policy: FloatPolicy::Finite,
             quote,
         })
@@ -498,17 +675,29 @@ impl Dense {
             return Err(Reject::LegacyShape);
         }
         dense_quote(self.shape, self.dtype, p)?;
-        validate_words(self.dtype, &self.raw, Endian::Little, FloatPolicy::Finite)?;
+        if let DenseStorage::Wire(v) = &self.storage {
+            validate_words(self.dtype, v, Endian::Little, FloatPolicy::Finite)?;
+        }
         let (r, c) = (count(*r)?, count(*c)?);
         let plane = |part: u64| -> R<Matrix> {
-            let n = count(self.shape.logical)?;
-            let mut row_major = reserve(n)?;
-            for i in 0..r {
-                for j in 0..c {
-                    let w = self.word(&[i as u64, j as u64], part)?;
-                    row_major.push(f64::from_bits(u64::from_le_bytes(
-                        w.try_into().map_err(|_| Reject::Length)?,
-                    )));
+            let mut row_major = reserve_dense(count(self.shape.logical)?)?;
+            match &self.storage {
+                DenseStorage::F64(v) => {
+                    for i in 0..r {
+                        for j in 0..c {
+                            row_major.push(v[j * r + i]);
+                        }
+                    }
+                }
+                DenseStorage::Wire(_) => {
+                    for i in 0..r {
+                        for j in 0..c {
+                            let w = self.word(&[i as u64, j as u64], part)?;
+                            row_major.push(f64::from_le_bytes(
+                                w.as_bytes().try_into().map_err(|_| Reject::Length)?,
+                            ));
+                        }
+                    }
                 }
             }
             Matrix::new(r, c, row_major).map_err(|_| Reject::LegacyKernel)
@@ -521,6 +710,7 @@ impl Dense {
         }
     }
 }
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Csc {
     shape: Shape,
@@ -702,14 +892,14 @@ pub(super) enum Value {
 impl Value {
     /// Borrow canonical finite real rank-2 F64 bytes from live owned storage
     /// or a contiguous view. No temporary Arc/view or materialization.
-    pub fn dense_canonical_bytes(&self, p: Policy, capacity_bound: u64) -> views::VResult<&[u8]> {
+    pub fn dense_canonical_f64(&self, p: Policy, capacity_bound: u64) -> views::VResult<&[f64]> {
         let shape = self.shape();
         if shape.axes().len() != 2 || shape.logical() == 0 {
             return Err(Reject::LegacyShape.into());
         }
-        let expected = count(times(shape.logical(), 8)?)?;
+        let expected = count(shape.logical())?;
         let quote = dense_quote(shape, DType::F64, p)?;
-        let raw = match self {
+        let values = match self {
             Self::Dense(d) => {
                 if d.dtype() != DType::F64 || !d.finite_policy() {
                     return Err(Reject::LegacyType.into());
@@ -717,12 +907,10 @@ impl Value {
                 if d.quote() != quote {
                     return Err(ViewReject::Layout);
                 }
-                if u64::try_from(d.raw.capacity()).map_err(|_| ViewReject::Overflow)?
-                    > capacity_bound
-                {
+                if d.storage.capacity_bytes()? > capacity_bound {
                     return Err(ViewReject::ResidentLimit);
                 }
-                d.raw()
+                d.storage.zero_copy_f64()?
             }
             Self::DenseView(v) => {
                 if v.dtype() != DType::F64 || !v.finite_policy() {
@@ -731,25 +919,28 @@ impl Value {
                 if v.quote() != quote {
                     return Err(ViewReject::Layout);
                 }
-                v.canonical_plane_span(
-                    0,
-                    views::ViewBudget {
-                        value: p,
-                        resident: capacity_bound,
-                    },
-                )?
+                v.canonical_f64_span(views::ViewBudget {
+                    value: p,
+                    resident: capacity_bound,
+                })?
             }
             Self::SparseCsc(_) => return Err(Reject::LegacyType.into()),
         };
-        if raw.len() != expected {
+        if values.len() != expected {
             return Err(ViewReject::Layout);
         }
-        Ok(raw)
+        Ok(values)
     }
-    pub fn from_owned_dense_wire(shape: Shape, dtype: DType, raw: Vec<u8>, p: Policy) -> R<Self> {
-        Dense::from_owned_canonical(shape, dtype, raw, p).map(Self::dense)
+    pub fn from_owned_dense_f64(shape: Shape, values: Vec<f64>, p: Policy) -> R<Self> {
+        Dense::from_owned_f64(shape, values, p).map(Self::dense)
     }
-
+    pub fn dense_f64_at(&self, coords: &[u64]) -> R<&f64> {
+        match self {
+            Self::Dense(d) => d.f64_at(coords),
+            Self::DenseView(v) => v.f64_at(coords).map_err(ViewReject::into_value),
+            Self::SparseCsc(_) => Err(Reject::LegacyType),
+        }
+    }
     pub fn dense(v: Dense) -> Self {
         Self::Dense(Arc::new(v))
     }
@@ -774,7 +965,8 @@ impl Value {
             Self::SparseCsc(_) => Err(Reject::LegacyType.into()),
         }
     }
-    pub fn dense_word(&self, coords: &[u64], plane: u64) -> R<&[u8]> {
+    #[cfg(test)]
+    pub fn dense_word(&self, coords: &[u64], plane: u64) -> R<Word> {
         match self {
             Self::Dense(v) => v.word(coords, plane),
             Self::DenseView(v) => v.word(coords, plane).map_err(ViewReject::into_value),
@@ -896,7 +1088,7 @@ mod tests {
             }
         );
         assert_eq!(
-            words64(z.raw()),
+            words64(&z.raw()),
             [1., 4., -0., 5., 3., 6.]
                 .iter()
                 .map(|v: &f64| v.to_bits())
@@ -915,7 +1107,7 @@ mod tests {
         let col = z.column(1, p).unwrap();
         assert_eq!(col.shape().axes(), &[2, 1]);
         assert_eq!(
-            words64(col.raw()),
+            words64(&col.raw()),
             vec![(-0_f64).to_bits(), 5_f64.to_bits()]
         );
         let flat = z.flatten(p).unwrap();
@@ -1341,14 +1533,15 @@ mod tests {
 
     #[test]
     fn value_r4_borrowed_canonical_and_owned_adoption() {
-        fn exact(words: &[u64]) -> Vec<u8> {
-            let mut raw = Vec::new();
-            raw.try_reserve_exact(words.len() * 8).unwrap();
-            for w in words {
-                raw.extend_from_slice(&w.to_le_bytes());
-            }
-            assert_eq!(raw.capacity(), raw.len());
-            raw
+        fn exact(words: &[u64]) -> Vec<f64> {
+            let mut out = Vec::new();
+            out.try_reserve_exact(words.len()).unwrap();
+            out.extend(words.iter().copied().map(f64::from_bits));
+            assert_eq!(out.capacity(), out.len());
+            out
+        }
+        fn bits(v: &[f64]) -> Vec<u64> {
+            v.iter().map(|x| x.to_bits()).collect()
         }
         let p = Policy::default();
         let shape = Shape::new(&[2, 3], p).unwrap();
@@ -1362,51 +1555,61 @@ mod tests {
         ];
         let raw = exact(&words);
         let ptr = raw.as_ptr();
-        let a = Value::from_owned_dense_wire(shape, DType::F64, raw, p).unwrap();
-        let all = a.dense_canonical_bytes(p, 48).unwrap();
+        let a = Value::from_owned_dense_f64(shape, raw, p).unwrap();
+        let all = a.dense_canonical_f64(p, 48).unwrap();
         assert_eq!(all.as_ptr(), ptr);
-        assert_eq!(words64(all), words);
+        assert_eq!(bits(all), words);
         let col = a.view_column(1, p, 48).unwrap();
         assert!(a.shares_dense_backing(&col));
-        let sub = col.dense_canonical_bytes(p, 48).unwrap();
-        assert_eq!(sub.as_ptr(), all[16..].as_ptr());
-        assert_eq!(words64(sub), [(-0_f64).to_bits(), 5_f64.to_bits()]);
+        let sub = col.dense_canonical_f64(p, 48).unwrap();
+        assert_eq!(sub.as_ptr(), all[2..].as_ptr());
+        assert_eq!(bits(sub), [(-0_f64).to_bits(), 5_f64.to_bits()]);
+        assert!(std::ptr::eq(col.dense_f64_at(&[0, 0]).unwrap(), &all[2]));
         assert_eq!(
-            col.dense_canonical_bytes(p, 47),
+            col.dense_canonical_f64(p, 47),
             Err(ViewReject::ResidentLimit)
         );
         let flat = col.view_flatten(p, 48).unwrap();
         assert_eq!(
-            flat.dense_canonical_bytes(p, 48).unwrap().as_ptr(),
+            flat.dense_canonical_f64(p, 48).unwrap().as_ptr(),
             sub.as_ptr()
         );
         let sh = Shape::new(&[2, 2], p).unwrap();
-        let x = exact(&[0, 0x8000000000000000, 1, 0x7fefffffffffffff]);
-        let mut excessive = Vec::with_capacity(40);
+        let extremes = [0, 0x8000000000000000, 1, 0x7fefffffffffffff];
+        let x = exact(&extremes);
+        let mut excessive = Vec::with_capacity(5);
         excessive.extend_from_slice(&x);
         assert!(excessive.capacity() > x.len());
         assert_eq!(
-            Dense::from_owned_canonical(sh, DType::F64, excessive, p),
+            Dense::from_owned_f64(sh, excessive, p),
             Err(Reject::PayloadLimit)
         );
         assert_eq!(
-            Dense::from_owned_canonical(sh, DType::F64, vec![0; 24], p),
+            Dense::from_owned_f64(sh, vec![0.; 3], p),
             Err(Reject::Length)
         );
+        let wrong = Value::dense(
+            Dense::from_wire(
+                sh,
+                DType::I64,
+                &bytes64(&extremes),
+                Endian::Little,
+                FloatPolicy::Finite,
+                p,
+            )
+            .unwrap(),
+        );
         assert_eq!(
-            Dense::from_owned_canonical(sh, DType::I64, x.clone(), p),
-            Err(Reject::LegacyType)
+            wrong.dense_canonical_f64(p, 32),
+            Err(ViewReject::Value(Reject::LegacyType))
         );
         let bad = exact(&[0, 0x7ff8000000000042, 0, 0]);
-        assert_eq!(
-            Dense::from_owned_canonical(sh, DType::F64, bad, p),
-            Err(Reject::NonFinite)
-        );
+        assert_eq!(Dense::from_owned_f64(sh, bad, p), Err(Reject::NonFinite));
         let inert = Value::dense(
             Dense::from_wire(
                 sh,
                 DType::F64,
-                &x,
+                &bytes64(&extremes),
                 Endian::Little,
                 FloatPolicy::InertBits,
                 p,
@@ -1414,17 +1617,30 @@ mod tests {
             .unwrap(),
         );
         assert_eq!(
-            inert.dense_canonical_bytes(p, 32),
+            inert.dense_canonical_f64(p, 32),
             Err(ViewReject::Value(Reject::LegacyType))
         );
-        let raw2 = exact(&[0, 0x8000000000000000, 1, 0x7fefffffffffffff]);
+        let raw2 = exact(&extremes);
         let ptr2 = raw2.as_ptr();
-        let v = Value::from_owned_dense_wire(sh, DType::F64, raw2, p).unwrap();
-        let got = v.dense_canonical_bytes(p, 32).unwrap();
+        let v = Value::from_owned_dense_f64(sh, raw2, p).unwrap();
+        let got = v.dense_canonical_f64(p, 32).unwrap();
         assert_eq!(got.as_ptr(), ptr2);
-        assert_eq!(got, x);
-        println!(
-            "VALUE_R4 owned output pointer preserved, canonical view span aliases retained 48 bytes; invalid length/capacity/type/nonfinite refused"
+        assert_eq!(bits(got), extremes);
+        let q = Shape::new(&[1, 1], p).unwrap();
+        assert_ne!(
+            Dense::from_owned_f64(q, vec![0.], p).unwrap(),
+            Dense::from_owned_f64(q, vec![-0.], p).unwrap()
+        );
+        assert_eq!(
+            Dense::from_owned_f64(Shape::new(&[1], p).unwrap(), vec![1.], p),
+            Err(Reject::LegacyShape)
+        );
+        assert_eq!(
+            Dense::from_owned_f64(Shape::new(&[0, 1], p).unwrap(), vec![], p),
+            Err(Reject::LegacyShape)
+        );
+        eprintln!(
+            "VALUE_R6 typed output pointer preserved, canonical view aliases retained 48 bytes; signed-zero Eq, invalid shape/length/capacity/type/nonfinite refused"
         );
     }
 }
