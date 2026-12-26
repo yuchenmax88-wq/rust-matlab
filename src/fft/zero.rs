@@ -1,10 +1,14 @@
 //! Exact Gaussian residue proofs by power-of-two Galois class.
 use crate::dyadic::ExactSum;
-fn gcd(mut a: usize, mut b: usize) -> usize {
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    a
+// n is a nonzero power of two, k<n. gcd(n,k)=2^min(v2(k),log2(n)).
+// trailing_zeros(0)=word bits, so k=0 enters q=1,h=0 without a shift overflow.
+fn class_index(n: usize, k: usize) -> (usize, usize) {
+    debug_assert!(n.is_power_of_two() && k < n);
+    let l = n.trailing_zeros();
+    let gshift = k.trailing_zeros().min(l);
+    let order = l - gshift;
+    let h = k >> gshift;
+    (order as usize, if order >= 2 { (h % 4 - 1) / 2 } else { 0 })
 }
 fn rotate(a: f64, b: f64, t: usize) -> (f64, f64) {
     match t % 4 {
@@ -27,7 +31,7 @@ fn stream_zero(re: &[f64], im: &[f64], q: usize, h: usize, inv: bool, comp: usiz
             sums[0].push(a);
             sums[1].push(b);
         }
-        return sums[comp].magnitude().iter().all(|&w| w == 0);
+        return sums[comp].is_exact_zero();
     }
     let p = q / 4;
     // h^-1 mod p: for p=1 residue 0; p power of two, hence prime to 3.
@@ -71,7 +75,7 @@ fn stream_zero(re: &[f64], im: &[f64], q: usize, h: usize, inv: bool, comp: usiz
             sums[0].push(a);
             sums[1].push(b);
         }
-        if sums.iter().any(|s| s.magnitude().iter().any(|&w| w != 0)) {
+        if sums.iter().any(|s| !s.is_exact_zero()) {
             return false;
         }
     }
@@ -130,11 +134,77 @@ pub(super) fn grouped_flags(
     Some(
         (0..n)
             .map(|k| {
-                let g = gcd(n, k);
-                let q = n / g;
-                let h = k / g;
-                flags[q.trailing_zeros() as usize][if q >= 4 { (h % 4 - 1) / 2 } else { 0 }]
+                let (order, slot) = class_index(n, k);
+                flags[order][slot]
             })
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod class_tests {
+    use super::*;
+    #[test]
+    fn frozen_euclidean_map_full_power_scope() {
+        let mut nrows = 0;
+        for line in include_str!("../../validation/fft-zero-class/map.tsv").lines() {
+            let f = line
+                .split('\t')
+                .map(|x| x.parse::<usize>().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(class_index(f[0], f[1]), (f[2], f[3]));
+            nrows += 1;
+        }
+        assert_eq!(nrows, 4095);
+        // Mapping-only hypothetical 2048 proof is not an admission change.
+        assert!(group_cost(2048).is_none());
+    }
+    #[test]
+    fn frozen_exact_zero_matches_old_magnitude() {
+        let mut count = 0;
+        let mut zero = 0;
+        for line in include_str!("../../validation/fft-zero-class/zeros.tsv").lines() {
+            let (a, flag) = line.split_once('\t').unwrap();
+            let mut s = ExactSum::default();
+            for v in a.split(',').filter(|v| !v.is_empty()) {
+                s.push(f64::from_bits(u64::from_str_radix(v, 16).unwrap()));
+            }
+            let expected = flag == "1";
+            assert_eq!(s.is_exact_zero(), expected, "case {count}");
+            assert_eq!(s.is_exact_zero(), s.magnitude().iter().all(|&w| w == 0));
+            count += 1;
+            zero += usize::from(expected);
+        }
+        assert_eq!((count, zero), (568, 149));
+    }
+    #[test]
+    fn inherited_independent_galois_masks() {
+        let lane = |s: &str| {
+            s.split(',')
+                .map(|x| f64::from_bits(u64::from_str_radix(x, 16).unwrap()))
+                .collect::<Vec<_>>()
+        };
+        let mut cases = 0;
+        let mut flags = 0;
+        for line in include_str!("../../validation/fft-zero-class/galois.tsv").lines() {
+            let f = line.split('\t').collect::<Vec<_>>();
+            let n = f[0].parse::<usize>().unwrap();
+            let a = lane(f[2]);
+            let b = lane(f[3]);
+            let mut work = group_cost(n).unwrap();
+            let out = grouped_flags(&a, &b, f[1] == "1", &mut work).unwrap();
+            assert_eq!(work, 0);
+            let e = f[4].as_bytes();
+            for k in 0..n {
+                assert_eq!(
+                    out[k],
+                    [e[k * 2] == b'1', e[k * 2 + 1] == b'1'],
+                    "case {cases} bin {k}"
+                );
+            }
+            cases += 1;
+            flags += 2 * n;
+        }
+        assert_eq!((cases, flags), (328, 37792));
+    }
 }

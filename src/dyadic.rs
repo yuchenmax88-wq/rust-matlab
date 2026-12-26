@@ -216,6 +216,10 @@ impl ExactSum {
     pub(crate) fn magnitude(&self) -> [u64; 34] {
         self.0.sign_magnitude().1
     }
+    /// Exact cancellation only: compare the untouched positive and negative bins.
+    pub(crate) fn is_exact_zero(&self) -> bool {
+        self.0.is_exact_zero()
+    }
     /// Unlike a mean, a native total must lie in the finite mathematical
     /// range before rounding. MAX + 1 cannot silently become MAX.
     pub(crate) fn total(self) -> Result<f64, RoundingError> {
