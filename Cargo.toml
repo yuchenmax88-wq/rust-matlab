@@ -10,6 +10,7 @@ runtime-foundation-experimental = []
 runtime-mixed-host-experimental = ["runtime-foundation-experimental"]
 runtime-mixed-csc-experimental = ["runtime-mixed-host-experimental"]
 runtime-mixed-array-experimental = ["runtime-mixed-csc-experimental"]
+runtime-factor-experimental = ["runtime-mixed-array-experimental"]
 
 [dependencies]
 
@@ -61,3 +62,7 @@ required-features = ["runtime-mixed-array-experimental"]
 [[example]]
 name = "typed_mixed_array"
 required-features = ["runtime-mixed-array-experimental"]
+
+[[example]]
+name = "typed_lu_factor"
+required-features = ["runtime-factor-experimental"]

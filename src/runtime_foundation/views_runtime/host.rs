@@ -2660,3 +2660,6 @@ pub mod mixed_array_v1 {
         MixedSequenceV1, MixedSourceLocationV1, MixedStageV1, MixedStorageV1,
     };
 }
+
+#[cfg(feature = "runtime-factor-experimental")]
+pub mod factor_v1;
