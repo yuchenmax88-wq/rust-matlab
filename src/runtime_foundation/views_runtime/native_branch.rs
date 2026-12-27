@@ -688,8 +688,576 @@ fn project_c1_branch<'a>(
     Ok(g)
 }
 
+#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+struct C2Branch<'a, 'b, 'c, P> {
+    plan: &'a BranchPlan,
+    admitted: &'a C1Admission,
+    execution: Execution<'b, P>,
+    base: &'c mut Session,
+    retained: Option<&'c mut Vec<Arc<Value>>>,
+    pending: Option<Vec<Arc<Value>>>,
+    held_arm: Option<Vec<Arc<Value>>>,
+    held_post: Option<Vec<Arc<Value>>>,
+    taken: Option<bool>,
+}
+#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+impl<P: FnMut(Checkpoint, usize) -> bool> super::c2::Hooks for C2Branch<'_, '_, '_, P> {
+    type Bank = Vec<Arc<Value>>;
+    type Output = (ViewReceipt, BranchStats);
+    fn kernels(&self) -> usize {
+        self.execution.count
+    }
+    fn region(
+        &mut self,
+        b: &super::c1::Block<'_>,
+        c: &super::c1::RegionContext<'_>,
+    ) -> super::c2::Result<Self::Bank> {
+        use super::c2::internal;
+        let q = self
+            .admitted
+            .regions
+            .get(c.step_index)
+            .ok_or(internal("C2_CONTEXT", Some(b.id)))?;
+        if c.step_index != b.id.step
+            || c.block != b.id
+            || c.estimate != q.estimate
+            || !std::ptr::eq(c.bounds, q.bounds.as_slice())
+            || !std::ptr::eq(c.outputs, &q.outputs)
+            || !b.region.is_some_and(|p| std::ptr::eq(p, c.plan))
+        {
+            return Err(internal("C2_QUOTE", Some(b.id)));
+        }
+        Ok(self.execution.region(c.plan, q, c.step_index)?)
+    }
+    fn predicate(
+        &mut self,
+        b: &super::c1::Block<'_>,
+        left: usize,
+        right: usize,
+        bank: Self::Bank,
+    ) -> super::c2::Result<bool> {
+        use super::c2::internal;
+        let s = self.plan.span;
+        if b.span != Some(s) || self.taken.is_some() {
+            return Err(internal("C2_PREDICATE", Some(b.id)));
+        }
+        let x = &mut self.execution;
+        x.check(Checkpoint::BeforePredicate, s)?;
+        let lv = bank.get(left).ok_or(internal("C2_PREDICATE", Some(b.id)))?;
+        let rv = bank
+            .get(right)
+            .ok_or(internal("C2_PREDICATE", Some(b.id)))?;
+        let taken = (|| Ok::<_, Failure>(control::scalar(lv, s)? < control::scalar(rv, s)?))()
+            .map_err(|mut f| {
+                f.kernels_started = x.count;
+                f
+            })?;
+        x.check(Checkpoint::AfterPredicate, s)?;
+        if let Some(keep) = self.pending.as_mut() {
+            keep.extend(bank.iter().cloned());
+        }
+        drop(bank);
+        self.taken = Some(taken);
+        Ok(taken)
+    }
+    fn jump(&mut self, b: &super::c1::Block<'_>, bank: Self::Bank) -> super::c2::Result<()> {
+        if self.held_arm.is_some() {
+            return Err(super::c2::internal("C2_RETENTION", Some(b.id)));
+        }
+        if let Some(keep) = self.pending.as_mut() {
+            keep.extend(bank);
+        } else {
+            self.held_arm = Some(bank);
+        }
+        let x = &self.execution;
+        boundary(
+            &x.staged,
+            &self.plan.join,
+            &self.admitted.join_caps,
+            x.l,
+            self.plan.span,
+            x.count,
+        )?;
+        Ok(())
+    }
+    fn finish(
+        &mut self,
+        b: &super::c1::Block<'_>,
+        bank: Self::Bank,
+    ) -> super::c2::Result<Self::Output> {
+        use super::c2::internal;
+        let taken = self.taken.ok_or(internal("C2_FINISH", Some(b.id)))?;
+        if self.held_post.is_some() || self.retained.is_some() != self.pending.is_some() {
+            return Err(internal("C2_RETENTION", Some(b.id)));
+        }
+        if let Some(keep) = self.pending.as_mut() {
+            keep.extend(bank);
+        } else {
+            self.held_post = Some(bank);
+        }
+        let x = &mut self.execution;
+        let a = self.admitted;
+        let s = self.plan.span;
+        x.check(Checkpoint::BeforeCommit, s)?;
+        if let (Some(target), Some(mut entries)) = (self.retained.take(), self.pending.take()) {
+            target
+                .try_reserve(entries.len())
+                .map_err(|_| failure("R_PAYLOAD_LIMIT", s, x.count))?;
+            target.append(&mut entries);
+        }
+        self.base.bindings = std::mem::take(&mut x.staged.bindings);
+        Ok((
+            ViewReceipt {
+                legacy: Receipt {
+                    estimate: a.estimate.legacy,
+                    kernels: x.count,
+                    constructors: 0,
+                    csr_adapter_builds: 0,
+                    products: 0,
+                },
+                estimate: a.estimate,
+                storage: x.state.storage,
+                sparse: None,
+            },
+            BranchStats {
+                taken_then: taken,
+                kernels: x.stats,
+                literal_bytes: a.literal_bytes,
+                output_bytes: a.output_bytes,
+            },
+        ))
+    }
+}
+#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+#[allow(clippy::too_many_arguments)]
+fn execute_c2_branch(
+    p: &BranchPlan,
+    base: &mut Session,
+    l: ViewLimits,
+    response: u64,
+    retained: Option<&mut Vec<Arc<Value>>>,
+    parent: Option<EnclosingWitness>,
+    probe: &mut impl FnMut(Checkpoint, usize) -> bool,
+    trace: &mut Vec<super::c2::Transition>,
+) -> super::c2::Result<(ViewReceipt, BranchStats)> {
+    control::check(probe, Checkpoint::Entry, p.span, 0)?;
+    let pending = retained.is_some().then(Vec::new);
+    let admitted = c1_admit_actual(p, base, l, response)?;
+    control::verify_branch_witness(p)?;
+    verify_control_witness(p.control_witness, p.seal)?;
+    verify_enclosing_witness(parent)?;
+    let g = project_c1_branch(p, &admitted, l, super::c1::QuoteScope::actual())?;
+    let execution = Execution {
+        staged: Session {
+            bindings: base.bindings.clone(),
+        },
+        state: EvalState {
+            bounds: vec![],
+            resident: l.resident,
+            storage: StorageReceipt::default(),
+            sparse: None,
+        },
+        l: l.legacy,
+        count: 0,
+        stats: [0; 4],
+        probe,
+    };
+    let mut h = C2Branch {
+        plan: p,
+        admitted: &admitted,
+        execution,
+        base,
+        retained,
+        pending,
+        held_arm: None,
+        held_post: None,
+        taken: None,
+    };
+    super::c2::drive(&g, &mut h, trace)
+}
+
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "runtime-foundation-experimental")]
+    mod c2_public {
+        use super::super::*;
+        use crate::runtime_foundation::views_runtime::{
+            c1::{self, EdgeRole, Role},
+            c2::{self, Error, Phase, Transition},
+            region_execution::observer::{self, Counts},
+        };
+        const A: &str = "if lt(X,T);Y=gemm_f64(X,[2]);Y=gemm_f64(Y,[3]);else;Y=X;end;";
+        const B: &str = "Y=gemm_f64(X,[2]);Y=X;if lt(Y,T);Z=Y;else;Z=T;end;";
+        fn scalar(x: f64) -> Arc<Value> {
+            let v = Limits::default().value;
+            Arc::new(
+                Value::from_owned_dense_f64(Shape::new(&[1, 1], v).unwrap(), vec![x], v).unwrap(),
+            )
+        }
+        fn seed(t: f64) -> Session {
+            Session {
+                bindings: [("T".into(), scalar(t)), ("X".into(), scalar(2.))].into(),
+            }
+        }
+        fn raw(v: &Value) -> u64 {
+            v.dense_f64_at(&[0, 0]).unwrap().to_bits()
+        }
+        fn sp(start: usize, end: usize) -> Span {
+            Span { start, end }
+        }
+        fn limits(b: bool) -> ViewLimits {
+            let (resident, work, payload) = if b { (32, 15, 464) } else { (48, 26, 432) };
+            ViewLimits {
+                resident,
+                legacy: Limits {
+                    work,
+                    payload,
+                    ..Limits::default()
+                },
+            }
+        }
+        type Check = (Checkpoint, usize, Span, usize);
+        fn pair(a: &mut Vec<Check>, before: usize, after: usize, s: Span, e: usize) {
+            a.extend([
+                (Checkpoint::Kernel, before, s, e),
+                (Checkpoint::Kernel, after, s, e),
+            ]);
+        }
+        // Independent public old prereg's exact ordinal schedule, including both polls per instruction.
+        fn checkpoints(b: bool, taken: bool) -> Vec<Check> {
+            use Checkpoint::*;
+            let p = if b { sp(25, 32) } else { sp(3, 10) };
+            let mut a = vec![(Entry, 0, p, 0)];
+            for _ in 0..2 {
+                pair(&mut a, 0, 0, ROOT, 1);
+            }
+            if b {
+                pair(&mut a, 0, 1, sp(13, 16), 1);
+                pair(&mut a, 1, 2, sp(2, 17), 1);
+            }
+            let k = if b { 2 } else { 0 };
+            a.extend([(BeforePredicate, k, p, 2), (AfterPredicate, k, p, 2)]);
+            for _ in 0..if b { 3 } else { 2 } {
+                pair(&mut a, k, k, ROOT, 3);
+            }
+            if !b && taken {
+                pair(&mut a, 0, 1, sp(24, 27), 3);
+                pair(&mut a, 1, 2, sp(13, 28), 3);
+                pair(&mut a, 2, 3, sp(42, 45), 3);
+                pair(&mut a, 3, 4, sp(31, 46), 3);
+            }
+            let k = if !b && taken { 4 } else { k };
+            for _ in 0..if b { 4 } else { 3 } {
+                pair(&mut a, k, k, ROOT, 5);
+            }
+            a.push((BeforeCommit, k, p, 6));
+            a
+        }
+        fn row(
+            phase: Phase,
+            step: usize,
+            kernels: usize,
+            e: Option<(EdgeRole, usize)>,
+        ) -> Transition {
+            let role = [Role::BranchPre, Role::Then, Role::Else, Role::BranchPost][step];
+            Transition {
+                phase,
+                block: c1::id(0, step),
+                role,
+                edge: e.map(|x| x.0),
+                next: e.map(|x| c1::id(0, x.1)),
+                kernels,
+                depth: 1,
+            }
+        }
+        fn expected(b: bool, taken: bool) -> Vec<Transition> {
+            let a = if taken { 1 } else { 2 };
+            let k = if b { 2 } else { 0 };
+            let end = if !b && taken { 4 } else { k };
+            let edge = if taken {
+                EdgeRole::True
+            } else {
+                EdgeRole::False
+            };
+            use Phase::*;
+            vec![
+                row(Dispatch, 0, 0, None),
+                row(RegionComplete, 0, k, None),
+                row(Edge, 0, k, Some((edge, a))),
+                row(Dispatch, a, k, None),
+                row(RegionComplete, a, end, None),
+                row(Edge, a, end, Some((EdgeRole::Jump, 3))),
+                row(Dispatch, 3, end, None),
+                row(RegionComplete, 3, end, None),
+                row(Finish, 3, end, None),
+            ]
+        }
+        struct Run {
+            result: R<(ViewReceipt, BranchStats)>,
+            count: Counts,
+            trace: Vec<Transition>,
+            probes: Vec<(Checkpoint, usize)>,
+            base: Session,
+            keep: Vec<Arc<Value>>,
+        }
+        fn run(
+            p: &BranchPlan,
+            t: f64,
+            retain: bool,
+            l: ViewLimits,
+            stop: Option<usize>,
+            candidate: bool,
+        ) -> Run {
+            let mut base = seed(t);
+            let original = base.bindings.clone();
+            let sentinel = scalar(99.);
+            let mut keep = vec![sentinel.clone()];
+            let mut trace = vec![];
+            let mut probes = vec![];
+            observer::take();
+            take_compiler_observations();
+            take_control_issues();
+            take_source_ownership_count();
+            let mut probe = |c, k| {
+                let i = probes.len();
+                probes.push((c, k));
+                stop == Some(i)
+            };
+            let target = retain.then_some(&mut keep);
+            let result = if candidate {
+                match execute_c2_branch(p, &mut base, l, 0, target, None, &mut probe, &mut trace) {
+                    Ok(v) => Ok(v),
+                    Err(Error::Legacy(e)) => Err(e),
+                    Err(Error::Internal(e)) => panic!("C2 HOLD {e:?}"),
+                }
+            } else {
+                execute_native_retaining(p, &mut base, l, 0, target, &mut probe)
+            };
+            let count = observer::take();
+            assert_eq!(count.entries, count.evals);
+            assert_eq!(take_compiler_observations(), (0, 0, count.evals));
+            assert_eq!(take_control_issues(), 0);
+            assert_eq!(take_source_ownership_count(), 0);
+            assert!(trace.len() <= 9);
+            assert!(Arc::ptr_eq(&keep[0], &sentinel));
+            for (n, v) in &original {
+                assert!(Arc::ptr_eq(v, &base.bindings[n]));
+                assert!(v.shares_dense_backing(&base.bindings[n]));
+            }
+            if result.is_err() {
+                assert!(base.bindings.keys().eq(original.keys()));
+                assert_eq!(keep.len(), 1);
+            }
+            if !retain {
+                assert_eq!(keep.len(), 1);
+            }
+            Run {
+                result,
+                count,
+                trace,
+                probes,
+                base,
+                keep,
+            }
+        }
+        fn same(a: &Run, b: &Run) {
+            match (&a.result, &b.result) {
+                (Ok((ar, as_)), Ok((br, bs))) => {
+                    assert_eq!(ar, br);
+                    assert_eq!(
+                        (
+                            as_.taken_then,
+                            as_.kernels,
+                            as_.literal_bytes,
+                            as_.output_bytes
+                        ),
+                        (bs.taken_then, bs.kernels, bs.literal_bytes, bs.output_bytes)
+                    );
+                }
+                (Err(x), Err(y)) => assert_eq!(x, y),
+                _ => panic!("legacy/candidate status mismatch"),
+            }
+            assert_eq!(a.count, b.count);
+            assert_eq!(a.probes, b.probes);
+            assert!(a.base.bindings.keys().eq(b.base.bindings.keys()));
+            assert_eq!(a.keep.len(), b.keep.len());
+            let x: Vec<_> = a.base.bindings.values().chain(&a.keep).collect();
+            let y: Vec<_> = b.base.bindings.values().chain(&b.keep).collect();
+            for i in 0..x.len() {
+                assert_eq!(raw(x[i]), raw(y[i]));
+                for j in 0..x.len() {
+                    assert_eq!(Arc::ptr_eq(x[i], x[j]), Arc::ptr_eq(y[i], y[j]));
+                    assert_eq!(
+                        x[i].shares_dense_backing(x[j]),
+                        y[i].shares_dense_backing(y[j])
+                    );
+                }
+            }
+        }
+        fn success(r: &mut Run, b: bool, taken: bool, retained: bool) {
+            let (receipt, st) = r.result.as_ref().unwrap();
+            let ks = if b {
+                [2, 0, 0, 0]
+            } else if taken {
+                [0, 4, 0, 0]
+            } else {
+                [0; 4]
+            };
+            assert_eq!(
+                (st.taken_then, st.kernels, receipt.legacy.kernels),
+                (taken, ks, ks.iter().sum::<usize>())
+            );
+            assert_eq!(r.count.entries, 3);
+            assert_eq!(r.count.bindings, 3);
+            let q = limits(b);
+            assert_eq!(
+                (
+                    receipt.estimate.retained_dense_bound,
+                    receipt.estimate.work,
+                    receipt.estimate.payload
+                ),
+                (q.resident, q.legacy.work, q.legacy.payload)
+            );
+            if b {
+                assert!(Arc::ptr_eq(&r.base.bindings["Y"], &r.base.bindings["X"]));
+                assert!(Arc::ptr_eq(
+                    &r.base.bindings["Z"],
+                    &r.base.bindings[if taken { "X" } else { "T" }]
+                ));
+            } else {
+                assert_eq!(
+                    raw(&r.base.bindings["Y"]),
+                    (if taken { 12f64 } else { 2f64 }).to_bits()
+                );
+                assert_eq!(
+                    Arc::ptr_eq(&r.base.bindings["Y"], &r.base.bindings["X"]),
+                    !taken
+                );
+            }
+            if retained {
+                assert_eq!(r.keep.len(), if b || taken { 12 } else { 8 });
+                assert!(Arc::ptr_eq(
+                    r.keep.last().unwrap(),
+                    &r.base.bindings[if b { "Z" } else { "Y" }]
+                ));
+                if b || taken {
+                    let v = &r.keep[if b { 4 } else { 6 }];
+                    assert_eq!(raw(v), 4f64.to_bits());
+                    let weak = Arc::downgrade(v);
+                    let Value::Dense(d) = v.as_ref() else {
+                        panic!("expected dense intermediate")
+                    };
+                    let dense = Arc::downgrade(d);
+                    r.keep.clear();
+                    assert_eq!(weak.strong_count(), 0);
+                    assert_eq!(dense.strong_count(), 0);
+                }
+            }
+        }
+        #[test]
+        fn runtime_a03e0c_c2_public_actual_dispatch_and_all_ordinals() {
+            let mut successes = 0;
+            let mut cancels = 0;
+            for b in [false, true] {
+                let l = limits(b);
+                let p = compile_native(if b { B } else { A }, &seed(3.), ViewLimits::default())
+                    .unwrap();
+                for (t, taken) in [(3., true), (2., false)] {
+                    for retain in [false, true] {
+                        let checks = checkpoints(b, taken);
+                        let transitions = expected(b, taken);
+                        let mut old = run(&p, t, retain, l, None, false);
+                        let mut new = run(&p, t, retain, l, None, true);
+                        same(&old, &new);
+                        assert_eq!(
+                            new.probes,
+                            checks.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>()
+                        );
+                        assert_eq!(new.trace, transitions);
+                        success(&mut old, b, taken, retain);
+                        success(&mut new, b, taken, retain);
+                        successes += 1;
+                        for (i, (c, k, s, ne)) in checks.iter().copied().enumerate() {
+                            let old = run(&p, t, retain, l, Some(i), false);
+                            let new = run(&p, t, retain, l, Some(i), true);
+                            same(&old, &new);
+                            assert_eq!(new.result.unwrap_err(), failure("R_CANCELLED", s, k));
+                            assert_eq!(new.probes.len(), i + 1);
+                            assert_eq!(new.probes.last(), Some(&(c, k)));
+                            let nt = match ne {
+                                0 => 0,
+                                1 => 1,
+                                2 => 2,
+                                3 => 4,
+                                5 => 7,
+                                6 => 8,
+                                _ => panic!("frozen prefix"),
+                            };
+                            assert_eq!(new.trace, transitions[..nt]);
+                            cancels += 1;
+                        }
+                    }
+                }
+            }
+            assert_eq!((successes, cancels), (8, 192));
+        }
+        #[test]
+        fn runtime_a03e0c_c2_public_early_limits_and_cursor_guards() {
+            for b in [false, true] {
+                let l = limits(b);
+                let seed = seed(3.);
+                let p =
+                    compile_native(if b { B } else { A }, &seed, ViewLimits::default()).unwrap();
+                let a = c1_admit_actual(&p, &seed, l, 0).unwrap();
+                let g = project_c1_branch(&p, &a, l, c1::QuoteScope::actual()).unwrap();
+                observer::take();
+                take_compiler_observations();
+                take_control_issues();
+                take_source_ownership_count();
+                c2::assert_cursor_guards(&g);
+                assert_eq!(observer::take(), Counts::default());
+                assert_compiler_replay(0);
+                assert_eq!(take_control_issues(), 0);
+                for (lim, kind) in [
+                    (
+                        ViewLimits {
+                            resident: l.resident - 1,
+                            ..l
+                        },
+                        "R3_RESIDENT_LIMIT",
+                    ),
+                    (
+                        ViewLimits {
+                            legacy: Limits {
+                                work: l.legacy.work - 1,
+                                ..l.legacy
+                            },
+                            ..l
+                        },
+                        "R_WORK_LIMIT",
+                    ),
+                    (
+                        ViewLimits {
+                            legacy: Limits {
+                                payload: l.legacy.payload - 1,
+                                ..l.legacy
+                            },
+                            ..l
+                        },
+                        "R_PAYLOAD_LIMIT",
+                    ),
+                ] {
+                    let old = run(&p, 3., true, lim, None, false);
+                    let new = run(&p, 3., true, lim, None, true);
+                    same(&old, &new);
+                    assert_eq!(new.result.unwrap_err(), failure(kind, ROOT, 0));
+                    assert_eq!(new.count, Counts::default());
+                    assert_eq!(new.probes, [(Checkpoint::Entry, 0)]);
+                    assert!(new.trace.is_empty());
+                }
+            }
+        }
+    }
     #[cfg(feature = "runtime-foundation-experimental")]
     #[test]
     fn runtime_a03e0c_c1_quote_origin_role_and_source_owner() {
