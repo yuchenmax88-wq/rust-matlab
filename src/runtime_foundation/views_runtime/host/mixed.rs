@@ -181,7 +181,7 @@ fn request_info(r: &Request, raw: &str) -> M<RequestInfo> {
 }
 // The existing ordinary parser consumes the full transcript ONCE. Comments
 // never supply control. Recover assignment extent from original tokens.
-fn catalog(raw: &str, info: &RequestInfo) -> M<Vec<Option<Stmt>>> {
+fn parse_catalog(raw: &str) -> M<(Vec<Stmt>, Vec<Span>)> {
     let tokens = lex(raw)?;
     let ast = Parser {
         tokens: tokens.clone(),
@@ -211,6 +211,10 @@ fn catalog(raw: &str, info: &RequestInfo) -> M<Vec<Option<Stmt>>> {
             end,
         });
     }
+    Ok((ast, spans))
+}
+fn catalog(raw: &str, info: &RequestInfo) -> M<Vec<Option<Stmt>>> {
+    let (ast, spans) = parse_catalog(raw)?;
     let mut covered = 0;
     for a in &info.ranges {
         let end = a
@@ -1230,13 +1234,28 @@ fn compile_mixed(raw: &str, request: &Request, specs: &[InputSpec]) -> M<MixedPl
     let g = mixed_guards(specs)?;
     let info = request_info(request, raw)?;
     let stmts = catalog(raw, &info)?;
+    let mut p = issue_mixed_parsed(raw, request, specs, &g, &info, stmts)?;
+    p.seal = fingerprint_mixed(&p);
+    issue_control_witness(&mut p.witness, p.seal);
+    Ok(p)
+}
+// One shared issuer, called only after the ordinary parser and exact region
+// partition. The unsealed core has original numeric witnesses but no outer one.
+fn issue_mixed_parsed(
+    raw: &str,
+    request: &Request,
+    specs: &[InputSpec],
+    g: &BTreeMap<String, Guard>,
+    info: &RequestInfo,
+    stmts: Vec<Option<Stmt>>,
+) -> M<MixedPlan> {
     let (source, digest) = own_source(raw);
     let mut b = Builder {
         carry: None,
         source: &source,
         digest,
         request,
-        info: &info,
+        info,
         provider: Provider::Issue {
             stmts,
             plans: BTreeMap::new(),
@@ -1247,12 +1266,12 @@ fn compile_mixed(raw: &str, request: &Request, specs: &[InputSpec]) -> M<MixedPl
         edges: 0,
         maps: 0,
     };
-    let (tree, finish) = b.finish(sig(&g))?;
+    let (tree, finish) = b.finish(sig(g))?;
     let Provider::Issue { plans, .. } = b.provider else {
         return Err(reject("C6_GRAPH"));
     };
-    let stat = quote_graph(b.graph, tree, finish, &plans, caps(&g))?;
-    let mut p = MixedPlan {
+    let stat = quote_graph(b.graph, tree, finish, &plans, caps(g))?;
+    Ok(MixedPlan {
         source,
         digest,
         specs: specs.to_vec(),
@@ -1261,10 +1280,7 @@ fn compile_mixed(raw: &str, request: &Request, specs: &[InputSpec]) -> M<MixedPl
         stat,
         seal: [0; 32],
         witness: None,
-    };
-    p.seal = fingerprint_mixed(&p);
-    issue_control_witness(&mut p.witness, p.seal);
-    Ok(p)
+    })
 }
 // Whole structural/type/cold validation before binding. No source parse or
 // compiler lowering/issuance on ordinary replay. The typed request describes
@@ -3178,3 +3194,5 @@ mod tests {
 }
 
 mod runtime;
+
+mod builder;
