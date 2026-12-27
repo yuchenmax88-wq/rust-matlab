@@ -9,6 +9,11 @@ use crate::runtime_foundation::views_runtime::{
     region_execution::{RegionRun, RegisterLifetime, execute_numeric_region},
 };
 use std::cell::{Cell, RefCell};
+mod observation;
+use observation::{
+    EvidenceSink, NoObservation, Recording, RowClass, ScalarAccounting, cut, observe,
+};
+pub(super) use observation::{ScalarCensus, SinkObservations, take_sink_observations};
 
 fn cid(i: Id) -> c2::BlockId {
     c2::id(i.def, i.step)
@@ -594,7 +599,11 @@ pub(super) struct MixedTrace {
 }
 impl MixedTrace {
     fn initial() -> Self {
-        Self {
+        observe(|o| {
+            o.record_initial += 1;
+            o.allocation_calls += 1;
+        });
+        let trace = Self {
             rows: Vec::with_capacity(4),
             cuts: vec![],
             aliases: vec![],
@@ -602,9 +611,16 @@ impl MixedTrace {
             cut_limit: 0,
             alias_limit: 0,
             max_h: 0,
-        }
+        };
+        observe(|o| {
+            o.row_capacity = trace.rows.capacity();
+            o.cut_capacity = trace.cuts.capacity();
+            o.alias_capacity = trace.aliases.capacity();
+        });
+        trace
     }
     fn reserve(&mut self, q: &MixedQuote) -> M<()> {
+        observe(|o| o.record_reserve += 1);
         need(
             std::mem::size_of::<Row>() <= 512
                 && std::mem::size_of::<CutHeader>() <= 32
@@ -622,15 +638,25 @@ impl MixedTrace {
             self.max_h <= 176 && self.rows.len() < self.row_limit,
             "C6_TRACE_LIMIT",
         )?;
+        observe(|o| o.allocation_calls += 1);
         self.rows
             .try_reserve_exact(self.row_limit - self.rows.len())
             .map_err(|_| reject("C6_TRACE_LIMIT"))?;
+        observe(|o| {
+            o.row_capacity = self.rows.capacity();
+            o.allocation_calls += 1;
+        });
         self.cuts
             .try_reserve_exact(self.cut_limit)
             .map_err(|_| reject("C6_TRACE_LIMIT"))?;
+        observe(|o| {
+            o.cut_capacity = self.cuts.capacity();
+            o.allocation_calls += 1;
+        });
         self.aliases
             .try_reserve_exact(self.alias_limit)
             .map_err(|_| reject("C6_TRACE_LIMIT"))?;
+        observe(|o| o.alias_capacity = self.aliases.capacity());
         need(
             self.rows.capacity() <= self.row_limit
                 && self.cuts.capacity() <= self.cut_limit
@@ -639,6 +665,7 @@ impl MixedTrace {
         )
     }
     fn push(&mut self, row: Row) -> M<()> {
+        observe(|o| o.record_push += 1);
         // One row is reserved for the relational abort; no allocation on replay.
         let limit = self.row_limit - usize::from(!matches!(row, Row::Abort(_)));
         need(
@@ -650,13 +677,14 @@ impl MixedTrace {
     }
 }
 fn emit_probe(
-    trace: &RefCell<MixedTrace>,
+    accounting: &ScalarAccounting,
+    sink: &impl EvidenceSink,
     callback: &mut impl FnMut(Probe) -> bool,
     p: Probe,
 ) -> X<()> {
-    trace
-        .borrow_mut()
-        .push(Row::Probe(p))
+    observe(|o| o.probe_entries += 1);
+    accounting
+        .row(RowClass::Probe, || sink.probe(p))
         .map_err(|f| p.error(f.kind, f.span, p.kernels))?;
     if callback(p) {
         Err(p.error("R_CANCELLED", p.span, p.kernels))
@@ -674,128 +702,6 @@ fn small(n: usize) -> M<u32> {
 struct CutPoint {
     kind: CutKind,
     origin: Probe,
-}
-fn cut(
-    trace: &RefCell<MixedTrace>,
-    observer: &mut impl FnMut(&CutHeader, &[LiveRef<'_>]),
-    fixed: &Ledger,
-    active: &[Session],
-    regs: &[Arc<Value>],
-    child: Option<usize>,
-    point: CutPoint,
-) -> M<u64> {
-    let CutPoint { kind, origin } = point;
-    let first_fixed = fixed.values.first().ok_or(reject("C6_ALIAS"))?;
-    let placeholder = LiveRef {
-        scope: Scope::Fixed,
-        frame_call_id: 0,
-        slot: 0,
-        value: &first_fixed.0,
-    };
-    let mut refs = [placeholder; 176];
-    let mut n = 0;
-    let mut add = |x| -> M<()> {
-        *refs.get_mut(n).ok_or(reject("C6_TRACE_LIMIT"))? = x;
-        n += 1;
-        Ok(())
-    };
-    for (i, h) in fixed.values.iter().enumerate() {
-        add(LiveRef {
-            scope: Scope::Fixed,
-            frame_call_id: 0,
-            slot: i,
-            value: &h.0,
-        })?;
-    }
-    for (i, f) in active.iter().enumerate() {
-        let id = if i == 0 {
-            0
-        } else {
-            child.ok_or(reject("C6_FRAME"))?
-        };
-        for (j, v) in f.bindings.values().enumerate() {
-            add(LiveRef {
-                scope: Scope::Frame,
-                frame_call_id: id,
-                slot: j,
-                value: v,
-            })?;
-        }
-    }
-    for (j, v) in regs.iter().enumerate() {
-        add(LiveRef {
-            scope: Scope::Register,
-            frame_call_id: child.unwrap_or(0),
-            slot: j,
-            value: v,
-        })?;
-    }
-    let live = live_numeric_backing(fixed, active, regs).map_err(host)?;
-    let mut t = trace.borrow_mut();
-    need(
-        n <= t.max_h
-            && t.cuts.len() < t.cut_limit
-            && t.aliases
-                .len()
-                .checked_add(n)
-                .is_some_and(|x| x <= t.alias_limit),
-        "C6_TRACE_LIMIT",
-    )?;
-    let start = t.aliases.len();
-    for i in 0..n {
-        let r = refs[i];
-        let mut handle = None;
-        let mut backing = None;
-        for (j, prev) in refs[..i].iter().enumerate() {
-            if handle.is_none() && Arc::ptr_eq(r.value, prev.value) {
-                handle = Some(t.aliases[start + j].handle_class);
-            }
-            if backing.is_none() && r.value.shares_dense_backing(prev.value) {
-                backing = Some(t.aliases[start + j].backing_class);
-            }
-            if handle.is_some() && backing.is_some() {
-                break;
-            }
-        }
-        let info = r
-            .value
-            .dense_backing_info(Policy::default())
-            .map_err(|_| reject("C6_ALIAS"))?;
-        let [rows, cols] = info.shape.axes() else {
-            return Err(reject("C6_ALIAS"));
-        };
-        t.aliases.push(AliasRow {
-            scope: r.scope,
-            frame_call_id: r.frame_call_id,
-            slot: r.slot,
-            handle_class: handle.unwrap_or(i),
-            backing_class: backing.unwrap_or(i),
-            offset_bytes: times(info.offset, 8)?,
-            full_cap: info.capacity,
-            rows: *rows,
-            cols: *cols,
-        });
-    }
-    let id = origin.block.ok_or(reject("C6_GRAPH"))?;
-    let header = CutHeader {
-        live_bytes: live,
-        trace_index: small(t.rows.len())?,
-        first: small(start)?,
-        count: small(n)?,
-        kernels: small(origin.kernels)?,
-        kind,
-        def: tiny(id.def)?,
-        step: tiny(id.step)?,
-        iteration: tiny(usize64(origin.iteration)?)?,
-        frames: tiny(active.len())?,
-        started: tiny(origin.calls_started)?,
-        returned: tiny(origin.calls_completed)?,
-        latches: tiny(usize64(origin.latches)?)?,
-    };
-    t.cuts.push(header);
-    drop(t);
-    observer(&header, &refs[..n]);
-    Ok(live)
 }
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct MixedReceipt {
@@ -822,7 +728,7 @@ pub(super) struct Attempt {
     pub(super) evidence: Option<AttemptEvidence>,
 }
 
-struct Runner<'p, 'r, P, O> {
+struct Runner<'p, 'r, P, S> {
     p: &'p MixedPlan,
     requested: u64,
     fixed: &'r Ledger,
@@ -831,14 +737,14 @@ struct Runner<'p, 'r, P, O> {
     child: Option<usize>,
     state: EvalState,
     progress: Progress,
-    trace: &'r RefCell<MixedTrace>,
+    accounting: &'r ScalarAccounting,
+    sink: &'r S,
     probe: &'r mut P,
-    observer: RefCell<&'r mut O>,
     last: Cell<Probe>,
     trace_fault: Cell<bool>,
     committed: bool,
 }
-impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> Runner<'p, '_, P, O> {
+impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
     fn context(&self, b: &c2::BlockMeta, v: c2::Visit) -> X<Context> {
         Context::node(b, v).map_err(|f| self.last.get().failed(f))
     }
@@ -852,7 +758,7 @@ impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> Runner<'
         if self.trace_fault.get() {
             return Err(p.error("C6_TRACE_LIMIT", ROOT, p.kernels));
         }
-        emit_probe(self.trace, self.probe, p)
+        emit_probe(self.accounting, self.sink, self.probe, p)
     }
     fn block(&self, id: c2::BlockId) -> X<&'p Block> {
         self.p
@@ -880,8 +786,8 @@ impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> Runner<'
     fn observe_live(&mut self, kind: CutKind, c: Context, phase: ProbePhase) -> X<u64> {
         let p = c.probe(phase, self.progress, self.active.len(), None);
         let live = cut(
-            self.trace,
-            &mut **self.observer.borrow_mut(),
+            self.accounting,
+            self.sink,
             self.fixed,
             &self.active,
             &[],
@@ -897,6 +803,7 @@ impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> Runner<'
         Ok(live)
     }
     fn numeric(&mut self, n: &c2::Node<'_, SiteKey>, v: c2::Visit) -> X<()> {
+        observe(|o| o.numeric_dispatches += 1);
         let c = self.context(&n.meta, v)?;
         let r = n
             .region
@@ -931,9 +838,9 @@ impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> Runner<'
         let fixed = self.fixed;
         let child = self.child;
         let bound = self.quote.backing;
-        let trace = self.trace;
+        let accounting = self.accounting;
+        let sink = self.sink;
         let callback = &mut *self.probe;
-        let observer = &self.observer;
         let last = &self.last;
         let probe_error = Cell::new(None);
         // Existing VM invokes its real callback before and after each instruction.
@@ -981,7 +888,7 @@ impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> Runner<'
                     kernel_prefix.set(k);
                 }
                 vm_polls.set(ordinal + 1);
-                match emit_probe(trace, callback, p) {
+                match emit_probe(accounting, sink, callback, p) {
                     Ok(()) => false,
                     Err(f) => {
                         probe_error.set(Some(f));
@@ -996,8 +903,8 @@ impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> Runner<'
                     ..c.probe(ProbePhase::RegionBoundary, progress, active.len(), None)
                 };
                 let live = cut(
-                    trace,
-                    &mut **observer.borrow_mut(),
+                    accounting,
+                    sink,
                     fixed,
                     active,
                     regs,
@@ -1033,8 +940,8 @@ impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> Runner<'
                         )
                     })?;
                 let live = cut(
-                    trace,
-                    &mut **observer.borrow_mut(),
+                    accounting,
+                    sink,
                     fixed,
                     active,
                     &[],
@@ -1334,9 +1241,7 @@ impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> Runner<'
 fn wrapped<T>(x: X<T>) -> c2::Result<T, MixedFailure> {
     x.map_err(c2::DispatchError::Legacy)
 }
-impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> c2::Hooks
-    for Runner<'p, '_, P, O>
-{
+impl<P: FnMut(Probe) -> bool, S: EvidenceSink> c2::Hooks for Runner<'_, '_, P, S> {
     type Quote = SiteKey;
     type Bank = ();
     type Output = ();
@@ -1543,6 +1448,7 @@ impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> c2::Hook
         self.progress.latches
     }
     fn mixed_trace(&self, event: c2::MixedTransition) {
+        observe(|o| o.transition_entries += 1);
         // Observed at the actual common drive seam. A trace capacity fault
         // prevents any subsequent hook, and is checked after Finish as well.
         if self.trace_fault.get() {
@@ -1575,9 +1481,8 @@ impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> c2::Hook
             None,
         ));
         if self
-            .trace
-            .borrow_mut()
-            .push(Row::Transition { event, span })
+            .accounting
+            .row(RowClass::Transition, || self.sink.transition(event, span))
             .is_err()
         {
             self.trace_fault.set(true);
@@ -1595,14 +1500,13 @@ pub(super) fn run_mixed(
     probe: &mut impl FnMut(Probe) -> bool,
     observer: &mut impl FnMut(&CutHeader, &[LiveRef<'_>]),
 ) -> Attempt {
-    run_attempt(
-        Target::Raw(p),
-        values,
-        limits,
-        control_limits,
-        probe,
-        observer,
-    )
+    let sink = Recording::new(observer);
+    let a = run_with_evidence(Target::Raw(p), values, limits, control_limits, probe, &sink);
+    Attempt {
+        result: a.result,
+        trace: sink.into_trace(),
+        evidence: a.evidence,
+    }
 }
 pub(super) fn run_verified(
     p: &sealed::VerifiedMixedPlanV1,
@@ -1612,13 +1516,41 @@ pub(super) fn run_verified(
     probe: &mut impl FnMut(Probe) -> bool,
     observer: &mut impl FnMut(&CutHeader, &[LiveRef<'_>]),
 ) -> Attempt {
-    run_attempt(
+    let sink = Recording::new(observer);
+    let a = run_with_evidence(
         Target::Verified(p),
         values,
         limits,
         control_limits,
         probe,
-        observer,
+        &sink,
+    );
+    Attempt {
+        result: a.result,
+        trace: sink.into_trace(),
+        evidence: a.evidence,
+    }
+}
+#[derive(Debug)]
+pub(super) struct QuietAttempt {
+    pub(super) result: X<MixedResult>,
+    pub(super) evidence: Option<AttemptEvidence>,
+    pub(super) scalars: ScalarCensus,
+}
+pub(super) fn run_quiet_verified(
+    p: &sealed::VerifiedMixedPlanV1,
+    values: &[(String, Handle)],
+    limits: JobLimits,
+    control_limits: ControlLimits,
+    probe: &mut impl FnMut(Probe) -> bool,
+) -> QuietAttempt {
+    run_with_evidence(
+        Target::Verified(p),
+        values,
+        limits,
+        control_limits,
+        probe,
+        &NoObservation,
     )
 }
 #[derive(Clone, Copy)]
@@ -1626,15 +1558,16 @@ enum Target<'a> {
     Raw(&'a MixedPlan),
     Verified(&'a sealed::VerifiedMixedPlanV1),
 }
-fn run_attempt(
+fn run_with_evidence(
     target: Target<'_>,
     values: &[(String, Handle)],
     limits: JobLimits,
     control_limits: ControlLimits,
     probe: &mut impl FnMut(Probe) -> bool,
-    observer: &mut impl FnMut(&CutHeader, &[LiveRef<'_>]),
-) -> Attempt {
-    let trace = RefCell::new(MixedTrace::initial());
+    sink: &impl EvidenceSink,
+) -> QuietAttempt {
+    observe(|o| o.attempts += 1);
+    let accounting = ScalarAccounting::initial();
     let evidence = Cell::new(None);
     let last =
         Cell::new(Context::static_root().probe(ProbePhase::Entry, Progress::default(), 0, None));
@@ -1648,7 +1581,7 @@ fn run_attempt(
             };
             let point = Context::static_root().probe(phase, Progress::default(), 0, None);
             last.set(point);
-            match emit_probe(&trace, probe, point) {
+            match emit_probe(&accounting, sink, probe, point) {
                 Ok(()) => false,
                 Err(e) => {
                     pre_error.set(Some(e));
@@ -1657,16 +1590,20 @@ fn run_attempt(
             }
         };
         let a = match target {
-            Target::Raw(p) => admit_mixed(p, values, limits, control_limits, &mut static_probe),
+            Target::Raw(p) => {
+                observe(|o| o.raw_admissions += 1);
+                admit_mixed(p, values, limits, control_limits, &mut static_probe)
+            }
             Target::Verified(p) => {
+                observe(|o| o.verified_admissions += 1);
                 sealed::admit_verified(p, values, limits, control_limits, &mut static_probe)
             }
         }
         .map_err(|f| pre_error.get().unwrap_or_else(|| last.get().failed(f)))?;
-        trace
-            .borrow_mut()
+        accounting
             .reserve(&a.quote)
             .map_err(|f| last.get().failed(f))?;
+        sink.reserve(&a.quote).map_err(|f| last.get().failed(f))?;
         let legacy_directory;
         let directory = match target {
             Target::Raw(_) => {
@@ -1710,13 +1647,14 @@ fn run_attempt(
                 final_live: fixed.bytes,
                 ..Progress::default()
             },
-            trace: &trace,
+            accounting: &accounting,
+            sink,
             probe,
-            observer: RefCell::new(observer),
             last,
             trace_fault: Cell::new(false),
             committed: false,
         };
+        observe(|o| o.driver_calls += 1);
         let driven = c2::drive(&view, &mut runner);
         evidence.set(Some(AttemptEvidence {
             progress: runner.progress,
@@ -1754,16 +1692,11 @@ fn run_attempt(
             .ok_or_else(|| origin.error("C6_FINISH", ROOT, runner.progress.kernels))?;
         let progress = runner.progress;
         let storage = runner.state.storage;
-        let t = trace.borrow();
-        let census_cuts = t.cuts.len();
-        let census_candidates = t.cuts.iter().try_fold(0usize, |n, c| {
-            usize::try_from(c.count)
-                .ok()
-                .and_then(|x| x.checked_sub(fixed.values.len()))
-                .and_then(|m| n.checked_add(m))
-                .ok_or_else(|| origin.error("C6_TRACE_LIMIT", ROOT, progress.kernels))
-        })?;
-        drop(t);
+        let totals = accounting.totals();
+        sink.finalize(totals, fixed.values.len())
+            .map_err(|f| origin.error(f.kind, ROOT, progress.kernels))?;
+        let census_cuts = totals.cuts;
+        let census_candidates = totals.candidates;
         drop(runner);
         let bindings = final_frame
             .bindings
@@ -1786,16 +1719,17 @@ fn run_attempt(
         Err(e) => {
             // The reservation includes one relational abort row even when
             // failure occurs at the last probe. Never append a fake finish.
-            if trace.borrow_mut().push(Row::Abort(e)).is_err() {
+            if accounting.row(RowClass::Abort, || sink.abort(e)).is_err() {
                 Err(e.origin.error("C6_TRACE_LIMIT", ROOT, e.kernels_started))
             } else {
                 Err(e)
             }
         }
     };
-    Attempt {
+    QuietAttempt {
         result,
-        trace: trace.into_inner(),
         evidence: evidence.get(),
+        scalars: accounting.totals(),
     }
 }
+mod observation_tests;
