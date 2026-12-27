@@ -616,7 +616,7 @@ impl c2::GraphView for RepeatView<'_> {
             }),
             _ => return Err(c2::fault("C4_PC", Some(pc))),
         };
-        Ok(c2::Node { meta, region })
+        Ok(c2::Node::new(meta, region))
     }
 }
 struct RepeatHooks<'r, 'a, 'p, P> {
@@ -1026,6 +1026,9 @@ fn project_c1_repeat<'a>(
                 c2::Terminator::Jump => Term::Jump,
                 c2::Terminator::Finish => Term::Finish,
                 c2::Terminator::Lt { left, right } => Term::Lt { left, right },
+                c2::Terminator::Call { .. } | c2::Terminator::Return => {
+                    unreachable!("repeat directory")
+                }
             };
             let edges = m
                 .edges

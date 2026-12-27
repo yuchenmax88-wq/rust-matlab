@@ -1,4 +1,5 @@
 //! Bounded native direct function/call frames over verified v7 numeric regions.
+use super::super::c2;
 use super::super::native_branch::{RepeatRegion, repeat_region};
 use super::super::region_execution::{RegionRun, RegisterLifetime, execute_numeric_region};
 use super::*;
@@ -1195,13 +1196,13 @@ impl<P: FnMut(ProbeArgs) -> bool> Runner<'_, P> {
             span,
         )
     }
-    fn call(
+    fn enter_once(
         &mut self,
         q: &CallQuote,
         p: &FunctionPlan,
         parent: usize,
         parent_depth: usize,
-    ) -> FResult<()> {
+    ) -> FResult<usize> {
         let g = &q.guard;
         let id = g.id;
         let depth = g.depth;
@@ -1285,17 +1286,13 @@ impl<P: FnMut(ProbeArgs) -> bool> Runner<'_, P> {
             ),
             span,
         )?;
-        let child_plan = p.frames.get(&g.call.callee).ok_or_else(|| {
-            tagged(
-                reject("R_A03D_CALL", span),
-                "call_enter",
-                id,
-                depth,
-                prior,
-                done,
-            )
-        })?;
-        self.frame(child_plan, &q.child, p, id, depth)?;
+        Ok(prior)
+    }
+    fn return_once(&mut self, q: &CallQuote, prior: usize) -> FResult<()> {
+        let g = &q.guard;
+        let id = g.id;
+        let depth = g.depth;
+        let span = g.call.span;
         let total = self.r.total_kernels;
         let done = self.r.calls_completed;
         cancel_span(
@@ -1372,6 +1369,34 @@ impl<P: FnMut(ProbeArgs) -> bool> Runner<'_, P> {
             span,
         )
     }
+    #[cfg(test)]
+    fn call(
+        &mut self,
+        q: &CallQuote,
+        p: &FunctionPlan,
+        parent: usize,
+        parent_depth: usize,
+    ) -> FResult<()> {
+        let g = &q.guard;
+        let id = g.id;
+        let depth = g.depth;
+        let span = g.call.span;
+        let done = self.r.calls_completed;
+        let prior = self.enter_once(q, p, parent, parent_depth)?;
+        let child_plan = p.frames.get(&g.call.callee).ok_or_else(|| {
+            tagged(
+                reject("R_A03D_CALL", span),
+                "call_enter",
+                id,
+                depth,
+                prior,
+                done,
+            )
+        })?;
+        self.frame(child_plan, &q.child, p, id, depth)?;
+        self.return_once(q, prior)
+    }
+    #[cfg(test)]
     fn frame(
         &mut self,
         frame: &Frame,
@@ -1413,7 +1438,477 @@ impl<P: FnMut(ProbeArgs) -> bool> Runner<'_, P> {
         Ok(())
     }
 }
+struct FunctionView<'a> {
+    plan: &'a FunctionPlan,
+    quote: &'a Quoted,
+}
+struct FrameView<'a> {
+    frame: &'a Frame,
+    quote: &'a FrameQuote,
+    definition: usize,
+    header: Option<&'a FunctionHeader>,
+    incoming: Option<(c2::CallMeta, &'a QuoteStep)>,
+}
+impl<'a> FunctionView<'a> {
+    fn new(plan: &'a FunctionPlan, quote: &'a Quoted) -> Self {
+        Self { plan, quote }
+    }
+    fn occurrence(
+        &self,
+        at: c2::BlockId,
+        parent: usize,
+        parent_depth: usize,
+        site: &CallSite,
+        quoted: &CallQuote,
+    ) -> c2::ControlResult<(c2::CallMeta, &'a Frame, &'a FunctionHeader)> {
+        let p = self.plan;
+        let g = &quoted.guard;
+        let (index, (name, child)) = p
+            .frames
+            .iter()
+            .enumerate()
+            .find(|(_, (n, _))| n.as_str() == site.callee.as_str())
+            .ok_or(c2::fault("C5_CALL", Some(at)))?;
+        let header = p.headers.get(name).ok_or(c2::fault("C5_CALL", Some(at)))?;
+        let stored =
+            g.id.checked_sub(1)
+                .and_then(|i| p.occurrences.get(i))
+                .ok_or(c2::fault("C5_OCCURRENCE", Some(at)))?;
+        if &g.call != site
+            || g.parent != parent
+            || g.depth != parent_depth + 1
+            || g.depth > 2
+            || stored.id != g.id
+            || stored.parent != g.parent
+            || stored.depth != g.depth
+            || stored.call != g.call
+            || child.steps.len() != quoted.child.steps.len()
+        {
+            return Err(c2::fault("C5_OCCURRENCE", Some(at)));
+        }
+        Ok((
+            c2::CallMeta {
+                id: g.id,
+                parent,
+                depth: g.depth,
+                at,
+                callee: index + 1,
+                continuation: c2::id(at.def, at.step + 1),
+                child_end: child.steps.len(),
+            },
+            child,
+            header,
+        ))
+    }
+    fn resolve(&self, pos: c2::Position) -> c2::ControlResult<FrameView<'a>> {
+        if pos.depth > 2 || pos.depth > self.plan.max_depth {
+            return Err(c2::fault("C5_FRAME", Some(pos.pc)));
+        }
+        let mut frame = &self.plan.top;
+        let mut quote = &self.quote.top;
+        let mut definition = 0;
+        let mut call_id = 0;
+        let mut header = None;
+        let mut incoming = None;
+        for (depth, &step) in pos.path[..pos.depth].iter().enumerate() {
+            let at = c2::id(definition, step);
+            let site = frame
+                .steps
+                .get(step)
+                .ok_or(c2::fault("C5_PATH", Some(at)))?;
+            let q = quote
+                .steps
+                .get(step)
+                .ok_or(c2::fault("C5_PATH", Some(at)))?;
+            let (Step::Call(site), QuoteStep::Call(quoted)) = (site, q) else {
+                return Err(c2::fault("C5_PATH", Some(at)));
+            };
+            let (meta, child, h) = self.occurrence(at, call_id, depth, site, quoted)?;
+            definition = meta.callee;
+            call_id = meta.id;
+            header = Some(h);
+            incoming = Some((meta, q));
+            frame = child;
+            quote = &quoted.child;
+        }
+        if pos.pc.def != definition
+            || pos.call_id != call_id
+            || frame.steps.len() != quote.steps.len()
+            || pos.pc.step > frame.steps.len()
+        {
+            return Err(c2::fault("C5_FRAME", Some(pos.pc)));
+        }
+        Ok(FrameView {
+            frame,
+            quote,
+            definition,
+            header,
+            incoming,
+        })
+    }
+}
+impl c2::GraphView for FunctionView<'_> {
+    type Quote = QuoteStep;
+    fn root_ok(&self) -> bool {
+        self.plan.frames.len() <= 2
+            && self.plan.top.steps.len() == self.quote.top.steps.len()
+            && self.plan.call_count == self.quote.occurrences.len()
+    }
+    fn schedule(&self) -> c2::Schedule {
+        c2::Schedule::Functions {
+            calls: self.quote.occurrences.len(),
+            regions: self.quote.regions.len(),
+            max_depth: self.plan.max_depth,
+            root_end: self.plan.top.steps.len(),
+        }
+    }
+    fn node(&self, pc: c2::BlockId) -> c2::ControlResult<c2::Node<'_, QuoteStep>> {
+        self.node_at(c2::Position::root(pc))
+    }
+    fn node_at(&self, pos: c2::Position) -> c2::ControlResult<c2::Node<'_, QuoteStep>> {
+        let f = self.resolve(pos)?;
+        let at = c2::id(f.definition, pos.pc.step);
+        let i = at.step;
+        let mut node = if i < f.frame.steps.len() {
+            let step = &f.frame.steps[i];
+            let q = &f.quote.steps[i];
+            match (step, q) {
+                (Step::Region { span, plan }, QuoteStep::Region { .. }) => c2::Node::new(
+                    c2::function_region_meta(at, *span),
+                    Some(c2::RegionRef {
+                        plan: plan.as_ref(),
+                        quote: q,
+                    }),
+                ),
+                (Step::Call(site), QuoteStep::Call(quoted)) => {
+                    let (meta, _, _) = self.occurrence(at, pos.call_id, pos.depth, site, quoted)?;
+                    let mut n =
+                        c2::Node::new(c2::function_call_meta(at, meta.callee, site.span), None);
+                    n.call = Some(c2::CallRef { meta, quote: q });
+                    n
+                }
+                _ => return Err(c2::fault("C5_QUOTE", Some(at))),
+            }
+        } else {
+            let mut n = c2::Node::new(
+                c2::function_terminal_meta(at, f.header.map(|h| h.end)),
+                None,
+            );
+            if let Some((meta, q)) = f.incoming {
+                n.call = Some(c2::CallRef { meta, quote: q });
+            }
+            n
+        };
+        node.frame = Some(c2::FrameMeta {
+            call_id: pos.call_id,
+            depth: pos.depth,
+            end: f.frame.steps.len(),
+        });
+        Ok(node)
+    }
+}
+
+struct FunctionHooks<'r, 'a, 'p, P> {
+    runner: &'r mut Runner<'a, P>,
+    plan: &'p FunctionPlan,
+    quote: &'p Quoted,
+    pins: &'p [Handle],
+    stage: &'static str,
+    call_id: usize,
+    depth: usize,
+    span: Span,
+}
+fn function_fault(code: &'static str, b: c2::BlockId) -> c2::DispatchError<FunctionError> {
+    c2::DispatchError::Internal(c2::fault(code, Some(b)))
+}
+impl<P: FnMut(ProbeArgs) -> bool> c2::Hooks for FunctionHooks<'_, '_, '_, P> {
+    type Quote = QuoteStep;
+    type Bank = ();
+    type Output = ();
+    type RouteError = FunctionError;
+    fn region(
+        &mut self,
+        b: &c2::Node<'_, QuoteStep>,
+        visit: c2::Visit,
+    ) -> c2::Result<(), FunctionError> {
+        let at = b.meta.id;
+        let v = visit.function.ok_or(function_fault("C5_REGION", at))?;
+        let r = b.region.as_ref().ok_or(function_fault("C5_REGION", at))?;
+        let QuoteStep::Region { q, expected } = r.quote else {
+            return Err(function_fault("C5_QUOTE", at));
+        };
+        let span = b.meta.span.ok_or(function_fault("C5_REGION", at))?;
+        let g = self
+            .plan
+            .region_guards
+            .get(v.region_ordinal)
+            .ok_or(function_fault("C5_REGION_GUARD", at))?;
+        let actual = self
+            .quote
+            .regions
+            .get(v.region_ordinal)
+            .ok_or(function_fault("C5_REGION_GUARD", at))?;
+        if b.meta.role != c2::Role::Region
+            || v.occurrence.is_some()
+            || self.runner.active.len() != v.frame_depth + 1
+            || self.runner.r.numeric_regions_executed != v.region_ordinal
+            || g.call_id != v.frame_call_id
+            || g.step_index != at.step
+            || actual.call_id != v.frame_call_id
+            || actual.step_index != at.step
+        {
+            return Err(function_fault("C5_REGION_GUARD", at));
+        }
+        self.stage = "region";
+        self.call_id = v.frame_call_id;
+        self.depth = v.frame_depth;
+        self.span = span;
+        Ok(self
+            .runner
+            .region(r.plan, q, expected, span, v.frame_call_id, v.frame_depth)?)
+    }
+    fn predicate(
+        &mut self,
+        b: &c2::BlockMeta,
+        _left: usize,
+        _right: usize,
+        _bank: (),
+    ) -> c2::Result<bool, FunctionError> {
+        Err(function_fault("C5_PREDICATE", b.id))
+    }
+    fn jump(&mut self, b: &c2::BlockMeta, _bank: ()) -> c2::Result<(), FunctionError> {
+        if b.role != c2::Role::Region {
+            return Err(function_fault("C5_JUMP", b.id));
+        }
+        Ok(())
+    }
+    fn enter(
+        &mut self,
+        b: &c2::Node<'_, QuoteStep>,
+        visit: c2::Visit,
+    ) -> c2::Result<usize, FunctionError> {
+        let at = b.meta.id;
+        let v = visit.function.ok_or(function_fault("C5_CALL", at))?;
+        let c = b.call.as_ref().ok_or(function_fault("C5_CALL", at))?;
+        let QuoteStep::Call(q) = c.quote else {
+            return Err(function_fault("C5_CALL", at));
+        };
+        let g = &q.guard;
+        if b.meta.role != c2::Role::Call
+            || v.occurrence != Some(g.id)
+            || c.meta.id != g.id
+            || g.parent != v.frame_call_id
+            || g.depth != v.frame_depth + 1
+            || self.runner.r.calls_started + 1 != g.id
+        {
+            return Err(function_fault("C5_OCCURRENCE", at));
+        }
+        self.stage = "call_enter";
+        self.call_id = g.id;
+        self.depth = g.depth;
+        self.span = g.call.span;
+        Ok(self
+            .runner
+            .enter_once(q, self.plan, v.frame_call_id, v.frame_depth)?)
+    }
+    fn return_call(
+        &mut self,
+        b: &c2::Node<'_, QuoteStep>,
+        visit: c2::Visit,
+        prior: usize,
+    ) -> c2::Result<(), FunctionError> {
+        let at = b.meta.id;
+        let v = visit.function.ok_or(function_fault("C5_RETURN", at))?;
+        let c = b.call.as_ref().ok_or(function_fault("C5_RETURN", at))?;
+        let QuoteStep::Call(q) = c.quote else {
+            return Err(function_fault("C5_RETURN", at));
+        };
+        let g = &q.guard;
+        if b.meta.role != c2::Role::Return
+            || v.occurrence != Some(g.id)
+            || g.id != v.frame_call_id
+            || g.depth != v.frame_depth
+            || c.meta.id != g.id
+            || prior != v.entry_prefix
+            || self.runner.active.len() != v.frame_depth + 1
+        {
+            return Err(function_fault("C5_RETURN", at));
+        }
+        self.stage = "call_return";
+        self.call_id = g.id;
+        self.depth = g.depth;
+        self.span = g.call.span;
+        Ok(self.runner.return_once(q, prior)?)
+    }
+    fn finish(&mut self, b: &c2::BlockMeta, _bank: ()) -> c2::Result<(), FunctionError> {
+        Err(function_fault("C5_FINISH", b.id))
+    }
+    fn finish_control(&mut self, b: &c2::BlockMeta) -> c2::Result<(), FunctionError> {
+        if b.role != c2::Role::Finish {
+            return Err(function_fault("C5_FINISH", b.id));
+        }
+        self.stage = "commit";
+        self.call_id = 0;
+        self.depth = 0;
+        self.span = ROOT;
+        let runner = &mut self.runner;
+        let total = runner.r.total_kernels;
+        let done = runner.r.calls_completed;
+        if runner.active.len() != 1
+            || done != self.plan.expanded_call_count()
+            || runner.r.calls_started != done
+            || runner.r.numeric_regions_executed != self.quote.regions.len()
+            || runner.r.max_call_depth_seen != self.plan.max_call_depth()
+        {
+            return Err(tagged(
+                reject("R_A03D_CAPABILITY", ROOT),
+                "commit",
+                0,
+                0,
+                total,
+                done,
+            )
+            .into());
+        }
+        for pin in self.pins {
+            pin_check(pin).map_err(|e| tagged(host_error(e), "commit", 0, 0, total, done))?;
+        }
+        let live = live_bytes(runner.fixed, &runner.active, &[])
+            .map_err(|e| tagged(e, "commit", 0, 0, total, done))?;
+        runner.observe_live(live, "commit", 0, 0)?;
+        runner.r.final_live_numeric_backing_bytes = live;
+        cancel(
+            runner.probe,
+            (FunctionPhase::Commit, "commit", 0, 0, total, done),
+        )?;
+        Ok(())
+    }
+    #[cfg(test)]
+    fn kernels(&self) -> usize {
+        self.runner.r.total_kernels
+    }
+    #[cfg(test)]
+    fn function_progress(&self) -> c2::FunctionProgress {
+        c2::FunctionProgress {
+            calls_started: self.runner.r.calls_started,
+            calls_completed: self.runner.r.calls_completed,
+            regions: self.runner.r.numeric_regions_executed,
+            active_frames: self.runner.active.len(),
+        }
+    }
+}
+fn run_function_steps(
+    p: &FunctionPlan,
+    q: &Quoted,
+    runner: &mut Runner<'_, impl FnMut(ProbeArgs) -> bool>,
+    pins: &[Handle],
+) -> FResult<()> {
+    let view = FunctionView::new(p, q);
+    let mut h = FunctionHooks {
+        runner,
+        plan: p,
+        quote: q,
+        pins,
+        stage: "preflight",
+        call_id: 0,
+        depth: 0,
+        span: ROOT,
+    };
+    match c2::drive(&view, &mut h) {
+        Ok(()) => Ok(()),
+        Err(c2::DispatchError::Legacy(e)) => Err(e),
+        Err(c2::DispatchError::Internal(mut e)) => {
+            e.kernels = h.runner.r.total_kernels;
+            #[cfg(test)]
+            c2::observer::fault(e);
+            let _ = (e.code, e.block);
+            Err(tagged(
+                reject("R_A03D_CAPABILITY", h.span),
+                h.stage,
+                h.call_id,
+                h.depth,
+                e.kernels,
+                h.runner.r.calls_completed,
+            ))
+        }
+    }
+}
+
 fn functions_probed(
+    p: &FunctionPlan,
+    values: &Named,
+    pins: &[Handle],
+    limits: JobLimits,
+    probe: &mut impl FnMut(ProbeArgs) -> bool,
+) -> FResult<FunctionResult> {
+    cancel(probe, (FunctionPhase::Entry, "preflight", 0, 0, 0, 0))?;
+    limits.validate().map_err(host_error)?;
+    let q = p.verify()?;
+    let base = bind_guards(&p.guards, values, None).map_err(host_error)?;
+    let (fixed, r) = job_quote(p, &q, &base, pins, limits)?;
+    for frame in std::iter::once(&p.top).chain(p.frames.values()) {
+        for step in &frame.steps {
+            if let Step::Region { plan, .. } = step {
+                verify_compiler_witness(plan).map_err(failed)?;
+            }
+        }
+    }
+    verify_control_witness(p.control_witness, p.seal).map_err(failed)?;
+    let mut runner = Runner {
+        active: vec![base],
+        fixed: &fixed,
+        state: EvalState {
+            bounds: vec![],
+            resident: limits.resident_bytes,
+            storage: StorageReceipt::default(),
+            sparse: None,
+        },
+        r,
+        probe,
+        #[cfg(test)]
+        pops: vec![],
+    };
+    run_function_steps(p, &q, &mut runner, pins)?;
+    let total = runner.r.total_kernels;
+    let done = runner.r.calls_completed;
+    let s = runner.state.storage;
+    let r = &mut runner.r;
+    r.generated_dense_buffers = s.created_dense_buffers;
+    r.generated_dense_bytes = s.created_dense_capacity;
+    r.plan_literal_refs = s.plan_literal_refs;
+    r.executed_literal_bytes = s.plan_literal_capacity;
+    r.cow_detaches = s.cow_detaches;
+    r.cow_copied_bytes = s.cow_copied_bytes;
+    r.cow_written_bytes = s.cow_written_bytes;
+    r.gemm_calls = s.gemm_calls;
+    r.gemm_work = s.gemm_work;
+    r.gemm_borrowed_bytes = s.gemm_borrowed_bytes;
+    r.gemm_input_copy_bytes = s.gemm_input_copy_bytes;
+    r.gemm_output_bytes = s.gemm_output_bytes;
+    r.gemm_scratch_heap_peak = s.gemm_scratch_heap_peak;
+    r.view_ops = s.view_ops;
+    r.view_numeric_bytes_copied = s.view_numeric_bytes_copied;
+    let top = runner.active.pop().ok_or_else(|| {
+        tagged(
+            reject("R_A03D_CAPABILITY", ROOT),
+            "commit",
+            0,
+            0,
+            total,
+            done,
+        )
+    })?;
+    Ok(FunctionResult {
+        bindings: top
+            .bindings
+            .into_iter()
+            .map(|(n, v)| (n, Handle(v)))
+            .collect(),
+        receipt: runner.r,
+    })
+}
+#[cfg(test)]
+fn functions_probed_legacy_reference(
     p: &FunctionPlan,
     values: &Named,
     pins: &[Handle],
@@ -1667,6 +2162,614 @@ fn compare_trusted_functions(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn runtime_a03e0c_c5_compact_c1_occurrence_paths() {
+        use super::super::super::{c1, region_execution::observer as obs};
+        use c2::GraphView;
+        let p = public_plan();
+        let q = p.verify().unwrap();
+        let l = JobLimits::default();
+        let values = input(vec![8., 4.]);
+        let base = bind_guards(&p.guards, &values, None).unwrap();
+        let (_, receipt) = job_quote(&p, &q, &base, &[], l).unwrap();
+        obs::take();
+        take_compiler_observations();
+        take_control_issues();
+        take_source_ownership_count();
+        let g = project_c1_functions(&p, &q, &receipt, l).unwrap();
+        let view = FunctionView::new(&p, &q);
+        let groups = [
+            (0, 0, 0, [0, 0], 2),
+            (2, 1, 1, [1, 0], 2),
+            (1, 2, 2, [1, 0], 1),
+            (1, 3, 2, [1, 1], 1),
+        ];
+        for (def, call_id, depth, path, end) in groups {
+            for step in 0..=end {
+                let pc = c2::id(def, step);
+                let n = view
+                    .node_at(c2::Position {
+                        pc,
+                        call_id,
+                        depth,
+                        path,
+                    })
+                    .unwrap();
+                let b = &g.definitions[def].blocks[step];
+                assert_eq!(
+                    (n.meta.id, n.meta.role, n.meta.span),
+                    (b.id, b.role, b.span)
+                );
+                assert_eq!(
+                    n.frame,
+                    Some(c2::FrameMeta {
+                        call_id,
+                        depth,
+                        end
+                    })
+                );
+                assert_eq!(n.meta.edges.iter().flatten().count(), b.edges.len());
+                for (a, b) in n.meta.edges.iter().flatten().zip(&b.edges) {
+                    assert_eq!(
+                        (
+                            a.role,
+                            a.ordinal,
+                            a.target,
+                            a.scope_delta,
+                            a.release,
+                            a.span
+                        ),
+                        (
+                            b.role,
+                            b.ordinal,
+                            b.target,
+                            b.scope_delta,
+                            b.release,
+                            b.span
+                        )
+                    );
+                }
+                match (&b.term, n.meta.term) {
+                    (c1::Term::Jump, c2::Terminator::Jump)
+                    | (c1::Term::Finish, c2::Terminator::Finish)
+                    | (c1::Term::Return { .. }, c2::Terminator::Return) => {}
+                    (c1::Term::Call { callee, .. }, c2::Terminator::Call { callee: actual }) => {
+                        assert_eq!(*callee, actual)
+                    }
+                    _ => panic!("compact C1 terminator mismatch"),
+                }
+                if let Some(r) = n.region.as_ref() {
+                    let ctx = g
+                        .contexts
+                        .iter()
+                        .find(|c| c.call_id == call_id && c.block == pc)
+                        .unwrap();
+                    let QuoteStep::Region { q, expected } = r.quote else {
+                        panic!("actual quote kind")
+                    };
+                    assert!(
+                        std::ptr::eq(r.plan, b.region.unwrap()) && std::ptr::eq(r.plan, ctx.plan)
+                    );
+                    assert_eq!(q.estimate, ctx.estimate);
+                    assert!(
+                        std::ptr::eq(q.bounds.as_slice(), ctx.bounds)
+                            && std::ptr::eq(&q.outputs, ctx.outputs)
+                            && std::ptr::eq(expected, ctx.expected_output.unwrap())
+                    );
+                    let stored = ctx.guard.as_ref().unwrap();
+                    assert_eq!((stored.call_id, stored.step_index), (call_id, step));
+                } else {
+                    assert!(b.region.is_none());
+                }
+                if let Some(c) = n.call.as_ref() {
+                    let o = &g.occurrences[c.meta.id - 1];
+                    let QuoteStep::Call(q) = c.quote else {
+                        panic!("actual call quote kind")
+                    };
+                    assert_eq!(
+                        (
+                            c.meta.id,
+                            c.meta.parent,
+                            c.meta.depth,
+                            c.meta.at,
+                            c.meta.callee,
+                            c.meta.continuation
+                        ),
+                        (o.id, o.parent, o.depth, o.at, o.callee, o.continuation)
+                    );
+                    assert!(std::ptr::eq(o.site, &q.guard.call));
+                    assert!(std::ptr::eq(o.formal_caps, &q.guard.formal_caps));
+                    assert!(std::ptr::eq(o.out_caps, &q.child.out_caps));
+                    if n.meta.role == c2::Role::Return {
+                        assert_eq!(c.meta.id, call_id);
+                        let c1::Term::Return { slot } = &b.term else {
+                            panic!("return")
+                        };
+                        assert_eq!(slot, &q.guard.return_name);
+                    }
+                }
+            }
+        }
+        let leaf_a = c2::Position {
+            pc: c2::id(1, 0),
+            call_id: 2,
+            depth: 2,
+            path: [1, 0],
+        };
+        let leaf_b = c2::Position {
+            pc: c2::id(1, 0),
+            call_id: 3,
+            depth: 2,
+            path: [1, 1],
+        };
+        let a = view.node_at(leaf_a).unwrap().region.unwrap();
+        let b = view.node_at(leaf_b).unwrap().region.unwrap();
+        assert!(std::ptr::eq(a.plan, b.plan));
+        assert!(!std::ptr::eq(a.quote, b.quote));
+        let enter = view
+            .node_at(c2::Position {
+                pc: c2::id(2, 0),
+                call_id: 1,
+                depth: 1,
+                path: [1, 0],
+            })
+            .unwrap()
+            .call
+            .unwrap();
+        let ret = view
+            .node_at(c2::Position {
+                pc: c2::id(1, 1),
+                ..leaf_a
+            })
+            .unwrap()
+            .call
+            .unwrap();
+        assert_eq!(enter.meta, ret.meta);
+        assert!(std::ptr::eq(enter.quote, ret.quote));
+        let bad = c2::Position {
+            path: leaf_b.path,
+            ..leaf_a
+        };
+        assert_eq!(view.node_at(bad).err().unwrap().code, "C5_FRAME");
+        assert_eq!(obs::take(), obs::Counts::default());
+        assert_eq!(take_compiler_observations(), (0, 0, 0));
+        assert_eq!(take_control_issues(), 0);
+        assert_eq!(take_source_ownership_count(), 0);
+    }
+    fn c5_expected() -> Vec<c2::FunctionTransition> {
+        use c2::{EdgeRole as E, Phase as P, Role as R};
+        fn row(
+            phase: c2::Phase,
+            at: (usize, usize, c2::Role),
+            edge: Option<(c2::EdgeRole, usize, usize)>,
+            source: (usize, usize, Option<usize>, usize),
+            kernels: usize,
+            state: (usize, usize, usize, usize),
+        ) -> c2::FunctionTransition {
+            c2::FunctionTransition {
+                transition: c2::Transition {
+                    phase,
+                    block: c2::id(at.0, at.1),
+                    role: at.2,
+                    edge: edge.map(|e| e.0),
+                    next: edge.map(|e| c2::id(e.1, e.2)),
+                    kernels,
+                    depth: source.1 + 1,
+                },
+                frame_call_id: source.0,
+                occurrence: source.2,
+                frame_depth: source.1,
+                entry_prefix: source.3,
+                receipt_calls_started: state.0,
+                receipt_calls_completed: state.1,
+                receipt_regions: state.2,
+                cursor_calls_started: state.0,
+                cursor_calls_completed: state.1,
+                cursor_regions: state.2,
+                active_frames: state.3,
+                cursor_frames: state.3,
+            }
+        }
+        vec![
+            row(
+                P::Dispatch,
+                (0, 0, R::Region),
+                None,
+                (0, 0, None, 0),
+                0,
+                (0, 0, 0, 1),
+            ),
+            row(
+                P::RegionComplete,
+                (0, 0, R::Region),
+                None,
+                (0, 0, None, 0),
+                0,
+                (0, 0, 1, 1),
+            ),
+            row(
+                P::Edge,
+                (0, 0, R::Region),
+                Some((E::Jump, 0, 1)),
+                (0, 0, None, 0),
+                0,
+                (0, 0, 1, 1),
+            ),
+            row(
+                P::Dispatch,
+                (0, 1, R::Call),
+                None,
+                (0, 0, Some(1), 0),
+                0,
+                (0, 0, 1, 1),
+            ),
+            row(
+                P::Edge,
+                (0, 1, R::Call),
+                Some((E::Enter, 2, 0)),
+                (0, 0, Some(1), 0),
+                0,
+                (1, 0, 1, 2),
+            ),
+            row(
+                P::Dispatch,
+                (2, 0, R::Call),
+                None,
+                (1, 1, Some(2), 0),
+                0,
+                (1, 0, 1, 2),
+            ),
+            row(
+                P::Edge,
+                (2, 0, R::Call),
+                Some((E::Enter, 1, 0)),
+                (1, 1, Some(2), 0),
+                0,
+                (2, 0, 1, 3),
+            ),
+            row(
+                P::Dispatch,
+                (1, 0, R::Region),
+                None,
+                (2, 2, None, 0),
+                0,
+                (2, 0, 1, 3),
+            ),
+            row(
+                P::RegionComplete,
+                (1, 0, R::Region),
+                None,
+                (2, 2, None, 0),
+                2,
+                (2, 0, 2, 3),
+            ),
+            row(
+                P::Edge,
+                (1, 0, R::Region),
+                Some((E::Jump, 1, 1)),
+                (2, 2, None, 0),
+                2,
+                (2, 0, 2, 3),
+            ),
+            row(
+                P::Dispatch,
+                (1, 1, R::Return),
+                None,
+                (2, 2, Some(2), 0),
+                2,
+                (2, 0, 2, 3),
+            ),
+            row(
+                P::Edge,
+                (1, 1, R::Return),
+                Some((E::Continue, 2, 1)),
+                (2, 2, Some(2), 0),
+                2,
+                (2, 1, 2, 2),
+            ),
+            row(
+                P::Dispatch,
+                (2, 1, R::Call),
+                None,
+                (1, 1, Some(3), 2),
+                2,
+                (2, 1, 2, 2),
+            ),
+            row(
+                P::Edge,
+                (2, 1, R::Call),
+                Some((E::Enter, 1, 0)),
+                (1, 1, Some(3), 2),
+                2,
+                (3, 1, 2, 3),
+            ),
+            row(
+                P::Dispatch,
+                (1, 0, R::Region),
+                None,
+                (3, 2, None, 2),
+                2,
+                (3, 1, 2, 3),
+            ),
+            row(
+                P::RegionComplete,
+                (1, 0, R::Region),
+                None,
+                (3, 2, None, 2),
+                4,
+                (3, 1, 3, 3),
+            ),
+            row(
+                P::Edge,
+                (1, 0, R::Region),
+                Some((E::Jump, 1, 1)),
+                (3, 2, None, 2),
+                4,
+                (3, 1, 3, 3),
+            ),
+            row(
+                P::Dispatch,
+                (1, 1, R::Return),
+                None,
+                (3, 2, Some(3), 2),
+                4,
+                (3, 1, 3, 3),
+            ),
+            row(
+                P::Edge,
+                (1, 1, R::Return),
+                Some((E::Continue, 2, 2)),
+                (3, 2, Some(3), 2),
+                4,
+                (3, 2, 3, 2),
+            ),
+            row(
+                P::Dispatch,
+                (2, 2, R::Return),
+                None,
+                (1, 1, Some(1), 0),
+                4,
+                (3, 2, 3, 2),
+            ),
+            row(
+                P::Edge,
+                (2, 2, R::Return),
+                Some((E::Continue, 0, 2)),
+                (1, 1, Some(1), 0),
+                4,
+                (3, 3, 3, 1),
+            ),
+            row(
+                P::Dispatch,
+                (0, 2, R::Finish),
+                None,
+                (0, 0, None, 0),
+                4,
+                (3, 3, 3, 1),
+            ),
+            row(
+                P::Finish,
+                (0, 2, R::Finish),
+                None,
+                (0, 0, None, 0),
+                4,
+                (3, 3, 3, 1),
+            ),
+        ]
+    }
+    struct C5Run {
+        result: FResult<FunctionResult>,
+        probes: Vec<ProbeArgs>,
+        counts: super::super::super::region_execution::observer::Counts,
+        trace: Vec<c2::FunctionTransition>,
+        values: Named,
+    }
+    fn c5_run(
+        p: &FunctionPlan,
+        values: Named,
+        l: JobLimits,
+        stop: Option<usize>,
+        actual: bool,
+    ) -> C5Run {
+        use super::super::super::region_execution::observer as obs;
+        let saved = values.clone();
+        let original: Vec<_> = values.iter().map(|(_, h)| bits(h)).collect();
+        obs::take();
+        take_compiler_observations();
+        take_control_issues();
+        take_source_ownership_count();
+        c2::observer::start();
+        let mut probes = vec![];
+        let mut probe = |pt| {
+            let i = probes.len();
+            probes.push(pt);
+            stop == Some(i)
+        };
+        let result = if actual {
+            functions_probed(p, &values, &[], l, &mut probe)
+        } else {
+            functions_probed_legacy_reference(p, &values, &[], l, &mut probe)
+        };
+        let cap = c2::observer::take();
+        assert!(cap.events.is_empty() && cap.repeat_events.is_empty() && cap.fault.is_none());
+        if !actual {
+            assert!(cap.function_events.is_empty());
+        }
+        let counts = obs::take();
+        assert_eq!(counts.entries, counts.evals);
+        assert_eq!(take_compiler_observations(), (0, 0, counts.evals));
+        assert_eq!(take_control_issues(), 0);
+        assert_eq!(take_source_ownership_count(), 0);
+        for ((a, x), (b, y)) in values.iter().zip(&saved) {
+            assert_eq!(a, b);
+            assert!(x.same_handle(y) && x.shares_backing(y));
+        }
+        assert_eq!(
+            values.iter().map(|(_, h)| bits(h)).collect::<Vec<_>>(),
+            original
+        );
+        C5Run {
+            result,
+            probes,
+            counts,
+            trace: cap.function_events,
+            values,
+        }
+    }
+    fn c5_same(a: &C5Run, b: &C5Run) {
+        assert_eq!(a.probes, b.probes);
+        assert_eq!(a.counts, b.counts);
+        let mut x: Vec<_> = a.values.iter().map(|(n, h)| (n.as_str(), h)).collect();
+        let mut y: Vec<_> = b.values.iter().map(|(n, h)| (n.as_str(), h)).collect();
+        match (&a.result, &b.result) {
+            (Ok(a), Ok(b)) => {
+                assert_eq!(a.receipt, b.receipt);
+                x.extend(a.bindings());
+                y.extend(b.bindings());
+            }
+            (Err(a), Err(b)) => assert_eq!(a, b),
+            _ => panic!("C5 old/new status mismatch"),
+        }
+        assert_eq!(x.len(), y.len());
+        for i in 0..x.len() {
+            assert_eq!(x[i].0, y[i].0);
+            assert_eq!(bits(x[i].1), bits(y[i].1));
+            for j in 0..x.len() {
+                assert_eq!(x[i].1.same_handle(x[j].1), y[i].1.same_handle(y[j].1));
+                assert_eq!(x[i].1.shares_backing(x[j].1), y[i].1.shares_backing(y[j].1));
+            }
+        }
+    }
+    #[test]
+    fn runtime_a03e0c_c5_public_actual_calls_all_ordinals() {
+        let p = public_plan();
+        let l = JobLimits {
+            resident_bytes: 112,
+            work: 500,
+            payload_bytes: 1040,
+            response_bytes: 0,
+        };
+        let trace = c5_expected();
+        let mut cancels = 0;
+        assert_eq!(trace.len(), 23);
+        for (x, y) in [(vec![8., 4.], 2f64), (vec![4., 8.], 1f64)] {
+            let old = c5_run(&p, input(x.clone()), l, None, false);
+            let new = c5_run(&p, input(x.clone()), l, None, true);
+            c5_same(&old, &new);
+            assert_eq!(new.trace, trace);
+            assert_eq!(new.probes.len(), 40);
+            assert_eq!(new.counts.entries, 3);
+            let r = new.result.as_ref().unwrap();
+            assert_eq!(bits(r.get("Y").unwrap()), [y.to_bits(), 0]);
+            assert_eq!(r.receipt.call_return_kernel_counts, [2, 2, 4]);
+            assert_eq!(r.receipt.call_entry_occurrence_ids, [1, 2, 3]);
+            assert_eq!(r.receipt.call_return_occurrence_ids, [2, 3, 1]);
+            assert_eq!(
+                (
+                    r.receipt.combined_backing_bound,
+                    r.receipt.combined_work_bound,
+                    r.receipt.combined_payload_bound
+                ),
+                (112, 500, 1040)
+            );
+            c2::observer::start();
+            let api =
+                execute_functions(&p, &input(x.clone()), &[], l, &AtomicBool::new(false)).unwrap();
+            let cap = c2::observer::take();
+            assert!(cap.events.is_empty() && cap.repeat_events.is_empty() && cap.fault.is_none());
+            assert_eq!(cap.function_events, trace);
+            assert_eq!(api.receipt, r.receipt);
+            assert_eq!(bits(api.get("Y").unwrap()), bits(r.get("Y").unwrap()));
+            for (i, pt) in old.probes.iter().copied().enumerate() {
+                let old = c5_run(&p, input(x.clone()), l, Some(i), false);
+                let new = c5_run(&p, input(x.clone()), l, Some(i), true);
+                c5_same(&old, &new);
+                let e = new.result.as_ref().unwrap_err();
+                assert_eq!(
+                    (
+                        e.code,
+                        e.stage,
+                        e.call_id,
+                        e.depth,
+                        e.kernels_started,
+                        e.calls_completed
+                    ),
+                    ("R_CANCELLED", pt.1, pt.2, pt.3, pt.4, pt.5)
+                );
+                assert_eq!(new.probes.len(), i + 1);
+                let len = match (pt.1, pt.2) {
+                    ("preflight", 0) => 0,
+                    ("region", 0) => 1,
+                    ("call_enter", 1) => 4,
+                    ("call_enter", 2) => 6,
+                    ("region", 2) => 8,
+                    ("call_return", 2) => 11,
+                    ("call_enter", 3) => 13,
+                    ("region", 3) => 15,
+                    ("call_return", 3) => 18,
+                    ("call_return", 1) => 20,
+                    ("commit", 0) => 22,
+                    _ => panic!("old callback stage"),
+                };
+                assert_eq!(new.trace, trace[..len]);
+                cancels += 1;
+            }
+        }
+        assert_eq!(cancels, 80);
+        for (short, code) in [
+            (
+                JobLimits {
+                    resident_bytes: 111,
+                    ..l
+                },
+                "R_A03D_BACKING_LIMIT",
+            ),
+            (JobLimits { work: 499, ..l }, "R_A03D_WORK_LIMIT"),
+            (
+                JobLimits {
+                    payload_bytes: 1039,
+                    ..l
+                },
+                "R_A03D_PAYLOAD_LIMIT",
+            ),
+        ] {
+            let old = c5_run(&p, input(vec![8., 4.]), short, None, false);
+            let new = c5_run(&p, input(vec![8., 4.]), short, None, true);
+            c5_same(&old, &new);
+            assert_eq!(new.result.unwrap_err().code, code);
+            assert_eq!(new.counts.entries, 0);
+            assert!(new.trace.is_empty());
+        }
+    }
+    #[test]
+    fn runtime_a03e0c_c5_max_calls_regions_and_trace() {
+        let mut source = String::from("function R=f(U);R=U;end;S=X;");
+        for _ in 0..64 {
+            source.push_str("T=call(f,S);S=T;");
+        }
+        source.push_str("Y=S;");
+        let p = FunctionPlan::compile(&source, &[InputSpec::dense("X", [1, 1], 8, false)]).unwrap();
+        let values = || vec![("X".into(), Handle::dense([1, 1], vec![-0.]).unwrap())];
+        let l = JobLimits::default();
+        let old = c5_run(&p, values(), l, None, false);
+        let new = c5_run(&p, values(), l, None, true);
+        c5_same(&old, &new);
+        let r = new.result.as_ref().unwrap();
+        assert_eq!(
+            (
+                r.receipt.calls_started,
+                r.receipt.calls_completed,
+                r.receipt.numeric_regions_executed,
+                r.receipt.max_call_depth_seen,
+                r.receipt.total_kernels
+            ),
+            (64, 64, 129, 1, 0)
+        );
+        assert_eq!(new.trace.len(), 645);
+        assert_eq!(new.counts.entries, 129);
+        assert!(r.get("Y").unwrap().same_handle(&new.values[0].1));
+        assert_eq!(bits(r.get("Y").unwrap()), [(-0f64).to_bits()]);
+    }
     #[test]
     fn runtime_a03e0c_c1_public_function_projection() {
         use super::super::super::c1::*;
@@ -2369,7 +3472,7 @@ mod tests {
             probe: &mut probe,
             pops: vec![],
         };
-        x.frame(&p.top, &q.top, &p, 0, 0).unwrap();
+        run_function_steps(&p, &q, &mut x, &[]).unwrap();
         assert_eq!(
             x.pops.iter().map(|w| w.call_id).collect::<Vec<_>>(),
             [2, 3, 1]
@@ -2410,7 +3513,7 @@ mod tests {
             probe: &mut probe,
             pops: vec![],
         };
-        x.frame(&p.top, &q.top, &p, 0, 0).unwrap();
+        run_function_steps(&p, &q, &mut x, &[]).unwrap();
         assert_eq!(x.pops[0].alive["U"], (false, false));
         assert_eq!(x.pops[0].alive["R"], (true, true));
         assert!(h.same_handle(&Handle(x.active[0].bindings["Y"].clone())));
@@ -2911,25 +4014,22 @@ fn project_c1_frame<'a>(
     let mut blocks = Vec::with_capacity(frame.steps.len() + 1);
     for (i, step) in frame.steps.iter().enumerate() {
         let at = id(definition, i);
-        let next = id(definition, i + 1);
         match step {
             Step::Region { span, plan } => {
                 let scopes = plan_scopes(plan)?;
                 if scopes.0 != current {
                     return Err(refuse("C1_SCOPE", Some(at)));
                 }
+                let m = c2::function_region_meta(at, *span);
+                let e = m.edges[0].ok_or(refuse("C1_ROLE", Some(at)))?;
                 let edges = vec![identity_edge(
-                    EdgeRole::Jump,
-                    0,
-                    next,
-                    &scopes.1,
-                    Some(*span),
+                    e.role, e.ordinal, e.target, &scopes.1, e.span,
                 )];
                 current = scopes.1.clone();
                 blocks.push(Block::new(
-                    at,
-                    Role::Region,
-                    Some(*span),
+                    m.id,
+                    m.role,
+                    m.span,
                     scopes,
                     Some(plan.as_ref()),
                     Term::Jump,
@@ -2951,20 +4051,24 @@ fn project_c1_frame<'a>(
                     site.target.clone(),
                     *child.out.get(&h.ret).ok_or(refuse("C1_SLOT", Some(at)))?,
                 );
+                let m = c2::function_call_meta(at, child_id, site.span);
+                let [Some(enter), Some(cont)] = m.edges else {
+                    return Err(refuse("C1_ROLE", Some(at)));
+                };
                 let edges = vec![
                     enter_edge(
-                        id(child_id, 0),
+                        enter.target,
                         &h.formals,
                         &site.args,
                         &child.entry,
                         site.span,
                     )?,
-                    continuation_edge(next, &out, &site.target, &h.ret, site.span),
+                    continuation_edge(cont.target, &out, &site.target, &h.ret, site.span),
                 ];
                 blocks.push(Block::new(
-                    at,
-                    Role::Call,
-                    Some(site.span),
+                    m.id,
+                    m.role,
+                    m.span,
                     (current, out.clone()),
                     None,
                     Term::Call {
@@ -2983,21 +4087,18 @@ fn project_c1_frame<'a>(
         return Err(refuse("C1_SCOPE", Some(id(definition, frame.steps.len()))));
     }
     let at = id(definition, frame.steps.len());
-    let (role, span, term) = if let Some(h) = header {
-        (
-            Role::Return,
-            Some(h.end),
-            Term::Return {
-                slot: h.ret.clone(),
-            },
-        )
+    let m = c2::function_terminal_meta(at, header.map(|h| h.end));
+    let term = if let Some(h) = header {
+        Term::Return {
+            slot: h.ret.clone(),
+        }
     } else {
-        (Role::Finish, None, Term::Finish)
+        Term::Finish
     };
     blocks.push(Block::new(
-        at,
-        role,
-        span,
+        m.id,
+        m.role,
+        m.span,
         (current.clone(), current),
         None,
         term,

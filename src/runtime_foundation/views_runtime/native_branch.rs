@@ -583,7 +583,10 @@ fn project_c1_branch<'a>(
                 super::c2::Terminator::Lt { left, right } => Term::Lt { left, right },
                 super::c2::Terminator::Jump => Term::Jump,
                 super::c2::Terminator::Finish => Term::Finish,
-                super::c2::Terminator::LoopHead { .. } | super::c2::Terminator::Latch => {
+                super::c2::Terminator::LoopHead { .. }
+                | super::c2::Terminator::Latch
+                | super::c2::Terminator::Call { .. }
+                | super::c2::Terminator::Return => {
                     return Err(refuse("C1_ROLE", Some(m.id)));
                 }
             };
@@ -726,10 +729,10 @@ impl super::c2::GraphView for BranchView<'_> {
             .regions
             .get(pc.step)
             .ok_or(fault("C2_CONTEXT", Some(pc)))?;
-        Ok(super::c2::Node {
+        Ok(super::c2::Node::new(
             meta,
-            region: Some(super::c2::RegionRef { plan, quote }),
-        })
+            Some(super::c2::RegionRef { plan, quote }),
+        ))
     }
 }
 struct BranchHooks<'a, 'b, 'c, P> {
