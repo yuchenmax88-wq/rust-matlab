@@ -1243,6 +1243,63 @@ pub(crate) use api::run_sparse;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_a03e0b2a_sparse_alias_and_prior_held_preflight() {
+        let l = ViewLimits::default();
+        let mut base = seed();
+        let prior = base.bindings.clone();
+        let td = desc(&base.bindings["T"], ROOT).unwrap();
+        take_compiler_observations();
+        take_source_ownership_count();
+        let p = compile_pair("S=sparse_coo_f64(T);Alias=S;Y=spmv(Alias,X);", td, l).unwrap();
+        assert_compiler_issued(1);
+        let mut bad = p.clone();
+        let y = bad.linear.binds.iter().find(|(n, _)| n == "Y").unwrap().1;
+        bad.linear
+            .binds
+            .iter_mut()
+            .find(|(n, _)| n == "Alias")
+            .unwrap()
+            .1 = y;
+        bad.linear.seal = fingerprint(&bad.linear);
+        bad.seal = seal(&bad);
+        assert_ne!(bad.linear.seal, p.linear.seal);
+        verify_views(&bad, &base, l).unwrap();
+        assert_eq!(
+            execute_views(&bad, &mut base, l, &AtomicBool::new(false)).unwrap_err(),
+            err("R_IR_COMPILER_WITNESS", ROOT)
+        );
+        assert_compiler_replay(0);
+        assert!(
+            base.bindings.keys().eq(prior.keys())
+                && prior.iter().all(|(n, v)| Arc::ptr_eq(v, &base.bindings[n]))
+        );
+        let r = execute_views(&p, &mut base, l, &AtomicBool::new(false)).unwrap();
+        assert_eq!(r.legacy.kernels, 2);
+        assert_compiler_replay(1);
+        let prior = base.bindings.clone();
+        let retained = retained_prior_capacity(&base, l.legacy).unwrap();
+        let budget = Budget::new(td, p.linear.source.len(), l.legacy, CAP).unwrap();
+        assert!(retained > 0);
+        let tight = ViewLimits {
+            resident: budget.backing + retained - 1,
+            ..l
+        };
+        verify_views(&bad, &base, tight).unwrap();
+        assert_eq!(
+            execute_views(&bad, &mut base, tight, &AtomicBool::new(false)).unwrap_err(),
+            err("R_A02_BACKING_LIMIT", ROOT)
+        );
+        assert_compiler_replay(0);
+        assert_eq!(
+            execute_views(&bad, &mut base, l, &AtomicBool::new(false)).unwrap_err(),
+            err("R_IR_COMPILER_WITNESS", ROOT)
+        );
+        assert_compiler_replay(0);
+        assert!(prior.iter().all(|(n, v)| Arc::ptr_eq(v, &base.bindings[n])));
+    }
+
     fn seed() -> Session {
         let l = Limits::default();
         let t = Coo::from_owned(

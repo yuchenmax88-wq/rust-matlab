@@ -412,6 +412,7 @@ pub(super) fn execute_native_retaining(
     control::check(probe, Checkpoint::Entry, p.span, 0)?;
     let mut pending = retained.is_some().then(Vec::new);
     let a = admit(p, base, l, response)?;
+    control::verify_branch_witness(p)?;
     let mut x = Execution {
         staged: Session {
             bindings: base.bindings.clone(),
@@ -487,6 +488,72 @@ pub(super) fn execute_native_retaining(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_a03e0b2a_native_v7_inactive_old_precedence_and_retained_atomic() {
+        let l = ViewLimits::default();
+        let mut base = seed(1, l);
+        let prior = base.bindings.clone();
+        take_compiler_observations();
+        take_source_ownership_count();
+        let p = compile_native("if lt(X,2);Y=A(:,1);else;Y=A(:,2);end;", &base, l).unwrap();
+        assert_compiler_issued(4);
+        let mut bad = p.clone();
+        let ins = bad
+            .no
+            .inst
+            .iter_mut()
+            .find(|i| matches!(i.op, Op::Column(..)))
+            .unwrap();
+        let Op::Column(_, col) = &mut ins.op else {
+            panic!()
+        };
+        *col = 0;
+        bad.no.seal = fingerprint(&bad.no);
+        bad.seal = control::seal(&bad);
+        assert_ne!(bad.no.seal, p.no.seal);
+        admit(&bad, &base, l, 0).unwrap();
+        let mut retained = vec![prior["A"].clone()];
+        assert_eq!(
+            execute_native_retaining(&bad, &mut base, l, 0, Some(&mut retained), &mut |_, _| {
+                false
+            })
+            .unwrap_err(),
+            err("R_IR_COMPILER_WITNESS", ROOT)
+        );
+        assert_compiler_replay(0);
+        same(&base, &prior);
+        assert_eq!(retained.len(), 1);
+        assert!(Arc::ptr_eq(&retained[0], &prior["A"]));
+        let tight = ViewLimits { resident: 0, ..l };
+        let old = admit(&bad, &base, tight, 0).unwrap_err();
+        assert_eq!(old.kind, "R3_RESIDENT_LIMIT");
+        assert_eq!(
+            execute_native(&bad, &mut base, tight, 0, &mut |_, _| false).unwrap_err(),
+            old
+        );
+        assert_compiler_replay(0);
+        let mut wrong = bad.clone();
+        wrong.no.binds[0].0 = "Other".into();
+        wrong.no.seal = fingerprint(&wrong.no);
+        wrong.seal = control::seal(&wrong);
+        let old = admit(&wrong, &base, l, 0).unwrap_err();
+        assert_eq!(old.kind, "R2_JOIN_NAMES");
+        assert_eq!(
+            execute_native(&wrong, &mut base, l, 0, &mut |_, _| false).unwrap_err(),
+            old
+        );
+        assert_compiler_replay(0);
+        same(&base, &prior);
+        let (_, r) = execute_native(&p, &mut base, l, 0, &mut |_, _| false).unwrap();
+        assert!(r.taken_then);
+        assert_eq!(
+            base.bindings["Y"].dense_f64_at(&[0, 0]).unwrap().to_bits(),
+            1f64.to_bits()
+        );
+        assert_compiler_replay(3);
+    }
+
     fn seed(x: usize, l: ViewLimits) -> Session {
         let mut s = Session::default();
         let p =

@@ -1146,6 +1146,13 @@ fn preflight(q: &PairRequest<'_>) -> H<(Ledger, PairReceipt)> {
     };
     Ok((ledger, receipt))
 }
+fn verify_host_witness(p: &HostPlan) -> H<()> {
+    match &p.body {
+        Engine::Sparse(p) => verify_compiler_witness(&p.linear),
+        Engine::Branch(p) => control::verify_branch_witness(p),
+    }
+    .map_err(inner)
+}
 fn cancel_at(
     probe: &mut impl FnMut(Phase, usize, usize) -> bool,
     phase: Phase,
@@ -1165,6 +1172,8 @@ fn run_pair_probed(
 ) -> H<PairResult> {
     cancel_at(probe, Phase::Entry, "preflight", 0, 0)?;
     let (mut ledger, mut receipt) = preflight(q)?;
+    verify_host_witness(q.p)?;
+    verify_host_witness(q.c)?;
     let mut results = Vec::with_capacity(2);
     for (i, case) in q.cases.iter().enumerate() {
         let ci = i + 1;
@@ -1553,6 +1562,149 @@ pub fn run_pair_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn runtime_a03e0b2a_pair_consumer_witness_before_producer_and_old_priority() {
+        let off = AtomicBool::new(false);
+        let l = JobLimits::default();
+        take_compiler_observations();
+        take_source_ownership_count();
+        let (p, mut c, e, cases, names) = fixture();
+        let (issues, lowers, evals) = take_compiler_observations();
+        assert_eq!((issues, evals), (5, 0));
+        assert!(lowers > 0);
+        assert_eq!(take_source_ownership_count(), 2);
+        let saved = cases.clone();
+        let Engine::Branch(b) = &mut c.body else {
+            panic!()
+        };
+        let issued = b.yes.compiler_witness;
+        let ins = b
+            .yes
+            .inst
+            .iter_mut()
+            .find(|i| matches!(i.op, Op::CowSet(..)))
+            .unwrap();
+        let Op::CowSet(_, edit) = &mut ins.op else {
+            panic!()
+        };
+        edit.bits = 0f64.to_bits();
+        b.yes.seal = fingerprint(&b.yes);
+        b.seal = control::seal(b);
+        assert_eq!(b.yes.compiler_witness, issued);
+        assert_ne!(Some(b.yes.seal), issued);
+        c.seal = c.fingerprint();
+        let q = PairRequest {
+            p: &p,
+            c: &c,
+            edge: &e,
+            cases: &cases,
+            pins: &[],
+            limits: l,
+            evidence: Some(&names),
+        };
+        preflight(&q).unwrap();
+        let err = run_pair_probed(&q, &mut |_, _, _| false).unwrap_err();
+        assert_eq!(err, bad("R_IR_COMPILER_WITNESS"));
+        assert_compiler_replay(0);
+        let req = EvidenceRequest {
+            names: names.clone(),
+            limits: l,
+        };
+        assert_eq!(
+            run_pair_evidence(&p, &c, &e, &cases, &[], &req, &off).unwrap_err(),
+            bad("R_IR_COMPILER_WITNESS")
+        );
+        assert_compiler_replay(0);
+        let mut duplicate = cases.clone();
+        let dup = duplicate[1].producer[0].clone();
+        duplicate[1].producer.push(dup);
+        let err = run_pair(&p, &c, &e, &duplicate, &[], l, &off).unwrap_err();
+        assert_eq!(
+            (err.code, err.stage, err.case, err.kernels_started),
+            ("R_A03B_NAME", "preflight", 2, 0)
+        );
+        assert_compiler_replay(0);
+        let err = run_pair(&p, &c, &e, &cases, &[], JobLimits { work: 0, ..l }, &off).unwrap_err();
+        assert_eq!(err, bad("R_A03B_WORK_LIMIT"));
+        assert_compiler_replay(0);
+        let req = EvidenceRequest {
+            names: names.clone(),
+            limits: JobLimits {
+                response_bytes: 0,
+                ..l
+            },
+        };
+        assert_eq!(
+            run_pair_evidence(&p, &c, &e, &cases, &[], &req, &off).unwrap_err(),
+            bad("R_A03B_RESPONSE_LIMIT")
+        );
+        assert_compiler_replay(0);
+        let mut invalid_names = names.clone();
+        invalid_names.cow = "B".into();
+        let req = EvidenceRequest {
+            names: invalid_names,
+            limits: l,
+        };
+        assert_eq!(
+            run_pair_evidence(&p, &c, &e, &cases, &[], &req, &off).unwrap_err(),
+            bad("R_A03B_EDGE")
+        );
+        assert_compiler_replay(0);
+        let wrong_edge = Edge {
+            from: "X".into(),
+            to: "B".into(),
+        };
+        assert_eq!(
+            run_pair(&p, &c, &wrong_edge, &cases, &[], l, &off).unwrap_err(),
+            bad("R_A03B_EDGE")
+        );
+        assert_compiler_replay(0);
+        assert_eq!(
+            run_pair(&p, &c, &e, &cases, &[], l, &AtomicBool::new(true))
+                .unwrap_err()
+                .code,
+            "R_CANCELLED"
+        );
+        assert_compiler_replay(0);
+        let standalone = vec![
+            ("B".into(), Handle::dense([3, 1], vec![1., 2., 3.]).unwrap()),
+            ("P".into(), Handle::dense([1, 1], vec![2.]).unwrap()),
+        ];
+        assert_eq!(
+            execute_stage(&c, &standalone, l, &off).unwrap_err(),
+            bad("R_IR_COMPILER_WITNESS")
+        );
+        assert_compiler_replay(0);
+        assert_eq!(
+            execute_stage(&c, &standalone[1..].to_vec(), l, &off)
+                .unwrap_err()
+                .code,
+            "R_A03B_BINDINGS"
+        );
+        assert_compiler_replay(0);
+        for (a, b) in cases.iter().zip(&saved) {
+            for ((an, av), (bn, bv)) in a
+                .producer
+                .iter()
+                .chain(&a.consumer)
+                .zip(b.producer.iter().chain(&b.consumer))
+            {
+                assert_eq!(an, bn);
+                assert!(av.same_handle(bv));
+                assert_eq!(words(av), words(bv));
+            }
+        }
+        let (_, good, _, _, _) = fixture();
+        let (issues, lowers, evals) = take_compiler_observations();
+        assert_eq!((issues, evals), (5, 0));
+        assert!(lowers > 0);
+        assert_eq!(take_source_ownership_count(), 2);
+        let r = run_pair(&p, &good, &e, &cases, &[], l, &off).unwrap();
+        public_results(&r);
+        assert_eq!(r.receipt.total_kernels, 10);
+        assert_compiler_replay(8);
+    }
+
     const P: &str = "S=sparse_coo_f64(T);Alias=S;Y=spmv(Alias,X);\n";
     const C: &str = "Alias=B;\nif lt(P,0)\nC=cow_set_f64(B,1,1,-0);\nelse\nC=cow_set_f64(B,2,1,7);\nend\nD=gemm_f64(C,P);\n";
     fn make_case(t: Vec<[u64; 3]>, x: Vec<f64>, p: f64) -> PairCase {

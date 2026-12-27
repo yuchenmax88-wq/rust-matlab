@@ -578,6 +578,9 @@ fn repeat_probed(
     let n = n as u64;
     cancel(probe, (RepeatPhase::AfterCount, "preflight", 0, 0, 0))?;
     let (fixed, r) = job_quote(p, &q, &base, pins, limits, n)?;
+    for region in [&p.regions.pre, &p.regions.body, &p.regions.post] {
+        verify_compiler_witness(region).map_err(failed)?;
+    }
     let mut runner = Runner {
         staged: base,
         fixed: &fixed,
@@ -647,6 +650,73 @@ pub fn execute_repeat(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_a03e0b2a_repeat_max_zero_stale_body_preflight() {
+        let source = "Initial=X;repeat(N,0);X=cow_set_f64(X,1,1,-0);end;Y=X;";
+        let l = JobLimits::default();
+        let off = AtomicBool::new(false);
+        let v = input(0., vec![4., 8.]);
+        let original = bits(&v[2].1);
+        let held = v[2].1.clone();
+        take_compiler_observations();
+        take_source_ownership_count();
+        let mut p = plan(source);
+        assert_compiler_issued(3);
+        let issued = p.regions.body.compiler_witness;
+        let ins = p
+            .regions
+            .body
+            .inst
+            .iter_mut()
+            .find(|i| matches!(i.op, Op::CowSet(..)))
+            .unwrap();
+        let Op::CowSet(_, edit) = &mut ins.op else {
+            panic!()
+        };
+        edit.bits = 0f64.to_bits();
+        p.regions.body.seal = fingerprint(&p.regions.body);
+        p.seal = p.fingerprint();
+        assert_eq!(p.regions.body.compiler_witness, issued);
+        assert_ne!(Some(p.regions.body.seal), issued);
+        let q = p.verify().unwrap();
+        let base = bind_guards(&p.guards, &v, None).unwrap();
+        job_quote(&p, &q, &base, &[], l, 0).unwrap();
+        let e = execute_repeat(&p, &v, &[], l, &off).unwrap_err();
+        assert_eq!(e, reject("R_IR_COMPILER_WITNESS", ROOT));
+        assert_compiler_replay(0);
+        let e = execute_repeat(&p, &input(1., vec![4., 8.]), &[], l, &off).unwrap_err();
+        assert_eq!((e.code, e.kernels_started), ("R_A03C_COUNT", 0));
+        assert_compiler_replay(0);
+        let e = execute_repeat(
+            &p,
+            &v,
+            &[],
+            JobLimits {
+                resident_bytes: 0,
+                ..l
+            },
+            &off,
+        )
+        .unwrap_err();
+        assert_eq!((e.code, e.kernels_started), ("R_A03C_BACKING_LIMIT", 0));
+        assert_compiler_replay(0);
+        let e = execute_repeat(&p, &v, &[], l, &AtomicBool::new(true)).unwrap_err();
+        assert_eq!((e.code, e.kernels_started), ("R_CANCELLED", 0));
+        assert_compiler_replay(0);
+        assert!(v[2].1.same_handle(&held));
+        assert_eq!(bits(&v[2].1), original);
+        let good = plan(source);
+        assert_compiler_issued(3);
+        let r = execute_repeat(&good, &v, &[], l, &off).unwrap();
+        assert_eq!(
+            (r.receipt.total_kernels, r.receipt.iterations_completed),
+            (0, 0)
+        );
+        assert!(r.get("Y").unwrap().same_handle(&held));
+        assert_compiler_replay(2);
+    }
+
     const SOURCE: &str = "Initial=X;\nrepeat(N,4)\nX=gemm_f64(A,X);\nend\nY=X;\n";
     fn specs() -> [InputSpec; 3] {
         [

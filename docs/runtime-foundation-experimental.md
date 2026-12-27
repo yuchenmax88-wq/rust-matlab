@@ -184,3 +184,20 @@ Old plan identity, bytes, spans, receipts and admission stay unchanged.
 See [NV-A03E0B1](NV-A03E0B1-SOURCE-OWNERSHIP.md).
 
 每次编译共用一份原始源码，见 [架构记录](NV-A03E0B1-SOURCE-OWNERSHIP.md#中文说明)。
+
+
+## Original compiler-issued numeric witness / 编译器签发数值凭据
+
+Each numeric region retains its original compiler-issued digest. After
+the complete existing job preflight, executable entry points compare
+the retained digest against the verified legacy seal before starting
+kernels, even for inactive arms, zero-iteration loops and every static
+function region. A composed job checks both plans before its producer
+begins. Normal replay does not re-lower source. The comparison does not
+authenticate authorship or accept persisted/untrusted executable IR.
+[Design, boundaries and reproduction](NV-A03E0B2A-COMPILER-WITNESS.md).
+
+每个静态数值区域保留首次签发的摘要；完成原有任务预检后，在计算核开始前
+核验，包括未选分支、零次循环、所有静态函数区段及组合任务的两个计划。
+此检查不新增任意源码语义证明、外部可执行 IR 导入或持久化功能。
+[设计、边界及复跑](NV-A03E0B2A-COMPILER-WITNESS.md#中文说明)。

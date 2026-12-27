@@ -594,6 +594,7 @@ fn execute_views_with_probe_retained(
             None
         },
     };
+    verify_compiler_witness(&p.linear)?;
     let (regs, legacy) = eval_verified_mode(
         &p.linear,
         base,
@@ -939,6 +940,237 @@ pub(crate) use public_api::{run_branch_result, run_cow_result, run_ordinary_resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn runtime_a03e0b2a_public_noncommuting_compiler_witness() {
+        let l = ViewLimits::default();
+        let off = AtomicBool::new(false);
+        let mk = || Session {
+            bindings: BTreeMap::from([
+                (
+                    "A".into(),
+                    Arc::new(
+                        Value::from_owned_dense_f64(
+                            Shape::new(&[2, 2], l.legacy.value).unwrap(),
+                            vec![1., 0., 2., 1.],
+                            l.legacy.value,
+                        )
+                        .unwrap(),
+                    ),
+                ),
+                (
+                    "B".into(),
+                    Arc::new(
+                        Value::from_owned_dense_f64(
+                            Shape::new(&[2, 2], l.legacy.value).unwrap(),
+                            vec![1., 3., 0., 1.],
+                            l.legacy.value,
+                        )
+                        .unwrap(),
+                    ),
+                ),
+            ]),
+        };
+        let mut base = mk();
+        let before = base.bindings.clone();
+        take_compiler_observations();
+        take_source_ownership_count();
+        let p = compile_views_version("Y=gemm_f64(A,B);", &base, l, 4).unwrap();
+        assert_compiler_issued(1);
+        let mut bad = p.clone();
+        let inst = bad
+            .linear
+            .inst
+            .iter_mut()
+            .find(|i| matches!(i.op, Op::GemmF64 { .. }))
+            .unwrap();
+        let Op::GemmF64 { left, right, .. } = &mut inst.op else {
+            panic!("fixture GEMM")
+        };
+        std::mem::swap(left, right);
+        bad.linear.seal = fingerprint(&bad.linear);
+        bad.seal = seal(&bad);
+        assert_eq!(bad.linear.compiler_witness, p.linear.compiler_witness);
+        assert_ne!(bad.linear.seal, p.linear.seal);
+        let (old, _) = verify_views(&bad, &base, l).unwrap();
+        for (lim, code) in [
+            (
+                ViewLimits {
+                    resident: old.retained_dense_bound - 1,
+                    ..l
+                },
+                "R3_RESIDENT_LIMIT",
+            ),
+            (
+                ViewLimits {
+                    legacy: Limits {
+                        work: old.work - 1,
+                        ..l.legacy
+                    },
+                    ..l
+                },
+                "R_WORK_LIMIT",
+            ),
+            (
+                ViewLimits {
+                    legacy: Limits {
+                        payload: old.payload - 1,
+                        ..l.legacy
+                    },
+                    ..l
+                },
+                "R_PAYLOAD_LIMIT",
+            ),
+        ] {
+            assert_eq!(
+                execute_views(&bad, &mut base, lim, &off).unwrap_err().kind,
+                code
+            );
+            assert_compiler_replay(0);
+            unchanged(&base, &before);
+        }
+        assert_eq!(
+            execute_views(&bad, &mut base, l, &AtomicBool::new(true))
+                .unwrap_err()
+                .kind,
+            "R_CANCELLED"
+        );
+        assert_compiler_replay(0);
+        assert_eq!(
+            execute_views(&bad, &mut base, l, &off).unwrap_err(),
+            err("R_IR_COMPILER_WITNESS", ROOT)
+        );
+        assert_compiler_replay(0);
+        unchanged(&base, &before);
+        assert_eq!(bits(&base, "A"), [1., 0., 2., 1.].map(f64::to_bits));
+        assert_eq!(bits(&base, "B"), [1., 3., 0., 1.].map(f64::to_bits));
+        let q = compile_views_version("Y=gemm_f64(B,A);", &base, l, 4).unwrap();
+        assert_compiler_issued(1);
+        assert_ne!(p.linear.source_digest, q.linear.source_digest);
+        assert_ne!(p.seal, q.seal);
+        for (plan, wanted) in [
+            (&p, [7., 3., 2., 1.]),
+            (&q, [1., 3., 2., 7.]),
+            (&p, [7., 3., 2., 1.]),
+        ] {
+            let mut base = mk();
+            let r = execute_views(plan, &mut base, l, &off).unwrap();
+            assert_eq!(r.legacy.kernels, 1);
+            assert_eq!(bits(&base, "Y"), wanted.map(f64::to_bits));
+            assert_compiler_replay(1);
+        }
+    }
+    #[test]
+    fn runtime_a03e0b2a_literal_column_cow_span_and_binding_reseals() {
+        let l = ViewLimits::default();
+        let off = AtomicBool::new(false);
+        let mut base = Session::default();
+        base.bindings
+            .insert("A".into(), dense(2, 2, vec![1., 2., 3., 4.], l.legacy));
+        let before = base.bindings.clone();
+        take_compiler_observations();
+        take_source_ownership_count();
+        let p =
+            compile_views_version("C=A(:,1);D=cow_set_f64(A,1,1,-0);Z=-0;", &base, l, 5).unwrap();
+        assert_compiler_issued(1);
+        for variant in 0..5 {
+            let mut bad = p.clone();
+            match variant {
+                0 => {
+                    let i = bad
+                        .linear
+                        .inst
+                        .iter_mut()
+                        .find(|i| matches!(i.op, Op::Column(..)))
+                        .unwrap();
+                    let Op::Column(_, col) = &mut i.op else {
+                        panic!()
+                    };
+                    *col = 1;
+                }
+                1 => {
+                    let i = bad
+                        .linear
+                        .inst
+                        .iter_mut()
+                        .find(|i| matches!(i.op, Op::CowSet(..)))
+                        .unwrap();
+                    let Op::CowSet(_, edit) = &mut i.op else {
+                        panic!()
+                    };
+                    edit.bits = 0f64.to_bits();
+                }
+                2 => {
+                    let i = bad
+                        .linear
+                        .inst
+                        .iter_mut()
+                        .find(|i| matches!(i.op, Op::Literal(_)))
+                        .unwrap();
+                    let Op::Literal(lit) = &mut i.op else {
+                        panic!()
+                    };
+                    *lit =
+                        Literal::from_owned(lit.shape, vec![0.], l.legacy.value, i.span).unwrap();
+                }
+                3 => {
+                    let i = bad
+                        .linear
+                        .inst
+                        .iter_mut()
+                        .find(|i| matches!(i.op, Op::Column(..)))
+                        .unwrap();
+                    i.span.start += 1;
+                }
+                4 => {
+                    bad.linear
+                        .binds
+                        .iter_mut()
+                        .find(|(name, _)| name == "D")
+                        .unwrap()
+                        .1 = 0;
+                }
+                _ => unreachable!(),
+            }
+            bad.linear.seal = fingerprint(&bad.linear);
+            bad.seal = seal(&bad);
+            assert_ne!(bad.linear.seal, p.linear.seal);
+            assert_eq!(bad.linear.compiler_witness, p.linear.compiler_witness);
+            verify_views(&bad, &base, l).unwrap();
+            assert_eq!(
+                execute_views(&bad, &mut base, l, &off).unwrap_err(),
+                err("R_IR_COMPILER_WITNESS", ROOT)
+            );
+            assert_compiler_replay(0);
+            unchanged(&base, &before);
+        }
+        let mut bad = p.clone();
+        let i = bad
+            .linear
+            .inst
+            .iter_mut()
+            .find(|i| matches!(i.op, Op::Literal(_)))
+            .unwrap();
+        let Op::Literal(lit) = &mut i.op else {
+            panic!()
+        };
+        lit.value =
+            Arc::new(Value::from_owned_dense_f64(lit.shape, vec![0.], l.legacy.value).unwrap());
+        i.span.start += 1;
+        bad.linear.seal = fingerprint(&bad.linear);
+        bad.seal = seal(&bad);
+        assert_ne!(bad.linear.seal, p.linear.seal);
+        assert_eq!(
+            execute_views(&bad, &mut base, l, &off).unwrap_err().kind,
+            "R_IR_LITERAL"
+        );
+        assert_compiler_replay(0);
+        unchanged(&base, &before);
+        let r = execute_views(&p, &mut base, l, &off).unwrap();
+        assert_eq!(r.legacy.kernels, 3);
+        assert_eq!(bits(&base, "Z"), [(-0f64).to_bits()]);
+        assert_compiler_replay(1);
+    }
+
     use crate::Matrix;
     fn dense(rows: usize, cols: usize, v: Vec<f64>, l: Limits) -> Arc<Value> {
         Arc::new(Value::dense(

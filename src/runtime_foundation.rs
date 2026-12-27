@@ -585,9 +585,46 @@ struct Plan {
     source: Arc<str>,
     source_digest: [u8; 32],
     seal: [u8; 32],
+    compiler_witness: Option<[u8; 32]>,
     inputs: Vec<(String, Desc)>,
     inst: Vec<Inst>,
     binds: Vec<(String, usize)>,
+}
+// Compare only after the enclosing job's existing structural and resource
+// preflight has validated the current legacy seal. This is the original
+// compiler-issued numeric witness, not external source authentication.
+fn verify_compiler_witness(plan: &Plan) -> R<()> {
+    if plan.compiler_witness == Some(plan.seal) {
+        Ok(())
+    } else {
+        Err(err("R_IR_COMPILER_WITNESS", ROOT))
+    }
+}
+#[cfg(test)]
+thread_local! {
+    static COMPILER_ISSUES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static COMPILER_LOWERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static COMPILER_EVAL_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+#[cfg(test)]
+fn take_compiler_observations() -> (usize, usize, usize) {
+    (
+        COMPILER_ISSUES.with(|n| n.take()),
+        COMPILER_LOWERS.with(|n| n.take()),
+        COMPILER_EVAL_ENTRIES.with(|n| n.take()),
+    )
+}
+#[cfg(test)]
+fn assert_compiler_issued(issues: usize) {
+    let (actual, lowers, evals) = take_compiler_observations();
+    assert_eq!((actual, evals), (issues, 0));
+    assert!(lowers > 0);
+    assert_eq!(take_source_ownership_count(), 1);
+}
+#[cfg(test)]
+fn assert_compiler_replay(evals: usize) {
+    assert_eq!(take_compiler_observations(), (0, 0, evals));
+    assert_eq!(take_source_ownership_count(), 0);
 }
 // Immutable raw source payload. Each independent compile root owns one copy;
 // static child Plans clone this Arc, but all verifiers still check raw bytes.
@@ -1026,6 +1063,14 @@ struct Compiler {
     env: BTreeMap<String, usize>,
 }
 impl Compiler {
+    fn finish(mut self) -> Plan {
+        let seal = fingerprint(&self.plan);
+        self.plan.seal = seal;
+        self.plan.compiler_witness = Some(seal);
+        #[cfg(test)]
+        COMPILER_ISSUES.with(|n| n.set(n.get() + 1));
+        self.plan
+    }
     fn emit(&mut self, op: Op, s: Span) -> R<usize> {
         if self.plan.inst.len() >= 4096 {
             return Err(err("R_REGISTER_LIMIT", s));
@@ -1036,6 +1081,8 @@ impl Compiler {
         Ok(i)
     }
     fn lower(&mut self, e: Expr) -> R<usize> {
+        #[cfg(test)]
+        COMPILER_LOWERS.with(|n| n.set(n.get() + 1));
         let s = e.span;
         if self.plan.version == 6
             && matches!(e.kind, ExprKind::Number(_) | ExprKind::Literal { .. })
@@ -1283,6 +1330,7 @@ fn compile_ast_version(
         source,
         source_digest,
         seal: [0; 32],
+        compiler_witness: None,
         inputs,
         inst: vec![],
         binds: vec![],
@@ -1310,9 +1358,9 @@ fn compile_ast_version(
             return Err(err("R_BINDINGS", ROOT));
         }
     }
-    c.plan.seal = fingerprint(&c.plan);
-    verify_signature_version(&c.plan, &c.plan.inputs, l, version)?;
-    Ok(c.plan)
+    let plan = c.finish();
+    verify_signature_version(&plan, &plan.inputs, l, version)?;
+    Ok(plan)
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Estimate {
@@ -1530,6 +1578,8 @@ fn eval_verified_mode(
     cancel: &mut impl FnMut(Span, usize) -> R<()>,
     mut view: Option<&mut views_runtime::EvalState>,
 ) -> R<(Vec<Arc<Value>>, Receipt)> {
+    #[cfg(test)]
+    COMPILER_EVAL_ENTRIES.with(|n| n.set(n.get() + 1));
     let mut receipt = Receipt {
         estimate,
         kernels: 0,
@@ -1798,6 +1848,7 @@ fn eval_verified_mode(
 #[cfg(test)]
 fn execute(plan: &Plan, base: &mut Session, l: Limits) -> R<Receipt> {
     let estimate = verify(plan, base, l)?;
+    verify_compiler_witness(plan)?;
     let (regs, receipt) = eval_verified(plan, base, l, estimate, &mut |_, _| Ok(()))?;
     // Only success reaches any mutation. Existing input values stay borrowed
     // behind Arc; aliases bind the same immutable object.
@@ -1829,6 +1880,67 @@ mod tests {
             )
             .unwrap(),
         ))
+    }
+    #[test]
+    fn runtime_a03e0b2a_v1_original_witness_rebind_and_unissued() {
+        let l = Limits::default();
+        let mut base = Session::default();
+        base.bindings.insert("A".into(), input(1, 1, vec![1.], l));
+        base.bindings.insert("B".into(), input(1, 1, vec![2.], l));
+        let original = base.bindings.clone();
+        take_compiler_observations();
+        take_source_ownership_count();
+        let p = compile("C=A;", &base, l).unwrap();
+        assert_compiler_issued(1);
+        let mut bad = p.clone();
+        bad.binds[0].1 = 1;
+        bad.seal = fingerprint(&bad);
+        assert_eq!(bad.compiler_witness, p.compiler_witness);
+        assert_ne!(bad.seal, p.seal);
+        verify(&bad, &base, l).unwrap();
+        assert_eq!(
+            execute(&bad, &mut base, l).unwrap_err(),
+            err("R_IR_COMPILER_WITNESS", ROOT)
+        );
+        assert_compiler_replay(0);
+        let mut unissued = p.clone();
+        unissued.compiler_witness = None;
+        verify(&unissued, &base, l).unwrap();
+        assert_eq!(
+            execute(&unissued, &mut base, l).unwrap_err(),
+            err("R_IR_COMPILER_WITNESS", ROOT)
+        );
+        assert_compiler_replay(0);
+        let mut wrong = bad;
+        wrong.seal[0] ^= 1;
+        assert_eq!(
+            execute(&wrong, &mut base, l).unwrap_err().kind,
+            "R_PLAN_IDENTITY"
+        );
+        assert_compiler_replay(0);
+        assert!(base.bindings.keys().eq(original.keys()));
+        assert!(
+            original
+                .iter()
+                .all(|(n, v)| Arc::ptr_eq(v, &base.bindings[n]))
+        );
+        let q = compile("C=B;", &base, l).unwrap();
+        assert_compiler_issued(1);
+        assert_ne!(p.source_digest, q.source_digest);
+        let mut a = Session {
+            bindings: original.clone(),
+        };
+        execute(&p, &mut a, l).unwrap();
+        assert_compiler_replay(1);
+        execute(&q, &mut base, l).unwrap();
+        assert_compiler_replay(1);
+        assert!(Arc::ptr_eq(&a.bindings["C"], &original["A"]));
+        assert!(Arc::ptr_eq(&base.bindings["C"], &original["B"]));
+        let empty = compile_ast_version("", vec![], vec![], l, 7).unwrap();
+        assert_eq!(take_compiler_observations(), (1, 0, 0));
+        assert_eq!(take_source_ownership_count(), 1);
+        assert_eq!(empty.compiler_witness, Some(empty.seal));
+        verify_compiler_witness(&empty).unwrap();
     }
     #[test]
     fn runtime_r1_compiled_indexing_sparse_alias_and_transaction() {

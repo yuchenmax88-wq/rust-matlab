@@ -18,6 +18,12 @@ pub(super) struct BranchPlan {
     pub(super) span: Span,
     pub(super) join: Sig,
 }
+pub(super) fn verify_branch_witness(p: &BranchPlan) -> R<()> {
+    for region in [&p.pre, &p.yes, &p.no, &p.post] {
+        verify_compiler_witness(region)?;
+    }
+    Ok(())
+}
 struct Ast {
     pre: Vec<Stmt>,
     yes: Vec<Stmt>,
@@ -144,6 +150,7 @@ fn region(
             source: Arc::clone(source),
             source_digest,
             seal: [0; 32],
+            compiler_witness: None,
             inputs: vector(inputs),
             inst: vec![],
             binds: vec![],
@@ -166,8 +173,7 @@ fn region(
         Some((a, b)) => Some((c.lower(a)?, c.lower(b)?)),
         None => None,
     };
-    c.plan.seal = fingerprint(&c.plan);
-    Ok((c.plan, pred))
+    Ok((c.finish(), pred))
 }
 pub(super) fn output(p: &Plan) -> R<Sig> {
     let mut s: Sig = p.inputs.iter().cloned().collect();
@@ -482,6 +488,7 @@ fn execute_branch_with_probe(
 ) -> R<BranchReceipt> {
     check(probe, Checkpoint::Entry, p.span, 0)?;
     let estimate = verify_branch(p, base, l)?;
+    verify_branch_witness(p)?;
     let mut r = BranchReceipt {
         estimate,
         kernels: 0,
@@ -564,6 +571,47 @@ fn execute_branch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_a03e0b2a_legacy_v2_inactive_witness() {
+        let l = Limits::default();
+        let off = AtomicBool::new(false);
+        let mut base = Session::default();
+        base.bindings.insert("A".into(), input(1, 1, vec![1.], l));
+        base.bindings.insert("B".into(), input(1, 1, vec![2.], l));
+        base.bindings.insert("N".into(), input(1, 1, vec![1.], l));
+        let prior = base.bindings.clone();
+        take_compiler_observations();
+        take_source_ownership_count();
+        let p = compile_branch("if lt(N,2);Y=A;else;Y=B;end;", &base, l).unwrap();
+        assert_compiler_issued(4);
+        let mut bad = p.clone();
+        bad.no.binds[0].1 = bad.no.inputs.iter().position(|(n, _)| n == "A").unwrap();
+        bad.no.seal = fingerprint(&bad.no);
+        bad.seal = seal(&bad);
+        assert_ne!(bad.no.seal, p.no.seal);
+        verify_branch(&bad, &base, l).unwrap();
+        assert_eq!(
+            execute_branch(&bad, &mut base, l, &off).unwrap_err(),
+            err("R_IR_COMPILER_WITNESS", ROOT)
+        );
+        assert_compiler_replay(0);
+        unchanged(&base, &prior);
+        let mut wrong = bad.clone();
+        wrong.no.binds[0].0 = "Other".into();
+        wrong.no.seal = fingerprint(&wrong.no);
+        wrong.seal = seal(&wrong);
+        let old = verify_branch(&wrong, &base, l).unwrap_err();
+        assert_eq!(old.kind, "R2_JOIN_NAMES");
+        assert_eq!(execute_branch(&wrong, &mut base, l, &off).unwrap_err(), old);
+        assert_compiler_replay(0);
+        unchanged(&base, &prior);
+        let r = execute_branch(&p, &mut base, l, &off).unwrap();
+        assert!(r.taken_then);
+        assert!(Arc::ptr_eq(&base.bindings["Y"], &prior["A"]));
+        assert_compiler_replay(3);
+    }
+
     use crate::Matrix;
     fn input(rows: usize, cols: usize, v: Vec<f64>, l: Limits) -> Arc<Value> {
         Arc::new(Value::dense(

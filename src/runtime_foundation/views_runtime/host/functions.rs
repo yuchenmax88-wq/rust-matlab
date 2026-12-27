@@ -1422,6 +1422,13 @@ fn functions_probed(
     let q = p.verify()?;
     let base = bind_guards(&p.guards, values, None).map_err(host_error)?;
     let (fixed, r) = job_quote(p, &q, &base, pins, limits)?;
+    for frame in std::iter::once(&p.top).chain(p.frames.values()) {
+        for step in &frame.steps {
+            if let Step::Region { plan, .. } = step {
+                verify_compiler_witness(plan).map_err(failed)?;
+            }
+        }
+    }
     let mut runner = Runner {
         active: vec![base],
         fixed: &fixed,
@@ -1516,6 +1523,72 @@ pub fn execute_functions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_a03e0b2a_nested_function_witness_before_top_numeric() {
+        let v = input(vec![8., 4.]);
+        let l = JobLimits::default();
+        let off = AtomicBool::new(false);
+        let original = bits(&v[1].1);
+        let held = v[1].1.clone();
+        take_compiler_observations();
+        take_source_ownership_count();
+        let mut p = public_plan();
+        assert_compiler_issued(2);
+        let Step::Region { plan, .. } = &mut p.frames.get_mut("step").unwrap().steps[0] else {
+            panic!()
+        };
+        let issued = plan.compiler_witness;
+        let ins = plan
+            .inst
+            .iter_mut()
+            .find(|i| matches!(i.op, Op::CowSet(..)))
+            .unwrap();
+        let Op::CowSet(_, edit) = &mut ins.op else {
+            panic!()
+        };
+        edit.bits = 0f64.to_bits();
+        plan.seal = fingerprint(plan);
+        assert_eq!(plan.compiler_witness, issued);
+        assert_ne!(Some(plan.seal), issued);
+        p.seal = p.fingerprint();
+        let q = p.verify().unwrap();
+        let base = bind_guards(&p.guards, &v, None).unwrap();
+        job_quote(&p, &q, &base, &[], l).unwrap();
+        assert_eq!(
+            execute_functions(&p, &v, &[], l, &off).unwrap_err(),
+            reject("R_IR_COMPILER_WITNESS", ROOT)
+        );
+        assert_compiler_replay(0);
+        let e = execute_functions(&p, &v[..1].to_vec(), &[], l, &off).unwrap_err();
+        assert_eq!((e.code, e.kernels_started), ("R_A03B_BINDINGS", 0));
+        assert_compiler_replay(0);
+        let e = execute_functions(
+            &p,
+            &v,
+            &[],
+            JobLimits {
+                resident_bytes: 0,
+                ..l
+            },
+            &off,
+        )
+        .unwrap_err();
+        assert_eq!((e.code, e.kernels_started), ("R_A03D_BACKING_LIMIT", 0));
+        assert_compiler_replay(0);
+        let e = execute_functions(&p, &v, &[], l, &AtomicBool::new(true)).unwrap_err();
+        assert_eq!((e.code, e.kernels_started), ("R_CANCELLED", 0));
+        assert_compiler_replay(0);
+        assert!(v[1].1.same_handle(&held));
+        assert_eq!(bits(&v[1].1), original);
+        let good = public_plan();
+        assert_compiler_issued(2);
+        let r = execute_functions(&good, &v, &[], l, &off).unwrap();
+        assert_eq!((r.receipt.total_kernels, r.receipt.calls_completed), (4, 3));
+        assert!(r.get("Saved").unwrap().same_handle(&held));
+        assert_compiler_replay(3);
+    }
+
     const SOURCE: &str = "function R=step(M,S)\nKeep=S;\nS=cow_set_f64(S,2,1,-0);\nR=gemm_f64(M,S);\nend\nfunction R=twice(M,S)\nT=call(step,M,S);\nR=call(step,M,T);\nend\nSaved=X;\nY=call(twice,A,X);\n";
     fn specs() -> [InputSpec; 2] {
         [
