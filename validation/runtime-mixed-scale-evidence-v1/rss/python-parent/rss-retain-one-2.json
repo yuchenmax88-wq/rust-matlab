@@ -1,0 +1,1 @@
+{"exit": 0, "majflt": 0, "maxrss_kib": 8832, "method": "Linux os.wait4 child rusage; GNU /usr/bin/time absent", "minflt": 515, "mode": "retain-one", "run": 2, "stime_s": 0.004056, "utime_s": 0.026692999999999998}

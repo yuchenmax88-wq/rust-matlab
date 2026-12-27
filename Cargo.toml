@@ -39,3 +39,7 @@ required-features = ["runtime-foundation-experimental"]
 [[example]]
 name = "typed_mixed_host"
 required-features = ["runtime-mixed-host-experimental"]
+
+[[example]]
+name = "typed_mixed_scale"
+required-features = ["runtime-mixed-host-experimental"]

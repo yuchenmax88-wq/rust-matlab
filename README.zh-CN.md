@@ -25,12 +25,12 @@
 
 > **当前发布候选版：v1.0.0-rc.1。** Numveris（数理求真）为新项目名称，仓库名与可执行程序 `ruat` 保持不变。公开 RC 不是稳定正式版，也不等同于持续更新的 `main` 开发源码。后续开发功能不会自动进入已经分发的 RC 下载包。
 
-## 最新研发状态（2026-12-27）
+## 最新研发状态（2026-12-28）
 
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 可下载版本 | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，预发行，不是正式版。 |
-| 最新已核验代码 | [`6d2496a`](https://github.com/yuchenmax88-wq/rust-matlab/commit/6d2496abc0adfbf33703021cfbb87c690c75e0b7)：Linux 默认 733 / 运行时功能 782 项，Windows 默认 732 / 运行时功能 781 项；均零失败、两项忽略，双平台 49/49 理想数值验收，八项 CI 通过。[默认 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52102856471) · [可选功能 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52102856433)。 |
+| 最新已核验代码 | [`75d3d85`](https://github.com/yuchenmax88-wq/rust-matlab/commit/75d3d850eaa0767aff4c234431b30c421f12cbda)：C7b2 公共可选混合宿主，Linux 默认 733 / 原运行时 810 / 新宿主 815 项，各零失败、两项忽略，49/49 理想数值验收；GitHub Linux/Windows 全十项 CI 通过。[默认 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52135227467) · [可选功能 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52135227466)。 |
 | 最新实验源码能力 | NV-A01-01 显式 `--plan cow-v1`：有限二维 F64 写时复制，整矩阵别名零载荷复制，独立列写入只复制该列；旧 `calc` 与 v4 保持。Linux 及 Windows 独立 CLI 对照与八项 CI 均通过。[实验契约](docs/NV-A01-COW.md) |
 | 新增原生稀疏实验 | NV-A02-01 显式 `--plan sparse-replay-v1`，COO→CSC 后进行稀疏乘向量、同一计划两次重绑。独立 Linux 合成对照已验证 100,000×100,000 逻辑稀疏对角矩阵（仅 10 万非零项）和逐位输出，未扩大原工作量预算；Linux 和 Windows CI 的原生发行构建逐位对照均通过；[适用范围与复跑](docs/NV-A02-SPARSE.md#中文说明)。 |
 | 原生结构化分支实验 | NV-A03-01a 显式 `--plan branch-v1`：共用编译器和虚拟机、双臂静态校验、只执行选中分支并原子提交。独立 Linux 合成验证 101 次 CLI 调用、4 项内部独立检查；双平台运行时门禁通过。[范围及复跑](docs/NV-A03-BRANCH.md#中文说明)。 |
@@ -42,6 +42,7 @@
 | 编译器签发数值凭据 | NV-A03e0b2a：启动计算核前核对原始数值区域摘要，覆盖未执行区段及组合任务的两个计划。[设计与复跑](docs/NV-A03E0B2A-COMPILER-WITNESS.md#中文说明)。 |
 | 编译器签发外层控制凭据 | NV-A03e0b2b1：分支、视图、宿主、循环、函数保留首次外层摘要；完整原预检和数值凭据检查后、计算前核验。[设计与复跑](docs/NV-A03E0B2B1-CONTROL-WITNESS.md#中文说明)。 |
 | 可信源码精确对照（测试专用） | NV-A03e0b2b2：从独立提供的源码与编译规格正常编译，逐字段对照类型化 IR、字面量原始位和控制结构；不进入生产执行。[设计与复跑](docs/NV-A03E0B2B2-TRUSTED-SOURCE.md#中文说明)。 |
+| **真实规模与计划复用性能** | C7c：16,384 元素六次实际调用、100,000 元素一次调用，独立逐位核对和原有资源上限拒绝。31 组同构建配对复用编译计划中位速度比 2.0102×、1.2039×，两组通过冻结门禁。非 MATLAB 比较、非方阵求解。[实测、复跑和原始证据](docs/NV-A03E0C-C7C-SCALE-AND-REUSE.md#中文说明)。 |
 | 可选公开 Rust 混合宿主 | C7b2：有界类型构建、不可变复用计划、独立生产逻辑报价及真实稀疏→混合→重复计算 Handle 直通。[示例与验证范围](docs/NV-A03E0C-C7B2-PUBLIC-MIXED-HOST.md#中文说明)。 |
 | 可选混合执行记录（仅测试） | C7b1：共享数值、容量核算和取消执行路径；独立 24 例、210 组取消恢复；静默模式不进入可选记录方法。[证据](docs/NV-A03E0C-C7B1-OPTIONAL-RECORDING.md#中文说明)。 |
 | 不可变封存混合计划（仅测试） | C7a2：一次静态验证、真实底层共享预算、重放不重建；73 次独立旧新运行、11 个封存摘要相符。[证据](docs/NV-A03E0C-C7A2-SEALED-REPLAY.md#中文说明)。未新增公共接口。 |
@@ -56,12 +57,12 @@
 | 原生分支统一调度迁移（可选功能） | NV-A03e0c C3：原 CLI/API 与宿主分支切换到同一实际生产控制驱动器，保持原数值、错误与事务契约。[契约及复跑](docs/NV-A03E0C-C3-BRANCH-SWITCH.md#中文说明)。 |
 | 统一结构化步进（测试专用） | NV-A03e0c C2：已准入分支采用一个实际执行游标，隔离事务核验原取消、保留及回滚行为；未切换生产入口。[契约及复跑](docs/NV-A03E0C-C2-COMMON-STEP.md#中文说明)。 |
 | 类型化控制图静态投影（测试专用） | NV-A03e0c C1：分支、循环和函数共用内部控制图验证表示，保留原计划、逐区域报价、引用与控制边；未改变生产调度。[契约及复跑](docs/NV-A03E0C-C1-STATIC-PROJECTION.md#中文说明)。 |
-| 下一阶段 C7c（仅设计） | [规划门禁](docs/NV-A03E0C-C7-PUBLIC-MIXED-DESIGN.md#中文规划)：更广调用者构造、跨阶段规模及同构建静默性能/内存验收，尚未完成。 |
+| 下一阶段：统一混合运行时的一等 CSC（仅设计） | 将规范 CSC 作为不可变输入、循环携带和函数形参，原生 SpMV 在同一调度执行器复用，不稠密化；容量、矩形稀疏模式、原生所有者与事务回滚独立验收。未验收不宣称新计算能力。 |
 | 最新总体规划 | [全功能域架构与研发门禁](docs/NUMVERIS-ARCHITECTURE-AND-GATES.zh-CN.md)：18 个功能域、12 个优先工程场景、P0–P4 五阶段。 |
 | 统一结构化控制调度专项规划（仅设计） | [E0c 类型化控制图与调度器](docs/NV-A03E0C-CONTROL-GRAPH.zh-CN.md)：基线冻结后七个逐层门禁，分支、循环、函数依次迁入同一调度器，严格保持旧行为；文档不代表功能已实现。 |
 | 性能研究 | [独立计时证据](docs/NUMVERIS-NV00-EVIDENCE.zh-CN.md)：固定的三组小型方阵 CLI 算例，同机新旧版本配对中位速度比的几何均值 2.055463×；不是 MATLAB 对比。 |
 
-**新增可选 Rust 宿主示例（C7b2）：** `cargo run --locked --offline --release --features runtime-mixed-host-experimental --example typed_mixed_host`。[公开接口与验收](docs/NV-A03E0C-C7B2-PUBLIC-MIXED-HOST.md#中文说明)。
+**新增可选 Rust 宿主示例（C7b2）：** `cargo run --locked --offline --release --features runtime-mixed-host-experimental --example typed_mixed_host`。[公开接口与验收](docs/NV-A03E0C-C7B2-PUBLIC-MIXED-HOST.md#中文说明)。 **新增 C7c 规模与计时验证：** `cargo run --locked --offline --release --features runtime-mixed-host-experimental --example typed_mixed_scale -- check --tier core`。[独立复跑和证据](docs/NV-A03E0C-C7C-SCALE-AND-REUSE.md#中文说明)。
 
 **当前研发重心：** 统一原生值模型、可复用执行计划、写时复制、稀疏数据、结构化控制流、有界循环与函数调用帧、阶段间强类型数据绑定和受控数值后端，逐步合并图与物理求解契约。未合入、未验收的候选不列作已实现能力。首页按已验证的源码阶段更新；详见[研发记录](docs/PROGRESS.md)、[主线提交](https://github.com/yuchenmax88-wq/rust-matlab/commits/main/)和[实时 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions)。
 
@@ -168,7 +169,7 @@ Windows 原生命令行为 `target\release\ruat.exe`。也可参照[公开 RLC �
 | --- | --- |
 | **公开 RC：Linux x86-64** | 默认 623 项通过、0 失败、2 忽略；49/49 独立数值验收。独立可选 MAT5 配置 627/0/2。原同机搬移调用通过，22 项固定 Node/WASM 检查通过。 |
 | **公开 RC：Windows x64** | 原 12 套原生便携测试通过；同一主机两次独立冷构建及 ZIP 组装逐字节一致。实际 5 V RC 工作流显示 501 个样点、5 ms 末值约 4.96631 V；工作台点值检查通过，固定参考未核验。 |
-| **RC 后最新已核验主线（2026-12-27）** | [`6d2496a`](https://github.com/yuchenmax88-wq/rust-matlab/commit/6d2496abc0adfbf33703021cfbb87c690c75e0b7)：Linux 默认 733/0/2、可选运行时 782/0/2；Windows 默认 732/0/2、可选运行时 781/0/2；双端 49/49 理想验收、8 项 CI 成功；实际 Node/WASM FFT 17 组、8,074 位值、7 拒绝。[C5 契约及复跑](docs/NV-A03E0C-C5-FUNCTION-SWITCH.md#中文说明)。 |
+| **RC 后最新已核验代码（2026-12-28）** | [`75d3d85`](https://github.com/yuchenmax88-wq/rust-matlab/commit/75d3d850eaa0767aff4c234431b30c421f12cbda)：C7b2 Linux/Windows 全十项 CI 通过；C7c 已在相同生产源码完成可复算的规模与独立计时。[实测与复跑](docs/NV-A03E0C-C7C-SCALE-AND-REUSE.md#中文说明)。实际 Node/WASM FFT 仍为 17 组、8,074 位值、7 拒绝。 |
 
 [发行证据](docs/RELEASE-1.0.0-rc.1.md) · [验收准则](docs/ACCEPTANCE.md) · [研发进度](docs/PROGRESS.md) · [RC 后开发](docs/POST_RC_DEVELOPMENT.md)
 

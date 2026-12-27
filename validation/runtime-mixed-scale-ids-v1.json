@@ -1,0 +1,70 @@
+{
+  "baseline": "75d3d850eaa0767aff4c234431b30c421f12cbda",
+  "ref_log_sha256": "4fa8e40b62998ba614849d8c08640f0b60aa3d353d3f6936d1d5eee601f161d4",
+  "verified": [
+    {
+      "m": 128,
+      "L": 0,
+      "request_id": "7ad8ea95d6d4a5355a5f7099a36a64fd22a6e2791d1611996e97bbb2aaba81fd",
+      "structure_id": "f3482b81f6516fb3442a6a6a345ec2eaf3c9f6edd7c8555be1f339a3c358a7ff",
+      "price_id": "d4c2f2b5a1f310a1984905376c453bb0a0f43d5c219168d1ccb2b9cb5f6bb921"
+    },
+    {
+      "m": 128,
+      "L": 6,
+      "request_id": "3a31b0c22c3222c5e80e62751ef101bf770cd9f6d749bc65e31b251e22aa4b2e",
+      "structure_id": "553ee398e548a1d4f8e5d1c1ef17098926a5f054f58fef98b75edc3045db2774",
+      "price_id": "542b9d7144ba3f2f0bab17b10bc34c5ca554fde267a8409d60f2b019b1ef9c15"
+    },
+    {
+      "m": 4096,
+      "L": 1,
+      "request_id": "4e39534265eae965993cc6da525b4ca56334288a281bf5337dbe47c651d14cba",
+      "structure_id": "c3ef03096338a42f8409d6c7a1dcb559d83e4cf068b02ba9e1480f27e25b44a0",
+      "price_id": "617c5bdcaee81a0affc19d8a9be10b21ad442766b431f04f57dcc870e38e82f7"
+    },
+    {
+      "m": 4096,
+      "L": 6,
+      "request_id": "fefead61608c4b2f6c1500b3eba872d942a5a34e42118ef54adbbed711b83806",
+      "structure_id": "7bf775077063e7a4332583beaed6f9df33e4390afb20e89418fac5108b9dd144",
+      "price_id": "dc90324fdf4e9e7ccf0febef46e4c0c2171926bb54291ae6eb2d834c70709c24"
+    },
+    {
+      "m": 16384,
+      "L": 6,
+      "request_id": "c0d68140c9bf447cc8b1fd8a40db18f837f39de2a8a5faf222a5ba2691f19204",
+      "structure_id": "501648619eaef0224f08851b61b44fa682e0ae2a4c63e0a5e278efd99414f4e3",
+      "price_id": "71f6a58d24cb4755a49550121d750963a6b6890103d8589342f84cc6fe324c20"
+    },
+    {
+      "m": 100000,
+      "L": 1,
+      "request_id": "953ee973e3e6dc075c791f26601baba69c0d521e0a80bc5382b7cbc7fd8b426d",
+      "structure_id": "168b355ba58414cdf08dc4f0d2fcd1d4b122df2909f541561d9baf680fa6ebcd",
+      "price_id": "1c8ddf3527a8a9ae8cc210185c5498b2f0d6aca79c271bce32958ec0e386c45c"
+    },
+    {
+      "m": 100000,
+      "L": 2,
+      "request_id": "39a43ae9e2898d3735471c6863ffe54f9d9b4cf1a378c223b70607d690daa7ca",
+      "structure_id": "1be5b8cf127ca9dd47a0364dc553dbe635963a414755cfe3ae17f57a40aae3c6",
+      "price_id": "4d7aabb7264d6a87617086e75ee6721c8189ac6ee3cba35305f32be67974b445"
+    },
+    {
+      "m": 33259,
+      "L": 6,
+      "request_id": "41d240d73a27c8ab5555767f07f86c935854e7f50cb1ba999f28080d126a4292",
+      "structure_id": "105b4109df54a585fc153f931e9626929c5af275b120cc341664cb94cbb2c613",
+      "price_id": "4699b76c5c960eec8aa645466b6e187445393a004d492fe7c8de2b30dab104e9"
+    },
+    {
+      "m": 33260,
+      "L": 6,
+      "request_id": "8ad61de7e22b66f3977d6ace3e1be5f495ca11b02fe5c6a6d8a4e5ec7a647645",
+      "structure_id": "4e61fe8d73d047c1965df9920067b172c79d44b4a7ccf059340399b956fc5625",
+      "price_id": "a2123a25fda038d746b1b1fec51054a70caf7233b2dd9cefeb0f1d0d5f959807"
+    }
+  ],
+  "shape_refusals": 2
+}

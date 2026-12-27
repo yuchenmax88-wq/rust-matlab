@@ -1,0 +1,1 @@
+C7C_WAIT4|exit=0|maxrss_kib=1604|minflt=316|majflt=0

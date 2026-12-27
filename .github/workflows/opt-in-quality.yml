@@ -139,3 +139,8 @@ jobs:
           cargo test --locked --offline --features runtime-mixed-host-experimental
           cargo build --locked --offline --release --features runtime-mixed-host-experimental --example typed_mixed_host
           target/mixed-host-opt-in/release/examples/typed_mixed_host${{ matrix.suffix }}
+          cargo build --locked --offline --release --features runtime-mixed-host-experimental --example typed_mixed_scale
+          target/mixed-host-opt-in/release/examples/typed_mixed_scale${{ matrix.suffix }} check --tier core --evidence-dir c7c-ci-core
+          python -I -B validation/runtime-mixed-scale-v1.py core c7c-ci-core
+          target/mixed-host-opt-in/release/examples/typed_mixed_scale${{ matrix.suffix }} check --tier boundary --evidence-dir c7c-ci-boundary
+          python -I -B validation/runtime-mixed-scale-v1.py boundary c7c-ci-boundary

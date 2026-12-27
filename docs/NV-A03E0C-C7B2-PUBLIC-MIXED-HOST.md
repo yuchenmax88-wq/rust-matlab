@@ -79,3 +79,7 @@ Linux 实际修正后的精确源码通过新特性全目标严格 Clippy 与完
 初次旧版门禁发现一个程序仅因条件编译换行后源码位置变化而出现构建身份和两个源码位置字节差异，因此暂缓。通过恢复单行等价条件，不更改方法逻辑、不放宽二进制比对。修正后的精确源码两次 Linux 完整构建通过：默认 733、旧实验 810 项测试，各零失败、2 忽略；49/49 数值验收、实际离线 WASM/Node FFT 8,074 位分量相符，旧 7 个发行产物逐字节一致。17 组旧 CLI 原始响应、独立宿主、131,072 字节原始输入边界也一致。C7b1、C7a2、C7a1、C6b/C6c 及早期 1,447 次任务真实回归均在修正源码上重跑一致，不修改任何冻结预期。
 
 公开代码能运行上述检查和示例，独立保留算例、实际入口计数和原始轨迹另有隔离验证程序。尚未声称比 MATLAB 更快或更省内存；后续 C7c 扩大真实规模与组合对照，并使用同构建、同精度测量。
+
+**Subsequent CI confirmation (2026-12-28):** all ten jobs completed successfully for the exact published C7b2 commit [75d3d85](https://github.com/yuchenmax88-wq/rust-matlab/commit/75d3d850eaa0767aff4c234431b30c421f12cbda), including the new mixed-host example on Linux and Windows. [Default](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52135227467) · [Opt-in](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52135227466). [C7c actual scale and compile reuse](NV-A03E0C-C7C-SCALE-AND-REUSE.md) now verifies the same production API over larger vectors and separately measured timing.
+
+**后续 CI 确认（2026-12-28）：** 精确公开提交 [75d3d85](https://github.com/yuchenmax88-wq/rust-matlab/commit/75d3d850eaa0767aff4c234431b30c421f12cbda) 的十项 Linux/Windows GitHub CI 已全部通过，包括双平台混合宿主示例。[C7c 实际规模与复用计时](NV-A03E0C-C7C-SCALE-AND-REUSE.md#中文说明) 在相同生产接口上完成了更大元素规模的验收。
