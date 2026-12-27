@@ -440,7 +440,7 @@ pub(super) struct Dense {
     quote: Quote,
 }
 impl Dense {
-    pub fn from_owned_f64(shape: Shape, values: Vec<f64>, p: Policy) -> R<Self> {
+    #[rustfmt::skip]    pub fn from_owned_f64(shape: Shape, values: Vec<f64>, p: Policy, #[cfg(feature="runtime-mixed-array-experimental")] array:bool) -> R<Self> { #[cfg(feature="runtime-mixed-array-experimental")] if array { shape.checked_array(p)?; } else if shape.axes().len()!=2 || shape.logical()==0 { return Err(Reject::LegacyShape); } #[cfg(not(feature="runtime-mixed-array-experimental"))]
         if shape.axes().len() != 2 || shape.logical() == 0 {
             return Err(Reject::LegacyShape);
         }
@@ -1040,8 +1040,8 @@ impl Value {
         }
         Ok(values)
     }
-    pub fn from_owned_dense_f64(shape: Shape, values: Vec<f64>, p: Policy) -> R<Self> {
-        Dense::from_owned_f64(shape, values, p).map(Self::dense)
+    #[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)]    pub fn from_owned_dense_f64(shape: Shape, values: Vec<f64>, p: Policy) -> R<Self> {
+        Dense::from_owned_f64(shape, values, p, #[cfg(feature="runtime-mixed-array-experimental")] false).map(Self::dense)
     }
     pub fn dense_f64_at(&self, coords: &[u64]) -> R<&f64> {
         match self {
@@ -1692,11 +1692,23 @@ mod tests {
         excessive.extend_from_slice(&x);
         assert!(excessive.capacity() > x.len());
         assert_eq!(
-            Dense::from_owned_f64(sh, excessive, p),
+            Dense::from_owned_f64(
+                sh,
+                excessive,
+                p,
+                #[cfg(feature = "runtime-mixed-array-experimental")]
+                false
+            ),
             Err(Reject::PayloadLimit)
         );
         assert_eq!(
-            Dense::from_owned_f64(sh, vec![0.; 3], p),
+            Dense::from_owned_f64(
+                sh,
+                vec![0.; 3],
+                p,
+                #[cfg(feature = "runtime-mixed-array-experimental")]
+                false
+            ),
             Err(Reject::Length)
         );
         let wrong = Value::dense(
@@ -1715,7 +1727,16 @@ mod tests {
             Err(ViewReject::Value(Reject::LegacyType))
         );
         let bad = exact(&[0, 0x7ff8000000000042, 0, 0]);
-        assert_eq!(Dense::from_owned_f64(sh, bad, p), Err(Reject::NonFinite));
+        assert_eq!(
+            Dense::from_owned_f64(
+                sh,
+                bad,
+                p,
+                #[cfg(feature = "runtime-mixed-array-experimental")]
+                false
+            ),
+            Err(Reject::NonFinite)
+        );
         let inert = Value::dense(
             Dense::from_wire(
                 sh,
@@ -1739,15 +1760,41 @@ mod tests {
         assert_eq!(bits(got), extremes);
         let q = Shape::new(&[1, 1], p).unwrap();
         assert_ne!(
-            Dense::from_owned_f64(q, vec![0.], p).unwrap(),
-            Dense::from_owned_f64(q, vec![-0.], p).unwrap()
+            Dense::from_owned_f64(
+                q,
+                vec![0.],
+                p,
+                #[cfg(feature = "runtime-mixed-array-experimental")]
+                false
+            )
+            .unwrap(),
+            Dense::from_owned_f64(
+                q,
+                vec![-0.],
+                p,
+                #[cfg(feature = "runtime-mixed-array-experimental")]
+                false
+            )
+            .unwrap()
         );
         assert_eq!(
-            Dense::from_owned_f64(Shape::new(&[1], p).unwrap(), vec![1.], p),
+            Dense::from_owned_f64(
+                Shape::new(&[1], p).unwrap(),
+                vec![1.],
+                p,
+                #[cfg(feature = "runtime-mixed-array-experimental")]
+                false
+            ),
             Err(Reject::LegacyShape)
         );
         assert_eq!(
-            Dense::from_owned_f64(Shape::new(&[0, 1], p).unwrap(), vec![], p),
+            Dense::from_owned_f64(
+                Shape::new(&[0, 1], p).unwrap(),
+                vec![],
+                p,
+                #[cfg(feature = "runtime-mixed-array-experimental")]
+                false
+            ),
             Err(Reject::LegacyShape)
         );
         eprintln!(
@@ -1761,4 +1808,131 @@ thread_local! {static CSC_VALIDATE_CALLS:std::cell::Cell<u64>=const{std::cell::C
 #[cfg(all(test, feature = "runtime-mixed-csc-experimental"))]
 pub(crate) fn take_csc_validate_calls() -> u64 {
     CSC_VALIDATE_CALLS.with(std::cell::Cell::take)
+}
+
+#[cfg(feature = "runtime-mixed-array-experimental")]
+impl Shape {
+    pub(crate) fn checked_array(&self, p: Policy) -> R<()> {
+        let rank = usize::from(self.rank);
+        if !(1..=8).contains(&rank) {
+            return Err(Reject::Rank);
+        }
+        let axes = &self.axes[..rank];
+        if axes.contains(&0) || self.axes[rank..].iter().any(|&x| x != 0) {
+            return Err(Reject::Axis);
+        }
+        if Self::new(axes, p)? != *self {
+            return Err(Reject::ShapeOverflow);
+        }
+        if self.logical > p.max_dense {
+            return Err(Reject::DenseLimit);
+        }
+        Ok(())
+    }
+}
+#[cfg(feature = "runtime-mixed-array-experimental")]
+impl Value {
+    /// Native physical owner borrow and verified affine metadata; no scan/copy.
+    pub(crate) fn array_backing(&self, p: Policy) -> views::VResult<(&[f64], DenseBacking)> {
+        match self {
+            Self::Dense(d) => views::array_owned_info(d, p),
+            Self::DenseView(v) => v.array_info(p),
+            _ => Err(Reject::LegacyType.into()),
+        }
+    }
+    pub(crate) fn array_f64_span(&self, p: Policy, cap: u64) -> views::VResult<&[f64]> {
+        let (lanes, info) = self.array_backing(p)?;
+        if info.capacity > cap {
+            return Err(ViewReject::ResidentLimit);
+        }
+        views::array_span_from_info(lanes, info)
+    }
+}
+
+#[cfg(all(test, feature = "runtime-mixed-array-experimental"))]
+impl Shape {
+    pub(crate) fn forged_array_test(rank: u8, axes: [u64; 8], logical: u64) -> Self {
+        Self {
+            rank,
+            axes,
+            logical,
+        }
+    }
+}
+
+#[cfg(feature = "runtime-mixed-array-experimental")]
+impl Value {
+    pub(crate) fn view_slice_nd(
+        &self,
+        axis: usize,
+        start: u64,
+        len: u64,
+        step: i64,
+        p: Policy,
+        resident: u64,
+    ) -> views::VResult<Self> {
+        let b = views::ViewBudget { value: p, resident };
+        Ok(Self::DenseView(
+            self.as_view(b)?.slice(axis, start, len, step, b)?,
+        ))
+    }
+    pub(crate) fn view_permute_nd(
+        &self,
+        order: &[usize],
+        p: Policy,
+        resident: u64,
+    ) -> views::VResult<Self> {
+        let b = views::ViewBudget { value: p, resident };
+        Ok(Self::DenseView(self.as_view(b)?.permute(order, b)?))
+    }
+    pub(crate) fn view_reshape_nd(
+        &self,
+        axes: &[u64],
+        p: Policy,
+        resident: u64,
+    ) -> views::VResult<Self> {
+        let b = views::ViewBudget { value: p, resident };
+        Ok(Self::DenseView(self.as_view(b)?.reshape(axes, b)?))
+    }
+}
+
+#[cfg(feature = "runtime-mixed-array-experimental")]
+impl Value {
+    pub(crate) fn checked_array_span(lanes: &[f64], info: DenseBacking) -> views::VResult<&[f64]> {
+        views::array_span_from_info(lanes, info)
+    }
+    pub(crate) fn materialize_array(
+        &self,
+        p: Policy,
+        resident: u64,
+        cap: u64,
+        #[cfg(test)] note: impl FnMut(bool),
+    ) -> views::VResult<(Self, u64, u64, u64)> {
+        let shape = self.shape();
+        shape.checked_array(p)?;
+        let b = views::ViewBudget { value: p, resident };
+        let needed = times(shape.logical(), 8)?;
+        if cap != needed {
+            return Err(ViewReject::Layout);
+        }
+        let view = self.as_view(b)?;
+        let values = view.gather_native_f64(
+            b,
+            #[cfg(test)]
+            note,
+        )?;
+        let copied = u64::try_from(std::mem::size_of_val(values.as_slice()))
+            .map_err(|_| ViewReject::Overflow)?;
+        let ptr = values.as_ptr();
+        let result = Self::dense(Dense::from_owned_f64(shape, values, p, true)?);
+        let (lanes, info) = result.array_backing(p)?;
+        if copied != needed
+            || info.capacity != needed
+            || lanes.as_ptr() != ptr
+            || result.shares_dense_backing(self)
+        {
+            return Err(ViewReject::Layout);
+        }
+        Ok((result, shape.logical(), copied, info.capacity))
+    }
 }

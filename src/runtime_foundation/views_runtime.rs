@@ -156,7 +156,7 @@ fn finish_view_plan(version: u32, linear: Plan, guards: Vec<InputGuard>) -> View
     issue_control_witness(&mut p.control_witness, p.seal);
     p
 }
-fn verify_views(p: &ViewPlan, base: &Session, l: ViewLimits) -> R<(ViewEstimate, Vec<u64>)> {
+#[rustfmt::skip] fn verify_views(p: &ViewPlan, base: &Session, l: ViewLimits) -> R<(ViewEstimate, Vec<u64>)> {
     let q = &p.linear;
     if !matches!((p.version, q.version), (3, 1) | (4, 4) | (5, 5) | (6, 6))
         || p.guards.len() > 128
@@ -223,7 +223,7 @@ fn verify_views(p: &ViewPlan, base: &Session, l: ViewLimits) -> R<(ViewEstimate,
                 n
             }
             Op::MakeCsc { .. } => 0,
-            Op::NativeCoo(..) | Op::NativeSpmv(..) => return Err(err("R_PLAN_PROFILE", s)),
+            Op::NativeCoo(..) | Op::NativeSpmv(..) => return Err(err("R_PLAN_PROFILE", s)), #[cfg(feature = "runtime-mixed-array-experimental")] Op::ArrayTransform { .. } => return Err(err("R_PLAN_PROFILE", s)),
         };
         match &ins.op {
             Op::MakeCsc { source, .. } | Op::Spmv { rhs: source, .. } => {
@@ -336,16 +336,16 @@ impl EvalState {
         self.storage.cow_written_bytes = checked_add(self.storage.cow_written_bytes, written, s)?;
         Ok(result)
     }
-    pub(super) fn gemm(
+    #[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)]    pub(super) fn gemm(
         &mut self,
         (at, left, right): (usize, usize, usize),
         (a, b): (&Value, &Value),
         l: Limits,
-        (s, k): (Span, usize),
+        (s, k): (Span, usize), #[cfg(feature = "runtime-mixed-array-experimental")] array:Option<&array_proof::ArrayExecution>,
     ) -> R<Value> {
-        (|| -> R<Value> {
-            let (ad, ab) = inspect(a, l, s)?;
-            let (bd, bb) = inspect(b, l, s)?;
+        (|| -> R<Value> { #[cfg(feature = "runtime-mixed-array-experimental")] let a_array=if let Some(p)=array{Some(p.check(a,None,array_proof::MetaSite::GemmOperand,s)?)}else{None}; #[cfg(feature = "runtime-mixed-array-experimental")] let b_array=if let Some(p)=array{Some(p.check(b,None,array_proof::MetaSite::GemmOperand,s)?)}else{None};
+            #[cfg(feature = "runtime-mixed-array-experimental")] let (ad,ab)=if let Some((_,info))=a_array{(Desc{kind:Kind::DenseF64,shape:info.shape,nnz:0},Some(info))}else{inspect(a,l,s)?}; #[cfg(not(feature = "runtime-mixed-array-experimental"))] let (ad, ab) = inspect(a, l, s)?;
+            #[cfg(feature = "runtime-mixed-array-experimental")] let (bd,bb)=if let Some((_,info))=b_array{(Desc{kind:Kind::DenseF64,shape:info.shape,nnz:0},Some(info))}else{inspect(b,l,s)?}; #[cfg(not(feature = "runtime-mixed-array-experimental"))] let (bd, bb) = inspect(b, l, s)?;
             let ab = ab.ok_or(err("R4_GEMM_TYPE", s))?;
             let bb = bb.ok_or(err("R4_GEMM_TYPE", s))?;
             if ab.capacity > self.bounds[left] || bb.capacity > self.bounds[right] {
@@ -355,10 +355,10 @@ impl EvalState {
             if q.output_bytes as u64 != self.bounds[at] {
                 return Err(err("R4_GEMM_RESOURCE", s));
             }
-            let ar = a
+            #[cfg(feature = "runtime-mixed-array-experimental")] let ar=if let Some((lanes,info))=a_array{Value::checked_array_span(lanes,info)}else{a.dense_canonical_f64(l.value,self.bounds[left])}.map_err(|_|err("R4_GEMM_LAYOUT",s))?; #[cfg(not(feature = "runtime-mixed-array-experimental"))] let ar = a
                 .dense_canonical_f64(l.value, self.bounds[left])
                 .map_err(|_| err("R4_GEMM_LAYOUT", s))?;
-            let br = b
+            #[cfg(feature = "runtime-mixed-array-experimental")] let br=if let Some((lanes,info))=b_array{Value::checked_array_span(lanes,info)}else{b.dense_canonical_f64(l.value,self.bounds[right])}.map_err(|_|err("R4_GEMM_LAYOUT",s))?; #[cfg(not(feature = "runtime-mixed-array-experimental"))] let br = b
                 .dense_canonical_f64(l.value, self.bounds[right])
                 .map_err(|_| err("R4_GEMM_LAYOUT", s))?;
             if !std::ptr::eq(
@@ -379,7 +379,7 @@ impl EvalState {
             {
                 return Err(err("R4_GEMM_LAYOUT", s));
             }
-            let actual = ordinary::ordinary_f64_v1_typed(
+            #[cfg(all(test,feature="runtime-mixed-array-experimental"))] if array.is_some(){array_proof::observer::update(|o|o.gemm_native_entries+=1);} let actual = ordinary::ordinary_f64_v1_typed(
                 ordinary_dims(ad, s)?,
                 ar,
                 ordinary_dims(bd, s)?,
@@ -466,16 +466,16 @@ impl EvalState {
         }
         Ok(n)
     }
-    #[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)] #[cfg_attr(feature="runtime-mixed-csc-experimental",expect(clippy::too_many_arguments,reason="feature-only invocation proof accompanies the existing evaluator boundary"))]    pub(super) fn observe(
+    #[cfg_attr(any(all(test, feature = "runtime-mixed-csc-experimental"),feature="runtime-mixed-array-experimental"), rustfmt::skip)] #[cfg_attr(feature="runtime-mixed-csc-experimental",expect(clippy::too_many_arguments,reason="feature-only invocation proof accompanies the existing evaluator boundary"))]    pub(super) fn observe(
         &mut self,
         at: usize,
         ins: &Inst,
         regs: &[Arc<Value>],
         value: &Arc<Value>,
         l: Limits,
-        k: usize, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:Option<&csc_proof::CscExecution<'_>>,
+        k: usize, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:Option<&csc_proof::CscExecution<'_>>, #[cfg(feature = "runtime-mixed-array-experimental")] array:Option<&array_proof::ArrayExecution>,
     ) -> R<Desc> {
-        let s = ins.span; #[cfg(feature = "runtime-mixed-csc-experimental")] if let Some(csc)=csc && (ins.desc.kind==Kind::CscF64 || matches!(value.as_ref(),Value::SparseCsc(_))) { if !matches!(ins.op,Op::Input(_)) { return Err(failure("C8_CSC_PROVENANCE",s,k)); } let cap=self.bounds.get(at).copied().ok_or(failure("C8_CSC_PROVENANCE",s,k))?; let got=csc.check(value,Some((ins.desc,cap)),s).map_err(|mut f|{f.kernels_started=k;f})?; return Ok(Desc{kind:Kind::CscF64,shape:value.shape(),nnz:got.nnz}); }
+        let s = ins.span; #[cfg(feature = "runtime-mixed-array-experimental")] if let Some(array)=array {return self.observe_array(at,ins,regs,value,array).map_err(|mut f|{f.kernels_started=k;f});} #[cfg(feature = "runtime-mixed-csc-experimental")] if let Some(csc)=csc && (ins.desc.kind==Kind::CscF64 || matches!(value.as_ref(),Value::SparseCsc(_))) { if !matches!(ins.op,Op::Input(_)) { return Err(failure("C8_CSC_PROVENANCE",s,k)); } let cap=self.bounds.get(at).copied().ok_or(failure("C8_CSC_PROVENANCE",s,k))?; let got=csc.check(value,Some((ins.desc,cap)),s).map_err(|mut f|{f.kernels_started=k;f})?; return Ok(Desc{kind:Kind::CscF64,shape:value.shape(),nnz:got.nnz}); }
         let (d, b) = inspect(value, l, s).map_err(|mut f| {
             f.kernels_started = k;
             f
@@ -626,7 +626,7 @@ fn execute_views_with_probe_retained(
                 Ok(())
             }
         },
-        Some(&mut state), #[cfg(feature = "runtime-mixed-csc-experimental")] None,
+        Some(&mut state), #[cfg(feature = "runtime-mixed-csc-experimental")] None, #[cfg(feature = "runtime-mixed-array-experimental")] None,
     )?;
     if probe(Point::BeforeCommit, legacy.kernels) {
         return Err(failure("R_CANCELLED", ROOT, legacy.kernels));
@@ -2272,3 +2272,9 @@ mod tests {
 
 #[cfg(feature = "runtime-mixed-csc-experimental")]
 pub(super) mod csc_proof;
+
+#[cfg(feature = "runtime-mixed-array-experimental")]
+pub(super) mod array_proof;
+
+#[cfg(feature = "runtime-mixed-array-experimental")]
+mod array_runtime;

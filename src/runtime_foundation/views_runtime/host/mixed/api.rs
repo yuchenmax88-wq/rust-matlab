@@ -475,3 +475,6 @@ impl fmt::Debug for MixedDefinitionV1 {
 
 #[cfg(feature = "runtime-mixed-csc-experimental")]
 pub(in super::super) mod csc;
+
+#[cfg(feature = "runtime-mixed-array-experimental")]
+pub(in super::super) mod array;

@@ -216,12 +216,12 @@ pub(in super::super) struct CscProductionPlan {
     witness: Option<[u8; 32]>,
 }
 impl CscProductionPlan {
-    pub(in super::super) fn new(
+    #[rustfmt::skip]    pub(in super::super) fn new(
         structural: sealed::VerifiedMixedPlanV1,
         compile: MixedCompileQuoteV1,
     ) -> M<Self> {
         let extra = Extras::derive(structural.core())?;
-        let common = actual_price_common(&structural, compile, Some(&extra))?;
+        let common = actual_price_common( &structural, compile, Some(&extra), #[cfg(feature = "runtime-mixed-array-experimental")] None, )?;
         let price = MixedCscPriceV1 {
             common,
             canonical_admission_work: extra.canonical_admission_work,

@@ -184,20 +184,20 @@ fn price_digest(structural: [u8; 32], price: &MixedPriceV1) -> M<[u8; 32]> {
     }
     Ok(h.finish())
 }
-fn actual_price(p: &sealed::VerifiedMixedPlanV1, compile: MixedCompileQuoteV1) -> M<MixedPriceV1> {
+#[rustfmt::skip] fn actual_price(p: &sealed::VerifiedMixedPlanV1, compile: MixedCompileQuoteV1) -> M<MixedPriceV1> {
     actual_price_common(
         p,
         compile,
         #[cfg(feature = "runtime-mixed-csc-experimental")]
-        None,
+        None, #[cfg(feature="runtime-mixed-array-experimental")] None,
     )
 }
-fn actual_price_common(
+#[rustfmt::skip] fn actual_price_common(
     p: &sealed::VerifiedMixedPlanV1,
     compile: MixedCompileQuoteV1,
-    #[cfg(feature = "runtime-mixed-csc-experimental")] extra: Option<&csc::Extras>,
+    #[cfg(feature = "runtime-mixed-csc-experimental")] extra: Option<&csc::Extras>, #[cfg(feature="runtime-mixed-array-experimental")] array:Option<&array::Extras>,
 ) -> M<MixedPriceV1> {
-    let core = p.core();
+    let core = p.core(); #[cfg(feature="runtime-mixed-array-experimental")] need((core.catalog().profile()==3)==array.is_some(),"C7_PRICE_IDENTITY")?;
     #[cfg(feature = "runtime-mixed-csc-experimental")]
     need(
         (core.catalog().profile() == 2) == extra.is_some(),
@@ -205,17 +205,17 @@ fn actual_price_common(
     )?;
     let q = p.template();
     need(
-        compile == compile_price(core.source.len())? && q.ingress == 0,
+        compile == { #[cfg(feature="runtime-mixed-array-experimental")] {if array.is_some(){array::compile_price_array(core.source.len())?}else{compile_price(core.source.len())?}} #[cfg(not(feature="runtime-mixed-array-experimental"))] {compile_price(core.source.len())?} } && q.ingress == 0,
         "C7_PRICE_IDENTITY",
     )?;
     let root = core.stat.graph.block(Id { def: 0, step: 0 })?;
     let final_block = core.stat.graph.block(core.stat.finish)?;
     let mut input_records = 0;
-    let mut numeric_hash_bytes = 0;
+    let mut numeric_hash_bytes = 0; #[cfg(feature="runtime-mixed-array-experimental")] let mut array_numeric_blocks=0;
     let mut max_region_instructions = 0;
     for plan in core.plans.values() {
         input_records = plus(input_records, num(plan.inputs.len())?)?;
-        max_region_instructions = max_region_instructions.max(num(plan.inst.len())?);
+        max_region_instructions = max_region_instructions.max(num(plan.inst.len())?); #[cfg(feature="runtime-mixed-array-experimental")] if array.is_some(){let(b,k)=array::numeric_hash_stats(plan)?;numeric_hash_bytes=plus(numeric_hash_bytes,b)?;array_numeric_blocks=plus(array_numeric_blocks,k)?;continue;}
         numeric_hash_bytes = plus(numeric_hash_bytes, 178)?;
         for (name, _) in &plan.inputs {
             numeric_hash_bytes = plus(numeric_hash_bytes, plus(147, num(name.len())?)?)?;
@@ -256,7 +256,7 @@ fn actual_price_common(
             plus(a, max_backing_bytes)
         })?,
         #[cfg(feature = "runtime-mixed-csc-experimental")]
-        CatalogRef::Csc(v) => v.iter().try_fold(0u64, |a, s| plus(a, s.cap()))?,
+        CatalogRef::Csc(v) => v.iter().try_fold(0u64, |a, s| plus(a, s.cap()))?, #[cfg(feature = "runtime-mixed-array-experimental")] CatalogRef::Array(v) => v.iter().try_fold(0u64, |a, s| plus(a, s.cap))?,
     };
     let f = q.fixed_roots;
     let final_slots = num(final_block.input.len())?;
@@ -301,7 +301,7 @@ fn actual_price_common(
     } else {
         execution_work
     };
-    let execution_metadata_payload = sum([
+    #[cfg(feature="runtime-mixed-array-experimental")] let execution_work=if let Some(e)=array{plus(execution_work,e.array_layout_extra_work)?}else{execution_work}; let execution_metadata_payload = sum([
         times(128, q.max_h)?,
         times(16, max_region_instructions)?,
         times(256, final_slots)?,
@@ -314,7 +314,7 @@ fn actual_price_common(
     } else {
         execution_metadata_payload
     };
-    let payload_without_ingress = sum([q.legacy_p, q.edge_p, execution_metadata_payload])?;
+    #[cfg(feature="runtime-mixed-array-experimental")] let execution_metadata_payload=if let Some(e)=array{plus(execution_metadata_payload,e.array_metadata_payload_extra)?}else{execution_metadata_payload}; let payload_without_ingress = sum([q.legacy_p, q.edge_p, execution_metadata_payload])?;
     let source_hash_bytes = num(core.source.len())?;
     let structural_hash_bytes = num(p.seal_bytes())?;
     #[cfg(feature = "runtime-mixed-csc-experimental")]
@@ -325,8 +325,8 @@ fn actual_price_common(
     };
     #[cfg(not(feature = "runtime-mixed-csc-experimental"))]
     let price_hash_bytes = PRICE_BYTES;
-    let source_hash_blocks = sha_blocks(source_hash_bytes)?;
-    let numeric_hash_blocks = sum([
+    #[cfg(feature="runtime-mixed-array-experimental")] let price_hash_bytes=if array.is_some(){array::PRICE_BYTES_ARRAY}else{price_hash_bytes}; let source_hash_blocks = sha_blocks(source_hash_bytes)?;
+    #[cfg(feature="runtime-mixed-array-experimental")] let numeric_hash_blocks=if array.is_some(){array_numeric_blocks}else{sum([times(5,q.sites)?,times(5,input_records)?,times(4,q.inst)?,times(4,q.binds)?])?}; #[cfg(not(feature="runtime-mixed-array-experimental"))] let numeric_hash_blocks = sum([
         times(5, q.sites)?,
         times(5, input_records)?,
         times(4, q.inst)?,
@@ -378,7 +378,7 @@ fn actual_price_common(
     } else {
         admission_work
     };
-    let total_work = plus(admission_work, execution_work)?;
+    #[cfg(feature="runtime-mixed-array-experimental")] let admission_work=if let Some(e)=array{plus(admission_work,e.dense_ingress_extra_work)?}else{admission_work}; let total_work = plus(admission_work, execution_work)?;
     need(total_work <= WORK, "C7_PRICE_LIMIT")?;
     Ok(MixedPriceV1 {
         compile_work: compile.work,
@@ -520,3 +520,6 @@ fn check_common_price(
     control_limits.admits(old)?;
     Ok(q)
 }
+
+#[cfg(feature = "runtime-mixed-array-experimental")]
+pub(super) mod array;

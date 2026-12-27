@@ -932,8 +932,8 @@ fn job_quote(
     };
     Ok((fixed, r))
 }
-fn live_bytes(fixed: &Ledger, active: &[Session], regs: &[Arc<Value>]) -> FResult<u64> {
-    live_numeric_backing(fixed, active, regs).map_err(host_error)
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] fn live_bytes(fixed: &Ledger, active: &[Session], regs: &[Arc<Value>]) -> FResult<u64> {
+    live_numeric_backing(fixed, active, regs, #[cfg(feature = "runtime-mixed-array-experimental")] None).map_err(host_error)
 }
 fn check_value(v: &Arc<Value>, d: Desc, cap: u64) -> FResult<()> {
     verify_handle(
@@ -947,7 +947,7 @@ fn check_value(v: &Arc<Value>, d: Desc, cap: u64) -> FResult<()> {
     .map_err(host_error)
 }
 #[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)] fn check_boundary(base: &Session, expected: &Sig, caps: &Carry) -> FResult<()> {
-    check_region_boundary(base, expected, caps, "R_A03D_CAPABILITY", #[cfg(feature = "runtime-mixed-csc-experimental")] None).map_err(host_error)
+    check_region_boundary(base, expected, caps, "R_A03D_CAPABILITY", #[cfg(feature = "runtime-mixed-csc-experimental")] None, #[cfg(feature = "runtime-mixed-array-experimental")] None).map_err(host_error)
 }
 // Zero charged bytes only after actual Arc, backing and visible borrowed span identity checks.
 fn copy_charge(a: &Arc<Value>, b: &Arc<Value>) -> FResult<u64> {
@@ -1121,7 +1121,7 @@ impl<P: FnMut(ProbeArgs) -> bool> Runner<'_, P> {
                 estimate: q.estimate,
                 bounds: &q.bounds,
                 prior,
-                lifetime: RegisterLifetime::Drop, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:None,
+                lifetime: RegisterLifetime::Drop, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:None, #[cfg(feature = "runtime-mixed-array-experimental")] array:None,
             },
             &mut self.state,
             &mut self.active,
@@ -1834,7 +1834,7 @@ fn run_function_steps(
     }
 }
 
-fn functions_probed(
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] fn functions_probed(
     p: &FunctionPlan,
     values: &Named,
     pins: &[Handle],
@@ -1849,7 +1849,7 @@ fn functions_probed(
         values,
         None,
         #[cfg(feature = "runtime-mixed-csc-experimental")]
-        None,
+        None, #[cfg(feature = "runtime-mixed-array-experimental")] None,
     )
     .map_err(host_error)?;
     let (fixed, r) = job_quote(p, &q, &base, pins, limits)?;
@@ -1915,7 +1915,7 @@ fn functions_probed(
     })
 }
 #[cfg(test)]
-fn functions_probed_legacy_reference(
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] fn functions_probed_legacy_reference(
     p: &FunctionPlan,
     values: &Named,
     pins: &[Handle],
@@ -1930,7 +1930,7 @@ fn functions_probed_legacy_reference(
         values,
         None,
         #[cfg(feature = "runtime-mixed-csc-experimental")]
-        None,
+        None, #[cfg(feature = "runtime-mixed-array-experimental")] None,
     )
     .map_err(host_error)?;
     let (fixed, r) = job_quote(p, &q, &base, pins, limits)?;
@@ -2189,6 +2189,8 @@ mod tests {
             &values,
             None,
             #[cfg(feature = "runtime-mixed-csc-experimental")]
+            None,
+            #[cfg(feature = "runtime-mixed-array-experimental")]
             None,
         )
         .unwrap();
@@ -2815,6 +2817,8 @@ mod tests {
                 None,
                 #[cfg(feature = "runtime-mixed-csc-experimental")]
                 None,
+                #[cfg(feature = "runtime-mixed-array-experimental")]
+                None,
             )
             .unwrap();
             let (_, r) = job_quote(&p, &q, &base, &[], l).unwrap();
@@ -3044,6 +3048,8 @@ mod tests {
             None,
             #[cfg(feature = "runtime-mixed-csc-experimental")]
             None,
+            #[cfg(feature = "runtime-mixed-array-experimental")]
+            None,
         )
         .unwrap();
         job_quote(&p, &q, &base, &[], l).unwrap();
@@ -3136,6 +3142,8 @@ mod tests {
             None,
             #[cfg(feature = "runtime-mixed-csc-experimental")]
             None,
+            #[cfg(feature = "runtime-mixed-array-experimental")]
+            None,
         )
         .unwrap();
         job_quote(&p, &q, &base, &[], l).unwrap();
@@ -3219,6 +3227,8 @@ mod tests {
             &v,
             None,
             #[cfg(feature = "runtime-mixed-csc-experimental")]
+            None,
+            #[cfg(feature = "runtime-mixed-array-experimental")]
             None,
         )
         .unwrap();
@@ -3511,6 +3521,8 @@ mod tests {
             None,
             #[cfg(feature = "runtime-mixed-csc-experimental")]
             None,
+            #[cfg(feature = "runtime-mixed-array-experimental")]
+            None,
         )
         .unwrap();
         let (fixed, r) = job_quote(&p, &q, &base, &[], JobLimits::default()).unwrap();
@@ -3558,6 +3570,8 @@ mod tests {
             &v,
             None,
             #[cfg(feature = "runtime-mixed-csc-experimental")]
+            None,
+            #[cfg(feature = "runtime-mixed-array-experimental")]
             None,
         )
         .unwrap();

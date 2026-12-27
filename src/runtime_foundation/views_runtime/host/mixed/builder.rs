@@ -389,7 +389,7 @@ fn profile_seq(seq: &DraftSeqV1, in_loop: bool) -> C7Result<()> {
     }
     Ok(())
 }
-fn preflight(
+#[rustfmt::skip] fn preflight(
     tape: &DraftTapeV1<'_>,
     root: &DraftSeqV1,
     child: &DraftDefinitionV1,
@@ -451,7 +451,7 @@ fn preflight(
             for s in v {
                 name(&s.name)?;
             }
-        }
+        } #[cfg(feature = "runtime-mixed-array-experimental")] CatalogRef::Array(v) => { for s in v { name(&s.name)?; s.checked().map_err(|e| refusal(e.code))?; } }
     }
     Ok(())
 }
@@ -590,11 +590,11 @@ impl RequestHasher {
             profile: 1,
         }
     }
-    pub(super) fn select_profile(&mut self, profile: u8) -> C7Result<()> {
+    #[rustfmt::skip]    pub(super) fn select_profile(&mut self, profile: u8) -> C7Result<()> {
         #[cfg(feature = "runtime-mixed-csc-experimental")]
         {
             self.profile = profile;
-        }
+        } #[cfg(feature="runtime-mixed-array-experimental")] if profile==3{return self.byte(profile);}
         require(
             profile == 1 || cfg!(feature = "runtime-mixed-csc-experimental") && profile == 2,
             "C7_PROFILE",
@@ -639,7 +639,7 @@ impl RequestHasher {
         self.index64(r.count)?;
         self.span(r.span)
     }
-    pub(super) fn specs(&mut self, specs: CatalogRef<'_>) -> C7Result<()> {
+    #[rustfmt::skip]    pub(super) fn specs(&mut self, specs: CatalogRef<'_>) -> C7Result<()> {
         require(specs.len() <= MAX_SLOTS, "C7_LIMIT")?;
         self.u32(specs.len())?;
         match specs {
@@ -683,7 +683,7 @@ impl RequestHasher {
                     self.u64(cap)?;
                     self.byte(u8::from(view))?;
                 }
-            }
+            } #[cfg(feature = "runtime-mixed-array-experimental")] CatalogRef::Array(v) => { require(self.array_profile(), "C7_PROFILE")?; for s in v { s.checked().map_err(|e| refusal(e.code))?; self.byte(0x02)?; self.string(&s.name)?; self.byte(1)?; let axes = s.shape.axes(); self.byte(axes.len() as u8)?; for &d in axes { self.u64(d)?; } self.u64(s.cap)?; self.byte(u8::from(s.affine))?; } }
         }
         Ok(())
     }
@@ -944,14 +944,14 @@ pub(super) fn finish(
 ) -> C7Result<IssuedRequestV1> {
     finish_catalog(tape, root, child, CatalogRef::Legacy(specs))
 }
-pub(super) fn finish_catalog(
+#[rustfmt::skip] pub(super) fn finish_catalog(
     tape: DraftTapeV1<'_>,
     root: DraftSeqV1,
     child: DraftDefinitionV1,
     specs: CatalogRef<'_>,
 ) -> C7Result<IssuedRequestV1> {
     preflight(&tape, &root, &child, specs)?;
-    let (source, fragments) = tape.assemble();
+    let (source, fragments) = tape.assemble(); #[cfg(feature="runtime-mixed-array-experimental")] let (ast, spans) = parse_catalog(&source, specs.profile()==3).map_err(|e| mapped_failure(e, &fragments))?; #[cfg(not(feature="runtime-mixed-array-experimental"))]
     let (ast, spans) = parse_catalog(&source).map_err(|e| mapped_failure(e, &fragments))?;
     let ranges = partition(&spans, &fragments)?;
     let request = Request {
@@ -995,3 +995,10 @@ impl fmt::Debug for DraftDefinitionV1 {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature = "runtime-mixed-array-experimental")]
+impl RequestHasher {
+    pub(super) fn array_profile(&self) -> bool {
+        self.profile == 3
+    }
+}

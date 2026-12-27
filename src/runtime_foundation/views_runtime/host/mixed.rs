@@ -187,11 +187,11 @@ fn request_info(r: &Request, raw: &str) -> M<RequestInfo> {
 }
 // The existing ordinary parser consumes the full transcript ONCE. Comments
 // never supply control. Recover assignment extent from original tokens.
-fn parse_catalog(raw: &str) -> M<(Vec<Stmt>, Vec<Span>)> {
+#[rustfmt::skip] fn parse_catalog(raw: &str, #[cfg(feature="runtime-mixed-array-experimental")] array_args:bool) -> M<(Vec<Stmt>, Vec<Span>)> {
     let tokens = lex(raw)?;
     let ast = Parser {
         tokens: tokens.clone(),
-        at: 0,
+        at: 0, #[cfg(feature="runtime-mixed-array-experimental")] array_args,
     }
     .parse()?;
     need(ast.len() <= MAX_BINDS, "C6_CONTROL_LIMIT")?;
@@ -220,8 +220,8 @@ fn parse_catalog(raw: &str) -> M<(Vec<Stmt>, Vec<Span>)> {
     Ok((ast, spans))
 }
 #[cfg(test)]
-fn catalog(raw: &str, info: &RequestInfo) -> M<Vec<Option<Stmt>>> {
-    let (ast, spans) = parse_catalog(raw)?;
+#[rustfmt::skip] fn catalog(raw: &str, info: &RequestInfo) -> M<Vec<Option<Stmt>>> {
+    let (ast, spans) = parse_catalog( raw, #[cfg(feature = "runtime-mixed-array-experimental")] false, )?;
     let mut covered = 0;
     for a in &info.ranges {
         let end = a
@@ -383,7 +383,7 @@ enum Provider<'a> {
 }
 // Metadata census of how many register records the admitted AST can emit.
 // No parser, descriptor inference, arithmetic or IR construction is duplicated.
-fn expr_records(e: &Expr, names: &BTreeSet<String>, version: u32) -> M<usize> {
+#[rustfmt::skip] fn expr_records(e: &Expr, names: &BTreeSet<String>, version: u32) -> M<usize> { #[cfg(feature="runtime-mixed-array-experimental")] if version==9{return super::super::super::array_static::expr_records(e,names);}
     let profile = if cfg!(feature = "runtime-mixed-csc-experimental") && version == 8 {
         "C7_PROFILE"
     } else {
@@ -498,7 +498,7 @@ impl Builder<'_> {
         });
         Ok(id)
     }
-    fn numeric(&mut self, def: usize, a: Range, weight: u64, input: Sig) -> M<Flow> {
+    #[rustfmt::skip]    fn numeric(&mut self, def: usize, a: Range, weight: u64, input: Sig) -> M<Flow> {
         let version = self.numeric_version();
         let p = match &mut self.provider {
             Provider::Issue { stmts, plans } => {
@@ -517,7 +517,7 @@ impl Builder<'_> {
                     "C6_COUNT_WRITE",
                 )?;
                 let records = prealloc_records_for(&body, &input, self.inst, self.binds, version)?;
-                #[cfg(feature = "runtime-mixed-csc-experimental")]
+                #[cfg(feature="runtime-mixed-array-experimental")] let plan=match version{9=>control::compile_array_mixed_region(self.source,self.digest,&input,body,Limits::default())?,8=>control::compile_csc_mixed_region(self.source,self.digest,&input,body,Limits::default())?,_=>control::compile_function_region(self.source,self.digest,&input,body,Limits::default())?}; #[cfg(all(feature = "runtime-mixed-csc-experimental",not(feature="runtime-mixed-array-experimental")))]
                 let plan = if version == 8 {
                     control::compile_csc_mixed_region(
                         self.source,
@@ -980,11 +980,11 @@ struct Closure {
     limit: u64,
     passes: u64,
 }
-fn cap_ranks(plans: &BTreeMap<usize, Plan>, ingress: &Caps) -> M<Vec<u64>> {
+#[rustfmt::skip] fn cap_ranks(plans: &BTreeMap<usize, Plan>, ingress: &Caps) -> M<Vec<u64>> {
     let mut ranks: BTreeSet<u64> = ingress.values().copied().collect();
     for p in plans.values() {
         for i in &p.inst {
-            match &i.op {
+            match &i.op { #[cfg(feature="runtime-mixed-array-experimental")] Op::ArrayTransform{transform,..} if p.version==9=>{if matches!(transform,super::super::super::array_static::ArrayTransform::Materialize){ranks.insert(times(i.desc.shape.logical(),8)?);}}
                 Op::Input(_) | Op::Column(..) => {}
                 #[cfg(feature = "runtime-mixed-csc-experimental")]
                 Op::NativeSpmv(..) if p.version == 8 => {
@@ -1005,10 +1005,10 @@ fn cap_ranks(plans: &BTreeMap<usize, Plan>, ingress: &Caps) -> M<Vec<u64>> {
     )?;
     Ok(ranks.into_iter().collect())
 }
-fn guard_caps(sig: &Sig, caps: &Caps, ranks: &[u64], _version: u32) -> M<()> {
+#[rustfmt::skip] fn guard_caps(sig: &Sig, caps: &Caps, ranks: &[u64], _version: u32) -> M<()> {
     need(sig.keys().eq(caps.keys()), "C6_GUARD")?;
     for (n, d) in sig {
-        let c = caps[n];
+        let c = caps[n]; #[cfg(feature="runtime-mixed-array-experimental")] if _version==9{super::super::super::array_static::array_desc(*d,Policy::default(),ROOT)?;need(c>=times(d.shape.logical(),8)?&&ranks.binary_search(&c).is_ok(),"C6_GUARD")?;continue;}
         #[cfg(feature = "runtime-mixed-csc-experimental")]
         if _version == 8 && d.kind == Kind::CscF64 {
             need(
@@ -1250,12 +1250,12 @@ fn quote_graph(
         quotes,
     })
 }
-struct MixedPlan {
+#[rustfmt::skip] struct MixedPlan {
     source: Arc<str>,
     digest: [u8; 32],
     specs: Vec<InputSpec>,
     #[cfg(feature = "runtime-mixed-csc-experimental")]
-    csc_specs: Option<Vec<super::canonical_csc::MixedCscInputSpecV1>>,
+    csc_specs: Option<Vec<super::canonical_csc::MixedCscInputSpecV1>>, #[cfg(feature = "runtime-mixed-array-experimental")] array_specs: Option<Vec<super::array_value::MixedValueSpecV1>>,
     request: Request,
     plans: BTreeMap<usize, Plan>,
     stat: Static,
@@ -1332,7 +1332,7 @@ fn issue_mixed_parsed(
 ) -> M<MixedPlan> {
     issue_mixed_catalog(raw, request, CatalogRef::Legacy(specs), g, info, stmts)
 }
-fn issue_mixed_catalog(
+#[rustfmt::skip] fn issue_mixed_catalog(
     raw: &str,
     request: &Request,
     catalog: CatalogRef<'_>,
@@ -1369,7 +1369,7 @@ fn issue_mixed_catalog(
         digest,
         specs: catalog.legacy().to_vec(),
         #[cfg(feature = "runtime-mixed-csc-experimental")]
-        csc_specs: catalog.csc().map(<[_]>::to_vec),
+        csc_specs: catalog.csc().map(<[_]>::to_vec), #[cfg(feature = "runtime-mixed-array-experimental")] array_specs: catalog.array().map(<[_]>::to_vec),
         request: request.clone(),
         plans,
         stat,
@@ -1965,14 +1965,14 @@ enum StaticPhase {
 fn poll(probe: &mut impl FnMut(StaticPhase) -> bool, p: StaticPhase) -> M<()> {
     need(!probe(p), "R_CANCELLED")
 }
-struct Admission<'a> {
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] struct Admission<'a> {
     plan: &'a MixedPlan,
     requested: u64,
     base: Session,
     fixed: Ledger,
     quote: MixedQuote,
     #[cfg(feature = "runtime-mixed-csc-experimental")]
-    csc_ingress: Option<super::super::csc_proof::CscIngress>,
+    csc_ingress: Option<super::super::csc_proof::CscIngress>, #[cfg(feature = "runtime-mixed-array-experimental")] array_ingress: Option<super::super::array_proof::ArrayIngress>,
 }
 impl fmt::Debug for Admission<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -1982,13 +1982,13 @@ impl fmt::Debug for Admission<'_> {
             .finish_non_exhaustive()
     }
 }
-fn count_and_fixed(
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] fn count_and_fixed(
     base: &Session,
     count: &str,
     max: u64,
-    probe: &mut impl FnMut(StaticPhase) -> bool,
+    probe: &mut impl FnMut(StaticPhase) -> bool, #[cfg(feature="runtime-mixed-array-experimental")] mut array:Option<&mut super::super::array_proof::ArrayIngress>,
 ) -> M<(u64, Ledger)> {
-    poll(probe, StaticPhase::BeforeCount)?;
+    poll(probe, StaticPhase::BeforeCount)?; #[cfg(feature="runtime-mixed-array-experimental")] let n=if let Some(a)=array.as_deref_mut(){a.count(base.bindings.get(count).ok_or(reject("C6_COUNT"))?,ROOT)?}else{control::scalar(base.bindings.get(count).ok_or(reject("C6_COUNT"))?,ROOT)?}; #[cfg(not(feature="runtime-mixed-array-experimental"))]
     let n = control::scalar(base.bindings.get(count).ok_or(reject("C6_COUNT"))?, ROOT)?;
     need(
         n.is_finite() && n >= 0.0 && n <= max as f64 && n.fract() == 0.0,
@@ -1996,7 +1996,7 @@ fn count_and_fixed(
     )?;
     let requested = n as u64;
     poll(probe, StaticPhase::AfterCount)?;
-    let mut fixed = Ledger::default();
+    let mut fixed = Ledger::default(); #[cfg(feature="runtime-mixed-array-experimental")] {fixed.array_layout=array.is_some();}
     for v in base.bindings.values() {
         fixed.add(&Handle(v.clone())).map_err(host)?;
     }
@@ -2015,7 +2015,7 @@ fn admit_quote(quote: &MixedQuote, limits: JobLimits, control_limits: ControlLim
     control_limits.admits(quote)
 }
 #[cfg(test)]
-fn admit_mixed<'a>(
+#[rustfmt::skip] fn admit_mixed<'a>(
     p: &'a MixedPlan,
     values: &[(String, Handle)],
     limits: JobLimits,
@@ -2024,7 +2024,7 @@ fn admit_mixed<'a>(
 ) -> M<Admission<'a>> {
     poll(probe, StaticPhase::Entry)?;
     limits.validate().map_err(host)?;
-    control_limits.validate()?;
+    control_limits.validate()?; #[cfg(feature = "runtime-mixed-array-experimental")] need(p.catalog().profile() != 3, "C7_PROFILE")?;
     let guards = mixed_guards(&p.specs)?;
     recheck(p, &guards)?;
     let base = bind_guards(
@@ -2032,13 +2032,13 @@ fn admit_mixed<'a>(
         values,
         None,
         #[cfg(feature = "runtime-mixed-csc-experimental")]
-        None,
+        None, #[cfg(feature="runtime-mixed-array-experimental")] None,
     )
     .map_err(host)?;
     let Term::Head { count, max } = &p.stat.graph.block(p.stat.closure.head)?.term else {
         return Err(reject("C6_GRAPH"));
     };
-    let (requested, fixed) = count_and_fixed(&base, count, *max, probe)?;
+    let (requested, fixed) = count_and_fixed(&base, count, *max, probe, #[cfg(feature="runtime-mixed-array-experimental")] None)?;
     let quote = mixed_quote(p, &fixed)?;
     admit_quote(&quote, limits, control_limits)?;
     for r in p.plans.values() {
@@ -2053,7 +2053,7 @@ fn admit_mixed<'a>(
         fixed,
         quote,
         #[cfg(feature = "runtime-mixed-csc-experimental")]
-        csc_ingress: None,
+        csc_ingress: None, #[cfg(feature="runtime-mixed-array-experimental")] array_ingress:None,
     })
 }
 #[cfg(test)]
@@ -2803,12 +2803,12 @@ mod tests {
         assert_eq!(region_execution::observer::take(), Default::default());
     }
     #[test]
-    fn runtime_a03e0c_c6a_prealloc_before_numeric_issuance() {
+    #[rustfmt::skip] fn runtime_a03e0c_c6a_prealloc_before_numeric_issuance() {
         let input = sig(&mixed_guards(&specs()).unwrap());
         let parsed = |raw: &str| {
             Parser {
                 tokens: lex(raw).unwrap(),
-                at: 0,
+                at: 0, #[cfg(feature = "runtime-mixed-array-experimental")] array_args: false,
             }
             .parse()
             .unwrap()
@@ -3339,41 +3339,41 @@ mod price;
 pub(super) mod api;
 
 #[derive(Clone, Copy)]
-enum CatalogRef<'a> {
+#[rustfmt::skip] enum CatalogRef<'a> {
     Legacy(&'a [InputSpec]),
     #[cfg(feature = "runtime-mixed-csc-experimental")]
-    Csc(&'a [super::canonical_csc::MixedCscInputSpecV1]),
+    Csc(&'a [super::canonical_csc::MixedCscInputSpecV1]), #[cfg(feature = "runtime-mixed-array-experimental")] Array(&'a [super::array_value::MixedValueSpecV1]),
 }
-impl<'a> CatalogRef<'a> {
+#[rustfmt::skip] impl<'a> CatalogRef<'a> {
     fn legacy(self) -> &'a [InputSpec] {
         match self {
             Self::Legacy(v) => v,
             #[cfg(feature = "runtime-mixed-csc-experimental")]
-            Self::Csc(_) => &[],
+            Self::Csc(_) => &[], #[cfg(feature = "runtime-mixed-array-experimental")] Self::Array(_) => &[],
         }
     }
     #[cfg(feature = "runtime-mixed-csc-experimental")]
     fn csc(self) -> Option<&'a [super::canonical_csc::MixedCscInputSpecV1]> {
         match self {
             Self::Legacy(_) => None,
-            Self::Csc(v) => Some(v),
+            Self::Csc(v) => Some(v), #[cfg(feature = "runtime-mixed-array-experimental")] Self::Array(_) => None, } } #[cfg(feature = "runtime-mixed-array-experimental")] fn array(self) -> Option<&'a [super::array_value::MixedValueSpecV1]> { match self { Self::Array(v) => Some(v), _ => None,
         }
     }
     fn len(self) -> usize {
         match self {
             Self::Legacy(v) => v.len(),
             #[cfg(feature = "runtime-mixed-csc-experimental")]
-            Self::Csc(v) => v.len(),
+            Self::Csc(v) => v.len(), #[cfg(feature = "runtime-mixed-array-experimental")] Self::Array(v) => v.len(),
         }
     }
     fn profile(self) -> u8 {
         match self {
             Self::Legacy(_) => 1,
             #[cfg(feature = "runtime-mixed-csc-experimental")]
-            Self::Csc(_) => 2,
+            Self::Csc(_) => 2, #[cfg(feature = "runtime-mixed-array-experimental")] Self::Array(_) => 3,
         }
     }
-    fn version(self) -> u32 {
+    fn version(self) -> u32 { #[cfg(feature = "runtime-mixed-array-experimental")] if self.profile() == 3 { return 9; }
         if self.profile() == 2 { 8 } else { 7 }
     }
     fn guards(self) -> M<BTreeMap<String, Guard>> {
@@ -3383,12 +3383,12 @@ impl<'a> CatalogRef<'a> {
             Self::Csc(v) => {
                 need(!v.is_empty() && v.len() <= MAX_SLOTS, "C6_CONTROL_LIMIT")?;
                 super::canonical_csc::csc_guards(v).map_err(host)
-            }
+            } #[cfg(feature = "runtime-mixed-array-experimental")] Self::Array(v) => super::array_value::array_guards(v).map_err(host),
         }
     }
 }
-impl MixedPlan {
-    fn catalog(&self) -> CatalogRef<'_> {
+#[rustfmt::skip] impl MixedPlan {
+    fn catalog(&self) -> CatalogRef<'_> { #[cfg(feature = "runtime-mixed-array-experimental")] if let Some(v) = &self.array_specs { return CatalogRef::Array(v); }
         #[cfg(feature = "runtime-mixed-csc-experimental")]
         if let Some(s) = &self.csc_specs {
             return CatalogRef::Csc(s);

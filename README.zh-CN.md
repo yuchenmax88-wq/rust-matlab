@@ -30,7 +30,8 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 可下载版本 | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，预发行，不是正式版。 |
-| 最近完成 GitHub 全平台核验的检查点 | [`c938a24`](https://github.com/yuchenmax88-wq/rust-matlab/commit/c938a24e51b6e3aa1b39cad4e44195b91683322f)：C7c 编译计划复用与规模，GitHub Linux/Windows 全十项 CI 通过。[默认 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52139521396) · [可选功能 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52139521416)。 |
+| 最近完整 GitHub 验收点 | [`f120eec`](https://github.com/yuchenmax88-wq/rust-matlab/commit/f120eec0cac55df09f5d81c8ed7155fee9e72e46)：A02-02 统一 CSC 混合运行时，Linux/Windows 12 项 CI 均通过。[默认 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52148741561) · [可选 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52148741632)。 |
+| **最新统一 N 维数组运行时** | A01-02 可选 Rust 宿主：1～8 维有限 F64 原生数组、有符号步幅借用切片与置换、严格重塑及显式物化，共用类型编译器、虚拟机、分支/循环/函数调度。Linux 838 项通过、0 失败、2 忽略，独立验证原始数值、布局、拥有者及回滚；发布后新增两平台 CI。[实现、证据与复跑](docs/NV-A01-02-ARRAY-MIXED.md#中文说明)。 |
 | **最新统一稀疏运行时** | A02-02 可选 Rust 宿主：规范 CSC 直接进入同一类型化分支、循环、函数及原生 SpMV，支持共享底层和连续右端列视图。Linux 827 项通过、零失败、两项忽略；独立原始数值位、所有权、拒绝和回滚验证通过。新增 Linux/Windows CI，未改变 RC 或宣称通用稀疏求解。[实现、证据与复跑](docs/NV-A02-02-MIXED-CSC.md#中文说明)。 |
 | 最新实验源码能力 | NV-A01-01 显式 `--plan cow-v1`：有限二维 F64 写时复制，整矩阵别名零载荷复制，独立列写入只复制该列；旧 `calc` 与 v4 保持。Linux 及 Windows 独立 CLI 对照与八项 CI 均通过。[实验契约](docs/NV-A01-COW.md) |
 | 新增原生稀疏实验 | NV-A02-01 显式 `--plan sparse-replay-v1`，COO→CSC 后进行稀疏乘向量、同一计划两次重绑。独立 Linux 合成对照已验证 100,000×100,000 逻辑稀疏对角矩阵（仅 10 万非零项）和逐位输出，未扩大原工作量预算；Linux 和 Windows CI 的原生发行构建逐位对照均通过；[适用范围与复跑](docs/NV-A02-SPARSE.md#中文说明)。 |

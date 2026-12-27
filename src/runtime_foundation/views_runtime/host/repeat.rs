@@ -486,7 +486,7 @@ impl<P: FnMut(ProbeArgs) -> bool> Runner<'_, P> {
                 estimate: q.estimate,
                 bounds: &q.bounds,
                 prior,
-                lifetime: RegisterLifetime::Drop, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:None,
+                lifetime: RegisterLifetime::Drop, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:None, #[cfg(feature = "runtime-mixed-array-experimental")] array:None,
             },
             &mut self.state,
             std::slice::from_mut(&mut self.staged),
@@ -494,7 +494,7 @@ impl<P: FnMut(ProbeArgs) -> bool> Runner<'_, P> {
             // Failure is ALREADY global from the common VM boundary.
             |f| tag(failed(f), stage, iteration, 0, completed),
             |active, regs, total| {
-                let peak = live_numeric_backing(fixed, active, regs)
+                let peak = live_numeric_backing(fixed, active, regs, #[cfg(feature = "runtime-mixed-array-experimental")] None)
                     .map_err(|e| tag(host_error(e), stage, iteration, total, completed))?;
                 if peak > bound {
                     return Err(tag(
@@ -508,9 +508,9 @@ impl<P: FnMut(ProbeArgs) -> bool> Runner<'_, P> {
                 Ok(peak)
             },
             |active, peak, total| {
-                check_region_boundary(&active[0], expected, &q.outputs, "R_A03C_CARRY", #[cfg(feature = "runtime-mixed-csc-experimental")] None)
+                check_region_boundary(&active[0], expected, &q.outputs, "R_A03C_CARRY", #[cfg(feature = "runtime-mixed-csc-experimental")] None, #[cfg(feature = "runtime-mixed-array-experimental")] None)
                     .map_err(|e| tag(host_error(e), stage, iteration, total, completed))?;
-                let live = live_numeric_backing(fixed, active, &[])
+                let live = live_numeric_backing(fixed, active, &[], #[cfg(feature = "runtime-mixed-array-experimental")] None)
                     .map_err(|e| tag(host_error(e), stage, iteration, total, completed))?;
                 if live > peak || live > bound {
                     return Err(tag(
@@ -743,7 +743,7 @@ impl<P: FnMut(ProbeArgs) -> bool> c2::Hooks for RepeatHooks<'_, '_, '_, P> {
     cancel(probe, (RepeatPhase::Entry, "preflight", 0, 0, 0))?;
     limits.validate().map_err(host_error)?;
     let q = p.verify()?;
-    let base = bind_guards(&p.guards, values, None, #[cfg(feature = "runtime-mixed-csc-experimental")] None).map_err(host_error)?;
+    let base = bind_guards(&p.guards, values, None, #[cfg(feature = "runtime-mixed-csc-experimental")] None, #[cfg(feature="runtime-mixed-array-experimental")] None).map_err(host_error)?;
     cancel(probe, (RepeatPhase::BeforeCount, "preflight", 0, 0, 0))?;
     let count_handle = Handle(base.bindings[&p.regions.meta.count].clone());
     let n = count_handle.as_f64().map_err(host_error)?[0]; // one scalar control read, guard verified shape
@@ -821,7 +821,7 @@ impl<P: FnMut(ProbeArgs) -> bool> c2::Hooks for RepeatHooks<'_, '_, '_, P> {
     cancel(probe, (RepeatPhase::Entry, "preflight", 0, 0, 0))?;
     limits.validate().map_err(host_error)?;
     let q = p.verify()?;
-    let base = bind_guards(&p.guards, values, None, #[cfg(feature = "runtime-mixed-csc-experimental")] None).map_err(host_error)?;
+    let base = bind_guards(&p.guards, values, None, #[cfg(feature = "runtime-mixed-csc-experimental")] None, #[cfg(feature="runtime-mixed-array-experimental")] None).map_err(host_error)?;
     cancel(probe, (RepeatPhase::BeforeCount, "preflight", 0, 0, 0))?;
     let count_handle = Handle(base.bindings[&p.regions.meta.count].clone());
     let n = count_handle.as_f64().map_err(host_error)?[0]; // one scalar control read, guard verified shape
@@ -1423,6 +1423,8 @@ mod tests {
             None,
             #[cfg(feature = "runtime-mixed-csc-experimental")]
             None,
+            #[cfg(feature = "runtime-mixed-array-experimental")]
+            None,
         )
         .unwrap();
         let (fixed, r) = job_quote(&p, &q, &base, &[], l, 3).unwrap();
@@ -1530,6 +1532,8 @@ mod tests {
                 &v,
                 None,
                 #[cfg(feature = "runtime-mixed-csc-experimental")]
+                None,
+                #[cfg(feature = "runtime-mixed-array-experimental")]
                 None,
             )
             .unwrap();
@@ -1699,6 +1703,8 @@ mod tests {
             None,
             #[cfg(feature = "runtime-mixed-csc-experimental")]
             None,
+            #[cfg(feature = "runtime-mixed-array-experimental")]
+            None,
         )
         .unwrap();
         job_quote(&p, &q, &base, &[], l, 1).unwrap();
@@ -1766,6 +1772,8 @@ mod tests {
                 &v,
                 None,
                 #[cfg(feature = "runtime-mixed-csc-experimental")]
+                None,
+                #[cfg(feature = "runtime-mixed-array-experimental")]
                 None,
             )
             .unwrap();
@@ -1859,6 +1867,8 @@ mod tests {
             &v,
             None,
             #[cfg(feature = "runtime-mixed-csc-experimental")]
+            None,
+            #[cfg(feature = "runtime-mixed-array-experimental")]
             None,
         )
         .unwrap();
@@ -2369,6 +2379,8 @@ mod tests {
                 &v,
                 None,
                 #[cfg(feature = "runtime-mixed-csc-experimental")]
+                None,
+                #[cfg(feature = "runtime-mixed-array-experimental")]
                 None,
             )
             .unwrap();

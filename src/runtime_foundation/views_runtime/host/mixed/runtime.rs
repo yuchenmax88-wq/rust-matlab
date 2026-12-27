@@ -574,11 +574,11 @@ pub(super) enum Scope {
     Register,
 }
 #[derive(Clone, Copy)]
-pub(super) struct LiveRef<'a> {
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] pub(super) struct LiveRef<'a> {
     pub(super) scope: Scope,
     pub(super) frame_call_id: usize,
     pub(super) slot: usize,
-    pub(super) value: &'a Arc<Value>,
+    pub(super) value: &'a Arc<Value>, #[cfg(all(test, feature = "runtime-mixed-array-experimental"))] pub(super) array_layout: Option<DenseBacking>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
@@ -749,13 +749,13 @@ pub(super) struct Attempt {
     pub(super) evidence: Option<AttemptEvidence>,
 }
 
-struct Runner<'p, 'r, P, S> {
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] struct Runner<'p, 'r, P, S> {
     p: &'p MixedPlan,
     requested: u64,
     fixed: &'r Ledger,
     quote: &'r MixedQuote,
     #[cfg(feature = "runtime-mixed-csc-experimental")]
-    csc: Option<&'r csc_proof::CscExecution<'r>>,
+    csc: Option<&'r csc_proof::CscExecution<'r>>, #[cfg(feature = "runtime-mixed-array-experimental")] array: Option<&'r array_proof::ArrayExecution>,
     active: Vec<Session>,
     child: Option<usize>,
     state: EvalState,
@@ -767,7 +767,7 @@ struct Runner<'p, 'r, P, S> {
     trace_fault: Cell<bool>,
     committed: bool,
 }
-impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
     fn context(&self, b: &c2::BlockMeta, v: c2::Visit) -> X<Context> {
         Context::node(b, v).map_err(|f| self.last.get().failed(f))
     }
@@ -817,7 +817,7 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
             self.child,
             CutPoint { kind, origin: p },
             #[cfg(feature = "runtime-mixed-csc-experimental")]
-            self.csc,
+            self.csc, #[cfg(feature = "runtime-mixed-array-experimental")] self.array,
         )
         .map_err(|f| p.error(f.kind, f.span, p.kernels))?;
         if live > self.quote.backing {
@@ -866,7 +866,7 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
         let bound = self.quote.backing;
         let accounting = self.accounting;
         #[cfg(feature = "runtime-mixed-csc-experimental")]
-        let csc = self.csc;
+        let csc = self.csc; #[cfg(feature = "runtime-mixed-array-experimental")] let array = self.array;
         let sink = self.sink;
         let callback = &mut *self.probe;
         let last = &self.last;
@@ -884,7 +884,7 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
                 prior,
                 lifetime: RegisterLifetime::Drop,
                 #[cfg(feature = "runtime-mixed-csc-experimental")]
-                csc,
+                csc, #[cfg(feature = "runtime-mixed-array-experimental")] array,
             },
             &mut self.state,
             &mut self.active,
@@ -944,7 +944,7 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
                         origin: p,
                     },
                     #[cfg(feature = "runtime-mixed-csc-experimental")]
-                    csc,
+                    csc, #[cfg(feature = "runtime-mixed-array-experimental")] array,
                 )
                 .map_err(|f| p.error(f.kind, f.span, total))?;
                 if live > bound {
@@ -966,7 +966,7 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
                     &quote.outputs,
                     "C6_BOUNDARY",
                     #[cfg(feature = "runtime-mixed-csc-experimental")]
-                    csc,
+                    csc, #[cfg(feature = "runtime-mixed-array-experimental")] array,
                 )
                 .map_err(|e| {
                     p.error(
@@ -990,7 +990,7 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
                         origin: p,
                     },
                     #[cfg(feature = "runtime-mixed-csc-experimental")]
-                    csc,
+                    csc, #[cfg(feature = "runtime-mixed-array-experimental")] array,
                 )
                 .map_err(|f| p.error(f.kind, f.span, total))?;
                 if live > peak || live > bound {
@@ -1061,7 +1061,7 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
             &target.in_caps,
             "C6_EDGE",
             #[cfg(feature = "runtime-mixed-csc-experimental")]
-            self.csc,
+            self.csc, #[cfg(feature = "runtime-mixed-array-experimental")] self.array,
         )
         .map_err(|e| {
             p.error(
@@ -1151,7 +1151,7 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
             &dest.in_caps,
             "C6_CALL",
             #[cfg(feature = "runtime-mixed-csc-experimental")]
-            self.csc,
+            self.csc, #[cfg(feature = "runtime-mixed-array-experimental")] self.array,
         )
         .map_err(|e| p.error(e.code, ROOT, prior))?;
         self.active.push(child);
@@ -1237,7 +1237,7 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
                 view: d.shape.axes()[1] == 1,
             },
         )
-        .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
+        .map_err(|e| p.error(e.code, ROOT, p.kernels))?; #[cfg(feature = "runtime-mixed-array-experimental")] if let Some(array) = self.array { array .check( &returned, Some((d, cap)), array_proof::MetaSite::Boundary, ROOT, ) .map_err(|f| p.error(f.kind, f.span, p.kernels))?; } else { self.check_csc_or_dense_return(&returned, d, cap, p)?; } #[cfg(not(feature = "runtime-mixed-array-experimental"))]
         #[cfg(feature = "runtime-mixed-csc-experimental")]
         {
             if d.kind == Kind::CscF64 || matches!(returned.as_ref(), Value::SparseCsc(_)) {
@@ -1305,7 +1305,7 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
             &b.out_caps,
             "C6_RETURN",
             #[cfg(feature = "runtime-mixed-csc-experimental")]
-            self.csc,
+            self.csc, #[cfg(feature = "runtime-mixed-array-experimental")] self.array,
         )
         .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
         check_region_boundary(
@@ -1314,7 +1314,7 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
             &next.in_caps,
             "C6_EDGE",
             #[cfg(feature = "runtime-mixed-csc-experimental")]
-            self.csc,
+            self.csc, #[cfg(feature = "runtime-mixed-array-experimental")] self.array,
         )
         .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
         // Frozen order: post-pop census before calls_completed increment.
@@ -1331,7 +1331,7 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
 fn wrapped<T>(x: X<T>) -> c2::Result<T, MixedFailure> {
     x.map_err(c2::DispatchError::Legacy)
 }
-impl<P: FnMut(Probe) -> bool, S: EvidenceSink> c2::Hooks for Runner<'_, '_, P, S> {
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] impl<P: FnMut(Probe) -> bool, S: EvidenceSink> c2::Hooks for Runner<'_, '_, P, S> {
     type Quote = SiteKey;
     type Bank = ();
     type Output = ();
@@ -1404,7 +1404,7 @@ impl<P: FnMut(Probe) -> bool, S: EvidenceSink> c2::Hooks for Runner<'_, '_, P, S
                 .ok_or_else(|| p.error("C6_PREDICATE", ROOT, p.kernels))?;
             if a != lname || z != rname {
                 return Err(p.error("C6_PREDICATE", ROOT, p.kernels));
-            }
+            } #[cfg(feature = "runtime-mixed-array-experimental")] let choice = if let Some(array) = self.array { array .scalar(av, ROOT) .map_err(|f| p.error(f.kind, f.span, p.kernels))? < array .scalar(zv, ROOT) .map_err(|f| p.error(f.kind, f.span, p.kernels))? } else { control::scalar(av, ROOT).map_err(|f| p.error(f.kind, f.span, p.kernels))? < control::scalar(zv, ROOT).map_err(|f| p.error(f.kind, f.span, p.kernels))? }; #[cfg(not(feature = "runtime-mixed-array-experimental"))]
             let choice = control::scalar(av, ROOT)
                 .map_err(|f| p.error(f.kind, f.span, p.kernels))?
                 < control::scalar(zv, ROOT).map_err(|f| p.error(f.kind, f.span, p.kernels))?;
@@ -1521,7 +1521,7 @@ impl<P: FnMut(Probe) -> bool, S: EvidenceSink> c2::Hooks for Runner<'_, '_, P, S
                 &block.in_caps,
                 "C6_FINISH",
                 #[cfg(feature = "runtime-mixed-csc-experimental")]
-                self.csc,
+                self.csc, #[cfg(feature = "runtime-mixed-array-experimental")] self.array,
             )
             .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
             self.observe_live(CutKind::Final, c, ProbePhase::BeforeCommit)?;
@@ -1632,7 +1632,7 @@ pub(super) fn run_verified(
     }
 }
 #[derive(Debug)]
-pub(super) struct QuietAttempt {
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] pub(super) struct QuietAttempt {
     pub(super) result: X<MixedResult>,
     pub(super) evidence: Option<AttemptEvidence>,
     pub(super) scalars: ScalarCensus,
@@ -1641,7 +1641,7 @@ pub(super) struct QuietAttempt {
     #[cfg(feature = "runtime-mixed-host-experimental")]
     pub(super) ingress_unique_roots: usize,
     #[cfg(feature = "runtime-mixed-csc-experimental")]
-    pub(super) csc_receipts: Option<(csc_proof::CscProofReceiptV1, csc_proof::NativeSpmvReceiptV1)>,
+    pub(super) csc_receipts: Option<(csc_proof::CscProofReceiptV1, csc_proof::NativeSpmvReceiptV1)>, #[cfg(feature = "runtime-mixed-array-experimental")] pub(super) array_receipt: Option<array_proof::ArrayReceiptV1>,
 }
 #[cfg(test)]
 pub(super) fn run_quiet_verified(
@@ -1677,7 +1677,7 @@ pub(super) fn run_priced(
     )
 }
 #[derive(Clone, Copy)]
-enum Target<'a> {
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] enum Target<'a> {
     #[cfg(test)]
     Raw(&'a MixedPlan),
     #[cfg(test)]
@@ -1685,9 +1685,9 @@ enum Target<'a> {
     #[cfg(feature = "runtime-mixed-host-experimental")]
     Priced(&'a price::ProductionPlan),
     #[cfg(feature = "runtime-mixed-csc-experimental")]
-    CscPriced(&'a price::csc::CscProductionPlan),
+    CscPriced(&'a price::csc::CscProductionPlan), #[cfg(feature = "runtime-mixed-array-experimental")] ArrayPriced(&'a price::array::ArrayProductionPlan),
 }
-fn run_with_evidence(
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] fn run_with_evidence(
     target: Target<'_>,
     values: &[(String, Handle)],
     limits: JobLimits,
@@ -1703,7 +1703,7 @@ fn run_with_evidence(
     #[cfg(feature = "runtime-mixed-host-experimental")]
     let ingress_unique_roots = Cell::new(0usize);
     #[cfg(feature = "runtime-mixed-csc-experimental")]
-    let csc_receipts = Cell::new(None);
+    let csc_receipts = Cell::new(None); #[cfg(feature = "runtime-mixed-array-experimental")] let array_receipt = Cell::new(None);
     let evidence = Cell::new(None);
     let last =
         Cell::new(Context::static_root().probe(ProbePhase::Entry, Progress::default(), 0, None));
@@ -1759,7 +1759,7 @@ fn run_with_evidence(
                         ingress_unique_roots.set(a.fixed.values.len());
                         a
                     })
-            }
+            } #[cfg(feature = "runtime-mixed-array-experimental")] Target::ArrayPriced(p) => { #[cfg(test)] observe(|o| o.verified_admissions += 1); p.admit(values, limits, control_limits, &mut static_probe) .map(|(a, q)| { production_quote.set(Some(q)); ingress_unique_roots.set(a.fixed.values.len()); a }) }
         }
         .map_err(|f| pre_error.get().unwrap_or_else(|| last.get().failed(f)))?;
         accounting
@@ -1780,7 +1780,7 @@ fn run_with_evidence(
             #[cfg(feature = "runtime-mixed-host-experimental")]
             Target::Priced(p) => p.structural.directory(),
             #[cfg(feature = "runtime-mixed-csc-experimental")]
-            Target::CscPriced(p) => p.structural.directory(),
+            Target::CscPriced(p) => p.structural.directory(), #[cfg(feature = "runtime-mixed-array-experimental")] Target::ArrayPriced(p) => p.structural.directory(),
         };
         let view = MixedView::new(a.plan, directory, a.requested);
         let Admission {
@@ -1790,7 +1790,7 @@ fn run_with_evidence(
             fixed,
             quote,
             #[cfg(feature = "runtime-mixed-csc-experimental")]
-            csc_ingress,
+            csc_ingress, #[cfg(feature = "runtime-mixed-array-experimental")] array_ingress,
         } = a;
         #[cfg(feature = "runtime-mixed-csc-experimental")]
         let csc = match (target, csc_ingress) {
@@ -1816,7 +1816,7 @@ fn run_with_evidence(
                 return Err(last.get().error("C7_PRICE_IDENTITY", ROOT, 0));
             }
             (_, None) => None,
-        };
+        }; #[cfg(feature = "runtime-mixed-array-experimental")] let array = match (target, array_ingress) { (Target::ArrayPriced(p), Some(ingress)) => { let q = &p.price; Some( array_proof::ArrayExecution::new( ingress, fixed.array_capacity_checks, q.common.declared_roots, q.common.execution_layout_work, q.array_layout_extra_work, q.metadata_transform_calls_max, [ q.materialize_calls_max, q.materialize_words_max, q.materialize_copy_bytes_max, ], ) .map_err(|f| last.get().failed(f))?, ) } (Target::ArrayPriced(_), None) | (_, Some(_)) => { return Err(last.get().error("C7_PRICE_IDENTITY", ROOT, 0)); } (_, None) => None, };
         let mut active = Vec::new();
         active
             .try_reserve_exact(2)
@@ -1831,7 +1831,7 @@ fn run_with_evidence(
             fixed: &fixed,
             quote: &quote,
             #[cfg(feature = "runtime-mixed-csc-experimental")]
-            csc: csc.as_ref(),
+            csc: csc.as_ref(), #[cfg(feature = "runtime-mixed-array-experimental")] array: array.as_ref(),
             active,
             child: None,
             state: EvalState {
@@ -1905,7 +1905,7 @@ fn run_with_evidence(
                         .map_err(|f| origin.error(f.kind, f.span, progress.kernels))
                 })
                 .transpose()?,
-        );
+        ); #[cfg(feature = "runtime-mixed-array-experimental")] array_receipt.set( array .as_ref() .map(|proof| { proof .receipt() .map_err(|f| origin.error(f.kind, f.span, progress.kernels)) }) .transpose()?, );
         drop(runner);
         let bindings = final_frame
             .bindings
@@ -1944,7 +1944,7 @@ fn run_with_evidence(
         #[cfg(feature = "runtime-mixed-host-experimental")]
         ingress_unique_roots: ingress_unique_roots.get(),
         #[cfg(feature = "runtime-mixed-csc-experimental")]
-        csc_receipts: csc_receipts.get(),
+        csc_receipts: csc_receipts.get(), #[cfg(feature = "runtime-mixed-array-experimental")] array_receipt: array_receipt.get(),
     }
 }
 #[cfg(test)]
@@ -1984,4 +1984,72 @@ pub(super) fn run_csc_priced_recorded(
         &sink,
     );
     (result, sink.into_trace())
+}
+
+#[cfg(feature = "runtime-mixed-array-experimental")]
+pub(super) fn run_array_priced(
+    p: &price::array::ArrayProductionPlan,
+    values: &[(String, Handle)],
+    limits: JobLimits,
+    probe: &mut impl FnMut(Probe) -> bool,
+) -> QuietAttempt {
+    run_with_evidence(
+        Target::ArrayPriced(p),
+        values,
+        limits,
+        ControlLimits::default(),
+        probe,
+        &NoObservation,
+    )
+}
+#[cfg(all(test, feature = "runtime-mixed-array-experimental"))]
+pub(super) fn run_array_priced_recorded(
+    p: &price::array::ArrayProductionPlan,
+    values: &[(String, Handle)],
+    limits: JobLimits,
+    probe: &mut impl FnMut(Probe) -> bool,
+    observer: &mut impl FnMut(&CutHeader, &[LiveRef<'_>]),
+) -> (QuietAttempt, MixedTrace) {
+    let sink = Recording::new(observer);
+    let result = run_with_evidence(
+        Target::ArrayPriced(p),
+        values,
+        limits,
+        ControlLimits::default(),
+        probe,
+        &sink,
+    );
+    (result, sink.into_trace())
+}
+
+#[cfg(feature = "runtime-mixed-array-experimental")]
+impl<P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'_, '_, P, S> {
+    #[cfg(feature = "runtime-mixed-array-experimental")]
+    fn check_csc_or_dense_return(
+        &self,
+        returned: &Arc<Value>,
+        d: Desc,
+        cap: u64,
+        p: Probe,
+    ) -> X<()> {
+        {
+            if d.kind == Kind::CscF64 || matches!(returned.as_ref(), Value::SparseCsc(_)) {
+                self.csc
+                    .ok_or_else(|| p.error("C8_CSC_PROVENANCE", ROOT, p.kernels))?
+                    .check(returned, Some((d, cap)), ROOT)
+                    .map_err(|f| p.error(f.kind, ROOT, p.kernels))?;
+            } else {
+                verify_handle(
+                    &Handle(returned.clone()),
+                    Guard {
+                        d,
+                        cap,
+                        view: d.shape.axes()[1] == 1,
+                    },
+                )
+                .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
+            }
+        }
+        Ok(())
+    }
 }

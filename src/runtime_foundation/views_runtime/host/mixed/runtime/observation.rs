@@ -210,7 +210,7 @@ impl<'r, O: FnMut(&CutHeader, &[LiveRef<'_>])> Recording<'r, O> {
     }
 }
 #[cfg(test)]
-impl<O: FnMut(&CutHeader, &[LiveRef<'_>])> EvidenceSink for Recording<'_, O> {
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] impl<O: FnMut(&CutHeader, &[LiveRef<'_>])> EvidenceSink for Recording<'_, O> {
     fn reserve(&self, q: &MixedQuote) -> M<()> {
         self.trace.borrow_mut().reserve(q)
     }
@@ -249,7 +249,7 @@ impl<O: FnMut(&CutHeader, &[LiveRef<'_>])> EvidenceSink for Recording<'_, O> {
             scope: Scope::Fixed,
             frame_call_id: 0,
             slot: 0,
-            value: first_fixed,
+            value: first_fixed, #[cfg(all(test, feature = "runtime-mixed-array-experimental"))] array_layout: None,
         };
         #[cfg(test)]
         observe(|o| o.reference_arrays += 1);
@@ -355,12 +355,12 @@ impl<O: FnMut(&CutHeader, &[LiveRef<'_>])> EvidenceSink for Recording<'_, O> {
         )
     }
 }
-fn validate_ref<'a>(
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] fn validate_ref<'a>(
     r: LiveRef<'a>,
-    #[cfg(feature = "runtime-mixed-csc-experimental")] csc: Option<&csc_proof::CscExecution<'_>>,
+    #[cfg(feature = "runtime-mixed-csc-experimental")] csc: Option<&csc_proof::CscExecution<'_>>, #[cfg(feature = "runtime-mixed-array-experimental")] array: Option< &array_proof::ArrayExecution, >,
 ) -> M<ValidatedRef<'a>> {
     #[cfg(test)]
-    observe(|o| o.layout_checks += 1);
+    observe(|o| o.layout_checks += 1); #[cfg(feature = "runtime-mixed-array-experimental")] if let Some(array) = array { let (_, info) = array.check(r.value, None, array_proof::MetaSite::Census, ROOT)?; /* Legacy rank-two alias rows are only an internal evidence format. */ /* The new test callback carries the actual full rank-aware metadata. */ let (rows, cols) = match info.shape.axes() { [r, c] => (*r, *c), _ => (0, 0), }; return Ok(ValidatedRef { reference: LiveRef { #[cfg(all(test, feature = "runtime-mixed-array-experimental"))] array_layout: Some(info), ..r }, offset_bytes: times(info.offset, 8)?, full_cap: info.capacity, rows, cols, }); }
     #[cfg(feature = "runtime-mixed-csc-experimental")]
     if matches!(r.value.as_ref(), Value::SparseCsc(_)) {
         let meta = csc
@@ -391,7 +391,7 @@ fn validate_ref<'a>(
 }
 // Ordered ephemeral references: no collection, allocation, payload ownership or
 // alias class scan. The recording sink consumes them; quiet drains them below.
-fn live_refs<'a>(
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] fn live_refs<'a>(
     fixed: &'a Ledger,
     active: &'a [Session],
     regs: &'a [Arc<Value>],
@@ -405,7 +405,7 @@ fn live_refs<'a>(
             scope: Scope::Fixed,
             frame_call_id: 0,
             slot,
-            value: &h.0,
+            value: &h.0, #[cfg(all(test, feature = "runtime-mixed-array-experimental"))] array_layout: None,
         })
         .chain(active.iter().enumerate().flat_map(move |(frame, f)| {
             let id = if frame == 0 { 0 } else { child.unwrap_or(0) };
@@ -416,14 +416,14 @@ fn live_refs<'a>(
                     scope: Scope::Frame,
                     frame_call_id: id,
                     slot,
-                    value,
+                    value, #[cfg(all(test, feature = "runtime-mixed-array-experimental"))] array_layout: None,
                 })
         }))
         .chain(regs.iter().enumerate().map(move |(slot, value)| LiveRef {
             scope: Scope::Register,
             frame_call_id: child.unwrap_or(0),
             slot,
-            value,
+            value, #[cfg(all(test, feature = "runtime-mixed-array-experimental"))] array_layout: None,
         }))
 }
 #[cfg_attr(
@@ -433,7 +433,7 @@ fn live_refs<'a>(
         reason = "one optional ingress provenance travels through the original common live cut"
     )
 )]
-pub(super) fn cut(
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] pub(super) fn cut(
     accounting: &ScalarAccounting,
     sink: &impl EvidenceSink,
     fixed: &Ledger,
@@ -441,7 +441,7 @@ pub(super) fn cut(
     regs: &[Arc<Value>],
     child: Option<usize>,
     point: CutPoint,
-    #[cfg(feature = "runtime-mixed-csc-experimental")] csc: Option<&csc_proof::CscExecution<'_>>,
+    #[cfg(feature = "runtime-mixed-csc-experimental")] csc: Option<&csc_proof::CscExecution<'_>>, #[cfg(feature = "runtime-mixed-array-experimental")] array: Option< &array_proof::ArrayExecution, >,
 ) -> M<u64> {
     #[cfg(test)]
     observe(|o| o.cut_entries += 1);
@@ -462,12 +462,12 @@ pub(super) fn cut(
     // The original real numerical backing union is always executed exactly once.
     #[cfg(test)]
     observe(|o| o.live_calls += 1);
-    let live = live_numeric_backing(fixed, active, regs).map_err(host)?;
+    let live = live_numeric_backing( fixed, active, regs, #[cfg(feature = "runtime-mixed-array-experimental")] array, ) .map_err(host)?;
     let next = accounting.next_cut(n, fixed.values.len())?;
     #[cfg(not(feature = "runtime-mixed-csc-experimental"))]
     let mut entries = live_refs(fixed, active, regs, child).map(validate_ref);
     #[cfg(feature = "runtime-mixed-csc-experimental")]
-    let mut entries = live_refs(fixed, active, regs, child).map(|r| validate_ref(r, csc));
+    let mut entries = live_refs(fixed, active, regs, child).map(|r| validate_ref(r, csc, #[cfg(feature = "runtime-mixed-array-experimental")] array));
     sink.record_cut(
         CutData {
             point,

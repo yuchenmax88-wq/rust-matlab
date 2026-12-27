@@ -69,7 +69,7 @@ impl VerifiedMixedPlanV1 {
         &self.0.template.zero
     }
 }
-pub(super) fn seal(issued: IssuedRequestV1) -> M<VerifiedMixedPlanV1> {
+#[rustfmt::skip] pub(super) fn seal(issued: IssuedRequestV1) -> M<VerifiedMixedPlanV1> {
     let IssuedRequestV1 {
         core,
         fragments,
@@ -84,7 +84,7 @@ pub(super) fn seal(issued: IssuedRequestV1) -> M<VerifiedMixedPlanV1> {
     need(
         core.csc_specs.is_none() || core.specs.is_empty(),
         "C7_IDENTITY",
-    )?;
+    )?; #[cfg(feature = "runtime-mixed-array-experimental")] need( core.array_specs.is_none() || (core.specs.is_empty() && core.csc_specs.is_none()), "C7_IDENTITY", )?;
     let actual = canonical_id(&core.source, &fragments, &core.request, core.catalog())
         .map_err(|e| reject(e.failure.kind))?;
     need(actual == (request_id, request_bytes), "C7_IDENTITY")?;
@@ -112,7 +112,7 @@ pub(super) fn seal(issued: IssuedRequestV1) -> M<VerifiedMixedPlanV1> {
     issue_control_witness(&mut v.witness, v.seal);
     Ok(VerifiedMixedPlanV1(Arc::new(v)))
 }
-fn current_regions(p: &MixedPlan) -> M<()> {
+#[rustfmt::skip] fn current_regions(p: &MixedPlan) -> M<()> {
     need(p.source.len() <= 4096 && p.source.is_ascii(), "C6_SOURCE")?;
     need(
         p.digest == crate::content_digest::sha256_direct(p.source.as_bytes()),
@@ -141,7 +141,7 @@ fn current_regions(p: &MixedPlan) -> M<()> {
             r.inputs.iter().all(|(n, _)| crate::identifier(n))
                 && r.binds.iter().all(|(n, _)| crate::identifier(n)),
             "C7_IDENTITY",
-        )?;
+        )?; #[cfg(feature="runtime-mixed-array-experimental")] if p.catalog().profile()==3 {crate::runtime_foundation::array_static::shallow_plan(r, Policy::default())?;}
     }
     // Every current seal in source order precedes ANY original numeric witness.
     for r in p.plans.values() {
@@ -192,7 +192,7 @@ pub(super) fn admit_verified<'a>(
 ) -> M<Admission<'a>> {
     admit_with_policy(plan, values, limits, control_limits, probe, &EvidencePolicy).map(|(a, ())| a)
 }
-pub(super) fn admit_with_policy<'a, P: AdmissionPolicy>(
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] pub(super) fn admit_with_policy<'a, P: AdmissionPolicy>(
     plan: &'a VerifiedMixedPlanV1,
     values: &[(String, Handle)],
     limits: JobLimits,
@@ -216,7 +216,7 @@ pub(super) fn admit_with_policy<'a, P: AdmissionPolicy>(
         "C7_IDENTITY",
     )?;
     need(
-        v.guards.iter().all(|(n, g)| {
+        v.guards.iter().all(|(n, g)| { #[cfg(feature = "runtime-mixed-array-experimental")] if policy.profile()==3 {return crate::identifier(n)&&crate::runtime_foundation::array_static::array_desc(g.d,Policy::default(),ROOT).is_ok();}
             let kind = g.d.kind == Kind::DenseF64;
             #[cfg(feature = "runtime-mixed-csc-experimental")]
             let kind = kind || (policy.profile() == 2 && g.d.kind == Kind::CscF64 && !g.view);
@@ -226,17 +226,17 @@ pub(super) fn admit_with_policy<'a, P: AdmissionPolicy>(
     )?;
     #[cfg(feature = "runtime-mixed-csc-experimental")]
     let mut csc_ingress =
-        (policy.profile() == 2).then(super::super::super::csc_proof::CscIngress::default);
+        (policy.profile() == 2).then(super::super::super::csc_proof::CscIngress::default); #[cfg(feature = "runtime-mixed-array-experimental")] let mut array_ingress=(policy.profile()==3).then(super::super::super::array_proof::ArrayIngress::default);
     let base = bind_guards(
         &v.guards,
         values,
         None,
         #[cfg(feature = "runtime-mixed-csc-experimental")]
-        csc_ingress.as_mut(),
+        csc_ingress.as_mut(), #[cfg(feature = "runtime-mixed-array-experimental")] array_ingress.as_mut(),
     )
     .map_err(host)?;
     let (requested, fixed) =
-        count_and_fixed(&base, &v.directory.count, v.directory.spec.max, probe)?;
+        count_and_fixed(&base, &v.directory.count, v.directory.spec.max, probe, #[cfg(feature = "runtime-mixed-array-experimental")] array_ingress.as_mut())?;
     let quote = v.template.for_job(fixed.bytes)?;
     let priced = policy.check(&quote, limits, control_limits)?;
     current_regions(&v.core)?;
@@ -251,7 +251,7 @@ pub(super) fn admit_with_policy<'a, P: AdmissionPolicy>(
             fixed,
             quote,
             #[cfg(feature = "runtime-mixed-csc-experimental")]
-            csc_ingress,
+            csc_ingress, #[cfg(feature = "runtime-mixed-array-experimental")] array_ingress,
         },
         priced,
     ))
@@ -295,7 +295,7 @@ fn optional(h: &mut RequestHasher, value: Option<[u8; 32]>) -> E<()> {
     }
     Ok(())
 }
-fn desc_record(h: &mut RequestHasher, d: Desc) -> E<()> {
+#[rustfmt::skip] fn desc_record(h: &mut RequestHasher, d: Desc) -> E<()> { #[cfg(feature = "runtime-mixed-array-experimental")] if h.array_profile() { enc_bound( d.kind == Kind::DenseF64 && d.nnz == 0 && d.shape.checked_array(Policy::default()).is_ok(), )?; let axes = d.shape.axes(); h.byte(1)?; h.byte(axes.len() as u8)?; for &n in axes { h.u64(n)?; } return h.u64(0); }
     let axes = d.shape.axes();
     #[cfg(feature = "runtime-mixed-csc-experimental")]
     let kind = match d.kind {

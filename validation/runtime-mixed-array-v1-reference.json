@@ -1,0 +1,176 @@
+{
+  "schema": 1,
+  "scope": "Public synthetic independent predictions fixed before runtime implementation",
+  "static": {
+    "source_sha": "89092c254ef50439fe09f2ed193703c9930d41eaff0f6f4da314dfe5b3f6b7e9",
+    "request_id": "66e0a95ecd30dff5f1668df6bdc1017a2812f5292abf90253fdfc42307a7e645",
+    "structure_id": "df5dd7ea1530759177d6a828d37ecfddc361b69fa7796a441370510ebb46b5a7",
+    "price_id": "835b7e6ca42cbe5761c501ff409c3d5efa8ec01d204d4eedadd38f07f3c80401",
+    "request_bytes": 695,
+    "structural_bytes": 21048
+  },
+  "fields": {
+    "compile_work": 81029504,
+    "compile_payload": 1186944,
+    "source_bytes": 217,
+    "source_fragments": 7,
+    "sites": 7,
+    "input_records": 58,
+    "instructions": 67,
+    "bindings": 11,
+    "weighted_bindings": 21,
+    "blocks": 13,
+    "edges": 14,
+    "maps": 126,
+    "closure_limit": 41,
+    "closure_passes": 1,
+    "declared_roots": 7,
+    "final_slots": 13,
+    "max_region_instructions": 12,
+    "max_ingress_bytes": 256,
+    "generated_bytes": 312,
+    "legacy_payload_without_ingress": 12824,
+    "edge_payload": 4992,
+    "execution_metadata_payload": 24448,
+    "response_metadata": 0,
+    "root_binding_work": 104,
+    "initial_ledger_work": 35,
+    "initial_reference_work": 28,
+    "execution_base_work": 33523,
+    "execution_layout_work": 112256,
+    "execution_dispatch_work": 1984,
+    "execution_probe_work": 9984,
+    "execution_transition_work": 2432,
+    "execution_instruction_work": 8256,
+    "execution_binding_work": 1344,
+    "execution_edge_work": 19968,
+    "execution_result_work": 832,
+    "source_hash_blocks": 4,
+    "numeric_hash_blocks": 637,
+    "structural_hash_blocks": 330,
+    "price_hash_blocks": 10,
+    "source_hash_bytes": 217,
+    "numeric_hash_bytes": 20604,
+    "structural_hash_bytes": 21048,
+    "price_hash_bytes": 570,
+    "hash_work": 105223,
+    "admission_metadata_work": 175808,
+    "admission_work": 286890,
+    "execution_work": 921203,
+    "total_work": 1208093,
+    "payload_without_ingress": 42264,
+    "canonical_admission_work": 0,
+    "csc_execution_guard_work": 0,
+    "native_apply_extra_work": 0,
+    "native_apply_calls_max": 0,
+    "native_apply_terms_max": 0,
+    "native_apply_output_bytes_max": 0,
+    "dense_ingress_extra_work": 5688,
+    "array_layout_extra_work": 730624,
+    "array_metadata_payload_extra": 14848,
+    "metadata_transform_calls_max": 16,
+    "metadata_transform_work_max": 7168,
+    "materialize_calls_max": 3,
+    "materialize_words_max": 24,
+    "materialize_copy_bytes_max": 192,
+    "materialize_work_max": 4032
+  },
+  "cases": [
+    {
+      "N": 0,
+      "Y_raw": [
+        "bff0000000000000",
+        "0000000000000000",
+        "8000000000000000",
+        "0000000000000000"
+      ],
+      "materialized": 0,
+      "borrowed_gemm": 0,
+      "peak": 256,
+      "final": 256,
+      "view_shape": [
+        2,
+        2,
+        2
+      ],
+      "view_stride": [
+        1,
+        2,
+        6
+      ],
+      "owner_bytes": 96
+    },
+    {
+      "N": 1,
+      "Y_raw": [
+        "3ff0000000000000",
+        "c014000000000000",
+        "0000000000000000",
+        "c018000000000000"
+      ],
+      "materialized": 64,
+      "borrowed_gemm": 144,
+      "peak": 360,
+      "final": 360,
+      "view_shape": [
+        2,
+        2,
+        2
+      ],
+      "view_stride": [
+        6,
+        1,
+        -2
+      ],
+      "owner_bytes": 96
+    },
+    {
+      "N": 2,
+      "Y_raw": [
+        "c02e000000000000",
+        "c031000000000000",
+        "c030000000000000",
+        "c032000000000000"
+      ],
+      "materialized": 128,
+      "borrowed_gemm": 288,
+      "peak": 424,
+      "final": 360,
+      "view_shape": [
+        2,
+        2,
+        2
+      ],
+      "view_stride": [
+        2,
+        1,
+        6
+      ],
+      "owner_bytes": 96
+    },
+    {
+      "N": 3,
+      "Y_raw": [
+        "3ff0000000000000",
+        "c014000000000000",
+        "0000000000000000",
+        "c018000000000000"
+      ],
+      "materialized": 192,
+      "borrowed_gemm": 432,
+      "peak": 424,
+      "final": 360,
+      "view_shape": [
+        2,
+        2,
+        2
+      ],
+      "view_stride": [
+        6,
+        1,
+        -2
+      ],
+      "owner_bytes": 96
+    }
+  ]
+}

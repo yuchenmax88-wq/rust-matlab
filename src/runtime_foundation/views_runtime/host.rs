@@ -551,12 +551,12 @@ fn verify_handle(h: &Handle, g: Guard) -> H<()> {
     Ok(())
 }
 #[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)] fn bind(p: &HostPlan, values: &[(String, Handle)], skip: Option<&str>) -> H<Session> {
-    bind_guards(&p.guards, values, skip, #[cfg(feature = "runtime-mixed-csc-experimental")] None)
+    bind_guards(&p.guards, values, skip, #[cfg(feature = "runtime-mixed-csc-experimental")] None, #[cfg(feature="runtime-mixed-array-experimental")] None)
 }
 #[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)] fn bind_guards(
     guards: &BTreeMap<String, Guard>,
     values: &[(String, Handle)],
-    skip: Option<&str>, #[cfg(feature = "runtime-mixed-csc-experimental")] mut csc:Option<&mut super::csc_proof::CscIngress>,
+    skip: Option<&str>, #[cfg(feature = "runtime-mixed-csc-experimental")] mut csc:Option<&mut super::csc_proof::CscIngress>, #[cfg(feature="runtime-mixed-array-experimental")] mut array:Option<&mut super::array_proof::ArrayIngress>,
 ) -> H<Session> {
     if values.len() > 128 {
         return Err(bad("R_A03B_BINDINGS"));
@@ -569,7 +569,7 @@ fn verify_handle(h: &Handle, g: Guard) -> H<()> {
         if Some(name.as_str()) == skip {
             return Err(bad("R_A03B_BINDINGS"));
         }
-        let g = guards.get(name).ok_or_else(|| bad("R_A03B_BINDINGS"))?; #[cfg(feature = "runtime-mixed-csc-experimental")] if g.d.kind==Kind::CscF64 { canonical_csc::verify_csc_ingress(h,*g,csc.as_deref_mut().ok_or_else(||bad("R_A03B_TYPE"))?)?; } else { verify_handle(h,*g)?; }
+        let g = guards.get(name).ok_or_else(|| bad("R_A03B_BINDINGS"))?; #[cfg(feature="runtime-mixed-array-experimental")] let array_bound=if let Some(a)=array.as_deref_mut(){a.bind(&h.0,g.d,g.cap,g.view,ROOT).map_err(inner)?;true}else{false}; #[cfg(feature="runtime-mixed-array-experimental")] if !array_bound { if g.d.kind==Kind::CscF64{canonical_csc::verify_csc_ingress(h,*g,csc.as_deref_mut().ok_or_else(||bad("R_A03B_TYPE"))?)?;}else{verify_handle(h,*g)?;} } #[cfg(all(feature = "runtime-mixed-csc-experimental",not(feature="runtime-mixed-array-experimental")))] if g.d.kind==Kind::CscF64 { canonical_csc::verify_csc_ingress(h,*g,csc.as_deref_mut().ok_or_else(||bad("R_A03B_TYPE"))?)?; } else { verify_handle(h,*g)?; }
         #[cfg(not(feature = "runtime-mixed-csc-experimental"))] verify_handle(h, *g)?;
         m.insert(name.clone(), h.0.clone());
     }
@@ -802,14 +802,14 @@ pub struct EvidenceRequest {
     pub limits: JobLimits,
 }
 #[derive(Clone, Default)]
-struct Ledger {
+#[rustfmt::skip] struct Ledger {
     values: Vec<Handle>,
-    bytes: u64,
+    bytes: u64, #[cfg(feature="runtime-mixed-array-experimental")] array_layout:bool, #[cfg(feature="runtime-mixed-array-experimental")] array_capacity_checks:u64,
 }
 impl Ledger {
-    fn add(&mut self, h: &Handle) -> H<()> {
+    #[rustfmt::skip]    fn add(&mut self, h: &Handle) -> H<()> {
         if !self.values.iter().any(|old| old.shares_backing(h)) {
-            self.bytes = add(self.bytes, capacity(&h.0)?)?;
+            #[cfg(feature="runtime-mixed-array-experimental")] if self.array_layout{#[cfg(test)] super::array_proof::observer::update(|o|o.ledger_capacity_checks+=1);let(_,b)=super::array_proof::metadata(&h.0,None,ROOT).map_err(inner)?;self.bytes=add(self.bytes,b.capacity)?;self.array_capacity_checks=add(self.array_capacity_checks,1)?;}else{self.bytes=add(self.bytes,capacity(&h.0)?)?;} #[cfg(not(feature="runtime-mixed-array-experimental"))] {self.bytes = add(self.bytes, capacity(&h.0)?)?;}
             self.values.push(h.clone());
         }
         Ok(())
@@ -825,7 +825,7 @@ impl Ledger {
     }
 }
 // Temporary live-set union only; never retain completed numeric generations.
-fn live_numeric_backing(fixed: &Ledger, active: &[Session], regs: &[Arc<Value>]) -> H<u64> {
+#[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)] fn live_numeric_backing(fixed: &Ledger, active: &[Session], regs: &[Arc<Value>], #[cfg(feature = "runtime-mixed-array-experimental")] array:Option<&array_proof::ArrayExecution>) -> H<u64> {
     let mut live = fixed.clone();
     for v in active
         .iter()
@@ -834,18 +834,18 @@ fn live_numeric_backing(fixed: &Ledger, active: &[Session], regs: &[Arc<Value>])
     {
         live.add(&Handle(v.clone()))?;
     }
-    Ok(live.bytes)
+    #[cfg(feature = "runtime-mixed-array-experimental")] if let Some(array)=array{array.ledger(live.array_capacity_checks.checked_sub(fixed.array_capacity_checks).ok_or_else(||bad("C8_ARRAY_PROVENANCE"))?,ROOT).map_err(inner)?;} Ok(live.bytes)
 }
-#[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)] fn check_region_boundary(
+#[cfg_attr(any(all(test,feature="runtime-mixed-csc-experimental"),feature="runtime-mixed-array-experimental"),rustfmt::skip)] fn check_region_boundary(
     base: &Session,
     expected: &Sig,
     caps: &BTreeMap<String, u64>,
-    mismatch_code: &'static str, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:Option<&csc_proof::CscExecution<'_>>,
+    mismatch_code: &'static str, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:Option<&csc_proof::CscExecution<'_>>, #[cfg(feature = "runtime-mixed-array-experimental")] array:Option<&array_proof::ArrayExecution>,
 ) -> H<()> {
     if !base.bindings.keys().eq(expected.keys()) || !caps.keys().eq(expected.keys()) {
         return Err(bad(mismatch_code));
     }
-    for (name, &d) in expected { #[cfg(feature = "runtime-mixed-csc-experimental")] if let Some(csc)=csc { let v=&base.bindings[name]; if d.kind==Kind::CscF64 || matches!(v.as_ref(),Value::SparseCsc(_)) { csc.check(v,Some((d,caps[name])),ROOT).map_err(inner)?; continue; } }
+    for (name, &d) in expected { #[cfg(feature = "runtime-mixed-csc-experimental")] if let Some(csc)=csc { let v=&base.bindings[name]; if d.kind==Kind::CscF64 || matches!(v.as_ref(),Value::SparseCsc(_)) { csc.check(v,Some((d,caps[name])),ROOT).map_err(inner)?; continue; } } #[cfg(feature = "runtime-mixed-array-experimental")] if let Some(array)=array{array.check(&base.bindings[name],Some((d,caps[name])),array_proof::MetaSite::Boundary,ROOT).map_err(inner)?;continue;}
         verify_handle(
             &Handle(base.bindings[name].clone()),
             Guard {
@@ -2641,6 +2641,19 @@ mod canonical_csc;
 pub mod mixed_csc_v1 {
     pub use super::canonical_csc::MixedCscInputSpecV1;
     pub use super::mixed::api::csc::*;
+    pub use super::mixed::api::{
+        MixedCompileQuoteV1, MixedDefinitionV1, MixedDiagnosticV1, MixedJobLimitsV1,
+        MixedJobQuoteV1, MixedPhaseV1, MixedPieceV1, MixedPriceV1, MixedProgressV1, MixedReceiptV1,
+        MixedSequenceV1, MixedSourceLocationV1, MixedStageV1, MixedStorageV1,
+    };
+}
+
+#[cfg(feature = "runtime-mixed-array-experimental")]
+mod array_value;
+#[cfg(feature = "runtime-mixed-array-experimental")]
+pub mod mixed_array_v1 {
+    pub use super::array_value::{DenseArrayDescriptorV1, MixedValueSpecV1};
+    pub use super::mixed::api::array::*;
     pub use super::mixed::api::{
         MixedCompileQuoteV1, MixedDefinitionV1, MixedDiagnosticV1, MixedJobLimitsV1,
         MixedJobQuoteV1, MixedPhaseV1, MixedPieceV1, MixedPriceV1, MixedProgressV1, MixedReceiptV1,

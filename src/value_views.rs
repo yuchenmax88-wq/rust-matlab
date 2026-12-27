@@ -9,7 +9,7 @@ pub(crate) enum ViewReject {
     Layout,
     Overflow,
     Slice,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "runtime-mixed-array-experimental"))]
     Permutation,
     #[cfg(test)]
     Broadcast,
@@ -175,8 +175,8 @@ impl View {
     fn shares(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.backing, &other.backing)
     }
-    #[cfg(test)]
-    fn permute(&self, order: &[usize], b: ViewBudget) -> VResult<Self> {
+    #[cfg(any(test, feature = "runtime-mixed-array-experimental"))]
+    pub(super) fn permute(&self, order: &[usize], b: ViewBudget) -> VResult<Self> {
         let rank = self.shape.axes().len();
         if order.len() != rank {
             return Err(ViewReject::Permutation);
@@ -339,7 +339,7 @@ impl View {
         self.word(&coords[..self.shape.axes().len()], plane)
     }
     #[cfg(test)]
-    fn materialize(&self, b: ViewBudget) -> VResult<(Self, CopyReceipt)> {
+    #[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)]    fn materialize(&self, b: ViewBudget) -> VResult<(Self, CopyReceipt)> {
         let dtype = self.backing.dtype;
         let quote = dense_quote(self.shape, dtype, b.value)?;
         let needed = raw_bytes(self.shape, dtype)?;
@@ -347,8 +347,8 @@ impl View {
         let owners = self.owners();
         admit_resident(plus(old, needed)?, b)?;
         let storage = match &self.backing.storage {
-            DenseStorage::F64(_) => {
-                let mut values = reserve_dense(count(self.shape.logical())?)?;
+            DenseStorage::F64(_) => { #[cfg(feature = "runtime-mixed-array-experimental")] let values=self.gather_native_f64(b, |_| {})?; #[cfg(not(feature = "runtime-mixed-array-experimental"))]
+                let mut values = reserve_dense(count(self.shape.logical())?)?; #[cfg(not(feature = "runtime-mixed-array-experimental"))]
                 for i in 0..self.shape.logical() {
                     let w = self.linear_word(i, 0)?;
                     values.push(f64::from_le_bytes(
@@ -451,14 +451,14 @@ pub(crate) struct DenseBacking {
     pub strides: [i64; 8],
 }
 impl ViewReject {
-    pub(super) fn into_value(self) -> Reject {
+    #[cfg_attr(feature="runtime-mixed-array-experimental",rustfmt::skip)]    pub(super) fn into_value(self) -> Reject {
         match self {
             Self::Value(r) => r,
             Self::Overflow => Reject::PayloadOverflow,
             Self::ResidentLimit => Reject::PayloadLimit,
             Self::Layout | Self::Slice | Self::Reshape => Reject::LegacyShape,
             #[cfg(test)]
-            Self::Permutation | Self::Broadcast => Reject::LegacyShape,
+            Self::Permutation | Self::Broadcast => Reject::LegacyShape, #[cfg(all(not(test), feature="runtime-mixed-array-experimental"))] Self::Permutation=>Reject::LegacyShape,
         }
     }
 }
@@ -677,6 +677,13 @@ impl View {
 }
 
 #[cfg(test)]
+#[cfg_attr(
+    feature = "runtime-mixed-array-experimental",
+    expect(
+        clippy::items_after_test_module,
+        reason = "append feature-only implementation without relocating legacy source spans"
+    )
+)]
 mod tests {
     use super::*;
     fn budget(n: u64) -> ViewBudget {
@@ -1233,5 +1240,142 @@ mod tests {
             inert.dense_canonical_f64(p, 16),
             Err(ViewReject::Value(Reject::LegacyType))
         );
+    }
+}
+
+#[cfg(feature = "runtime-mixed-array-experimental")]
+fn array_native_owner(d: &Dense, p: Policy) -> VResult<(&[f64], u64)> {
+    d.shape.checked_array(p)?;
+    if d.dtype != DType::F64 || !d.finite_policy() {
+        return Err(Reject::LegacyType.into());
+    }
+    let q = dense_quote(d.shape, d.dtype, p)?;
+    let lanes = d.storage.zero_copy_f64()?;
+    let cap = cap_bytes(d)?;
+    let logical = d.shape.logical();
+    let need = times(logical, 8)?;
+    if d.quote != q
+        || lanes.len() as u64 != logical
+        || cap != need
+        || d.storage.len_bytes()? != need
+    {
+        return Err(ViewReject::Layout);
+    }
+    Ok((lanes, cap))
+}
+#[cfg(feature = "runtime-mixed-array-experimental")]
+pub(super) fn array_owned_info(d: &Dense, p: Policy) -> VResult<(&[f64], DenseBacking)> {
+    let (lanes, capacity) = array_native_owner(d, p)?;
+    Ok((
+        lanes,
+        DenseBacking {
+            capacity,
+            shape: d.shape,
+            backing_shape: d.shape,
+            offset: 0,
+            strides: canonical_strides(d.shape)?,
+        },
+    ))
+}
+#[cfg(feature = "runtime-mixed-array-experimental")]
+fn array_injective(shape: Shape, strides: [i64; 8]) -> VResult<()> {
+    // Bounded conservative mixed-radix non-overlap proof. Each active axis
+    // stride is larger than the previous accumulated absolute span.
+    let mut a = [(0u64, 0u64); 8];
+    let mut n = 0;
+    for (&d, &s) in shape.axes().iter().zip(&strides) {
+        if d > 1 {
+            let s = s.checked_abs().ok_or(ViewReject::Overflow)? as u64;
+            if s == 0 {
+                return Err(ViewReject::Layout);
+            }
+            a[n] = (s, d);
+            let mut j = n;
+            while j > 0 && a[j].0 < a[j - 1].0 {
+                a.swap(j, j - 1);
+                j -= 1;
+            }
+            n += 1;
+        }
+    }
+    let mut span = 0u64;
+    for (s, d) in a[..n].iter().copied() {
+        if s <= span {
+            return Err(ViewReject::Layout);
+        }
+        span = plus(span, times(d - 1, s)?)?;
+    }
+    Ok(())
+}
+#[cfg(feature = "runtime-mixed-array-experimental")]
+impl View {
+    pub(super) fn array_info(&self, p: Policy) -> VResult<(&[f64], DenseBacking)> {
+        // Both logical and physical raw Shape validation precede axes() calls.
+        self.shape.checked_array(p)?;
+        let (lanes, capacity) = array_native_owner(&self.backing, p)?;
+        let info = self.backing_info(p)?;
+        if info.capacity != capacity {
+            return Err(ViewReject::Layout);
+        }
+        array_injective(self.shape, self.strides)?;
+        Ok((lanes, info))
+    }
+}
+
+#[cfg(feature = "runtime-mixed-array-experimental")]
+pub(super) fn array_span_from_info(lanes: &[f64], info: DenseBacking) -> VResult<&[f64]> {
+    // Same canonical singleton-tolerant predicate as canonical_element_span,
+    // applied to an already checked native owner and one-plane descriptor.
+    let expected = canonical_strides(info.shape)?;
+    if info
+        .shape
+        .axes()
+        .iter()
+        .enumerate()
+        .any(|(i, &d)| d > 1 && info.strides[i] != expected[i])
+    {
+        return Err(ViewReject::Layout);
+    }
+    let end = plus(info.offset, info.shape.logical())?;
+    if end > info.backing_shape.logical() {
+        return Err(ViewReject::Layout);
+    }
+    lanes
+        .get(count(info.offset)?..count(end)?)
+        .ok_or(ViewReject::Layout)
+}
+#[cfg(feature = "runtime-mixed-array-experimental")]
+impl View {
+    pub(super) fn gather_native_f64(
+        &self,
+        b: ViewBudget,
+        #[cfg(test)] mut note: impl FnMut(bool),
+    ) -> VResult<Vec<f64>> {
+        dense_quote(self.shape, self.backing.dtype, b.value)?;
+        let needed = raw_bytes(self.shape, self.backing.dtype)?;
+        let old = cap_bytes(&self.backing)?;
+        admit_resident(plus(old, needed)?, b)?;
+        let native = self.backing.storage.zero_copy_f64()?;
+        let rank = self.shape.axes().len();
+        let n = count(self.shape.logical())?;
+        let mut values = reserve_dense(n)?;
+        if values.capacity() != n || needed != times(self.shape.logical(), 8)? {
+            return Err(ViewReject::Layout);
+        }
+        #[cfg(test)]
+        note(true);
+        for i in 0..self.shape.logical() {
+            let mut j = i;
+            let mut coords = [0; 8];
+            for (k, &d) in self.shape.axes().iter().enumerate() {
+                coords[k] = j % d;
+                j /= d;
+            }
+            let at = count(self.physical(&coords[..rank])?)?;
+            values.push(*native.get(at).ok_or(ViewReject::Layout)?);
+            #[cfg(test)]
+            note(false);
+        }
+        Ok(values)
     }
 }

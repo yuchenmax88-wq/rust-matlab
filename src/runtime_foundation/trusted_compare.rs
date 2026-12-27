@@ -122,6 +122,10 @@ fn compare_op(
         };
     }
     match e {
+        #[cfg(feature = "runtime-mixed-array-experimental")]
+        Op::ArrayTransform { source, transform } => {
+            operands!(Op::ArrayTransform{source:a,transform:b}=>source==a&&transform==b)
+        }
         Op::CowSet(i, edit) => {
             operands!(Op::CowSet(j,other) => i==j && edit.row==other.row && edit.col==other.col && edit.bits==other.bits)
         }

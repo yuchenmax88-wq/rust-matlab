@@ -82,14 +82,14 @@ struct Accounting<'a> {
 }
 impl<'a> Accounting<'a> {
     #[rustfmt::skip]    fn region(&mut self, p: &'a Plan, sig: &Sig, inputs: &Caps, l: Limits) -> R<Region> {
-        #[cfg(feature = "runtime-mixed-csc-experimental")] let version=if p.version==8 {8} else {7}; #[cfg(not(feature = "runtime-mixed-csc-experimental"))] let version=7; let estimate = verify_signature_version(p, &control::vector(sig), l, version)?;
+        #[cfg(feature = "runtime-mixed-csc-experimental")] let version=if p.version==8 {8} else {7}; #[cfg(not(feature = "runtime-mixed-csc-experimental"))] let version=7; #[cfg(feature="runtime-mixed-array-experimental")] let version=if p.version==9{9}else{version}; let estimate = verify_signature_version(p, &control::vector(sig), l, version)?;
         self.transfer(p, inputs, l, estimate)
     }
     #[rustfmt::skip]    fn transfer(&mut self, p: &'a Plan, inputs: &Caps, l: Limits, estimate: Estimate) -> R<Region> {
         let mut bounds = Vec::with_capacity(p.inst.len());
         for ins in &p.inst {
             let s = ins.span;
-            let cap = match &ins.op {
+            let cap = match &ins.op { #[cfg(feature="runtime-mixed-array-experimental")] Op::ArrayTransform{source,transform} if p.version==9=>{if matches!(transform,crate::runtime_foundation::array_static::ArrayTransform::Materialize){let cap=checked_mul(ins.desc.shape.logical(),8,s)?;self.output_bytes=checked_add(self.output_bytes,cap,s)?;self.retained=checked_add(self.retained,cap,s)?;cap}else{*bounds.get(*source).ok_or(err("R_IR_REGISTER",s))?}}
                 Op::Input(i) => *inputs
                     .get(&p.inputs.get(*i).ok_or(err("R_IR_INPUT", s))?.0)
                     .ok_or(err("R_INPUT_SIGNATURE", s))?,
@@ -372,7 +372,7 @@ impl<P: FnMut(Checkpoint, usize) -> bool> Execution<'_, P> {
                 estimate: r.estimate,
                 bounds: &r.bounds,
                 prior: self.count,
-                lifetime: RegisterLifetime::Retain, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:None,
+                lifetime: RegisterLifetime::Retain, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:None, #[cfg(feature = "runtime-mixed-array-experimental")] array:None,
             },
             &mut self.state,
             std::slice::from_mut(&mut self.staged),

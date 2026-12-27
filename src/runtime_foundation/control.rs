@@ -78,10 +78,10 @@ fn assignments(p: &mut Parser, stop: Option<&str>, count: &mut usize) -> R<Vec<S
     }
     Ok(out)
 }
-fn parse(source: &str) -> R<Ast> {
+#[rustfmt::skip] fn parse(source: &str) -> R<Ast> {
     let mut p = Parser {
         tokens: lex(source)?,
-        at: 0,
+        at: 0, #[cfg(feature="runtime-mixed-array-experimental")] array_args:false,
     };
     let mut count = 0;
     let pre = assignments(&mut p, Some("if"), &mut count)?;
@@ -1052,10 +1052,10 @@ struct RepeatAst {
     meta: RepeatMeta,
 }
 #[cfg(feature = "runtime-foundation-experimental")]
-fn parse_repeat(source: &str) -> R<RepeatAst> {
+#[rustfmt::skip] fn parse_repeat(source: &str) -> R<RepeatAst> {
     let mut p = Parser {
         tokens: lex(source)?,
-        at: 0,
+        at: 0, #[cfg(feature="runtime-mixed-array-experimental")] array_args:false,
     };
     let mut count = 0;
     let pre = assignments(&mut p, Some("repeat"), &mut count)?;
@@ -1367,10 +1367,10 @@ fn function_items(p: &mut Parser, stop_end: bool, count: &mut usize) -> R<Vec<Fu
     Ok(items)
 }
 #[cfg(feature = "runtime-foundation-experimental")]
-pub(super) fn parse_functions(source: &str) -> R<FunctionAst> {
+#[rustfmt::skip] pub(super) fn parse_functions(source: &str) -> R<FunctionAst> {
     let mut p = Parser {
         tokens: lex(source)?,
-        at: 0,
+        at: 0, #[cfg(feature="runtime-mixed-array-experimental")] array_args:false,
     };
     let mut defs = BTreeMap::new();
     let mut count = 0;
@@ -1746,5 +1746,18 @@ pub(super) fn compile_csc_mixed_region(
 ) -> R<Plan> {
     let (p, _) = region(source, source_digest, sig, stmts, None, l, 8)?;
     verify_signature_version(&p, &vector(sig), l, 8)?;
+    Ok(p)
+}
+
+#[cfg(feature = "runtime-mixed-array-experimental")]
+pub(super) fn compile_array_mixed_region(
+    source: &Arc<str>,
+    source_digest: [u8; 32],
+    sig: &Sig,
+    stmts: Vec<Stmt>,
+    l: Limits,
+) -> R<Plan> {
+    let (p, _) = region(source, source_digest, sig, stmts, None, l, 9)?;
+    verify_signature_version(&p, &vector(sig), l, 9)?;
     Ok(p)
 }
