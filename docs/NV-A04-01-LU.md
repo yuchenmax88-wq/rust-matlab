@@ -90,7 +90,7 @@ cmp factor-reference/generated/public-table.inc.rs src/runtime_foundation/views_
 
 The oracle has SHA-256 `650158329ffe81621de62c17edf237ca9deb66b3e109086e14d58095e8b0cf8a`. Frozen synthetic public numerical/scale JSON hashes are `2213d12af9e481d67c4403d6f3ad9872cbc0bbeb17c72145d14f794ea141a2cf` and `d61505797c12547a8c361e68a1a26ab5177d2c89b18a28f70a4cb05529becb2d`. Generated test table is part of the Rust suite. Private held-out values are not distributed.
 
-Performance is a separate next gate: same host, precision, algorithm, cold factor-each versus one-factor repeated solves and one-factor multi-RHS. Report measured times and capacity separately. No speed or MATLAB compatibility claim based on this correctness slice.
+Performance was measured separately in [A04-01b](NV-A04-01b-LU-PERFORMANCE.md): same host, precision, algorithm, cold factor-each versus one-factor repeated solves and one-factor multi-RHS. The benchmark reports measured times and capacity separately. No speed or MATLAB compatibility claim based on this correctness slice.
 
 ## 中文说明
 
@@ -117,4 +117,4 @@ Performance is a separate next gate: same host, precision, algorithm, cold facto
 均为 0 失败、2 忽略；11 项旧制品逐字节一致，旧 CLI、宿主与最大规模原始
 夹具精确复现，49 项默认数值及实际离线 Node/WASM 通过。已发布 RC 保持不变。
 
-复跑见上方命令。该阶段不改变已发布 RC，也不将旧脚本求解器自动替换；后续进行严格同算法同精度的性能对拍、通用后端接口扩展、QR 及稀疏分解与物理求解复用。未实测不宣称性能领先 MATLAB。
+复跑见上方命令。该阶段不改变已发布 RC，也不将旧脚本求解器自动替换；同算法同精度的性能对拍已另行[验证](NV-A04-01b-LU-PERFORMANCE.md#中文说明)；后续推进通用后端接口、QR、稀疏分解与物理求解复用。未实测不宣称性能领先 MATLAB。

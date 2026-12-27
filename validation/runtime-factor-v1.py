@@ -20,6 +20,11 @@ def main():
     oracle = Path(__file__).with_name("runtime-factor-v1-oracle.py")
     assert hashlib.sha256(oracle.read_bytes()).hexdigest() == "650158329ffe81621de62c17edf237ca9deb66b3e109086e14d58095e8b0cf8a"
     predicted = subprocess.check_output([sys.executable, "-I", "-B", str(oracle), "--suite", "public"])
+    # Python text stdout uses CRLF on Windows pipes. Hash the canonical LF JSON
+    # stream; retain the frozen independent expected-byte digest and reject
+    # any stray carriage return rather than accepting arbitrary data changes.
+    predicted = predicted.replace(b"\r\n", b"\n")
+    assert b"\r" not in predicted
     assert hashlib.sha256(predicted).hexdigest() == "2213d12af9e481d67c4403d6f3ad9872cbc0bbeb17c72145d14f794ea141a2cf"
     case = json.loads(predicted)["cases"][0]
     factor = case["factor"]

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="460" viewBox="0 0 1040 460" role="img" aria-labelledby="title desc">
+  <title id="title">One reusable LU factor versus repeated factorization</title>
+  <desc id="desc">On a single permitted cloud CPU, a 128 by 128 matrix with eight right-hand sides used median times 26.49 and 3.51 milliseconds; a 256 by 256 matrix with sixteen right-hand sides used 328.25 and 21.97 milliseconds. Paired median speedups 7.56 and 14.89 times. Same Numveris ordinary F64 algorithm and quality gate. Not a MATLAB comparison.</desc>
+  <rect width="1040" height="460" rx="24" fill="#101b28"/>
+  <g font-family="system-ui,Segoe UI,Arial,sans-serif">
+    <text x="46" y="48" font-size="14" fill="#a8b7c6" letter-spacing="2">NUMVERIS / MEASURED NATIVE LU REUSE</text>
+    <text x="46" y="84" font-size="27" font-weight="700" fill="#f2f5f7">Factor once. Solve many right-hand sides.</text>
+    <text x="46" y="109" font-size="15" fill="#b9c8d5">31 randomized paired batches • same ordinary F64 backend • one permitted cloud CPU</text>
+    <rect x="46" y="132" width="948" height="122" rx="14" fill="#1a2939"/>
+    <text x="65" y="158" font-size="17" font-weight="650" fill="#f1f5f8">128 × 128 matrix / 8 RHS</text>
+    <rect x="65" y="177" width="604" height="21" rx="5" fill="#dba164"/>
+    <rect x="65" y="210" width="80.0" height="21" rx="5" fill="#38c8ad"/>
+    <text x="680" y="193" font-size="16" fill="#f5e5d2">26.49 ms</text>
+    <text x="157" y="226" font-size="16" fill="#b4f4e6">3.51 ms</text>
+    <text x="857" y="213" font-size="32" font-weight="700" fill="#38c8ad" text-anchor="middle">7.56×</text>
+    <rect x="46" y="267" width="948" height="122" rx="14" fill="#1a2939"/>
+    <text x="65" y="293" font-size="17" font-weight="650" fill="#f1f5f8">256 × 256 matrix / 16 RHS</text>
+    <rect x="65" y="312" width="604" height="21" rx="5" fill="#dba164"/>
+    <rect x="65" y="345" width="40.4" height="21" rx="5" fill="#38c8ad"/>
+    <text x="680" y="328" font-size="16" fill="#f5e5d2">328.25 ms</text>
+    <text x="117" y="361" font-size="16" fill="#b4f4e6">21.97 ms</text>
+    <text x="857" y="348" font-size="32" font-weight="700" fill="#38c8ad" text-anchor="middle">14.89×</text>
+    <rect x="46" y="409" width="18" height="12" rx="2" fill="#dba164"/>
+    <text x="72" y="420" font-size="13" fill="#b9c8d5">factor every RHS</text>
+    <rect x="224" y="409" width="18" height="12" rx="2" fill="#38c8ad"/>
+    <text x="250" y="420" font-size="13" fill="#b9c8d5">factor once + separate solves</text>
+    <text x="46" y="444" font-size="13" fill="#879bad">Per-workload normalized bars; labels are median group times and median paired ratios. Not a MATLAB benchmark.</text>
+  </g>
+</svg>
