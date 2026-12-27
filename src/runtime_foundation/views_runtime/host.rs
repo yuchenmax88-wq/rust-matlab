@@ -2668,3 +2668,6 @@ pub mod factor_v1;
 mod factor_native;
 #[cfg(feature = "runtime-qr-experimental")]
 pub mod qr_v1;
+
+#[cfg(feature = "runtime-cholesky-experimental")]
+pub mod chol_v1;

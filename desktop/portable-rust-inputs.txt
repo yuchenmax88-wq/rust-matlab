@@ -73,6 +73,7 @@ src/mapped_cli.rs
 src/mat4_cli.rs
 src/mat5_cli.rs
 src/matrix.rs
+src/matrix/chol_v1.rs
 src/matrix/contraction.rs
 src/matrix/f3_backend.rs
 src/matrix/f3_ordinary.rs
@@ -131,6 +132,9 @@ src/runtime_foundation/views_runtime/csc_proof.rs
 src/runtime_foundation/views_runtime/host.rs
 src/runtime_foundation/views_runtime/host/array_value.rs
 src/runtime_foundation/views_runtime/host/canonical_csc.rs
+src/runtime_foundation/views_runtime/host/chol_v1.rs
+src/runtime_foundation/views_runtime/host/chol_v1/public_reference_table.inc.rs
+src/runtime_foundation/views_runtime/host/chol_v1/public_reference_tests.rs
 src/runtime_foundation/views_runtime/host/factor_native.rs
 src/runtime_foundation/views_runtime/host/factor_v1.rs
 src/runtime_foundation/views_runtime/host/factor_v1/public-table.inc.rs

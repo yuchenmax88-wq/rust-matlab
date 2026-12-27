@@ -457,3 +457,6 @@ pub(crate) mod factor_v1;
 pub(crate) mod factor_native;
 #[cfg(feature = "runtime-qr-experimental")]
 pub(crate) mod qr_v1;
+
+#[cfg(feature = "runtime-cholesky-experimental")]
+pub(crate) mod chol_v1;

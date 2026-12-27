@@ -12,6 +12,7 @@ runtime-mixed-csc-experimental = ["runtime-mixed-host-experimental"]
 runtime-mixed-array-experimental = ["runtime-mixed-csc-experimental"]
 runtime-factor-experimental = ["runtime-mixed-array-experimental"]
 runtime-qr-experimental = ["runtime-factor-experimental"]
+runtime-cholesky-experimental = ["runtime-qr-experimental"]
 
 [dependencies]
 
@@ -71,3 +72,7 @@ required-features = ["runtime-factor-experimental"]
 [[example]]
 name = "typed_qr_factor"
 required-features = ["runtime-qr-experimental"]
+
+[[example]]
+name = "typed_chol_factor"
+required-features = ["runtime-cholesky-experimental"]
