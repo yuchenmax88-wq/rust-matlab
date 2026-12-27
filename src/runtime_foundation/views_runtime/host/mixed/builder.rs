@@ -261,6 +261,10 @@ impl<'a> DraftTapeV1<'a> {
             bytes: 0,
         }
     }
+    #[cfg(feature = "runtime-mixed-host-experimental")]
+    pub(super) fn tape_bytes(&self) -> usize {
+        self.bytes
+    }
     pub(super) fn numeric(&mut self, raw: &'a str) -> C7Result<DraftPieceV1> {
         let ordinal = self.raw.len();
         let bytes = add(self.bytes, add(raw.len(), 1)?)?;
@@ -857,18 +861,22 @@ pub(super) struct IssuedRequestV1 {
     pub(super) preimage_bytes: usize,
 }
 impl IssuedRequestV1 {
+    #[cfg(test)]
     pub(super) fn core(&self) -> &MixedPlan {
         &self.core
     }
+    #[cfg(test)]
     pub(super) fn request_id(&self) -> [u8; 32] {
         self.request_id
     }
+    #[cfg(test)]
     pub(super) fn preimage_bytes(&self) -> usize {
         self.preimage_bytes
     }
     pub(super) fn fragments(&self) -> &[Fragment] {
         &self.fragments
     }
+    #[cfg(test)]
     pub(super) fn map_span(&self, span: Span) -> Option<MappedSpan> {
         map_span(&self.fragments, span)
     }
@@ -922,4 +930,5 @@ impl fmt::Debug for DraftDefinitionV1 {
     }
 }
 
+#[cfg(test)]
 mod tests;

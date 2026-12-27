@@ -8,12 +8,16 @@ use crate::runtime_foundation::views_runtime::{
     c2,
     region_execution::{RegionRun, RegisterLifetime, execute_numeric_region},
 };
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
+#[cfg(test)]
+use std::cell::RefCell;
 mod observation;
-use observation::{
-    EvidenceSink, NoObservation, Recording, RowClass, ScalarAccounting, cut, observe,
-};
-pub(super) use observation::{ScalarCensus, SinkObservations, take_sink_observations};
+pub(super) use observation::ScalarCensus;
+use observation::{EvidenceSink, NoObservation, RowClass, ScalarAccounting, cut};
+#[cfg(test)]
+use observation::{Recording, observe};
+#[cfg(test)]
+pub(super) use observation::{SinkObservations, take_sink_observations};
 
 fn cid(i: Id) -> c2::BlockId {
     c2::id(i.def, i.step)
@@ -526,6 +530,7 @@ impl Context {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub(super) enum Row {
     Probe(Probe),
     Transition {
@@ -545,6 +550,7 @@ pub(super) enum CutKind {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
+#[cfg(test)]
 pub(super) struct CutHeader {
     pub(super) live_bytes: u64,
     pub(super) trace_index: u32,
@@ -576,6 +582,7 @@ pub(super) struct LiveRef<'a> {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
+#[cfg(test)]
 pub(super) struct AliasRow {
     pub(super) scope: Scope,
     pub(super) frame_call_id: usize,
@@ -588,6 +595,7 @@ pub(super) struct AliasRow {
     pub(super) cols: u64,
 }
 #[derive(Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub(super) struct MixedTrace {
     pub(super) rows: Vec<Row>,
     pub(super) cuts: Vec<CutHeader>,
@@ -597,8 +605,10 @@ pub(super) struct MixedTrace {
     alias_limit: usize,
     max_h: usize,
 }
+#[cfg(test)]
 impl MixedTrace {
     fn initial() -> Self {
+        #[cfg(test)]
         observe(|o| {
             o.record_initial += 1;
             o.allocation_calls += 1;
@@ -612,6 +622,7 @@ impl MixedTrace {
             alias_limit: 0,
             max_h: 0,
         };
+        #[cfg(test)]
         observe(|o| {
             o.row_capacity = trace.rows.capacity();
             o.cut_capacity = trace.cuts.capacity();
@@ -620,6 +631,7 @@ impl MixedTrace {
         trace
     }
     fn reserve(&mut self, q: &MixedQuote) -> M<()> {
+        #[cfg(test)]
         observe(|o| o.record_reserve += 1);
         need(
             std::mem::size_of::<Row>() <= 512
@@ -638,10 +650,12 @@ impl MixedTrace {
             self.max_h <= 176 && self.rows.len() < self.row_limit,
             "C6_TRACE_LIMIT",
         )?;
+        #[cfg(test)]
         observe(|o| o.allocation_calls += 1);
         self.rows
             .try_reserve_exact(self.row_limit - self.rows.len())
             .map_err(|_| reject("C6_TRACE_LIMIT"))?;
+        #[cfg(test)]
         observe(|o| {
             o.row_capacity = self.rows.capacity();
             o.allocation_calls += 1;
@@ -649,6 +663,7 @@ impl MixedTrace {
         self.cuts
             .try_reserve_exact(self.cut_limit)
             .map_err(|_| reject("C6_TRACE_LIMIT"))?;
+        #[cfg(test)]
         observe(|o| {
             o.cut_capacity = self.cuts.capacity();
             o.allocation_calls += 1;
@@ -656,6 +671,7 @@ impl MixedTrace {
         self.aliases
             .try_reserve_exact(self.alias_limit)
             .map_err(|_| reject("C6_TRACE_LIMIT"))?;
+        #[cfg(test)]
         observe(|o| o.alias_capacity = self.aliases.capacity());
         need(
             self.rows.capacity() <= self.row_limit
@@ -665,6 +681,7 @@ impl MixedTrace {
         )
     }
     fn push(&mut self, row: Row) -> M<()> {
+        #[cfg(test)]
         observe(|o| o.record_push += 1);
         // One row is reserved for the relational abort; no allocation on replay.
         let limit = self.row_limit - usize::from(!matches!(row, Row::Abort(_)));
@@ -682,6 +699,7 @@ fn emit_probe(
     callback: &mut impl FnMut(Probe) -> bool,
     p: Probe,
 ) -> X<()> {
+    #[cfg(test)]
     observe(|o| o.probe_entries += 1);
     accounting
         .row(RowClass::Probe, || sink.probe(p))
@@ -692,9 +710,11 @@ fn emit_probe(
         Ok(())
     }
 }
+#[cfg(test)]
 fn tiny(n: usize) -> M<u8> {
     u8::try_from(n).map_err(|_| reject("C6_TRACE_LIMIT"))
 }
+#[cfg(test)]
 fn small(n: usize) -> M<u32> {
     u32::try_from(n).map_err(|_| reject("C6_TRACE_LIMIT"))
 }
@@ -722,6 +742,7 @@ pub(super) struct AttemptEvidence {
     pub(super) storage: StorageReceipt,
 }
 #[derive(Debug)]
+#[cfg(test)]
 pub(super) struct Attempt {
     pub(super) result: X<MixedResult>,
     pub(super) trace: MixedTrace,
@@ -803,6 +824,7 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
         Ok(live)
     }
     fn numeric(&mut self, n: &c2::Node<'_, SiteKey>, v: c2::Visit) -> X<()> {
+        #[cfg(test)]
         observe(|o| o.numeric_dispatches += 1);
         let c = self.context(&n.meta, v)?;
         let r = n
@@ -1448,6 +1470,7 @@ impl<P: FnMut(Probe) -> bool, S: EvidenceSink> c2::Hooks for Runner<'_, '_, P, S
         self.progress.latches
     }
     fn mixed_trace(&self, event: c2::MixedTransition) {
+        #[cfg(test)]
         observe(|o| o.transition_entries += 1);
         // Observed at the actual common drive seam. A trace capacity fault
         // prevents any subsequent hook, and is checked after Finish as well.
@@ -1492,6 +1515,7 @@ impl<P: FnMut(Probe) -> bool, S: EvidenceSink> c2::Hooks for Runner<'_, '_, P, S
 /// The only test runtime entry. Static admission precedes one actual common
 /// driver invocation. Output Session is moved only after a successful Finish
 /// event; no intermediate result handles or receipt escape on any failure.
+#[cfg(test)]
 pub(super) fn run_mixed(
     p: &MixedPlan,
     values: &[(String, Handle)],
@@ -1508,6 +1532,7 @@ pub(super) fn run_mixed(
         evidence: a.evidence,
     }
 }
+#[cfg(test)]
 pub(super) fn run_verified(
     p: &sealed::VerifiedMixedPlanV1,
     values: &[(String, Handle)],
@@ -1536,7 +1561,12 @@ pub(super) struct QuietAttempt {
     pub(super) result: X<MixedResult>,
     pub(super) evidence: Option<AttemptEvidence>,
     pub(super) scalars: ScalarCensus,
+    #[cfg(feature = "runtime-mixed-host-experimental")]
+    pub(super) production_quote: Option<price::MixedJobQuoteV1>,
+    #[cfg(feature = "runtime-mixed-host-experimental")]
+    pub(super) ingress_unique_roots: usize,
 }
+#[cfg(test)]
 pub(super) fn run_quiet_verified(
     p: &sealed::VerifiedMixedPlanV1,
     values: &[(String, Handle)],
@@ -1553,10 +1583,30 @@ pub(super) fn run_quiet_verified(
         &NoObservation,
     )
 }
+#[cfg(feature = "runtime-mixed-host-experimental")]
+pub(super) fn run_priced(
+    p: &price::ProductionPlan,
+    values: &[(String, Handle)],
+    limits: JobLimits,
+    probe: &mut impl FnMut(Probe) -> bool,
+) -> QuietAttempt {
+    run_with_evidence(
+        Target::Priced(p),
+        values,
+        limits,
+        ControlLimits::default(),
+        probe,
+        &NoObservation,
+    )
+}
 #[derive(Clone, Copy)]
 enum Target<'a> {
+    #[cfg(test)]
     Raw(&'a MixedPlan),
+    #[cfg(test)]
     Verified(&'a sealed::VerifiedMixedPlanV1),
+    #[cfg(feature = "runtime-mixed-host-experimental")]
+    Priced(&'a price::ProductionPlan),
 }
 fn run_with_evidence(
     target: Target<'_>,
@@ -1566,8 +1616,13 @@ fn run_with_evidence(
     probe: &mut impl FnMut(Probe) -> bool,
     sink: &impl EvidenceSink,
 ) -> QuietAttempt {
+    #[cfg(test)]
     observe(|o| o.attempts += 1);
     let accounting = ScalarAccounting::initial();
+    #[cfg(feature = "runtime-mixed-host-experimental")]
+    let production_quote = Cell::new(None);
+    #[cfg(feature = "runtime-mixed-host-experimental")]
+    let ingress_unique_roots = Cell::new(0usize);
     let evidence = Cell::new(None);
     let last =
         Cell::new(Context::static_root().probe(ProbePhase::Entry, Progress::default(), 0, None));
@@ -1590,13 +1645,28 @@ fn run_with_evidence(
             }
         };
         let a = match target {
+            #[cfg(test)]
             Target::Raw(p) => {
+                #[cfg(test)]
                 observe(|o| o.raw_admissions += 1);
                 admit_mixed(p, values, limits, control_limits, &mut static_probe)
             }
+            #[cfg(test)]
             Target::Verified(p) => {
+                #[cfg(test)]
                 observe(|o| o.verified_admissions += 1);
                 sealed::admit_verified(p, values, limits, control_limits, &mut static_probe)
+            }
+            #[cfg(feature = "runtime-mixed-host-experimental")]
+            Target::Priced(p) => {
+                #[cfg(test)]
+                observe(|o| o.verified_admissions += 1);
+                p.admit(values, limits, control_limits, &mut static_probe)
+                    .map(|(a, q)| {
+                        production_quote.set(Some(q));
+                        ingress_unique_roots.set(a.fixed.values.len());
+                        a
+                    })
             }
         }
         .map_err(|f| pre_error.get().unwrap_or_else(|| last.get().failed(f)))?;
@@ -1604,14 +1674,19 @@ fn run_with_evidence(
             .reserve(&a.quote)
             .map_err(|f| last.get().failed(f))?;
         sink.reserve(&a.quote).map_err(|f| last.get().failed(f))?;
+        #[cfg(test)]
         let legacy_directory;
         let directory = match target {
+            #[cfg(test)]
             Target::Raw(_) => {
                 legacy_directory =
                     Directory::build(a.plan, a.quote.dynamic).map_err(|f| last.get().failed(f))?;
                 &legacy_directory
             }
+            #[cfg(test)]
             Target::Verified(p) => p.directory(),
+            #[cfg(feature = "runtime-mixed-host-experimental")]
+            Target::Priced(p) => p.structural.directory(),
         };
         let view = MixedView::new(a.plan, directory, a.requested);
         let Admission {
@@ -1654,6 +1729,7 @@ fn run_with_evidence(
             trace_fault: Cell::new(false),
             committed: false,
         };
+        #[cfg(test)]
         observe(|o| o.driver_calls += 1);
         let driven = c2::drive(&view, &mut runner);
         evidence.set(Some(AttemptEvidence {
@@ -1730,6 +1806,11 @@ fn run_with_evidence(
         result,
         evidence: evidence.get(),
         scalars: accounting.totals(),
+        #[cfg(feature = "runtime-mixed-host-experimental")]
+        production_quote: production_quote.get(),
+        #[cfg(feature = "runtime-mixed-host-experimental")]
+        ingress_unique_roots: ingress_unique_roots.get(),
     }
 }
+#[cfg(test)]
 mod observation_tests;

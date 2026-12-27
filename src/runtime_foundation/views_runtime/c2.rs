@@ -31,7 +31,7 @@ pub(super) const fn id(def: usize, step: usize) -> BlockId {
     #[cfg(feature = "runtime-foundation-experimental")]
     Return,
     #[cfg(feature = "runtime-foundation-experimental")]
-    Finish, #[cfg(all(test, feature = "runtime-foundation-experimental"))] FramePredicate, #[cfg(all(test, feature = "runtime-foundation-experimental"))] Identity, #[cfg(all(test, feature = "runtime-foundation-experimental"))] LoopLatch,
+    Finish, #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] FramePredicate, #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] Identity, #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] LoopLatch,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EdgeRole {
@@ -78,7 +78,7 @@ pub(super) enum Release {
         callee: usize,
     },
     #[cfg(feature = "runtime-foundation-experimental")]
-    Return, #[cfg(all(test, feature = "runtime-foundation-experimental"))] FrameLt { left: usize, right: usize }, #[cfg(all(test, feature = "runtime-foundation-experimental"))] Identity, #[cfg(all(test, feature = "runtime-foundation-experimental"))] PureLatch,
+    Return, #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] FrameLt { left: usize, right: usize }, #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] Identity, #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] PureLatch,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct StepEdge {
@@ -308,7 +308,7 @@ pub(super) fn internal(code: &'static str, b: Option<BlockId>) -> Error {
         regions: usize,
         max_depth: usize,
         root_end: usize,
-    }, #[cfg(all(test, feature = "runtime-foundation-experimental"))] Mixed(MixedSpec),
+    }, #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] Mixed(MixedSpec),
 }
 // Both Plan and original quote present together, or pure control with neither.
 pub(super) struct RegionRef<'a, Q> {
@@ -387,7 +387,7 @@ impl<'a, Q> Node<'a, Q> {
     #[cfg(feature = "runtime-foundation-experimental")]
     fn node_at(&self, p: Position) -> ControlResult<Node<'_, Self::Quote>> {
         self.node(p.pc)
-    } #[cfg(all(test, feature = "runtime-foundation-experimental"))] fn node_at_mixed(&self,p:Position,_iteration:u64,_next_id:usize)->ControlResult<Node<'_,Self::Quote>>{Err(fault("C6_ROUTE",Some(p.pc)))}
+    } #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] fn node_at_mixed(&self,p:Position,_iteration:u64,_next_id:usize)->ControlResult<Node<'_,Self::Quote>>{Err(fault("C6_ROUTE",Some(p.pc)))}
 }
 #[cfg(feature = "runtime-foundation-experimental")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -469,7 +469,7 @@ struct LoopState {
     exited: bool,
     post: bool,
 }
-#[cfg_attr(all(test, feature = "runtime-foundation-experimental"), rustfmt::skip)] #[cfg_attr(all(test, feature = "runtime-foundation-experimental"), expect(clippy::large_enum_variant, reason = "mixed test-only cursor state is bounded inline metadata; do not add an unquoted heap allocation"))] enum RouteState {
+#[cfg_attr(all(test, feature = "runtime-foundation-experimental"), rustfmt::skip)] #[cfg_attr(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"), expect(clippy::large_enum_variant, reason = "mixed cursor state is bounded inline metadata; do not add an unquoted heap allocation"))] enum RouteState {
     Branch {
         seen: u8,
         arm: Option<Role>,
@@ -477,7 +477,7 @@ struct LoopState {
     #[cfg(feature = "runtime-foundation-experimental")]
     Repeat(LoopState),
     #[cfg(feature = "runtime-foundation-experimental")]
-    Functions(FunctionState), #[cfg(all(test, feature = "runtime-foundation-experimental"))] Mixed(MixedState),
+    Functions(FunctionState), #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] Mixed(MixedState),
 }
 struct Cursor {
     stack: [Frame; 3],
@@ -491,7 +491,7 @@ struct Cursor {
         if !graph.root_ok() {
             return Err(fault("C2_FRAME", None));
         }
-        let schedule = graph.schedule(); #[cfg(all(test, feature = "runtime-foundation-experimental"))] if let Schedule::Mixed(spec)=schedule { return Self::new_mixed(spec); }
+        let schedule = graph.schedule(); #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] if let Schedule::Mixed(spec)=schedule { return Self::new_mixed(spec); }
         let (obligation, budget, route) = match schedule {
             Schedule::Branch => (
                 Role::BranchPre,
@@ -542,7 +542,7 @@ struct Cursor {
                         peak: 0,
                     }),
                 )
-            }, #[cfg(all(test, feature = "runtime-foundation-experimental"))] Schedule::Mixed(_)=>return Err(fault("C6_ROUTE",None)),
+            }, #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] Schedule::Mixed(_)=>return Err(fault("C6_ROUTE",None)),
         };
         let root = Frame::plain(id(0, 0), obligation);
         #[cfg(feature = "runtime-foundation-experimental")]
@@ -568,7 +568,7 @@ struct Cursor {
             route,
         })
     }
-    fn prepare<'a, G: GraphView>(&mut self, graph: &'a G) -> ControlResult<Node<'a, G::Quote>> { #[cfg(all(test, feature = "runtime-foundation-experimental"))] if self.is_mixed() { return self.prepare_mixed(graph); }
+    fn prepare<'a, G: GraphView>(&mut self, graph: &'a G) -> ControlResult<Node<'a, G::Quote>> { #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] if self.is_mixed() { return self.prepare_mixed(graph); }
         #[cfg(feature = "runtime-foundation-experimental")]
         if matches!(&self.route, RouteState::Functions(_)) {
             return self.prepare_function(graph);
@@ -649,7 +649,7 @@ struct Cursor {
                 _ => return Err(fault("C4_OBLIGATION", Some(pc))),
             },
             #[cfg(feature = "runtime-foundation-experimental")]
-            RouteState::Functions(_) => return Err(fault("C5_ROUTE", Some(pc))), #[cfg(all(test, feature = "runtime-foundation-experimental"))] RouteState::Mixed(_)=>return Err(fault("C6_ROUTE",Some(pc))),
+            RouteState::Functions(_) => return Err(fault("C5_ROUTE", Some(pc))), #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] RouteState::Mixed(_)=>return Err(fault("C6_ROUTE",Some(pc))),
         }
         self.visits += 1;
         Ok(b)
@@ -672,7 +672,7 @@ struct Cursor {
         Visit::default()
     }
     #[cfg(feature = "runtime-foundation-experimental")]
-    fn loop_role(&self, b: &BlockMeta) -> ControlResult<EdgeRole> { #[cfg(all(test, feature = "runtime-foundation-experimental"))] if self.is_mixed() { return self.loop_role_mixed(b); }
+    fn loop_role(&self, b: &BlockMeta) -> ControlResult<EdgeRole> { #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] if self.is_mixed() { return self.loop_role_mixed(b); }
         match &self.route {
             RouteState::Repeat(r)
                 if b.role == Role::Head
@@ -694,7 +694,7 @@ struct Cursor {
         graph: &impl GraphView,
         b: &BlockMeta,
         role: EdgeRole,
-    ) -> ControlResult<BlockId> { #[cfg(all(test, feature = "runtime-foundation-experimental"))] if self.is_mixed() { return self.follow_mixed(graph,b,role); }
+    ) -> ControlResult<BlockId> { #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] if self.is_mixed() { return self.follow_mixed(graph,b,role); }
         #[cfg(feature = "runtime-foundation-experimental")]
         if matches!(&self.route, RouteState::Functions(_)) {
             return self.follow_function(graph, b, role);
@@ -749,7 +749,7 @@ struct Cursor {
                 _ => return Err(fault("C4_EDGE", Some(b.id))),
             },
             #[cfg(feature = "runtime-foundation-experimental")]
-            RouteState::Functions(_) => return Err(fault("C5_ROUTE", Some(b.id))), #[cfg(all(test, feature = "runtime-foundation-experimental"))] RouteState::Mixed(_)=>return Err(fault("C6_ROUTE",Some(b.id))),
+            RouteState::Functions(_) => return Err(fault("C5_ROUTE", Some(b.id))), #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] RouteState::Mixed(_)=>return Err(fault("C6_ROUTE",Some(b.id))),
         };
         let mut found = b.edges.iter().flatten().filter(|e| e.role == role);
         let e = found.next().ok_or(fault("C2_EDGE", Some(b.id)))?;
@@ -798,12 +798,12 @@ struct Cursor {
                 _ => {}
             },
             #[cfg(feature = "runtime-foundation-experimental")]
-            RouteState::Functions(_) => return Err(fault("C5_ROUTE", Some(b.id))), #[cfg(all(test, feature = "runtime-foundation-experimental"))] RouteState::Mixed(_)=>return Err(fault("C6_ROUTE",Some(b.id))),
+            RouteState::Functions(_) => return Err(fault("C5_ROUTE", Some(b.id))), #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] RouteState::Mixed(_)=>return Err(fault("C6_ROUTE",Some(b.id))),
         }
         self.stack[0] = Frame::plain(d, need);
         Ok(d)
     }
-    fn finish_ready(&self, b: &BlockMeta) -> ControlResult<()> { #[cfg(all(test, feature = "runtime-foundation-experimental"))] if self.is_mixed() { return self.finish_mixed(b); }
+    fn finish_ready(&self, b: &BlockMeta) -> ControlResult<()> { #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] if self.is_mixed() { return self.finish_mixed(b); }
         #[cfg(feature = "runtime-foundation-experimental")]
         if matches!(&self.route, RouteState::Functions(_)) {
             return self.finish_function(b);
@@ -829,7 +829,7 @@ struct Cursor {
                     && r.heads == r.requested + 1
             }
             #[cfg(feature = "runtime-foundation-experimental")]
-            RouteState::Functions(_) => false, #[cfg(all(test, feature = "runtime-foundation-experimental"))] RouteState::Mixed(_)=>false,
+            RouteState::Functions(_) => false, #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] RouteState::Mixed(_)=>false,
         };
         if self.depth != 1
             || self.stack[0].pc != b.id
@@ -842,7 +842,7 @@ struct Cursor {
         }
         Ok(())
     }
-    fn source_visit<Q>(&self, node: &Node<'_, Q>) -> ControlResult<Visit> { #[cfg(all(test, feature = "runtime-foundation-experimental"))] if self.is_mixed() { return self.source_mixed(node); }
+    fn source_visit<Q>(&self, node: &Node<'_, Q>) -> ControlResult<Visit> { #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] if self.is_mixed() { return self.source_mixed(node); }
         let v = self.visit(&node.meta);
         #[cfg(feature = "runtime-foundation-experimental")]
         if let RouteState::Functions(r) = &self.route {
@@ -949,7 +949,7 @@ struct Cursor {
         self.visits += 1;
         Ok(n)
     }
-    fn region_success(&mut self, b: &BlockMeta) -> ControlResult<()> { #[cfg(all(test, feature = "runtime-foundation-experimental"))] if self.is_mixed() { return self.region_mixed(b); }
+    fn region_success(&mut self, b: &BlockMeta) -> ControlResult<()> { #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] if self.is_mixed() { return self.region_mixed(b); }
         #[cfg(feature = "runtime-foundation-experimental")]
         if let RouteState::Functions(r) = &mut self.route {
             let i = self
@@ -1020,7 +1020,7 @@ struct Cursor {
         &self,
         graph: &G,
         node: &Node<'_, G::Quote>,
-    ) -> ControlResult<Frame> { #[cfg(all(test, feature = "runtime-foundation-experimental"))] if self.is_mixed() { return self.enter_mixed(graph,node); }
+    ) -> ControlResult<Frame> { #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] if self.is_mixed() { return self.enter_mixed(graph,node); }
         let b = &node.meta;
         let r = match &self.route {
             RouteState::Functions(r) => r,
@@ -1115,7 +1115,7 @@ struct Cursor {
             .and_then(|c| c.saved.as_mut())
             .ok_or(fault("C5_ENTER", Some(child.pc)))?;
         let r = match &mut self.route {
-            RouteState::Functions(r) => r, #[cfg(all(test, feature = "runtime-foundation-experimental"))] RouteState::Mixed(r)=>&mut r.function,
+            RouteState::Functions(r) => r, #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] RouteState::Mixed(r)=>&mut r.function,
             _ => return Err(fault("C5_ROUTE", Some(child.pc))),
         };
         if parent.status != FrameStatus::Attempted
@@ -1137,7 +1137,7 @@ struct Cursor {
         &self,
         graph: &G,
         node: &Node<'_, G::Quote>,
-    ) -> ControlResult<SavedCall> { #[cfg(all(test, feature = "runtime-foundation-experimental"))] if self.is_mixed() { return self.return_mixed(graph,node); }
+    ) -> ControlResult<SavedCall> { #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] if self.is_mixed() { return self.return_mixed(graph,node); }
         let b = &node.meta;
         let i = self
             .depth
@@ -1201,7 +1201,7 @@ struct Cursor {
             .as_mut()
             .ok_or(fault("C5_FRAME", Some(saved.meta.at)))?;
         let r = match &mut self.route {
-            RouteState::Functions(r) => r, #[cfg(all(test, feature = "runtime-foundation-experimental"))] RouteState::Mixed(r)=>&mut r.function,
+            RouteState::Functions(r) => r, #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] RouteState::Mixed(r)=>&mut r.function,
             _ => return Err(fault("C5_ROUTE", Some(saved.meta.at))),
         };
         if child.status != FrameStatus::Attempted
@@ -1294,19 +1294,19 @@ struct Cursor {
     fn finish_control(&mut self, b: &BlockMeta) -> Result<Self::Output, Self::RouteError> {
         Err(DispatchError::Internal(fault("C5_FINISH", Some(b.id))))
     }
-    #[cfg(all(test, feature = "runtime-foundation-experimental"))]
+    #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))]
     fn function_progress(&self) -> FunctionProgress {
         FunctionProgress::default()
     }
     fn finish(&mut self, b: &BlockMeta, bank: Self::Bank)
     -> Result<Self::Output, Self::RouteError>;
-    #[cfg(all(test, feature = "runtime-foundation-experimental"))]
+    #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))]
     fn kernels(&self) -> usize;
-    #[cfg(all(test, feature = "runtime-foundation-experimental"))]
+    #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))]
     fn completed(&self) -> u64 {
         0
     }
-#[cfg(all(test, feature = "runtime-foundation-experimental"))] fn frame_lt(&mut self,b:&BlockMeta,_left:usize,_right:usize,_visit:Visit)->Result<bool,Self::RouteError>{Err(DispatchError::Internal(fault("C6_CONTEXT",Some(b.id))))} #[cfg(all(test, feature = "runtime-foundation-experimental"))] fn pure_identity(&mut self,b:&BlockMeta,_visit:Visit)->Result<(),Self::RouteError>{Err(DispatchError::Internal(fault("C6_CONTEXT",Some(b.id))))} #[cfg(all(test, feature = "runtime-foundation-experimental"))] fn mixed_head(&mut self,b:&BlockMeta,_visit:Visit)->Result<(),Self::RouteError>{Err(DispatchError::Internal(fault("C6_CONTEXT",Some(b.id))))} #[cfg(all(test, feature = "runtime-foundation-experimental"))] fn pure_latch(&mut self,b:&BlockMeta,_visit:Visit)->Result<(),Self::RouteError>{Err(DispatchError::Internal(fault("C6_CONTEXT",Some(b.id))))} #[cfg(all(test, feature = "runtime-foundation-experimental"))] fn mixed_edge(&mut self,b:&BlockMeta,_role:EdgeRole,_visit:Visit)->Result<(),Self::RouteError>{Err(DispatchError::Internal(fault("C6_CONTEXT",Some(b.id))))} #[cfg(all(test, feature = "runtime-foundation-experimental"))] fn mixed_latched(&mut self,_completed:u64)->Result<(),Self::RouteError>{Err(DispatchError::Internal(fault("C6_CONTEXT",None)))} #[cfg(all(test, feature = "runtime-foundation-experimental"))] fn mixed_trace(&self,_event:MixedTransition){} }
+#[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] fn frame_lt(&mut self,b:&BlockMeta,_left:usize,_right:usize,_visit:Visit)->Result<bool,Self::RouteError>{Err(DispatchError::Internal(fault("C6_CONTEXT",Some(b.id))))} #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] fn pure_identity(&mut self,b:&BlockMeta,_visit:Visit)->Result<(),Self::RouteError>{Err(DispatchError::Internal(fault("C6_CONTEXT",Some(b.id))))} #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] fn mixed_head(&mut self,b:&BlockMeta,_visit:Visit)->Result<(),Self::RouteError>{Err(DispatchError::Internal(fault("C6_CONTEXT",Some(b.id))))} #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] fn pure_latch(&mut self,b:&BlockMeta,_visit:Visit)->Result<(),Self::RouteError>{Err(DispatchError::Internal(fault("C6_CONTEXT",Some(b.id))))} #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] fn mixed_edge(&mut self,b:&BlockMeta,_role:EdgeRole,_visit:Visit)->Result<(),Self::RouteError>{Err(DispatchError::Internal(fault("C6_CONTEXT",Some(b.id))))} #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] fn mixed_latched(&mut self,_completed:u64)->Result<(),Self::RouteError>{Err(DispatchError::Internal(fault("C6_CONTEXT",None)))} #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] fn mixed_trace(&self,_event:MixedTransition){} }
 // Single production dispatch loop. Head is pure control, no fake numeric step.
 #[cfg_attr(all(test, feature = "runtime-foundation-experimental"), rustfmt::skip)] pub(super) fn drive<G: GraphView, H: Hooks<Quote = G::Quote>>(
     graph: &G,
@@ -1322,13 +1322,13 @@ struct Cursor {
         let visit = cursor
             .source_visit(&node)
             .map_err(DispatchError::Internal)?;
-        #[cfg(all(test, feature = "runtime-foundation-experimental"))]
-        observer::emit(Phase::Dispatch, b, None, &cursor, visit, h);
+        #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))]
+        emit_driver(Phase::Dispatch, b, None, &cursor, visit, h);
         let bank = if node.region.is_some() {
             let bank = h.region(&node, visit)?;
             cursor.region_success(b).map_err(DispatchError::Internal)?;
-            #[cfg(all(test, feature = "runtime-foundation-experimental"))]
-            observer::emit(Phase::RegionComplete, b, None, &cursor, visit, h);
+            #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))]
+            emit_driver(Phase::RegionComplete, b, None, &cursor, visit, h);
             Some(bank)
         } else {
             None
@@ -1345,12 +1345,12 @@ struct Cursor {
             Terminator::Jump => {
                 h.jump(b, bank.ok_or_else(no_bank)?)?;
                 EdgeRole::Jump
-            } #[cfg(all(test, feature = "runtime-foundation-experimental"))] Terminator::FrameLt{left,right}=>{if bank.is_some()||!cursor.is_mixed(){return Err(no_bank());}let chosen=h.frame_lt(b,left,right,visit)?;if chosen{EdgeRole::True}else{EdgeRole::False}}, #[cfg(all(test, feature = "runtime-foundation-experimental"))] Terminator::Identity=>{if bank.is_some()||!cursor.is_mixed(){return Err(no_bank());}h.pure_identity(b,visit)?;EdgeRole::Jump}, #[cfg(all(test, feature = "runtime-foundation-experimental"))] Terminator::PureLatch=>{if bank.is_some()||!cursor.is_mixed(){return Err(no_bank());}h.pure_latch(b,visit)?;EdgeRole::Latch},
+            } #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] Terminator::FrameLt{left,right}=>{if bank.is_some()||!cursor.is_mixed(){return Err(no_bank());}let chosen=h.frame_lt(b,left,right,visit)?;if chosen{EdgeRole::True}else{EdgeRole::False}}, #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] Terminator::Identity=>{if bank.is_some()||!cursor.is_mixed(){return Err(no_bank());}h.pure_identity(b,visit)?;EdgeRole::Jump}, #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] Terminator::PureLatch=>{if bank.is_some()||!cursor.is_mixed(){return Err(no_bank());}h.pure_latch(b,visit)?;EdgeRole::Latch},
             #[cfg(feature = "runtime-foundation-experimental")]
             Terminator::LoopHead { .. } => {
                 if bank.is_some() {
                     return Err(DispatchError::Internal(fault("C4_HEAD", Some(b.id))));
-                } #[cfg(all(test, feature = "runtime-foundation-experimental"))] if cursor.is_mixed() { h.mixed_head(b,visit)?; }
+                } #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] if cursor.is_mixed() { h.mixed_head(b,visit)?; }
                 cursor.loop_role(b).map_err(DispatchError::Internal)?
             }
             #[cfg(feature = "runtime-foundation-experimental")]
@@ -1370,8 +1370,8 @@ struct Cursor {
                 let next = cursor
                     .entered(child, prior)
                     .map_err(DispatchError::Internal)?;
-                #[cfg(all(test, feature = "runtime-foundation-experimental"))]
-                observer::emit(
+                #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))]
+                emit_driver(
                     Phase::Edge,
                     b,
                     Some((EdgeRole::Enter, next)),
@@ -1379,7 +1379,7 @@ struct Cursor {
                     visit,
                     h,
                 );
-                #[cfg(not(all(test, feature = "runtime-foundation-experimental")))]
+                #[cfg(not(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental")))]
                 let _ = next;
                 continue;
             }
@@ -1393,8 +1393,8 @@ struct Cursor {
                     .map_err(DispatchError::Internal)?;
                 h.return_call(&node, visit, saved.prior)?;
                 let next = cursor.resumed(saved).map_err(DispatchError::Internal)?;
-                #[cfg(all(test, feature = "runtime-foundation-experimental"))]
-                observer::emit(
+                #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))]
+                emit_driver(
                     Phase::Edge,
                     b,
                     Some((EdgeRole::Continue, next)),
@@ -1402,7 +1402,7 @@ struct Cursor {
                     visit,
                     h,
                 );
-                #[cfg(not(all(test, feature = "runtime-foundation-experimental")))]
+                #[cfg(not(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental")))]
                 let _ = next;
                 continue;
             }
@@ -1419,22 +1419,25 @@ struct Cursor {
                         return Err(no_bank());
                     }
                 };
-                #[cfg(all(test, feature = "runtime-foundation-experimental"))]
-                observer::emit(Phase::Finish, b, None, &cursor, visit, h);
+                #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))]
+                emit_driver(Phase::Finish, b, None, &cursor, visit, h);
                 return Ok(out);
             }
-        }; #[cfg(all(test, feature = "runtime-foundation-experimental"))] if cursor.is_mixed() { h.mixed_edge(b,role,visit)?; }
+        }; #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] if cursor.is_mixed() { h.mixed_edge(b,role,visit)?; }
         let next = cursor
             .follow(graph, b, role)
-            .map_err(DispatchError::Internal)?; #[cfg(all(test, feature = "runtime-foundation-experimental"))] if cursor.is_mixed() && role==EdgeRole::Latch { h.mixed_latched(cursor.mixed_completed().map_err(DispatchError::Internal)?)?; }
-        #[cfg(all(test, feature = "runtime-foundation-experimental"))]
-        observer::emit(Phase::Edge, b, Some((role, next)), &cursor, visit, h);
-        #[cfg(not(all(test, feature = "runtime-foundation-experimental")))]
+            .map_err(DispatchError::Internal)?; #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))] if cursor.is_mixed() && role==EdgeRole::Latch { h.mixed_latched(cursor.mixed_completed().map_err(DispatchError::Internal)?)?; }
+        #[cfg(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental"))]
+        emit_driver(Phase::Edge, b, Some((role, next)), &cursor, visit, h);
+        #[cfg(not(any(all(test, feature = "runtime-foundation-experimental"), feature = "runtime-mixed-host-experimental")))]
         let _ = next;
     }
 }
 
-#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+#[cfg(any(
+    all(test, feature = "runtime-foundation-experimental"),
+    feature = "runtime-mixed-host-experimental"
+))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Phase {
     Dispatch,
@@ -1442,7 +1445,10 @@ pub(super) enum Phase {
     Edge,
     Finish,
 }
-#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+#[cfg(any(
+    all(test, feature = "runtime-foundation-experimental"),
+    feature = "runtime-mixed-host-experimental"
+))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Transition {
     pub(super) phase: Phase,
@@ -1462,7 +1468,10 @@ pub(super) struct RepeatTransition {
     pub(super) receipt_completed: u64,
     pub(super) cursor_completed: u64,
 }
-#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+#[cfg(any(
+    all(test, feature = "runtime-foundation-experimental"),
+    feature = "runtime-mixed-host-experimental"
+))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct FunctionProgress {
     pub(super) calls_started: usize,
@@ -1837,9 +1846,42 @@ pub(super) fn assert_repeat_cursor_guards(g: &super::c1::Graph<'_>, max: u64) {
     }
 }
 
-#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+#[cfg(any(
+    all(test, feature = "runtime-foundation-experimental"),
+    feature = "runtime-mixed-host-experimental"
+))]
 mod mixed_cursor;
-#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+#[cfg(any(
+    all(test, feature = "runtime-foundation-experimental"),
+    feature = "runtime-mixed-host-experimental"
+))]
 use mixed_cursor::MixedState;
-#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+#[cfg(any(
+    all(test, feature = "runtime-foundation-experimental"),
+    feature = "runtime-mixed-host-experimental"
+))]
 pub(super) use mixed_cursor::{MixedSpec, MixedTransition, PathCount};
+
+#[cfg(any(
+    all(test, feature = "runtime-foundation-experimental"),
+    feature = "runtime-mixed-host-experimental"
+))]
+fn emit_driver<H: Hooks>(
+    phase: Phase,
+    b: &BlockMeta,
+    e: Option<(EdgeRole, BlockId)>,
+    cursor: &Cursor,
+    visit: Visit,
+    h: &H,
+) {
+    // Mixed transition is necessary scalar origin/control metadata, even
+    // with no test recorder. Nonmixed recording remains test-only.
+    let is_mixed = cursor.is_mixed();
+    if is_mixed {
+        cursor.emit_mixed(phase, b, e, visit, h);
+    }
+    #[cfg(all(test, feature = "runtime-foundation-experimental"))]
+    if !is_mixed {
+        observer::emit(phase, b, e, cursor, visit, h);
+    }
+}

@@ -124,8 +124,11 @@ src/runtime_foundation/views_runtime/c2/mixed_cursor.rs
 src/runtime_foundation/views_runtime/host.rs
 src/runtime_foundation/views_runtime/host/functions.rs
 src/runtime_foundation/views_runtime/host/mixed.rs
+src/runtime_foundation/views_runtime/host/mixed/api.rs
 src/runtime_foundation/views_runtime/host/mixed/builder.rs
 src/runtime_foundation/views_runtime/host/mixed/builder/tests.rs
+src/runtime_foundation/views_runtime/host/mixed/price.rs
+src/runtime_foundation/views_runtime/host/mixed/price/tests.rs
 src/runtime_foundation/views_runtime/host/mixed/runtime.rs
 src/runtime_foundation/views_runtime/host/mixed/runtime/observation.rs
 src/runtime_foundation/views_runtime/host/mixed/runtime/observation_tests.rs

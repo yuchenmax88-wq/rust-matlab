@@ -2623,5 +2623,13 @@ pub use functions::{
     FunctionError, FunctionPlan, FunctionReceipt, FunctionResult, execute_functions,
 };
 
-#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+#[cfg(any(
+    all(test, feature = "runtime-foundation-experimental"),
+    feature = "runtime-mixed-host-experimental"
+))]
 mod mixed;
+
+#[cfg(feature = "runtime-mixed-host-experimental")]
+pub mod mixed_v1 {
+    pub use super::mixed::api::*;
+}

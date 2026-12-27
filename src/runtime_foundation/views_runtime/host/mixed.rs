@@ -86,6 +86,7 @@ struct Request {
 struct RequestInfo {
     count: String,
     max: u64,
+    #[cfg(test)]
     ranges: Vec<Range>,
 }
 fn request_info(r: &Request, raw: &str) -> M<RequestInfo> {
@@ -177,7 +178,12 @@ fn request_info(r: &Request, raw: &str) -> M<RequestInfo> {
         end = a.span.end;
     }
     let (count, max) = info.ok_or(reject("C6_GRAPH"))?;
-    Ok(RequestInfo { count, max, ranges })
+    Ok(RequestInfo {
+        count,
+        max,
+        #[cfg(test)]
+        ranges,
+    })
 }
 // The existing ordinary parser consumes the full transcript ONCE. Comments
 // never supply control. Recover assignment extent from original tokens.
@@ -213,6 +219,7 @@ fn parse_catalog(raw: &str) -> M<(Vec<Stmt>, Vec<Span>)> {
     }
     Ok((ast, spans))
 }
+#[cfg(test)]
 fn catalog(raw: &str, info: &RequestInfo) -> M<Vec<Option<Stmt>>> {
     let (ast, spans) = parse_catalog(raw)?;
     let mut covered = 0;
@@ -1200,6 +1207,7 @@ fn mixed_guards(specs: &[InputSpec]) -> M<BTreeMap<String, Guard>> {
     need(g.values().all(|x| x.d.kind == Kind::DenseF64), "C6_PROFILE")?;
     Ok(g)
 }
+#[cfg(test)]
 fn fingerprint_mixed(p: &MixedPlan) -> [u8; 32] {
     let ids = p
         .plans
@@ -1230,6 +1238,7 @@ fn fingerprint_mixed(p: &MixedPlan) -> [u8; 32] {
         .as_bytes(),
     )
 }
+#[cfg(test)]
 fn compile_mixed(raw: &str, request: &Request, specs: &[InputSpec]) -> M<MixedPlan> {
     let g = mixed_guards(specs)?;
     let info = request_info(request, raw)?;
@@ -1374,6 +1383,7 @@ fn recheck(p: &MixedPlan, g: &BTreeMap<String, Guard>) -> M<()> {
     let expected = quote_graph(b.graph, tree, finish, &p.plans, caps(g))?;
     need(p.stat.equivalent(&expected), "C6_GRAPH")
 }
+#[cfg(test)]
 fn compare_trusted_mixed(
     a: &MixedPlan,
     e: &MixedPlan,
@@ -1594,6 +1604,7 @@ struct MixedQuote {
     verifier_p: u64,
     dynamic: Dynamic,
 }
+#[cfg(test)]
 fn mixed_quote(p: &MixedPlan, fixed: &Ledger) -> M<MixedQuote> {
     mixed_quote_ingress(p, fixed.bytes)
 }
@@ -1894,6 +1905,7 @@ fn count_and_fixed(
     }
     Ok((requested, fixed))
 }
+#[cfg(test)]
 fn admit_quote(quote: &MixedQuote, limits: JobLimits, control_limits: ControlLimits) -> M<()> {
     for (value, cap, code) in [
         (quote.backing, limits.resident_bytes, "C6_BACKING_LIMIT"),
@@ -1905,6 +1917,7 @@ fn admit_quote(quote: &MixedQuote, limits: JobLimits, control_limits: ControlLim
     }
     control_limits.admits(quote)
 }
+#[cfg(test)]
 fn admit_mixed<'a>(
     p: &'a MixedPlan,
     values: &[(String, Handle)],
@@ -3212,3 +3225,9 @@ mod runtime;
 mod builder;
 
 mod sealed;
+
+#[cfg(feature = "runtime-mixed-host-experimental")]
+mod price;
+
+#[cfg(feature = "runtime-mixed-host-experimental")]
+pub(super) mod api;

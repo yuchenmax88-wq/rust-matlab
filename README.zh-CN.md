@@ -42,6 +42,7 @@
 | 编译器签发数值凭据 | NV-A03e0b2a：启动计算核前核对原始数值区域摘要，覆盖未执行区段及组合任务的两个计划。[设计与复跑](docs/NV-A03E0B2A-COMPILER-WITNESS.md#中文说明)。 |
 | 编译器签发外层控制凭据 | NV-A03e0b2b1：分支、视图、宿主、循环、函数保留首次外层摘要；完整原预检和数值凭据检查后、计算前核验。[设计与复跑](docs/NV-A03E0B2B1-CONTROL-WITNESS.md#中文说明)。 |
 | 可信源码精确对照（测试专用） | NV-A03e0b2b2：从独立提供的源码与编译规格正常编译，逐字段对照类型化 IR、字面量原始位和控制结构；不进入生产执行。[设计与复跑](docs/NV-A03E0B2B2-TRUSTED-SOURCE.md#中文说明)。 |
+| 可选公开 Rust 混合宿主 | C7b2：有界类型构建、不可变复用计划、独立生产逻辑报价及真实稀疏→混合→重复计算 Handle 直通。[示例与验证范围](docs/NV-A03E0C-C7B2-PUBLIC-MIXED-HOST.md#中文说明)。 |
 | 可选混合执行记录（仅测试） | C7b1：共享数值、容量核算和取消执行路径；独立 24 例、210 组取消恢复；静默模式不进入可选记录方法。[证据](docs/NV-A03E0C-C7B1-OPTIONAL-RECORDING.md#中文说明)。 |
 | 不可变封存混合计划（仅测试） | C7a2：一次静态验证、真实底层共享预算、重放不重建；73 次独立旧新运行、11 个封存摘要相符。[证据](docs/NV-A03E0C-C7A2-SEALED-REPLAY.md#中文说明)。未新增公共接口。 |
 | 类型化混合请求构建（仅测试） | C7a1：消费式构建、精确源码映射和规范摘要；独立 44 例、439 条有序记录全相符。[证据](docs/NV-A03E0C-C7A1-TYPED-REQUEST.md#中文说明)。未新增公共执行能力。 |
@@ -55,10 +56,12 @@
 | 原生分支统一调度迁移（可选功能） | NV-A03e0c C3：原 CLI/API 与宿主分支切换到同一实际生产控制驱动器，保持原数值、错误与事务契约。[契约及复跑](docs/NV-A03E0C-C3-BRANCH-SWITCH.md#中文说明)。 |
 | 统一结构化步进（测试专用） | NV-A03e0c C2：已准入分支采用一个实际执行游标，隔离事务核验原取消、保留及回滚行为；未切换生产入口。[契约及复跑](docs/NV-A03E0C-C2-COMMON-STEP.md#中文说明)。 |
 | 类型化控制图静态投影（测试专用） | NV-A03e0c C1：分支、循环和函数共用内部控制图验证表示，保留原计划、逐区域报价、引用与控制边；未改变生产调度。[契约及复跑](docs/NV-A03E0C-C1-STATIC-PROJECTION.md#中文说明)。 |
-| 下一阶段 C7b2–C7c（仅设计） | [规划门禁](docs/NV-A03E0C-C7-PUBLIC-MIXED-DESIGN.md#中文规划)：不可变一次编译计划、独立可选宿主入口及实际跨阶段与规模验收，尚未实现。 |
+| 下一阶段 C7c（仅设计） | [规划门禁](docs/NV-A03E0C-C7-PUBLIC-MIXED-DESIGN.md#中文规划)：更广调用者构造、跨阶段规模及同构建静默性能/内存验收，尚未完成。 |
 | 最新总体规划 | [全功能域架构与研发门禁](docs/NUMVERIS-ARCHITECTURE-AND-GATES.zh-CN.md)：18 个功能域、12 个优先工程场景、P0–P4 五阶段。 |
 | 统一结构化控制调度专项规划（仅设计） | [E0c 类型化控制图与调度器](docs/NV-A03E0C-CONTROL-GRAPH.zh-CN.md)：基线冻结后七个逐层门禁，分支、循环、函数依次迁入同一调度器，严格保持旧行为；文档不代表功能已实现。 |
 | 性能研究 | [独立计时证据](docs/NUMVERIS-NV00-EVIDENCE.zh-CN.md)：固定的三组小型方阵 CLI 算例，同机新旧版本配对中位速度比的几何均值 2.055463×；不是 MATLAB 对比。 |
+
+**新增可选 Rust 宿主示例（C7b2）：** `cargo run --locked --offline --release --features runtime-mixed-host-experimental --example typed_mixed_host`。[公开接口与验收](docs/NV-A03E0C-C7B2-PUBLIC-MIXED-HOST.md#中文说明)。
 
 **当前研发重心：** 统一原生值模型、可复用执行计划、写时复制、稀疏数据、结构化控制流、有界循环与函数调用帧、阶段间强类型数据绑定和受控数值后端，逐步合并图与物理求解契约。未合入、未验收的候选不列作已实现能力。首页按已验证的源码阶段更新；详见[研发记录](docs/PROGRESS.md)、[主线提交](https://github.com/yuchenmax88-wq/rust-matlab/commits/main/)和[实时 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions)。
 

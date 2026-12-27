@@ -2,40 +2,43 @@
 use super::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg(test)]
 pub(in super::super) struct SinkObservations {
-    pub(super) attempts: usize,
-    pub(super) raw_admissions: usize,
-    pub(super) verified_admissions: usize,
-    pub(super) driver_calls: usize,
-    pub(super) numeric_dispatches: usize,
-    pub(super) probe_entries: usize,
-    pub(super) transition_entries: usize,
-    pub(super) cut_entries: usize,
-    pub(super) live_calls: usize,
-    pub(super) layout_checks: usize,
-    pub(super) successful_cuts: usize,
-    pub(super) cut_candidates: usize,
-    pub(super) cut_references: usize,
-    pub(super) record_initial: usize,
-    pub(super) record_reserve: usize,
-    pub(super) record_push: usize,
-    pub(super) record_probe_rows: usize,
-    pub(super) record_transition_rows: usize,
-    pub(super) record_abort_rows: usize,
-    pub(super) record_cuts: usize,
-    pub(super) reference_arrays: usize,
-    pub(super) alias_pair_checks: usize,
-    pub(super) alias_rows: usize,
-    pub(super) cut_headers: usize,
-    pub(super) cut_callbacks: usize,
-    pub(super) allocation_calls: usize,
-    pub(super) row_capacity: usize,
-    pub(super) cut_capacity: usize,
-    pub(super) alias_capacity: usize,
+    pub(in super::super) attempts: usize,
+    pub(in super::super) raw_admissions: usize,
+    pub(in super::super) verified_admissions: usize,
+    pub(in super::super) driver_calls: usize,
+    pub(in super::super) numeric_dispatches: usize,
+    pub(in super::super) probe_entries: usize,
+    pub(in super::super) transition_entries: usize,
+    pub(in super::super) cut_entries: usize,
+    pub(in super::super) live_calls: usize,
+    pub(in super::super) layout_checks: usize,
+    pub(in super::super) successful_cuts: usize,
+    pub(in super::super) cut_candidates: usize,
+    pub(in super::super) cut_references: usize,
+    pub(in super::super) record_initial: usize,
+    pub(in super::super) record_reserve: usize,
+    pub(in super::super) record_push: usize,
+    pub(in super::super) record_probe_rows: usize,
+    pub(in super::super) record_transition_rows: usize,
+    pub(in super::super) record_abort_rows: usize,
+    pub(in super::super) record_cuts: usize,
+    pub(in super::super) reference_arrays: usize,
+    pub(in super::super) alias_pair_checks: usize,
+    pub(in super::super) alias_rows: usize,
+    pub(in super::super) cut_headers: usize,
+    pub(in super::super) cut_callbacks: usize,
+    pub(in super::super) allocation_calls: usize,
+    pub(in super::super) row_capacity: usize,
+    pub(in super::super) cut_capacity: usize,
+    pub(in super::super) alias_capacity: usize,
 }
+#[cfg(test)]
 thread_local! {
     static OBSERVATIONS: Cell<SinkObservations> = Cell::new(SinkObservations::default());
 }
+#[cfg(test)]
 pub(super) fn observe(f: impl FnOnce(&mut SinkObservations)) {
     OBSERVATIONS.with(|cell| {
         let mut o = cell.get();
@@ -43,6 +46,7 @@ pub(super) fn observe(f: impl FnOnce(&mut SinkObservations)) {
         cell.set(o);
     });
 }
+#[cfg(test)]
 pub(in super::super) fn take_sink_observations() -> SinkObservations {
     OBSERVATIONS.with(Cell::take)
 }
@@ -54,7 +58,7 @@ pub(in super::super) struct ScalarCensus {
     pub(super) transitions: usize,
     pub(super) cuts: usize,
     pub(super) candidates: usize,
-    pub(super) references: usize,
+    pub(in super::super) references: usize,
 }
 #[derive(Clone, Copy)]
 struct Bounds {
@@ -170,9 +174,16 @@ pub(super) trait EvidenceSink {
     }
     fn record_cut<'a>(
         &self,
-        _data: CutData<'a>,
+        data: CutData<'a>,
         _refs: &mut impl Iterator<Item = M<ValidatedRef<'a>>>,
     ) -> M<()> {
+        let _ = (
+            data.point.kind,
+            data.live,
+            data.n,
+            data.frames,
+            data.first_fixed,
+        );
         Ok(())
     }
     fn finalize(&self, _totals: ScalarCensus, _fixed: usize) -> M<()> {
@@ -181,10 +192,12 @@ pub(super) trait EvidenceSink {
 }
 pub(super) struct NoObservation;
 impl EvidenceSink for NoObservation {}
+#[cfg(test)]
 pub(super) struct Recording<'r, O> {
     trace: RefCell<MixedTrace>,
     observer: RefCell<&'r mut O>,
 }
+#[cfg(test)]
 impl<'r, O: FnMut(&CutHeader, &[LiveRef<'_>])> Recording<'r, O> {
     pub(super) fn new(observer: &'r mut O) -> Self {
         Self {
@@ -196,21 +209,25 @@ impl<'r, O: FnMut(&CutHeader, &[LiveRef<'_>])> Recording<'r, O> {
         self.trace.into_inner()
     }
 }
+#[cfg(test)]
 impl<O: FnMut(&CutHeader, &[LiveRef<'_>])> EvidenceSink for Recording<'_, O> {
     fn reserve(&self, q: &MixedQuote) -> M<()> {
         self.trace.borrow_mut().reserve(q)
     }
     fn probe(&self, p: Probe) -> M<()> {
+        #[cfg(test)]
         observe(|o| o.record_probe_rows += 1);
         self.trace.borrow_mut().push(Row::Probe(p))
     }
     fn transition(&self, event: c2::MixedTransition, span: Span) -> M<()> {
+        #[cfg(test)]
         observe(|o| o.record_transition_rows += 1);
         self.trace
             .borrow_mut()
             .push(Row::Transition { event, span })
     }
     fn abort(&self, e: MixedFailure) -> M<()> {
+        #[cfg(test)]
         observe(|o| o.record_abort_rows += 1);
         self.trace.borrow_mut().push(Row::Abort(e))
     }
@@ -219,6 +236,7 @@ impl<O: FnMut(&CutHeader, &[LiveRef<'_>])> EvidenceSink for Recording<'_, O> {
         data: CutData<'a>,
         entries: &mut impl Iterator<Item = M<ValidatedRef<'a>>>,
     ) -> M<()> {
+        #[cfg(test)]
         observe(|o| o.record_cuts += 1);
         let CutData {
             point: CutPoint { kind, origin },
@@ -233,6 +251,7 @@ impl<O: FnMut(&CutHeader, &[LiveRef<'_>])> EvidenceSink for Recording<'_, O> {
             slot: 0,
             value: first_fixed,
         };
+        #[cfg(test)]
         observe(|o| o.reference_arrays += 1);
         let mut refs = [placeholder; 176];
         let mut t = self.trace.borrow_mut();
@@ -260,6 +279,7 @@ impl<O: FnMut(&CutHeader, &[LiveRef<'_>])> EvidenceSink for Recording<'_, O> {
             let mut handle = None;
             let mut backing = None;
             for (j, prev) in refs[..i].iter().enumerate() {
+                #[cfg(test)]
                 observe(|o| o.alias_pair_checks += 1);
                 if handle.is_none() && Arc::ptr_eq(r.value, prev.value) {
                     handle = Some(t.aliases[start + j].handle_class);
@@ -282,6 +302,7 @@ impl<O: FnMut(&CutHeader, &[LiveRef<'_>])> EvidenceSink for Recording<'_, O> {
                 rows,
                 cols,
             });
+            #[cfg(test)]
             observe(|o| o.alias_rows += 1);
             count += 1;
         }
@@ -303,8 +324,10 @@ impl<O: FnMut(&CutHeader, &[LiveRef<'_>])> EvidenceSink for Recording<'_, O> {
             latches: tiny(usize64(origin.latches)?)?,
         };
         t.cuts.push(header);
+        #[cfg(test)]
         observe(|o| o.cut_headers += 1);
         drop(t);
+        #[cfg(test)]
         observe(|o| o.cut_callbacks += 1);
         (**self.observer.borrow_mut())(&header, &refs[..n]);
         Ok(())
@@ -328,6 +351,7 @@ impl<O: FnMut(&CutHeader, &[LiveRef<'_>])> EvidenceSink for Recording<'_, O> {
     }
 }
 fn validate_ref(r: LiveRef<'_>) -> M<ValidatedRef<'_>> {
+    #[cfg(test)]
     observe(|o| o.layout_checks += 1);
     let info = r
         .value
@@ -390,6 +414,7 @@ pub(super) fn cut(
     child: Option<usize>,
     point: CutPoint,
 ) -> M<u64> {
+    #[cfg(test)]
     observe(|o| o.cut_entries += 1);
     let first_fixed = &fixed.values.first().ok_or(reject("C6_ALIAS"))?.0;
     let add_count = |a: usize, b: usize| {
@@ -406,6 +431,7 @@ pub(super) fn cut(
     }
     n = add_count(n, regs.len())?;
     // The original real numerical backing union is always executed exactly once.
+    #[cfg(test)]
     observe(|o| o.live_calls += 1);
     let live = live_numeric_backing(fixed, active, regs).map_err(host)?;
     let next = accounting.next_cut(n, fixed.values.len())?;
@@ -423,10 +449,20 @@ pub(super) fn cut(
     // Unobserved references still undergo every original checked layout/offset.
     // Recording has consumed all entries; quiet has consumed none.
     for entry in entries {
-        entry?;
+        let v = entry?;
+        let _ = (
+            v.reference.scope,
+            v.reference.frame_call_id,
+            v.reference.slot,
+            v.offset_bytes,
+            v.full_cap,
+            v.rows,
+            v.cols,
+        );
     }
     point.origin.block.ok_or(reject("C6_GRAPH"))?;
     accounting.totals.set(next);
+    #[cfg(test)]
     observe(|o| {
         o.successful_cuts += 1;
         o.cut_candidates += n - fixed.values.len();

@@ -107,3 +107,35 @@ jobs:
           python -I -B validation/runtime-typed-repeat.py target/release/examples/typed_repeat${{ matrix.suffix }}
           cargo build --locked --offline --release --features runtime-foundation-experimental --example typed_functions
           python -I -B validation/runtime-typed-functions.py target/release/examples/typed_functions${{ matrix.suffix }}
+
+  mixed-host-experimental:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            toolchain: stable-x86_64-unknown-linux-gnu
+            suffix: ""
+          - os: windows-latest
+            toolchain: stable-x86_64-pc-windows-gnu
+            suffix: ".exe"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+      CARGO_TARGET_DIR: target/mixed-host-opt-in
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare Rust
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component rustfmt,clippy
+      - name: Opt-in mixed host public API and real typed interoperability
+        shell: bash
+        run: |
+          rustc -Vv
+          rustc -Vv | tr -d '\r' | grep -Fx "host: ${RUSTUP_TOOLCHAIN#stable-}"
+          cargo clippy --locked --offline --features runtime-mixed-host-experimental --all-targets -- -D warnings
+          cargo test --locked --offline --features runtime-mixed-host-experimental
+          cargo build --locked --offline --release --features runtime-mixed-host-experimental --example typed_mixed_host
+          target/mixed-host-opt-in/release/examples/typed_mixed_host${{ matrix.suffix }}

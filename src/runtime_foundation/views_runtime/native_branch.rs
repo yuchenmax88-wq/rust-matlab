@@ -754,7 +754,10 @@ impl<P: FnMut(Checkpoint, usize) -> bool> super::c2::Hooks for BranchHooks<'_, '
     type RouteError = Failure;
     type Bank = Vec<Arc<Value>>;
     type Output = (ViewReceipt, BranchStats);
-    #[cfg(all(test, feature = "runtime-foundation-experimental"))]
+    #[cfg(any(
+        all(test, feature = "runtime-foundation-experimental"),
+        feature = "runtime-mixed-host-experimental"
+    ))]
     fn kernels(&self) -> usize {
         self.execution.count
     }

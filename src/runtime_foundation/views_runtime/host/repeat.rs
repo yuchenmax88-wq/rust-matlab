@@ -722,11 +722,11 @@ impl<P: FnMut(ProbeArgs) -> bool> c2::Hooks for RepeatHooks<'_, '_, '_, P> {
         )?;
         Ok(())
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "runtime-mixed-host-experimental"))]
     fn kernels(&self) -> usize {
         self.runner.r.total_kernels
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "runtime-mixed-host-experimental"))]
     fn completed(&self) -> u64 {
         self.runner.r.iterations_completed
     }

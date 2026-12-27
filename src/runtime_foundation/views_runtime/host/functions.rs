@@ -1783,11 +1783,11 @@ impl<P: FnMut(ProbeArgs) -> bool> c2::Hooks for FunctionHooks<'_, '_, '_, P> {
         )?;
         Ok(())
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "runtime-mixed-host-experimental"))]
     fn kernels(&self) -> usize {
         self.runner.r.total_kernels
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "runtime-mixed-host-experimental"))]
     fn function_progress(&self) -> c2::FunctionProgress {
         c2::FunctionProgress {
             calls_started: self.runner.r.calls_started,

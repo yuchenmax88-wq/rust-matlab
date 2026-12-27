@@ -143,6 +143,33 @@ fn current_regions(p: &MixedPlan) -> M<()> {
     }
     Ok(())
 }
+pub(super) trait AdmissionPolicy {
+    type Quote;
+    fn before_bind(&self, limits: JobLimits) -> M<()>;
+    fn check(
+        &self,
+        quote: &MixedQuote,
+        limits: JobLimits,
+        control_limits: ControlLimits,
+    ) -> M<Self::Quote>;
+    fn verify_price(&self) -> M<()>;
+}
+#[cfg(test)]
+struct EvidencePolicy;
+#[cfg(test)]
+impl AdmissionPolicy for EvidencePolicy {
+    type Quote = ();
+    fn before_bind(&self, _limits: JobLimits) -> M<()> {
+        Ok(())
+    }
+    fn check(&self, quote: &MixedQuote, limits: JobLimits, control_limits: ControlLimits) -> M<()> {
+        admit_quote(quote, limits, control_limits)
+    }
+    fn verify_price(&self) -> M<()> {
+        Ok(())
+    }
+}
+#[cfg(test)]
 pub(super) fn admit_verified<'a>(
     plan: &'a VerifiedMixedPlanV1,
     values: &[(String, Handle)],
@@ -150,9 +177,20 @@ pub(super) fn admit_verified<'a>(
     control_limits: ControlLimits,
     probe: &mut impl FnMut(StaticPhase) -> bool,
 ) -> M<Admission<'a>> {
+    admit_with_policy(plan, values, limits, control_limits, probe, &EvidencePolicy).map(|(a, ())| a)
+}
+pub(super) fn admit_with_policy<'a, P: AdmissionPolicy>(
+    plan: &'a VerifiedMixedPlanV1,
+    values: &[(String, Handle)],
+    limits: JobLimits,
+    control_limits: ControlLimits,
+    probe: &mut impl FnMut(StaticPhase) -> bool,
+    policy: &P,
+) -> M<(Admission<'a>, P::Quote)> {
     poll(probe, StaticPhase::Entry)?;
     limits.validate().map_err(host)?;
     control_limits.validate()?;
+    policy.before_bind(limits)?;
     let v = &plan.0;
     // Bounded cached metadata used before current identity checks. No traversal
     // of the graph or revalidation of static closure, path or quote here.
@@ -172,17 +210,21 @@ pub(super) fn admit_verified<'a>(
     let (requested, fixed) =
         count_and_fixed(&base, &v.directory.count, v.directory.spec.max, probe)?;
     let quote = v.template.for_job(fixed.bytes)?;
-    admit_quote(&quote, limits, control_limits)?;
+    let priced = policy.check(&quote, limits, control_limits)?;
     current_regions(&v.core)?;
     need(outer_digest(v)? == (v.seal, v.seal_bytes), "C7_IDENTITY")?;
     verify_control_witness(v.witness, v.seal)?;
-    Ok(Admission {
-        plan: &v.core,
-        requested,
-        base,
-        fixed,
-        quote,
-    })
+    policy.verify_price()?;
+    Ok((
+        Admission {
+            plan: &v.core,
+            requested,
+            base,
+            fixed,
+            quote,
+        },
+        priced,
+    ))
 }
 
 // Stream the exact versioned public field schema; errors from private malformed
@@ -579,4 +621,5 @@ fn encode_outer(v: &VerifiedInnerV1) -> E<([u8; 32], usize)> {
 fn outer_digest(v: &VerifiedInnerV1) -> M<([u8; 32], usize)> {
     encode_outer(v).map_err(|_| reject("C7_IDENTITY"))
 }
+#[cfg(test)]
 mod tests;
