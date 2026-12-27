@@ -1,5 +1,6 @@
 //! C1 test-only structured projection of already verified legacy plans/quotes.
 //! No execution, import, alternate lowering or public control representation.
+pub(super) use super::c2::{BlockId, EdgeRole, Release, Role, id};
 use super::*;
 use crate::runtime_foundation::control::{CallSite, Sig};
 use crate::runtime_foundation::trusted_compare::{Comparison, compare_numeric_structure};
@@ -16,14 +17,6 @@ pub(super) fn refuse(code: &'static str, block: Option<BlockId>) -> C1Error {
 }
 fn must(ok: bool, code: &'static str, block: Option<BlockId>) -> C1Result<()> {
     if ok { Ok(()) } else { Err(refuse(code, block)) }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct BlockId {
-    pub(super) def: usize,
-    pub(super) step: usize,
-}
-pub(super) fn id(def: usize, step: usize) -> BlockId {
-    BlockId { def, step }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Route {
@@ -125,38 +118,6 @@ pub(super) struct Header {
     pub(super) formals: Vec<String>,
     pub(super) span: Span,
     pub(super) end: Span,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Role {
-    BranchPre,
-    Then,
-    Else,
-    BranchPost,
-    RepeatPre,
-    Head,
-    Body,
-    RepeatPost,
-    Region,
-    Call,
-    Return,
-    Finish,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum EdgeRole {
-    Jump,
-    True,
-    False,
-    LoopBody,
-    LoopExit,
-    Latch,
-    Enter,
-    Continue,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Release {
-    KeepScope,
-    PushFrame,
-    PopFrame,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SlotSource {

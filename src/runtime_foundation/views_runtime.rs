@@ -1017,7 +1017,6 @@ fn compare_trusted_view(
 #[cfg(all(test, feature = "runtime-foundation-experimental"))]
 mod c1;
 
-#[cfg(all(test, feature = "runtime-foundation-experimental"))]
 mod c2;
 
 #[cfg(test)]

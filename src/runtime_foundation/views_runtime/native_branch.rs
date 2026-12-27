@@ -411,7 +411,8 @@ pub(super) fn execute_native_retaining(
 ) -> R<(ViewReceipt, BranchStats)> {
     execute_native_retaining_enclosed(p, base, l, response, retained, None, probe)
 }
-pub(super) fn execute_native_retaining_enclosed(
+#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+fn execute_native_legacy_reference(
     p: &BranchPlan,
     base: &mut Session,
     l: ViewLimits,
@@ -565,59 +566,49 @@ fn project_c1_branch<'a>(
     scope: super::c1::QuoteScope,
 ) -> super::c1::C1Result<super::c1::Graph<'a>> {
     use super::c1::*;
-    let pre = plan_scopes(&p.pre)?;
-    let yes = plan_scopes(&p.yes)?;
-    let no = plan_scopes(&p.no)?;
-    let post = plan_scopes(&p.post)?;
-    let entry = pre.0.clone();
-    let output = post.1.clone();
-    let pre_edges = vec![
-        identity_edge(EdgeRole::True, 0, id(0, 1), &yes.0, Some(p.span)),
-        identity_edge(EdgeRole::False, 1, id(0, 2), &no.0, Some(p.span)),
+    let plans = [&p.pre, &p.yes, &p.no, &p.post];
+    let scopes = [
+        plan_scopes(plans[0])?,
+        plan_scopes(plans[1])?,
+        plan_scopes(plans[2])?,
+        plan_scopes(plans[3])?,
     ];
-    let yes_edges = vec![identity_edge(EdgeRole::Jump, 0, id(0, 3), &post.0, None)];
-    let no_edges = yes_edges.clone();
-    let blocks = vec![
-        Block::new(
-            id(0, 0),
-            Role::BranchPre,
-            Some(p.span),
-            pre,
-            Some(&p.pre),
-            Term::Lt {
-                left: p.left,
-                right: p.right,
-            },
-            pre_edges,
-        ),
-        Block::new(
-            id(0, 1),
-            Role::Then,
-            None,
-            yes,
-            Some(&p.yes),
-            Term::Jump,
-            yes_edges,
-        ),
-        Block::new(
-            id(0, 2),
-            Role::Else,
-            None,
-            no,
-            Some(&p.no),
-            Term::Jump,
-            no_edges,
-        ),
-        Block::new(
-            id(0, 3),
-            Role::BranchPost,
-            None,
-            post,
-            Some(&p.post),
-            Term::Finish,
-            vec![],
-        ),
-    ];
+    let entry = scopes[0].0.clone();
+    let output = scopes[3].1.clone();
+    let blocks = super::c2::branch_directory(p.span, p.left, p.right)
+        .into_iter()
+        .map(|m| {
+            let i = m.id.step;
+            let term = match m.term {
+                super::c2::Terminator::Lt { left, right } => Term::Lt { left, right },
+                super::c2::Terminator::Jump => Term::Jump,
+                super::c2::Terminator::Finish => Term::Finish,
+            };
+            let edges = m
+                .edges
+                .into_iter()
+                .flatten()
+                .map(|e| {
+                    identity_edge(
+                        e.role,
+                        e.ordinal,
+                        e.target,
+                        &scopes[e.target.step].0,
+                        e.span,
+                    )
+                })
+                .collect();
+            Block::new(
+                m.id,
+                m.role,
+                m.span,
+                scopes[i].clone(),
+                Some(plans[i]),
+                term,
+                edges,
+            )
+        })
+        .collect();
     let mut contexts = Vec::with_capacity(4);
     for (i, (plan, q)) in [&p.pre, &p.yes, &p.no, &p.post]
         .into_iter()
@@ -688,10 +679,53 @@ fn project_c1_branch<'a>(
     Ok(g)
 }
 
-#[cfg(all(test, feature = "runtime-foundation-experimental"))]
-struct C2Branch<'a, 'b, 'c, P> {
+// Small immutable borrowed directory: no source, Value or quote copy, no heap graph.
+struct BranchView<'a> {
     plan: &'a BranchPlan,
-    admitted: &'a C1Admission,
+    admitted: &'a Admission,
+    directory: [super::c2::BlockMeta; 4],
+}
+impl<'a> BranchView<'a> {
+    fn new(plan: &'a BranchPlan, admitted: &'a Admission) -> Self {
+        Self {
+            plan,
+            admitted,
+            directory: super::c2::branch_directory(plan.span, plan.left, plan.right),
+        }
+    }
+}
+impl super::c2::GraphView for BranchView<'_> {
+    type Quote = Region;
+    fn root_ok(&self) -> bool {
+        true
+    }
+    fn node(&self, pc: super::c2::BlockId) -> super::c2::Result<super::c2::Node<'_, Region>> {
+        use super::c2::internal;
+        if pc.def != 0 {
+            return Err(internal("C2_PC", Some(pc)));
+        }
+        let meta = *self
+            .directory
+            .get(pc.step)
+            .ok_or(internal("C2_PC", Some(pc)))?;
+        let p = [
+            &self.plan.pre,
+            &self.plan.yes,
+            &self.plan.no,
+            &self.plan.post,
+        ];
+        let plan = *p.get(pc.step).ok_or(internal("C2_PC", Some(pc)))?;
+        let quote = self
+            .admitted
+            .regions
+            .get(pc.step)
+            .ok_or(internal("C2_CONTEXT", Some(pc)))?;
+        Ok(super::c2::Node { meta, plan, quote })
+    }
+}
+struct BranchHooks<'a, 'b, 'c, P> {
+    plan: &'a BranchPlan,
+    admitted: &'a Admission,
     execution: Execution<'b, P>,
     base: &'c mut Session,
     retained: Option<&'c mut Vec<Arc<Value>>>,
@@ -700,38 +734,40 @@ struct C2Branch<'a, 'b, 'c, P> {
     held_post: Option<Vec<Arc<Value>>>,
     taken: Option<bool>,
 }
-#[cfg(all(test, feature = "runtime-foundation-experimental"))]
-impl<P: FnMut(Checkpoint, usize) -> bool> super::c2::Hooks for C2Branch<'_, '_, '_, P> {
+impl<P: FnMut(Checkpoint, usize) -> bool> super::c2::Hooks for BranchHooks<'_, '_, '_, P> {
+    type Quote = Region;
     type Bank = Vec<Arc<Value>>;
     type Output = (ViewReceipt, BranchStats);
+    #[cfg(all(test, feature = "runtime-foundation-experimental"))]
     fn kernels(&self) -> usize {
         self.execution.count
     }
-    fn region(
-        &mut self,
-        b: &super::c1::Block<'_>,
-        c: &super::c1::RegionContext<'_>,
-    ) -> super::c2::Result<Self::Bank> {
+    fn region(&mut self, b: &super::c2::Node<'_, Region>) -> super::c2::Result<Self::Bank> {
         use super::c2::internal;
+        let m = &b.meta;
+        let at = m.id.step;
         let q = self
             .admitted
             .regions
-            .get(c.step_index)
-            .ok_or(internal("C2_CONTEXT", Some(b.id)))?;
-        if c.step_index != b.id.step
-            || c.block != b.id
-            || c.estimate != q.estimate
-            || !std::ptr::eq(c.bounds, q.bounds.as_slice())
-            || !std::ptr::eq(c.outputs, &q.outputs)
-            || !b.region.is_some_and(|p| std::ptr::eq(p, c.plan))
+            .get(at)
+            .ok_or(internal("C2_CONTEXT", Some(m.id)))?;
+        let plans = [
+            &self.plan.pre,
+            &self.plan.yes,
+            &self.plan.no,
+            &self.plan.post,
+        ];
+        if m.id.def != 0
+            || !std::ptr::eq(b.quote, q)
+            || !plans.get(at).is_some_and(|p| std::ptr::eq(*p, b.plan))
         {
-            return Err(internal("C2_QUOTE", Some(b.id)));
+            return Err(internal("C2_QUOTE", Some(m.id)));
         }
-        Ok(self.execution.region(c.plan, q, c.step_index)?)
+        Ok(self.execution.region(b.plan, b.quote, at)?)
     }
     fn predicate(
         &mut self,
-        b: &super::c1::Block<'_>,
+        b: &super::c2::BlockMeta,
         left: usize,
         right: usize,
         bank: Self::Bank,
@@ -760,7 +796,7 @@ impl<P: FnMut(Checkpoint, usize) -> bool> super::c2::Hooks for C2Branch<'_, '_, 
         self.taken = Some(taken);
         Ok(taken)
     }
-    fn jump(&mut self, b: &super::c1::Block<'_>, bank: Self::Bank) -> super::c2::Result<()> {
+    fn jump(&mut self, b: &super::c2::BlockMeta, bank: Self::Bank) -> super::c2::Result<()> {
         if self.held_arm.is_some() {
             return Err(super::c2::internal("C2_RETENTION", Some(b.id)));
         }
@@ -782,7 +818,7 @@ impl<P: FnMut(Checkpoint, usize) -> bool> super::c2::Hooks for C2Branch<'_, '_, 
     }
     fn finish(
         &mut self,
-        b: &super::c1::Block<'_>,
+        b: &super::c2::BlockMeta,
         bank: Self::Bank,
     ) -> super::c2::Result<Self::Output> {
         use super::c2::internal;
@@ -828,9 +864,7 @@ impl<P: FnMut(Checkpoint, usize) -> bool> super::c2::Hooks for C2Branch<'_, '_, 
         ))
     }
 }
-#[cfg(all(test, feature = "runtime-foundation-experimental"))]
-#[allow(clippy::too_many_arguments)]
-fn execute_c2_branch(
+pub(super) fn execute_native_retaining_enclosed(
     p: &BranchPlan,
     base: &mut Session,
     l: ViewLimits,
@@ -838,15 +872,15 @@ fn execute_c2_branch(
     retained: Option<&mut Vec<Arc<Value>>>,
     parent: Option<EnclosingWitness>,
     probe: &mut impl FnMut(Checkpoint, usize) -> bool,
-    trace: &mut Vec<super::c2::Transition>,
-) -> super::c2::Result<(ViewReceipt, BranchStats)> {
+) -> R<(ViewReceipt, BranchStats)> {
+    use super::c2::Error;
     control::check(probe, Checkpoint::Entry, p.span, 0)?;
     let pending = retained.is_some().then(Vec::new);
-    let admitted = c1_admit_actual(p, base, l, response)?;
+    let admitted = admit(p, base, l, response)?;
     control::verify_branch_witness(p)?;
     verify_control_witness(p.control_witness, p.seal)?;
     verify_enclosing_witness(parent)?;
-    let g = project_c1_branch(p, &admitted, l, super::c1::QuoteScope::actual())?;
+    let g = BranchView::new(p, &admitted);
     let execution = Execution {
         staged: Session {
             bindings: base.bindings.clone(),
@@ -862,7 +896,7 @@ fn execute_c2_branch(
         stats: [0; 4],
         probe,
     };
-    let mut h = C2Branch {
+    let mut h = BranchHooks {
         plan: p,
         admitted: &admitted,
         execution,
@@ -873,7 +907,43 @@ fn execute_c2_branch(
         held_post: None,
         taken: None,
     };
-    super::c2::drive(&g, &mut h, trace)
+    match super::c2::drive(&g, &mut h) {
+        Ok(v) => Ok(v),
+        Err(Error::Legacy(e)) => Err(e),
+        Err(Error::Internal(mut e)) => {
+            e.kernels = h.execution.count;
+            #[cfg(all(test, feature = "runtime-foundation-experimental"))]
+            super::c2::observer::fault(e);
+            let _ = (e.code, e.block); // private invariant only; no new public code or fallback
+            Err(failure("R2_IDENTITY", p.span, e.kernels))
+        }
+    }
+}
+
+#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+#[allow(clippy::too_many_arguments)]
+fn execute_c2_branch(
+    p: &BranchPlan,
+    base: &mut Session,
+    l: ViewLimits,
+    response: u64,
+    retained: Option<&mut Vec<Arc<Value>>>,
+    parent: Option<EnclosingWitness>,
+    probe: &mut impl FnMut(Checkpoint, usize) -> bool,
+    trace: &mut Vec<super::c2::Transition>,
+) -> super::c2::Result<(ViewReceipt, BranchStats)> {
+    use super::c2::{self, Error};
+    if !trace.is_empty() {
+        return Err(c2::internal("C2_TRACE", None));
+    }
+    c2::observer::start();
+    let result = execute_native_retaining_enclosed(p, base, l, response, retained, parent, probe);
+    let cap = c2::observer::take();
+    *trace = cap.events;
+    if let Some(f) = cap.fault {
+        return Err(Error::Internal(f));
+    }
+    result.map_err(Error::Legacy)
 }
 
 #[cfg(test)]
@@ -1031,7 +1101,7 @@ mod tests {
                     Err(Error::Internal(e)) => panic!("C2 HOLD {e:?}"),
                 }
             } else {
-                execute_native_retaining(p, &mut base, l, 0, target, &mut probe)
+                execute_native_legacy_reference(p, &mut base, l, 0, target, None, &mut probe)
             };
             let count = observer::take();
             assert_eq!(count.entries, count.evals);
@@ -1154,6 +1224,97 @@ mod tests {
                 }
             }
         }
+        #[test]
+        fn runtime_a03e0c_c3_compact_c1_same_actual_step() {
+            use c2::GraphView;
+            for b in [false, true] {
+                let l = limits(b);
+                let p = compile_native(if b { B } else { A }, &seed(3.), ViewLimits::default())
+                    .unwrap();
+                for t in [3., 2.] {
+                    let mut base = seed(t);
+                    let mut keep = vec![scalar(99.)];
+                    let mut probes = vec![];
+                    let mut probe = |c, k| {
+                        probes.push((c, k));
+                        false
+                    };
+                    observer::take();
+                    take_compiler_observations();
+                    take_control_issues();
+                    take_source_ownership_count();
+                    control::check(&mut probe, Checkpoint::Entry, p.span, 0).unwrap();
+                    let a = c1_admit_actual(&p, &base, l, 0).unwrap();
+                    control::verify_branch_witness(&p).unwrap();
+                    verify_control_witness(p.control_witness, p.seal).unwrap();
+                    verify_enclosing_witness(None).unwrap();
+                    let g = project_c1_branch(&p, &a, l, c1::QuoteScope::actual()).unwrap();
+                    let compact = BranchView::new(&p, &a);
+                    let rich = c2::C1View::new(&g, &a.regions);
+                    for i in 0..4 {
+                        let q = compact.node(c1::id(0, i)).unwrap();
+                        let r = rich.node(c1::id(0, i)).unwrap();
+                        assert_eq!(q.meta, r.meta);
+                        assert!(std::ptr::eq(q.plan, r.plan));
+                        assert!(std::ptr::eq(q.quote, r.quote));
+                        assert!(std::ptr::eq(r.quote, &a.regions[i]));
+                        let c = &g.contexts[i];
+                        assert_eq!(c.estimate, r.quote.estimate);
+                        assert!(std::ptr::eq(c.bounds, r.quote.bounds.as_slice()));
+                        assert!(std::ptr::eq(c.outputs, &r.quote.outputs));
+                    }
+                    let execution = Execution {
+                        staged: Session {
+                            bindings: base.bindings.clone(),
+                        },
+                        state: EvalState {
+                            bounds: vec![],
+                            resident: l.resident,
+                            storage: StorageReceipt::default(),
+                            sparse: None,
+                        },
+                        l: l.legacy,
+                        count: 0,
+                        stats: [0; 4],
+                        probe: &mut probe,
+                    };
+                    let mut h = BranchHooks {
+                        plan: &p,
+                        admitted: &a,
+                        execution,
+                        base: &mut base,
+                        retained: Some(&mut keep),
+                        pending: Some(Vec::new()),
+                        held_arm: None,
+                        held_post: None,
+                        taken: None,
+                    };
+                    c2::observer::start();
+                    let result = c2::drive(&rich, &mut h).unwrap();
+                    let cap = c2::observer::take();
+                    assert!(cap.fault.is_none());
+                    drop(h);
+                    let count = observer::take();
+                    assert_eq!(count.entries, 3);
+                    assert_eq!(take_compiler_observations(), (0, 0, 3));
+                    assert_eq!(take_control_issues(), 0);
+                    assert_eq!(take_source_ownership_count(), 0);
+                    let rich = Run {
+                        result: Ok(result),
+                        count,
+                        trace: cap.events,
+                        probes,
+                        base,
+                        keep,
+                    };
+                    let actual = run(&p, t, true, l, None, true);
+                    same(&rich, &actual);
+                    assert_eq!(rich.trace, actual.trace);
+                    assert_eq!(actual.trace, expected(b, t == 3.));
+                }
+            }
+        }
+
         #[test]
         fn runtime_a03e0c_c2_public_actual_dispatch_and_all_ordinals() {
             let mut successes = 0;
