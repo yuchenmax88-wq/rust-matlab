@@ -100,3 +100,4 @@ jobs:
           python -I -B validation/runtime-cow-v1.py target/release/ruat${{ matrix.suffix }}
           python -I -B validation/runtime-sparse-fixtures/generate.py sparse-fixtures-ci
           python -I -B validation/runtime-sparse-replay-v1.py target/release/ruat${{ matrix.suffix }} sparse-fixtures-ci sparse-evidence-ci
+          python -I -B validation/runtime-branch-v1.py target/release/ruat${{ matrix.suffix }}

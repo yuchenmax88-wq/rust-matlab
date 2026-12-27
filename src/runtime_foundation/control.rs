@@ -1,21 +1,22 @@
 //! Private R2: one structured branch, no unrestricted jumps or loops.
 use super::*;
+#[cfg(test)]
 use std::sync::atomic::{AtomicBool, Ordering};
-type Sig = BTreeMap<String, Desc>;
+pub(super) type Sig = BTreeMap<String, Desc>;
 #[derive(Clone, Debug)]
-struct BranchPlan {
-    version: u32,
-    source: String,
-    source_digest: [u8; 32],
-    seal: [u8; 32],
-    pre: Plan,
-    yes: Plan,
-    no: Plan,
-    post: Plan,
-    left: usize,
-    right: usize,
-    span: Span,
-    join: Sig,
+pub(super) struct BranchPlan {
+    pub(super) version: u32,
+    pub(super) source: String,
+    pub(super) source_digest: [u8; 32],
+    pub(super) seal: [u8; 32],
+    pub(super) pre: Plan,
+    pub(super) yes: Plan,
+    pub(super) no: Plan,
+    pub(super) post: Plan,
+    pub(super) left: usize,
+    pub(super) right: usize,
+    pub(super) span: Span,
+    pub(super) join: Sig,
 }
 struct Ast {
     pre: Vec<Stmt>,
@@ -113,9 +114,10 @@ fn parse(source: &str) -> R<Ast> {
         span,
     })
 }
-fn vector(s: &Sig) -> Vec<(String, Desc)> {
+pub(super) fn vector(s: &Sig) -> Vec<(String, Desc)> {
     s.iter().map(|(n, d)| (n.clone(), *d)).collect()
 }
+#[cfg(test)]
 fn session_sig(s: &Session) -> R<Sig> {
     s.bindings
         .iter()
@@ -128,6 +130,7 @@ fn region(
     body: Vec<Stmt>,
     pred: Option<(Expr, Expr)>,
     l: Limits,
+    version: u32,
 ) -> R<(Plan, Option<(usize, usize)>)> {
     if inputs.len() > 128 {
         return Err(err("R_BINDINGS", ROOT));
@@ -136,7 +139,7 @@ fn region(
         p: l.value,
         env: BTreeMap::new(),
         plan: Plan {
-            version: 1,
+            version,
             source: source.to_owned(),
             source_digest: crate::content_digest::sha256_direct(source.as_bytes()),
             seal: [0; 32],
@@ -165,14 +168,14 @@ fn region(
     c.plan.seal = fingerprint(&c.plan);
     Ok((c.plan, pred))
 }
-fn output(p: &Plan) -> R<Sig> {
+pub(super) fn output(p: &Plan) -> R<Sig> {
     let mut s: Sig = p.inputs.iter().cloned().collect();
     for (n, r) in &p.binds {
         s.insert(n.clone(), reg(&p.inst, *r, ROOT)?.desc);
     }
     Ok(s)
 }
-fn joined(a: &Sig, b: &Sig, l: Limits, s: Span) -> R<Sig> {
+pub(super) fn joined(a: &Sig, b: &Sig, l: Limits, s: Span) -> R<Sig> {
     if !a.keys().eq(b.keys()) {
         return Err(err("R2_JOIN_NAMES", s));
     }
@@ -191,7 +194,7 @@ fn joined(a: &Sig, b: &Sig, l: Limits, s: Span) -> R<Sig> {
         })
         .collect()
 }
-fn seal(p: &BranchPlan) -> [u8; 32] {
+pub(super) fn seal(p: &BranchPlan) -> [u8; 32] {
     crate::content_digest::sha256(
         format!(
             "{:?}",
@@ -211,12 +214,13 @@ fn seal(p: &BranchPlan) -> [u8; 32] {
         .as_bytes(),
     )
 }
-fn valid_span(s: Span, source: &str) -> bool {
+pub(super) fn valid_span(s: Span, source: &str) -> bool {
     s.start <= s.end && s.end <= source.len()
 }
-fn scalar_desc(d: Desc) -> bool {
+pub(super) fn scalar_desc(d: Desc) -> bool {
     d.kind == Kind::DenseF64 && d.shape.axes() == [1, 1] && d.nnz == 0
 }
+#[cfg(test)]
 fn verify_branch(p: &BranchPlan, base: &Session, l: Limits) -> R<Estimate> {
     let s = p.span;
     if p.version != 2
@@ -280,23 +284,47 @@ fn verify_branch(p: &BranchPlan, base: &Session, l: Limits) -> R<Estimate> {
     }
     Ok(Estimate { work, payload })
 }
-fn compile_branch(source: &str, base: &Session, l: Limits) -> R<BranchPlan> {
+pub(super) fn compile_branch_regions(
+    source: &str,
+    inputs: Sig,
+    l: Limits,
+    version: u32,
+) -> R<BranchPlan> {
     let a = parse(source)?;
+    if version == 7 {
+        if inputs.contains_key("lt") || a.pre.iter().any(|s| s.name == "lt") {
+            return Err(err(
+                "R_A03_PREDICATE_SHADOW",
+                Span {
+                    start: a.span.start,
+                    end: a.span.start + 2,
+                },
+            ));
+        }
+        if [&a.left, &a.right]
+            .iter()
+            .any(|e| !matches!(e.kind, ExprKind::Name(_) | ExprKind::Number(_)))
+        {
+            return Err(err("R2_PREDICATE", a.span));
+        }
+    }
+    let region_version = if version == 7 { 7 } else { 1 };
     let (pre, pred) = region(
         source,
-        &session_sig(base)?,
+        &inputs,
         a.pre,
         Some((a.left, a.right)),
         l,
+        region_version,
     )?;
     let (left, right) = pred.ok_or(err("R2_PREDICATE", a.span))?;
     let input = output(&pre)?;
-    let (yes, _) = region(source, &input, a.yes, None, l)?;
-    let (no, _) = region(source, &input, a.no, None, l)?;
+    let (yes, _) = region(source, &input, a.yes, None, l, region_version)?;
+    let (no, _) = region(source, &input, a.no, None, l, region_version)?;
     let join = joined(&output(&yes)?, &output(&no)?, l, a.span)?;
-    let (post, _) = region(source, &join, a.post, None, l)?;
+    let (post, _) = region(source, &join, a.post, None, l, region_version)?;
     let mut p = BranchPlan {
-        version: 2,
+        version,
         source: source.to_owned(),
         source_digest: crate::content_digest::sha256_direct(source.as_bytes()),
         seal: [0; 32],
@@ -310,17 +338,23 @@ fn compile_branch(source: &str, base: &Session, l: Limits) -> R<BranchPlan> {
         join,
     };
     p.seal = seal(&p);
+    Ok(p)
+}
+#[cfg(test)]
+fn compile_branch(source: &str, base: &Session, l: Limits) -> R<BranchPlan> {
+    let p = compile_branch_regions(source, session_sig(base)?, l, 2)?;
     verify_branch(&p, base, l)?;
     Ok(p)
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Checkpoint {
+pub(super) enum Checkpoint {
     Entry,
     Kernel,
     BeforePredicate,
     AfterPredicate,
     BeforeCommit,
 }
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct BranchReceipt {
     estimate: Estimate,
@@ -331,7 +365,7 @@ struct BranchReceipt {
     predicate_evaluations: usize,
     taken_then: bool,
 }
-fn check(
+pub(super) fn check(
     probe: &mut impl FnMut(Checkpoint, usize) -> bool,
     c: Checkpoint,
     s: Span,
@@ -347,6 +381,7 @@ fn check(
         Ok(())
     }
 }
+#[cfg(test)]
 fn run_region(
     p: &Plan,
     base: &mut Session,
@@ -381,8 +416,8 @@ fn run_region(
     }
     Ok(regs)
 }
-fn scalar(v: &Value, s: Span) -> R<f64> {
-    if !scalar_desc(desc(v, s)?) {
+pub(super) fn scalar(v: &Value, s: Span) -> R<f64> {
+    if !scalar_desc(super::views_runtime::inspect(v, Limits::default(), s)?.0) {
         return Err(err("R2_PREDICATE_TYPE", s));
     }
     let x = *v
@@ -393,6 +428,7 @@ fn scalar(v: &Value, s: Span) -> R<f64> {
     }
     Ok(x)
 }
+#[cfg(test)]
 fn assert_signature(expected: &Sig, base: &Session, s: Span, k: usize) -> R<()> {
     let actual = session_sig(base).map_err(|mut f| {
         f.kernels_started = k;
@@ -407,6 +443,7 @@ fn assert_signature(expected: &Sig, base: &Session, s: Span, k: usize) -> R<()> 
     }
     Ok(())
 }
+#[cfg(test)]
 fn execute_branch_with_probe(
     p: &BranchPlan,
     base: &mut Session,
@@ -485,6 +522,7 @@ fn execute_branch_with_probe(
     base.bindings = staged.bindings;
     Ok(r)
 }
+#[cfg(test)]
 fn execute_branch(
     p: &BranchPlan,
     base: &mut Session,

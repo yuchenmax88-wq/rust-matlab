@@ -1,5 +1,5 @@
 //! Feature-only CLI shell; no parser, conversion, or execution fallback here.
-use ruat::runtime_experimental::{Diagnostic, run_cow_json, run_ordinary_json};
+use ruat::runtime_experimental::{Diagnostic, run_branch_json, run_cow_json, run_ordinary_json};
 use std::{
     ffi::OsString,
     fs::{self, File},
@@ -65,8 +65,14 @@ fn run(args: &[OsString]) -> Result<String, Diagnostic> {
     const MAX_RESIDENT: u64 = 8 * 1024 * 1024;
     let resident = match suffix {
         [] => None,
-        [p, dialect] if p == "--plan" && dialect == "cow-v1" => Some(MAX_RESIDENT),
-        [p, dialect, f, n] if p == "--plan" && dialect == "cow-v1" && f == "--resident-bytes" => {
+        [p, dialect] if p == "--plan" && (dialect == "cow-v1" || dialect == "branch-v1") => {
+            Some(MAX_RESIDENT)
+        }
+        [p, dialect, f, n]
+            if p == "--plan"
+                && (dialect == "cow-v1" || dialect == "branch-v1")
+                && f == "--resident-bytes" =>
+        {
             let n = n.to_str().ok_or_else(|| diagnostic("R_CLI_USAGE"))?;
             if n.is_empty()
                 || !n.bytes().all(|b| b.is_ascii_digit())
@@ -86,6 +92,9 @@ fn run(args: &[OsString]) -> Result<String, Diagnostic> {
     let input = source(Path::new(path))?;
     let cancel = AtomicBool::new(false);
     match resident {
+        Some(cap) if suffix.get(1).is_some_and(|x| x == "branch-v1") => {
+            run_branch_json(&input, result, cap, &cancel)
+        }
         Some(cap) => run_cow_json(&input, result, cap, &cancel),
         None => run_ordinary_json(&input, result, &cancel),
     }

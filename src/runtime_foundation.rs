@@ -1141,7 +1141,7 @@ impl Compiler {
                             let b = self.lower(ex(args.next().unwrap())?)?;
                             self.emit(Op::NativeSpmv(a, b), s)
                         }
-                        ("cow_set_f64", 4) if self.plan.version == 5 => {
+                        ("cow_set_f64", 4) if matches!(self.plan.version, 5 | 7) => {
                             let src = self.lower(ex(args.next().unwrap())?)?;
                             let (rows, cols) = self.plan.inst[src].desc.dims();
                             let number = |a: Arg| match a {
@@ -1185,7 +1185,7 @@ impl Compiler {
                             let rhs = self.lower(ex(args.next().unwrap())?)?;
                             self.emit(Op::Spmv { matrix, rhs }, s)
                         }
-                        ("gemm_f64", 2) if self.plan.version == 4 => {
+                        ("gemm_f64", 2) if matches!(self.plan.version, 4 | 7) => {
                             let left = self.lower(ex(args.next().unwrap())?)?;
                             let right = self.lower(ex(args.next().unwrap())?)?;
                             self.emit(
@@ -1310,7 +1310,7 @@ fn verify_signature_version(
     l: Limits,
     version: u32,
 ) -> R<Estimate> {
-    if !matches!(version, 1 | 4 | 5 | 6)
+    if !matches!(version, 1 | 4 | 5 | 6 | 7)
         || plan.version != version
         || plan.source.len() > 128 * 1024
         || !plan.source.is_ascii()
@@ -1331,11 +1331,11 @@ fn verify_signature_version(
     }
     if plan.inst.iter().any(|i| match &i.op {
         Op::NativeCoo(..) | Op::NativeSpmv(..) => version != 6,
-        Op::CowSet(..) => version != 5,
-        Op::GemmF64 { .. } => version != 4,
+        Op::CowSet(..) => !matches!(version, 5 | 7),
+        Op::GemmF64 { .. } => !matches!(version, 4 | 7),
         Op::Input(_) => false,
         Op::Literal(_) | Op::Column(..) => version == 6,
-        _ => version == 5 || version == 6,
+        _ => matches!(version, 5..=7),
     }) {
         return Err(err("R_PLAN_PROFILE", ROOT));
     }
@@ -1704,7 +1704,7 @@ fn eval_verified_mode(
                         right,
                         profile: GemmProfile::OrdinaryF64V1,
                     } => {
-                        if plan.version != 4 {
+                        if !matches!(plan.version, 4 | 7) {
                             return Err(Failure {
                                 kind: "R_PLAN_PROFILE",
                                 span: s,
@@ -1746,7 +1746,7 @@ fn eval_verified_mode(
                     Op::CowSet(source, edit) => {
                         let v = view
                             .as_deref_mut()
-                            .filter(|_| plan.version == 5)
+                            .filter(|_| matches!(plan.version, 5 | 7))
                             .ok_or(err("R_PLAN_PROFILE", s))?;
                         v.cow_set((at, *source), &regs[*source], *edit, l, s)
                             .map_err(|mut f| {
@@ -1787,13 +1787,12 @@ fn execute(plan: &Plan, base: &mut Session, l: Limits) -> R<Receipt> {
     }
     Ok(receipt)
 }
-#[cfg(test)]
 mod control;
 mod views_runtime;
 #[cfg(feature = "runtime-foundation-experimental")]
 pub(crate) use views_runtime::sparse_runtime::run_sparse;
 #[cfg(feature = "runtime-foundation-experimental")]
-pub(crate) use views_runtime::{run_cow_result, run_ordinary_result};
+pub(crate) use views_runtime::{run_branch_result, run_cow_result, run_ordinary_result};
 #[cfg(test)]
 mod tests {
     use super::*;

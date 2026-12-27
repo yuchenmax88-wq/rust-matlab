@@ -119,3 +119,14 @@ v5 or introduce a new stable file format.
 
 新入口复用同一编译与执行架构，支持受限原生稀疏类型、双输入重绑及逐位校验，
 不改 v4/v5 或默认 `calc`；参见 [A02 实验契约](NV-A02-SPARSE.md#中文说明)。
+
+## Opt-in structured branch v7 / 显式结构化分支 v7
+
+`--plan branch-v1` compiles both typed regions of one finite-scalar
+`if lt(...)/else/end` and runs only the selected region through the shared VM,
+with all-region budget admission and atomic staged commit. See
+[NV-A03-BRANCH](NV-A03-BRANCH.md) for public reproduction and scope.
+This is not general language control flow or a new persistent file ABI.
+
+显式 v7 入口让同一编译器和虚拟机支持单条受控条件分支；两臂静态核验和预算
+计入，选中支执行，失败原子回滚。见 [A03 实验契约](NV-A03-BRANCH.md#中文说明)。

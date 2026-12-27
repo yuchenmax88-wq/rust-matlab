@@ -5,6 +5,7 @@ pub(super) mod sparse_runtime;
 use crate::value_foundation::DenseBacking;
 use sparse_runtime::{Budget, Trace};
 use std::sync::atomic::{AtomicBool, Ordering};
+mod native_branch;
 #[derive(Clone, Copy, Debug)]
 struct ViewLimits {
     legacy: Limits,
@@ -81,7 +82,7 @@ fn failure(kind: &'static str, s: Span, k: usize) -> Failure {
         kernels_started: k,
     }
 }
-fn inspect(v: &Value, l: Limits, s: Span) -> R<(Desc, Option<DenseBacking>)> {
+pub(super) fn inspect(v: &Value, l: Limits, s: Span) -> R<(Desc, Option<DenseBacking>)> {
     let d = match v {
         Value::DenseView(view) if view.dtype() == DType::F64 && view.finite_policy() => {
             let shape = v.shape();
@@ -682,13 +683,15 @@ mod public_api {
         Ok(())
     }
     fn serialize(
-        p: &ViewPlan,
+        identity: (u32, [u8; 32]),
         name: &str,
         shape: Shape,
         lanes: &[f64],
         r: ViewReceipt,
         cancel: &AtomicBool,
+        branch: Option<native_branch::BranchStats>,
     ) -> Out<String> {
+        let (version, source_digest) = identity;
         let k = r.legacy.kernels;
         let fail = || diag("R5_RESPONSE_RESOURCE", ROOT, k);
         let [rows, cols] = shape.axes() else {
@@ -706,12 +709,14 @@ mod public_api {
             return Err(diag("R_CANCELLED", ROOT, k));
         }
         let mut j = BoundedJson::new(bound, k)?;
-        if p.version == 5 {
+        if version == 7 {
+            j.write_str(r#"{"schema":1,"status":"computed","scope":"dense-runtime-experimental","profile":"ordinary-f64-v1","plan_version":7,"plan":"branch-v1","source_sha256":""#).map_err(|_|fail())?;
+        } else if version == 5 {
             j.write_str(r#"{"schema":1,"status":"computed","scope":"dense-runtime-experimental","profile":"ordinary-f64-v1","plan_version":5,"plan":"cow-v1","source_sha256":""#).map_err(|_|fail())?;
         } else {
             j.write_str(r#"{"schema":1,"status":"computed","scope":"dense-runtime-experimental","profile":"ordinary-f64-v1","plan_version":4,"source_sha256":""#).map_err(|_|fail())?;
         }
-        hex(&mut j, p.linear.source_digest).map_err(|_| fail())?;
+        hex(&mut j, source_digest).map_err(|_| fail())?;
         write!(&mut j,r#"","result":{{"name":"{name}","dtype":"f64","shape":[{rows},{cols}],"order":"column-major","encoding":"ieee754-binary64-hex-word","raw_le_sha256":""#).map_err(|_|fail())?;
         let digest = crate::content_digest::sha256_f64_le(lanes).ok_or_else(fail)?;
         hex(&mut j, digest).map_err(|_| fail())?;
@@ -744,7 +749,7 @@ mod public_api {
 
         write!(&mut j,r#"]}},"receipt":{{"kernels_started":{},"gemm_calls":{},"gemm_work":{},"gemm_borrowed_bytes":{},"gemm_input_copy_bytes":{},"gemm_scratch_heap_peak":{},"gemm_output_bytes":{},"gemm_adopted_buffers":{},"view_ops":{},"view_numeric_bytes_copied":{},"created_dense_buffers":{},"created_dense_capacity":{},"estimated_work":{},"estimated_payload":{},"retained_dense_backing_bound":{},"adapter_input_peak":{},"response_bound_bytes":{}"#,
             k,st.gemm_calls,st.gemm_work,st.gemm_borrowed_bytes,st.gemm_input_copy_bytes,st.gemm_scratch_heap_peak,st.gemm_output_bytes,st.gemm_adopted_buffers,st.view_ops,st.view_numeric_bytes_copied,created_buffers,created_capacity,e.work,e.payload,e.retained_dense_bound,e.adapter_peak,bound).map_err(|_|fail())?;
-        if p.version == 5 {
+        if matches!(version, 5 | 7) {
             write!(
                 &mut j,
                 r#","cow_detaches":{},"cow_copied_bytes":{},"cow_written_bytes":{}"#,
@@ -752,11 +757,73 @@ mod public_api {
             )
             .map_err(|_| fail())?;
         }
+        if let Some(b) = branch {
+            write!(&mut j, r#","predicate_evaluations":1,"taken_then":{},"pre_kernels":{},"then_kernels":{},"else_kernels":{},"post_kernels":{},"all_plan_literal_bytes":{},"potential_owned_output_bytes":{},"executed_literal_bytes":{},"cow_gemm_output_bytes":{}"#,
+                b.taken_then,b.kernels[0],b.kernels[1],b.kernels[2],b.kernels[3],b.literal_bytes,b.output_bytes,st.plan_literal_capacity,st.created_dense_capacity).map_err(|_|fail())?;
+        }
         j.write_str("}}").map_err(|_| fail())?;
         if cancel.load(Ordering::Acquire) {
             return Err(diag("R_CANCELLED", ROOT, k));
         }
         Ok(j.text)
+    }
+    pub(crate) fn run_branch_result(
+        source: &str,
+        result: &str,
+        cancel: &AtomicBool,
+        resident: u64,
+    ) -> Out<String> {
+        use super::super::control;
+        use super::native_branch::*;
+        if cancel.load(Ordering::Acquire) {
+            return Err(diag("R_CANCELLED", ROOT, 0));
+        }
+        let defaults = ViewLimits::default();
+        if resident > defaults.resident {
+            return Err(diag("R_CLI_USAGE", ROOT, 0));
+        }
+        if !crate::identifier(result) {
+            return Err(diag("R5_RESULT_NAME", ROOT, 0));
+        }
+        let l = ViewLimits {
+            resident,
+            ..defaults
+        };
+        let mut base = Session::default();
+        let p = compile_native(source, &base, l).map_err(from_failure)?;
+        let d = control::output(&p.post)
+            .map_err(from_failure)?
+            .get(result)
+            .copied()
+            .ok_or_else(|| diag("R5_RESULT_NAME", ROOT, 0))?;
+        let bound = response_bound(d).map_err(from_failure)?;
+        let (r, stats) = execute_native(&p, &mut base, l, bound, &mut |_, _| {
+            cancel.load(Ordering::Acquire)
+        })
+        .map_err(from_failure)?;
+        let k = r.legacy.kernels;
+        let v = &base.bindings[result];
+        let (actual, b) = inspect(v, l.legacy, ROOT).map_err(|f| diag(f.kind, f.span, k))?;
+        let b = b.ok_or_else(|| diag("R5_RESULT_TYPE", ROOT, k))?;
+        if actual != d
+            || v.quote()
+                != d.quote(l.legacy.value, ROOT)
+                    .map_err(|f| diag(f.kind, f.span, k))?
+        {
+            return Err(diag("R5_RESULT_TYPE", ROOT, k));
+        }
+        let lanes = v
+            .dense_canonical_f64(l.legacy.value, b.capacity)
+            .map_err(|_| diag("R5_RESULT_ENCODING", ROOT, k))?;
+        serialize(
+            (7, p.source_digest),
+            result,
+            d.shape,
+            lanes,
+            r,
+            cancel,
+            Some(stats),
+        )
     }
     pub(crate) fn run_ordinary_result(
         source: &str,
@@ -852,11 +919,19 @@ mod public_api {
         let lanes = v
             .dense_canonical_f64(l.legacy.value, b.capacity)
             .map_err(|_| diag("R5_RESULT_ENCODING", s, k))?;
-        serialize(&p, result, shape, lanes, r, cancel)
+        serialize(
+            (p.version, p.linear.source_digest),
+            result,
+            shape,
+            lanes,
+            r,
+            cancel,
+            None,
+        )
     }
 }
 #[cfg(feature = "runtime-foundation-experimental")]
-pub(crate) use public_api::{run_cow_result, run_ordinary_result};
+pub(crate) use public_api::{run_branch_result, run_cow_result, run_ordinary_result};
 
 #[cfg(test)]
 mod tests {

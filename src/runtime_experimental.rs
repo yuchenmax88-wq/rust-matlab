@@ -82,3 +82,13 @@ pub fn run_sparse_json(
 ) -> Result<String, SparseDiagnostic> {
     crate::runtime_foundation::run_sparse(source, result, paths, emit, limit, cancel)
 }
+
+/// Opt-in bounded structured branch using the same ordinary typed VM.
+pub fn run_branch_json(
+    source: &str,
+    result: &str,
+    resident_bytes: u64,
+    cancel: &AtomicBool,
+) -> Result<String, Diagnostic> {
+    crate::runtime_foundation::run_branch_result(source, result, cancel, resident_bytes)
+}
