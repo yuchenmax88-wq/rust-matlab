@@ -1014,6 +1014,9 @@ fn compare_trusted_view(
     comparison.finish()
 }
 
+#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+mod c1;
+
 #[cfg(test)]
 mod tests {
     use super::*;

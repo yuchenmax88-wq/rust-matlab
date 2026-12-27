@@ -1667,6 +1667,211 @@ fn compare_trusted_functions(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn runtime_a03e0c_c1_public_function_projection() {
+        use super::super::super::c1::*;
+        let l = JobLimits::default();
+        let off = AtomicBool::new(false);
+        let specs = [
+            InputSpec::dense("M", [1, 1], 8, false),
+            InputSpec::dense("X", [1, 1], 8, false),
+        ];
+        let v = vec![
+            ("M".into(), Handle::dense([1, 1], vec![2.]).unwrap()),
+            ("X".into(), Handle::dense([1, 1], vec![7.]).unwrap()),
+        ];
+        let direct = "function R=pick(B,A);R=B;end;Y=call(pick,X,M);Z=call(pick,M,X);";
+        let nested = "function R=pick(B,A);R=B;end;function R=wrap(U,V);R=call(pick,V,U);end;Y=call(wrap,M,X);";
+        for (source, nest) in [(direct, false), (nested, true)] {
+            let p = FunctionPlan::compile(source, &specs).unwrap();
+            let q = p.verify().unwrap();
+            let base = bind_guards(&p.guards, &v, None).unwrap();
+            let (_, r) = job_quote(&p, &q, &base, &[], l).unwrap();
+            take_compiler_observations();
+            take_control_issues();
+            take_source_ownership_count();
+            let g = project_c1_functions(&p, &q, &r, l).unwrap();
+            assert_eq!(
+                (g.aggregate.b, g.aggregate.w, g.aggregate.p, g.aggregate.r),
+                if nest {
+                    (16, 203, 232, 0)
+                } else {
+                    (16, 247, 304, 0)
+                }
+            );
+            assert_eq!(g.definitions.len(), if nest { 3 } else { 2 });
+            let pick = &g.definitions[1];
+            assert_eq!(pick.header.as_ref().unwrap().name, "pick");
+            assert_eq!(pick.header.as_ref().unwrap().formals, ["B", "A"]);
+            assert_eq!(
+                pick.blocks[0]
+                    .ordered_inputs
+                    .iter()
+                    .map(|(n, _)| n.as_str())
+                    .collect::<Vec<_>>(),
+                ["A", "B"]
+            );
+            assert_eq!(pick.blocks[0].binds, [("R".to_owned(), 1)]);
+            assert_eq!(pick.blocks[0].span, Some(Span { start: 21, end: 24 }));
+            assert_eq!(pick.blocks[0].region.unwrap().inst.len(), 2);
+            assert_eq!(pick.blocks[1].term, Term::Return { slot: "R".into() });
+            assert!(g.definitions[0].blocks.iter().all(|b| b.region.is_none()));
+            if nest {
+                assert_eq!(g.definitions[2].header.as_ref().unwrap().name, "wrap");
+                assert!(g.definitions[2].blocks.iter().all(|b| b.region.is_none()));
+            }
+            assert_eq!(
+                g.occurrences
+                    .iter()
+                    .map(|o| (o.id, o.parent, o.depth))
+                    .collect::<Vec<_>>(),
+                if nest {
+                    vec![(1, 0, 1), (2, 1, 2)]
+                } else {
+                    vec![(1, 0, 1), (2, 0, 1)]
+                }
+            );
+            assert_eq!(g.contexts.len(), if nest { 1 } else { 2 });
+            assert_eq!(
+                g.contexts.iter().map(|c| c.call_id).collect::<Vec<_>>(),
+                if nest { vec![2] } else { vec![1, 2] }
+            );
+            for c in &g.contexts {
+                assert_eq!(
+                    (
+                        c.step_index,
+                        c.estimate.work,
+                        c.estimate.payload,
+                        c.generated
+                    ),
+                    (0, 0, 72, Some(0))
+                );
+                assert_eq!(c.bounds, [8, 8]);
+                assert_eq!(c.block, id(1, 0));
+                assert_eq!(c.retention, Retention::Drop);
+                assert!(c.guard.is_some());
+                assert!(std::ptr::eq(c.plan, pick.blocks[0].region.unwrap()));
+            }
+            let t = &g.definitions[0].blocks[0];
+            assert_eq!(
+                t.span,
+                Some(if nest {
+                    Span { start: 71, end: 87 }
+                } else {
+                    Span { start: 29, end: 45 }
+                })
+            );
+            assert_eq!(t.edges[0].scope_delta, 1);
+            assert_eq!(t.edges[1].scope_delta, -1);
+            assert_eq!(t.edges[0].target, id(if nest { 2 } else { 1 }, 0));
+            assert_eq!(t.edges[1].target, id(0, 1));
+            if nest {
+                assert_eq!(
+                    g.definitions[2].blocks[0].span,
+                    Some(Span { start: 50, end: 66 })
+                );
+                assert_eq!(
+                    g.definitions[2].blocks[0].edges[0].mappings[0].source,
+                    SlotSource::Local("V".into())
+                );
+            } else {
+                assert_eq!(
+                    g.definitions[0].blocks[1].span,
+                    Some(Span { start: 46, end: 62 })
+                );
+                assert_eq!(t.edges[0].mappings[0].destination, "B");
+                assert_eq!(t.edges[0].mappings[0].source, SlotSource::Local("X".into()));
+                assert_eq!(t.edges[0].mappings[1].source, SlotSource::Local("M".into()));
+            }
+            print!("{}", g.dump().unwrap());
+            for variant in 0..10 {
+                let mut bad = g.clone();
+                match variant {
+                    0 => {
+                        bad.definitions[1].header.as_mut().unwrap().formals.pop();
+                    }
+                    1 => bad.definitions[1]
+                        .header
+                        .as_mut()
+                        .unwrap()
+                        .formals
+                        .swap(0, 1),
+                    2 => bad.definitions[0].blocks[0].edges[1].target = id(0, 0),
+                    3 => bad.definitions[1].blocks[1].term = Term::Return { slot: "A".into() },
+                    4 => bad.occurrences[0].parent = 1,
+                    5 => bad.contexts[0].call_id = 0,
+                    6 => bad.contexts[0].guard.as_mut().unwrap().bounds = &[16, 8],
+                    7 => bad.definitions[1].blocks[0].region = None,
+                    8 => bad.definitions[0].blocks[0].edges[0].mappings.swap(0, 1),
+                    9 => {
+                        bad.definitions[0].blocks[0].span = Some(Span {
+                            start: 0,
+                            end: source.len() + 1,
+                        })
+                    }
+                    _ => unreachable!(),
+                }
+                assert!(bad.verify().is_err(), "function invalid {variant}");
+            }
+            assert_compiler_replay(0);
+            assert_eq!(take_control_issues(), 0);
+            let p2 = FunctionPlan::compile(source, &specs).unwrap();
+            let q2 = p2.verify().unwrap();
+            let (_, r2) = job_quote(&p2, &q2, &base, &[], l).unwrap();
+            take_compiler_observations();
+            take_control_issues();
+            take_source_ownership_count();
+            assert!(!Arc::ptr_eq(&p.source, &p2.source));
+            g.compare(&project_c1_functions(&p2, &q2, &r2, l).unwrap())
+                .unwrap();
+            assert_compiler_replay(0);
+            assert_eq!(take_control_issues(), 0);
+            let alt = source.replace(
+                if nest {
+                    "call(wrap,M,X)"
+                } else {
+                    "call(pick,X,M)"
+                },
+                if nest {
+                    "call(wrap,X,M)"
+                } else {
+                    "call(pick,M,X)"
+                },
+            );
+            let p3 = FunctionPlan::compile(&alt, &specs).unwrap();
+            let q3 = p3.verify().unwrap();
+            let (_, r3) = job_quote(&p3, &q3, &base, &[], l).unwrap();
+            take_compiler_observations();
+            take_control_issues();
+            take_source_ownership_count();
+            let ag = project_c1_functions(&p3, &q3, &r3, l).unwrap();
+            ag.compare(&ag).unwrap();
+            assert!(g.compare(&ag).is_err());
+            assert_compiler_replay(0);
+            assert_eq!(take_control_issues(), 0);
+            let result = execute_functions(&p, &v, &[], l, &off).unwrap();
+            assert!(result.get("Y").unwrap().same_handle(&v[1].1));
+            if !nest {
+                assert!(result.get("Z").unwrap().same_handle(&v[0].1));
+            }
+            assert_eq!(result.receipt.total_kernels, 0);
+            assert_eq!(result.receipt.call_entry_occurrence_ids, [1, 2]);
+            assert_eq!(
+                result.receipt.call_return_occurrence_ids,
+                if nest { [2, 1] } else { [1, 2] }
+            );
+            assert_eq!(
+                (
+                    result.receipt.accounted_numeric_backing_peak_bytes,
+                    result.receipt.final_live_numeric_backing_bytes
+                ),
+                (16, 16)
+            );
+            assert_compiler_replay(if nest { 1 } else { 2 });
+            assert_eq!(take_control_issues(), 0);
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -2691,4 +2896,313 @@ mod source_ownership_host_tests {
         drop(child);
         assert!(weak.upgrade().is_none());
     }
+}
+
+#[cfg(test)]
+fn project_c1_frame<'a>(
+    p: &'a FunctionPlan,
+    frame: &'a Frame,
+    header: Option<&FunctionHeader>,
+    definition: usize,
+    ids: &BTreeMap<String, usize>,
+) -> super::super::c1::C1Result<super::super::c1::Definition<'a>> {
+    use super::super::c1::*;
+    let mut current = frame.entry.clone();
+    let mut blocks = Vec::with_capacity(frame.steps.len() + 1);
+    for (i, step) in frame.steps.iter().enumerate() {
+        let at = id(definition, i);
+        let next = id(definition, i + 1);
+        match step {
+            Step::Region { span, plan } => {
+                let scopes = plan_scopes(plan)?;
+                if scopes.0 != current {
+                    return Err(refuse("C1_SCOPE", Some(at)));
+                }
+                let edges = vec![identity_edge(
+                    EdgeRole::Jump,
+                    0,
+                    next,
+                    &scopes.1,
+                    Some(*span),
+                )];
+                current = scopes.1.clone();
+                blocks.push(Block::new(
+                    at,
+                    Role::Region,
+                    Some(*span),
+                    scopes,
+                    Some(plan.as_ref()),
+                    Term::Jump,
+                    edges,
+                ));
+            }
+            Step::Call(site) => {
+                let child_id = *ids.get(&site.callee).ok_or(refuse("C1_SCOPE", Some(at)))?;
+                let child = p
+                    .frames
+                    .get(&site.callee)
+                    .ok_or(refuse("C1_SCOPE", Some(at)))?;
+                let h = p
+                    .headers
+                    .get(&site.callee)
+                    .ok_or(refuse("C1_SCOPE", Some(at)))?;
+                let mut out = current.clone();
+                out.insert(
+                    site.target.clone(),
+                    *child.out.get(&h.ret).ok_or(refuse("C1_SLOT", Some(at)))?,
+                );
+                let edges = vec![
+                    enter_edge(
+                        id(child_id, 0),
+                        &h.formals,
+                        &site.args,
+                        &child.entry,
+                        site.span,
+                    )?,
+                    continuation_edge(next, &out, &site.target, &h.ret, site.span),
+                ];
+                blocks.push(Block::new(
+                    at,
+                    Role::Call,
+                    Some(site.span),
+                    (current, out.clone()),
+                    None,
+                    Term::Call {
+                        callee: child_id,
+                        target: site.target.clone(),
+                        args: site.args.clone(),
+                        ret: h.ret.clone(),
+                    },
+                    edges,
+                ));
+                current = out;
+            }
+        }
+    }
+    if current != frame.out {
+        return Err(refuse("C1_SCOPE", Some(id(definition, frame.steps.len()))));
+    }
+    let at = id(definition, frame.steps.len());
+    let (role, span, term) = if let Some(h) = header {
+        (
+            Role::Return,
+            Some(h.end),
+            Term::Return {
+                slot: h.ret.clone(),
+            },
+        )
+    } else {
+        (Role::Finish, None, Term::Finish)
+    };
+    blocks.push(Block::new(
+        at,
+        role,
+        span,
+        (current.clone(), current),
+        None,
+        term,
+        vec![],
+    ));
+    let header = header.map(|h| Header {
+        name: h.name.clone(),
+        ret: h.ret.clone(),
+        formals: h.formals.clone(),
+        span: h.span,
+        end: h.end,
+    });
+    Ok(Definition {
+        id: definition,
+        header,
+        entry: frame.entry.clone(),
+        output: frame.out.clone(),
+        blocks,
+    })
+}
+#[cfg(test)]
+#[derive(Default)]
+struct C1QuoteProjection<'a> {
+    contexts: Vec<super::super::c1::RegionContext<'a>>,
+    occurrences: Vec<super::super::c1::Occurrence<'a>>,
+}
+#[cfg(test)]
+fn project_c1_quote_walk<'a>(
+    p: &'a FunctionPlan,
+    frame: &'a Frame,
+    q: &'a FrameQuote,
+    definition: usize,
+    call_id: usize,
+    ids: &BTreeMap<String, usize>,
+    out: &mut C1QuoteProjection<'a>,
+) -> super::super::c1::C1Result<()> {
+    use super::super::c1::*;
+    if frame.steps.len() != q.steps.len() {
+        return Err(refuse("C1_QUOTE", None));
+    }
+    for (i, (step, quoted)) in frame.steps.iter().zip(&q.steps).enumerate() {
+        let at = id(definition, i);
+        match (step, quoted) {
+            (Step::Region { plan, .. }, QuoteStep::Region { q, expected }) => {
+                let g = p
+                    .region_guards
+                    .get(out.contexts.len())
+                    .ok_or(refuse("C1_QUOTE", Some(at)))?;
+                if g.call_id != call_id
+                    || g.step_index != i
+                    || g.bounds != q.bounds
+                    || g.outputs != q.outputs
+                {
+                    return Err(refuse("C1_QUOTE", Some(at)));
+                }
+                out.contexts.push(RegionContext::from_quote(
+                    at,
+                    call_id,
+                    i,
+                    plan.as_ref(),
+                    Retention::Drop,
+                    QuoteOrigin {
+                        estimate: &q.estimate,
+                        bounds: &q.bounds,
+                        outputs: &q.outputs,
+                        expected_output: Some(expected),
+                        work: Some(&q.work),
+                        generated: Some(&q.generated),
+                        guard: Some(GuardRef {
+                            call_id: g.call_id,
+                            step_index: g.step_index,
+                            bounds: &g.bounds,
+                            outputs: &g.outputs,
+                        }),
+                    },
+                )?);
+            }
+            (Step::Call(site), QuoteStep::Call(quoted)) => {
+                let g = &quoted.guard;
+                let stored = p
+                    .occurrences
+                    .get(out.occurrences.len())
+                    .ok_or(refuse("C1_OCCURRENCE", Some(at)))?;
+                if stored != g
+                    || &g.call != site
+                    || g.parent != call_id
+                    || g.id != out.occurrences.len() + 1
+                {
+                    return Err(refuse("C1_OCCURRENCE", Some(at)));
+                }
+                let child_id = *ids.get(&site.callee).ok_or(refuse("C1_SCOPE", Some(at)))?;
+                let child = p
+                    .frames
+                    .get(&site.callee)
+                    .ok_or(refuse("C1_SCOPE", Some(at)))?;
+                out.occurrences.push(Occurrence {
+                    id: g.id,
+                    parent: g.parent,
+                    depth: g.depth,
+                    at,
+                    callee: child_id,
+                    continuation: id(definition, i + 1),
+                    site: &g.call,
+                    formal_sig: &g.formal_sig,
+                    formal_caps: &g.formal_caps,
+                    return_name: &g.return_name,
+                    return_desc: g.return_desc,
+                    return_cap: g.return_cap,
+                    caller_sig: &g.caller_sig,
+                    caller_caps: &g.caller_caps,
+                    out_caps: &quoted.child.out_caps,
+                });
+                project_c1_quote_walk(p, child, &quoted.child, child_id, g.id, ids, out)?;
+            }
+            _ => return Err(refuse("C1_QUOTE", Some(at))),
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+fn project_c1_functions<'a>(
+    p: &'a FunctionPlan,
+    q: &'a Quoted,
+    receipt: &'a FunctionReceipt,
+    limits: JobLimits,
+) -> super::super::c1::C1Result<super::super::c1::Graph<'a>> {
+    use super::super::c1::*;
+    if p.occurrences != q.occurrences || p.region_guards != q.regions {
+        return Err(refuse("C1_QUOTE", None));
+    }
+    let t = q.totals;
+    if [
+        t.region_work,
+        t.region_boundary,
+        t.region_payload,
+        t.generated,
+        t.call_enter,
+        t.call_return,
+        t.call_formal,
+        t.call_return_bind,
+        t.call_caller,
+        t.call_payload,
+    ] != [
+        receipt.region_compute_work_bound,
+        receipt.region_boundary_work_bound,
+        receipt.region_payload_bound,
+        receipt.potential_generated_bytes,
+        receipt.call_entry_control_work_bound,
+        receipt.call_return_control_work_bound,
+        receipt.call_formal_binding_work_bound,
+        receipt.call_return_binding_work_bound,
+        receipt.call_caller_boundary_work_bound,
+        receipt.call_frame_payload_bound,
+    ] {
+        return Err(refuse("C1_QUOTE", None));
+    }
+    let ids: BTreeMap<_, _> = p
+        .frames
+        .keys()
+        .enumerate()
+        .map(|(i, n)| (n.clone(), i + 1))
+        .collect();
+    let mut definitions = vec![project_c1_frame(p, &p.top, None, 0, &ids)?];
+    for (n, f) in &p.frames {
+        let h = p.headers.get(n).ok_or(refuse("C1_SCOPE", None))?;
+        definitions.push(project_c1_frame(p, f, Some(h), ids[n], &ids)?);
+    }
+    let mut out = C1QuoteProjection::default();
+    project_c1_quote_walk(p, &p.top, &q.top, 0, 0, &ids, &mut out)?;
+    if out.contexts.len() != p.region_guards.len() || out.occurrences.len() != p.occurrences.len() {
+        return Err(refuse("C1_OCCURRENCE", None));
+    }
+    let g = Graph {
+        route: Route::Functions,
+        source: p.source.as_ref(),
+        source_digest: p.digest,
+        seal: p.seal,
+        witness: p.control_witness,
+        version: p.version,
+        profile: GemmProfile::OrdinaryF64V1,
+        scope: QuoteScope::actual(),
+        limits: LimitRecord::new(
+            Limits {
+                work: limits.work,
+                payload: limits.payload_bytes,
+                ..Limits::default()
+            },
+            limits.resident_bytes,
+            Some(limits.response_bytes),
+        ),
+        aggregate: Aggregate {
+            b: receipt.combined_backing_bound,
+            w: receipt.combined_work_bound,
+            p: receipt.combined_payload_bound,
+            r: receipt.response_bound_bytes,
+            detail: AggregateDetail::Functions(receipt),
+        },
+        entry_caps: caps(&p.guards),
+        boundary_caps: BoundaryCaps::Functions {
+            out: &q.top.out_caps,
+        },
+        definitions,
+        contexts: out.contexts,
+        occurrences: out.occurrences,
+    };
+    g.verify()?;
+    Ok(g)
 }

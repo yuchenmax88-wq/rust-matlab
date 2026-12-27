@@ -529,8 +529,407 @@ fn compare_trusted_native_branch(
     comparison.finish()
 }
 
+#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+#[derive(Debug)]
+struct C1Admission {
+    inner: Admission,
+    origin: super::c1::AdmissionOrigin,
+}
+#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+impl std::ops::Deref for C1Admission {
+    type Target = Admission;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+fn c1_admit_actual(p: &BranchPlan, base: &Session, l: ViewLimits, response: u64) -> R<C1Admission> {
+    Ok(C1Admission {
+        inner: admit(p, base, l, response)?,
+        origin: super::c1::AdmissionOrigin::Actual,
+    })
+}
+#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+fn c1_admit_declared(p: &BranchPlan, sig: &Sig, caps: &Caps, l: ViewLimits) -> R<C1Admission> {
+    Ok(C1Admission {
+        inner: admit_declared(p, sig, caps, l)?,
+        origin: super::c1::AdmissionOrigin::Declared,
+    })
+}
+
+#[cfg(all(test, feature = "runtime-foundation-experimental"))]
+fn project_c1_branch<'a>(
+    p: &'a BranchPlan,
+    a: &'a C1Admission,
+    l: ViewLimits,
+    scope: super::c1::QuoteScope,
+) -> super::c1::C1Result<super::c1::Graph<'a>> {
+    use super::c1::*;
+    let pre = plan_scopes(&p.pre)?;
+    let yes = plan_scopes(&p.yes)?;
+    let no = plan_scopes(&p.no)?;
+    let post = plan_scopes(&p.post)?;
+    let entry = pre.0.clone();
+    let output = post.1.clone();
+    let pre_edges = vec![
+        identity_edge(EdgeRole::True, 0, id(0, 1), &yes.0, Some(p.span)),
+        identity_edge(EdgeRole::False, 1, id(0, 2), &no.0, Some(p.span)),
+    ];
+    let yes_edges = vec![identity_edge(EdgeRole::Jump, 0, id(0, 3), &post.0, None)];
+    let no_edges = yes_edges.clone();
+    let blocks = vec![
+        Block::new(
+            id(0, 0),
+            Role::BranchPre,
+            Some(p.span),
+            pre,
+            Some(&p.pre),
+            Term::Lt {
+                left: p.left,
+                right: p.right,
+            },
+            pre_edges,
+        ),
+        Block::new(
+            id(0, 1),
+            Role::Then,
+            None,
+            yes,
+            Some(&p.yes),
+            Term::Jump,
+            yes_edges,
+        ),
+        Block::new(
+            id(0, 2),
+            Role::Else,
+            None,
+            no,
+            Some(&p.no),
+            Term::Jump,
+            no_edges,
+        ),
+        Block::new(
+            id(0, 3),
+            Role::BranchPost,
+            None,
+            post,
+            Some(&p.post),
+            Term::Finish,
+            vec![],
+        ),
+    ];
+    let mut contexts = Vec::with_capacity(4);
+    for (i, (plan, q)) in [&p.pre, &p.yes, &p.no, &p.post]
+        .into_iter()
+        .zip(&a.regions)
+        .enumerate()
+    {
+        contexts.push(RegionContext::from_quote(
+            id(0, i),
+            0,
+            i,
+            plan,
+            Retention::Retain,
+            QuoteOrigin {
+                estimate: &q.estimate,
+                bounds: &q.bounds,
+                outputs: &q.outputs,
+                expected_output: None,
+                work: None,
+                generated: None,
+                guard: None,
+            },
+        )?);
+    }
+    let r = a
+        .estimate
+        .payload
+        .checked_sub(a.estimate.legacy.payload)
+        .and_then(|v| v.checked_sub(a.estimate.retained_dense_bound))
+        .ok_or(refuse("C1_QUOTE", None))?;
+    let g = Graph {
+        route: Route::Branch,
+        source: p.source.as_ref(),
+        source_digest: p.source_digest,
+        seal: p.seal,
+        witness: p.control_witness,
+        version: p.version,
+        profile: GemmProfile::OrdinaryF64V1,
+        scope,
+        limits: LimitRecord::new(l.legacy, l.resident, None),
+        aggregate: Aggregate {
+            b: a.estimate.retained_dense_bound,
+            w: a.estimate.work,
+            p: a.estimate.payload,
+            r,
+            detail: AggregateDetail::Branch {
+                estimate: &a.estimate,
+                literals: a.literal_bytes,
+                generated: a.output_bytes,
+                origin: &a.origin,
+            },
+        },
+        entry_caps: contexts[0].input_caps.clone(),
+        boundary_caps: BoundaryCaps::Branch {
+            join: &p.join,
+            caps: &a.join_caps,
+        },
+        definitions: vec![Definition {
+            id: 0,
+            header: None,
+            entry,
+            output,
+            blocks,
+        }],
+        contexts,
+        occurrences: vec![],
+    };
+    g.verify()?;
+    Ok(g)
+}
+
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "runtime-foundation-experimental")]
+    #[test]
+    fn runtime_a03e0c_c1_quote_origin_role_and_source_owner() {
+        use super::super::c1::*;
+        let l = ViewLimits::default();
+        let base = seed(1, l);
+        let source = "if lt(X,2);Y=A;Y=A;else;Y=B;end;";
+        let p = compile_native(source, &base, l).unwrap();
+        let a = c1_admit_actual(&p, &base, l, 0).unwrap();
+        let g = project_c1_branch(&p, &a, l, QuoteScope::actual()).unwrap();
+        assert_eq!(g.contexts[1].estimate.work, g.contexts[2].estimate.work);
+        assert_ne!(
+            g.contexts[1].estimate.payload,
+            g.contexts[2].estimate.payload
+        );
+        let mut bad = g.clone();
+        let old = bad.contexts[1].estimate;
+        bad.contexts[1].estimate = bad.contexts[2].estimate;
+        bad.contexts[2].estimate = old;
+        assert_eq!(bad.verify().unwrap_err().code, "C1_QUOTE");
+        // Inputs identical, but copying a different real role's equal bounds is not that role's quote.
+        let mut bad = g.clone();
+        assert_eq!(bad.contexts[1].bounds, bad.contexts[2].bounds);
+        bad.contexts[1].bounds = g.contexts[2].bounds;
+        assert_eq!(bad.verify().unwrap_err().code, "C1_QUOTE");
+        let p2 = compile_native(source, &base, l).unwrap();
+        let a2 = c1_admit_actual(&p2, &base, l, 0).unwrap();
+        let g2 = project_c1_branch(&p2, &a2, l, QuoteScope::actual()).unwrap();
+        assert!(!Arc::ptr_eq(&p.source, &p2.source));
+        g.compare(&g2).unwrap();
+        let mut bad = g.clone();
+        bad.definitions[0].blocks[1].region = Some(&p2.yes);
+        assert_eq!(bad.verify().unwrap_err().code, "C1_PLAN");
+        let mut bad = g.clone();
+        bad.scope = QuoteScope::Declared {
+            stage: Stage::Consumer,
+            case: None,
+        };
+        assert_eq!(bad.verify().unwrap_err().code, "C1_QUOTE");
+        let empty = Session::default();
+        let p0 = compile_native("if lt(1,2);Y=3;else;Y=4;end;", &empty, l).unwrap();
+        let actual = c1_admit_actual(&p0, &empty, l, 0).unwrap();
+        let declared = c1_admit_declared(&p0, &Sig::new(), &BTreeMap::new(), l).unwrap();
+        assert_eq!(actual.estimate, declared.estimate);
+        assert!(project_c1_branch(&p0, &actual, l, QuoteScope::actual()).is_ok());
+        assert!(
+            project_c1_branch(
+                &p0,
+                &declared,
+                l,
+                QuoteScope::Declared {
+                    stage: Stage::Consumer,
+                    case: None
+                }
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            project_c1_branch(
+                &p0,
+                &actual,
+                l,
+                QuoteScope::Declared {
+                    stage: Stage::Consumer,
+                    case: None
+                }
+            )
+            .err()
+            .unwrap()
+            .code,
+            "C1_QUOTE"
+        );
+        assert_eq!(
+            project_c1_branch(&p0, &declared, l, QuoteScope::actual())
+                .err()
+                .unwrap()
+                .code,
+            "C1_QUOTE"
+        );
+        take_compiler_observations();
+        take_control_issues();
+        take_source_ownership_count();
+        g.verify().unwrap();
+        g.compare(&g2).unwrap();
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+    }
+
+    #[cfg(feature = "runtime-foundation-experimental")]
+    #[test]
+    fn runtime_a03e0c_c1_public_branch_projection() {
+        use super::super::c1::*;
+        let l = ViewLimits::default();
+        let make = |n: f64| {
+            let v = |x: f64| {
+                Arc::new(
+                    Value::from_owned_dense_f64(
+                        Shape::new(&[1, 1], l.legacy.value).unwrap(),
+                        vec![x],
+                        l.legacy.value,
+                    )
+                    .unwrap(),
+                )
+            };
+            Session {
+                bindings: BTreeMap::from([("N".into(), v(n)), ("X".into(), v(7.))]),
+            }
+        };
+        let source = "if lt(N,0);Y=X;else;Y=N;end;";
+        let base = make(-1.);
+        let p = compile_native(source, &base, l).unwrap();
+        let a = c1_admit_actual(&p, &base, l, 0).unwrap();
+        take_compiler_observations();
+        take_control_issues();
+        take_source_ownership_count();
+        let g = project_c1_branch(&p, &a, l, QuoteScope::actual()).unwrap();
+        assert_eq!(
+            (g.aggregate.b, g.aggregate.w, g.aggregate.p, g.aggregate.r),
+            (24, 7, 312, 0)
+        );
+        assert_eq!(
+            g.contexts
+                .iter()
+                .map(|c| (c.estimate.work, c.estimate.payload))
+                .collect::<Vec<_>>(),
+            [(3, 72), (0, 72), (0, 72), (0, 72)]
+        );
+        assert!(g.contexts.iter().all(|c| c.retention == Retention::Retain));
+        let b = &g.definitions[0].blocks;
+        assert_eq!(
+            b.iter().map(|b| b.role).collect::<Vec<_>>(),
+            [Role::BranchPre, Role::Then, Role::Else, Role::BranchPost]
+        );
+        assert_eq!(b[0].term, Term::Lt { left: 0, right: 2 });
+        assert_eq!(b[0].span, Some(Span { start: 3, end: 10 }));
+        assert_eq!(
+            b[0].edges.iter().map(|e| e.target).collect::<Vec<_>>(),
+            [id(0, 1), id(0, 2)]
+        );
+        assert_eq!(b[1].binds, [("Y".to_owned(), 1)]);
+        assert_eq!(b[2].binds, [("Y".to_owned(), 0)]);
+        assert!(b[3].region.is_some() && b[3].binds.is_empty());
+        assert_eq!(b[3].region.unwrap().inst.len(), 3);
+        let ins = &b[0].region.unwrap().inst[2];
+        assert_eq!(ins.span, Span { start: 8, end: 9 });
+        let Op::Literal(lit) = &ins.op else { panic!() };
+        assert_eq!(
+            lit.lanes(l.legacy.value, ins.span).unwrap()[0].to_bits(),
+            0f64.to_bits()
+        );
+        print!("{}", g.dump().unwrap());
+        for variant in 0..9 {
+            let mut bad = g.clone();
+            match variant {
+                0 => {
+                    bad.definitions[0].blocks[0].edges.pop();
+                }
+                1 => bad.definitions[0].blocks[0].edges[1].target = id(0, 1),
+                2 => bad.definitions[0].blocks[1].edges[0].target = id(0, 99),
+                3 => bad.definitions[0].blocks[3].region = None,
+                4 => bad.contexts[0].retention = Retention::Drop,
+                5 => bad.contexts[0].bounds = &[8, 8, 16],
+                6 => bad.definitions[0].blocks[0].ordered_inputs.swap(0, 1),
+                7 => bad.definitions[0].blocks[1].binds[0].1 = 0,
+                8 => {
+                    bad.definitions[0].blocks[0].span = Some(Span {
+                        start: 0,
+                        end: source.len() + 1,
+                    })
+                }
+                _ => unreachable!(),
+            }
+            assert!(bad.verify().is_err(), "invalid projection {variant}");
+        }
+        let mut alternative = g.clone();
+        alternative.definitions[0].blocks[0].term = Term::Lt { left: 2, right: 0 };
+        alternative.verify().unwrap();
+        assert_eq!(
+            alternative.compare(&g).unwrap_err().code,
+            "C1_CORRESPONDENCE"
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let p2 = compile_native(source, &base, l).unwrap();
+        let a2 = c1_admit_actual(&p2, &base, l, 0).unwrap();
+        take_compiler_observations();
+        take_control_issues();
+        take_source_ownership_count();
+        assert!(!Arc::ptr_eq(&p.source, &p2.source));
+        let g2 = project_c1_branch(&p2, &a2, l, QuoteScope::actual()).unwrap();
+        g.compare(&g2).unwrap();
+        assert_eq!(g.dump().unwrap(), g2.dump().unwrap());
+        let (sig, caps) = actual(&base, l.legacy).unwrap();
+        let declared = c1_admit_declared(&p, &sig, &caps, l).unwrap();
+        let gd = project_c1_branch(
+            &p,
+            &declared,
+            l,
+            QuoteScope::Declared {
+                stage: Stage::Consumer,
+                case: None,
+            },
+        )
+        .unwrap();
+        assert!(g.compare(&gd).is_err());
+        let consumer = project_c1_branch(
+            &p,
+            &a,
+            l,
+            QuoteScope::Actual {
+                stage: Stage::Consumer,
+                case: Some(1),
+            },
+        )
+        .unwrap();
+        assert!(g.compare(&consumer).is_err());
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let alt = compile_native("if lt(0,N);Y=X;else;Y=N;end;", &base, l).unwrap();
+        let aq = c1_admit_actual(&alt, &base, l, 0).unwrap();
+        take_compiler_observations();
+        take_control_issues();
+        take_source_ownership_count();
+        let ag = project_c1_branch(&alt, &aq, l, QuoteScope::actual()).unwrap();
+        ag.compare(&ag).unwrap();
+        assert!(g.compare(&ag).is_err());
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        for n in [-1., 0., -0.] {
+            let mut v = make(n);
+            let saved = v.bindings[if n < 0. { "X" } else { "N" }].clone();
+            let (_, r) = execute_native(&p, &mut v, l, 0, &mut |_, _| false).unwrap();
+            assert_eq!(r.taken_then, n < 0.);
+            assert_eq!(r.kernels.iter().sum::<usize>(), 1);
+            assert!(Arc::ptr_eq(&saved, &v.bindings["Y"]));
+            assert_compiler_replay(3);
+            assert_eq!(take_control_issues(), 0);
+        }
+    }
+
     use super::*;
 
     #[test]

@@ -722,7 +722,314 @@ fn compare_trusted_repeat(
 }
 
 #[cfg(test)]
+fn project_c1_repeat<'a>(
+    p: &'a RepeatPlan,
+    q: &'a StaticQuote,
+    receipt: &'a RepeatReceipt,
+    limits: JobLimits,
+) -> super::super::c1::C1Result<super::super::c1::Graph<'a>> {
+    use super::super::c1::*;
+    let r = &p.regions;
+    let pre = plan_scopes(&r.pre)?;
+    let body = plan_scopes(&r.body)?;
+    let post = plan_scopes(&r.post)?;
+    if pre.1 != q.entry
+        || post.1 != q.final_sig
+        || p.entry_caps != q.entry_caps
+        || p.closed_caps != q.closed_caps
+    {
+        return Err(refuse("C1_QUOTE", None));
+    }
+    let entry = pre.0.clone();
+    let output = post.1.clone();
+    let carry = q.entry.clone();
+    let pre_edges = vec![identity_edge(EdgeRole::Jump, 0, id(0, 1), &carry, None)];
+    let head_edges = vec![
+        identity_edge(
+            EdgeRole::LoopBody,
+            0,
+            id(0, 2),
+            &body.0,
+            Some(r.meta.header),
+        ),
+        identity_edge(
+            EdgeRole::LoopExit,
+            1,
+            id(0, 3),
+            &post.0,
+            Some(r.meta.header),
+        ),
+    ];
+    let body_edges = vec![identity_edge(
+        EdgeRole::Latch,
+        0,
+        id(0, 1),
+        &carry,
+        Some(r.meta.end),
+    )];
+    let blocks = vec![
+        Block::new(
+            id(0, 0),
+            Role::RepeatPre,
+            None,
+            pre,
+            Some(&r.pre),
+            Term::Jump,
+            pre_edges,
+        ),
+        Block::new(
+            id(0, 1),
+            Role::Head,
+            Some(r.meta.header),
+            (carry.clone(), carry),
+            None,
+            Term::LoopHead {
+                count: r.meta.count.clone(),
+                max: r.meta.max,
+                count_span: r.meta.count_span,
+                max_span: r.meta.max_span,
+            },
+            head_edges,
+        ),
+        Block::new(
+            id(0, 2),
+            Role::Body,
+            Some(r.meta.end),
+            body,
+            Some(&r.body),
+            Term::Latch,
+            body_edges,
+        ),
+        Block::new(
+            id(0, 3),
+            Role::RepeatPost,
+            None,
+            post,
+            Some(&r.post),
+            Term::Finish,
+            vec![],
+        ),
+    ];
+    let contexts = [
+        (0, &r.pre, &q.pre),
+        (2, &r.body, &q.body),
+        (3, &r.post, &q.post),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (block, plan, q))| {
+        RegionContext::from_quote(
+            id(0, block),
+            0,
+            i,
+            plan,
+            Retention::Drop,
+            QuoteOrigin {
+                estimate: &q.estimate,
+                bounds: &q.bounds,
+                outputs: &q.outputs,
+                expected_output: None,
+                work: Some(&q.work),
+                generated: Some(&q.generated),
+                guard: None,
+            },
+        )
+    })
+    .collect::<C1Result<Vec<_>>>()?;
+    let g = Graph {
+        route: Route::Repeat,
+        source: r.source.as_ref(),
+        source_digest: r.source_digest,
+        seal: p.seal,
+        witness: p.control_witness,
+        version: p.version,
+        profile: GemmProfile::OrdinaryF64V1,
+        scope: QuoteScope::actual(),
+        limits: LimitRecord::new(
+            Limits {
+                work: limits.work,
+                payload: limits.payload_bytes,
+                ..Limits::default()
+            },
+            limits.resident_bytes,
+            Some(limits.response_bytes),
+        ),
+        aggregate: Aggregate {
+            b: receipt.combined_backing_bound,
+            w: receipt.combined_work_bound,
+            p: receipt.combined_payload_bound,
+            r: receipt.response_bound_bytes,
+            detail: AggregateDetail::Repeat(receipt),
+        },
+        entry_caps: caps(&p.guards),
+        boundary_caps: BoundaryCaps::Repeat {
+            entry: &q.entry_caps,
+            closed: &q.closed_caps,
+        },
+        definitions: vec![Definition {
+            id: 0,
+            header: None,
+            entry,
+            output,
+            blocks,
+        }],
+        contexts,
+        occurrences: vec![],
+    };
+    g.verify()?;
+    Ok(g)
+}
+
+#[cfg(test)]
 mod tests {
+    #[test]
+    fn runtime_a03e0c_c1_public_repeat_projection() {
+        use super::super::super::c1::*;
+        let l = JobLimits::default();
+        let off = AtomicBool::new(false);
+        let specs = [
+            InputSpec::dense("M", [1, 1], 8, false),
+            InputSpec::dense("N", [1, 1], 8, false),
+            InputSpec::dense("X", [1, 1], 8, false),
+        ];
+        let vals = |n: f64| {
+            vec![
+                ("M".into(), Handle::dense([1, 1], vec![0.5]).unwrap()),
+                ("N".into(), Handle::dense([1, 1], vec![n]).unwrap()),
+                ("X".into(), Handle::dense([1, 1], vec![8.]).unwrap()),
+            ]
+        };
+        for (max, n) in [(2u64, 0u64), (2, 2), (0, 0)] {
+            let source = format!("repeat(N,{max});X=gemm_f64(M,X);end;");
+            let v = vals(n as f64);
+            let p = RepeatPlan::compile(&source, &specs).unwrap();
+            let q = p.verify().unwrap();
+            let base = bind_guards(&p.guards, &v, None).unwrap();
+            let (_, r) = job_quote(&p, &q, &base, &[], l, n).unwrap();
+            take_compiler_observations();
+            take_control_issues();
+            take_source_ownership_count();
+            let g = project_c1_repeat(&p, &q, &r, l).unwrap();
+            let b = &g.definitions[0].blocks;
+            assert_eq!(
+                (g.aggregate.b, g.aggregate.w, g.aggregate.p, g.aggregate.r),
+                if max == 0 {
+                    (24, 103, 168, 0)
+                } else {
+                    (40, 193, 424, 0)
+                }
+            );
+            assert_eq!(
+                b.iter().map(|b| b.role).collect::<Vec<_>>(),
+                [Role::RepeatPre, Role::Head, Role::Body, Role::RepeatPost]
+            );
+            assert_eq!(
+                b.iter().map(|b| b.region.is_some()).collect::<Vec<_>>(),
+                [true, false, true, true]
+            );
+            let Term::LoopHead {
+                count, max: actual, ..
+            } = &b[1].term
+            else {
+                panic!()
+            };
+            assert_eq!((count.as_str(), *actual), ("N", max));
+            assert_eq!(
+                b[1].edges.iter().map(|e| e.target).collect::<Vec<_>>(),
+                [id(0, 2), id(0, 3)]
+            );
+            assert_eq!(b[2].edges[0].target, id(0, 1));
+            assert_eq!(b[2].binds, [("X".to_owned(), 3)]);
+            assert!(b[3].binds.is_empty());
+            let pbody = b[2].region.unwrap();
+            assert_eq!(pbody.inst[3].span, Span { start: 14, end: 27 });
+            assert!(matches!(
+                pbody.inst[3].op,
+                Op::GemmF64 {
+                    left: 0,
+                    right: 2,
+                    ..
+                }
+            ));
+            assert_eq!(
+                g.contexts
+                    .iter()
+                    .map(|c| (c.work.unwrap(), c.estimate.payload, c.generated.unwrap()))
+                    .collect::<Vec<_>>(),
+                [(0, 72, 0), (8, 120, 8), (0, 72, 0)]
+            );
+            assert_eq!(
+                g.contexts.iter().map(|c| c.bounds).collect::<Vec<_>>(),
+                [&[8, 8, 8][..], &[8, 8, 8, 8][..], &[8, 8, 8][..]]
+            );
+            assert!(g.contexts.iter().all(|c| c.retention == Retention::Drop));
+            print!("{}", g.dump().unwrap());
+            for variant in 0..7 {
+                let mut bad = g.clone();
+                match variant {
+                    0 => {
+                        let Term::LoopHead { max, .. } = &mut bad.definitions[0].blocks[1].term
+                        else {
+                            panic!()
+                        };
+                        *max = 65;
+                    }
+                    1 => bad.definitions[0].blocks[2].edges[0].target = id(0, 3),
+                    2 => bad.definitions[0].blocks[2].region = None,
+                    3 => bad.definitions[0].blocks[3].region = None,
+                    4 => {
+                        bad.contexts[1].input_caps.insert("X".into(), 16);
+                    }
+                    5 => bad.contexts[1].retention = Retention::Retain,
+                    6 => bad.definitions[0].blocks[2].binds[0].0 = "N".into(),
+                    _ => unreachable!(),
+                }
+                assert!(bad.verify().is_err(), "repeat invalid {variant}");
+            }
+            assert_compiler_replay(0);
+            assert_eq!(take_control_issues(), 0);
+            let p2 = RepeatPlan::compile(&source, &specs).unwrap();
+            let q2 = p2.verify().unwrap();
+            let (_, r2) = job_quote(&p2, &q2, &base, &[], l, n).unwrap();
+            take_compiler_observations();
+            take_control_issues();
+            take_source_ownership_count();
+            assert!(!Arc::ptr_eq(&p.regions.source, &p2.regions.source));
+            g.compare(&project_c1_repeat(&p2, &q2, &r2, l).unwrap())
+                .unwrap();
+            assert_compiler_replay(0);
+            assert_eq!(take_control_issues(), 0);
+            let other = source.replace("gemm_f64(M,X)", "gemm_f64(X,M)");
+            let alt = RepeatPlan::compile(&other, &specs).unwrap();
+            let aq = alt.verify().unwrap();
+            let (_, ar) = job_quote(&alt, &aq, &base, &[], l, n).unwrap();
+            take_compiler_observations();
+            take_control_issues();
+            take_source_ownership_count();
+            let ag = project_c1_repeat(&alt, &aq, &ar, l).unwrap();
+            ag.compare(&ag).unwrap();
+            assert!(g.compare(&ag).is_err());
+            assert_compiler_replay(0);
+            assert_eq!(take_control_issues(), 0);
+            let result = execute_repeat(&p, &v, &[], l, &off).unwrap();
+            assert_eq!(result.receipt.total_kernels, n as usize);
+            assert_eq!(
+                bits(result.get("X").unwrap()),
+                [(8. * 0.5f64.powi(n as i32)).to_bits()]
+            );
+            assert_eq!(result.get("X").unwrap().same_handle(&v[2].1), n == 0);
+            assert_eq!(
+                (
+                    result.receipt.accounted_numeric_backing_peak_bytes,
+                    result.receipt.final_live_numeric_backing_bytes
+                ),
+                if n == 0 { (24, 24) } else { (40, 32) }
+            );
+            assert_compiler_replay(n as usize + 2);
+            assert_eq!(take_control_issues(), 0);
+        }
+    }
+
     use super::*;
 
     #[test]
