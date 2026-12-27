@@ -1790,6 +1790,8 @@ fn execute(plan: &Plan, base: &mut Session, l: Limits) -> R<Receipt> {
 mod control;
 mod views_runtime;
 #[cfg(feature = "runtime-foundation-experimental")]
+pub use views_runtime::host;
+#[cfg(feature = "runtime-foundation-experimental")]
 pub(crate) use views_runtime::sparse_runtime::run_sparse;
 #[cfg(feature = "runtime-foundation-experimental")]
 pub(crate) use views_runtime::{run_branch_result, run_cow_result, run_ordinary_result};

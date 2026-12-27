@@ -22,3 +22,7 @@ strip = true
 [profile.release-speed]
 inherits = "release"
 opt-level = 3
+
+[[example]]
+name = "typed_replay"
+required-features = ["runtime-foundation-experimental"]

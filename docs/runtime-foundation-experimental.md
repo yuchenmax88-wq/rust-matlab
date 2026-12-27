@@ -130,3 +130,16 @@ This is not general language control flow or a new persistent file ABI.
 
 显式 v7 入口让同一编译器和虚拟机支持单条受控条件分支；两臂静态核验和预算
 计入，选中支执行，失败原子回滚。见 [A03 实验契约](NV-A03-BRANCH.md#中文说明)。
+
+## Opt-in typed host replay / 显式强类型宿主重绑
+
+The feature-gated Rust host API exposes opaque immutable value handles and
+declared input descriptors, reuses the existing sparse and branch plans,
+and composes one typed edge across two atomic cases without file
+serialization or numeric payload copies. See [NV-A03B-HOST](NV-A03B-HOST.md)
+for the bounded contract and reproducible example. The old CLI dialects
+and default builds remain unchanged.
+
+新增可选 Rust 宿主接口，通过声明输入规格、类型化句柄和共享执行计划，
+把原生稀疏计算结果直接传入分支计划。双案例整体预检和原子提交。
+见 [实验契约](NV-A03B-HOST.md#中文说明)；没有新文件格式或 CLI 方言。

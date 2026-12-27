@@ -7,7 +7,7 @@ pub(super) struct Budget {
     pub backing: u64,
     pub work: u64,
     pub payload: u64,
-    response: u64,
+    pub(super) response: u64,
     m: u64,
     n: u64,
     k: u64,
@@ -132,7 +132,7 @@ pub(super) fn actual_guards(base: &Session, l: Limits) -> R<Vec<InputGuard>> {
     }
     Ok(guard_pair(td, xd))
 }
-fn compile_pair(source: &str, t: Desc, l: ViewLimits) -> R<ViewPlan> {
+pub(super) fn compile_pair(source: &str, t: Desc, l: ViewLimits) -> R<ViewPlan> {
     let x = dense_desc(t.dims().1, 1, l.legacy.value, ROOT)?;
     let guards = guard_pair(t, x);
     let linear = compile_signature_version(source, signatures(&guards), l.legacy, 6)?;
@@ -160,7 +160,7 @@ pub(super) struct Trace {
     events: [Event; 14],
     used: usize,
     live: u64,
-    peak: u64,
+    pub(super) peak: u64,
     held: u64,
     bound: u64,
     comparisons: u64,

@@ -11,11 +11,11 @@ struct Region {
     outputs: Caps,
 }
 #[derive(Debug)]
-struct Admission {
+pub(super) struct Admission {
     regions: [Region; 4],
-    estimate: ViewEstimate,
-    literal_bytes: u64,
-    output_bytes: u64,
+    pub(super) estimate: ViewEstimate,
+    pub(super) literal_bytes: u64,
+    pub(super) output_bytes: u64,
     join_caps: Caps,
 }
 #[derive(Clone, Copy, Debug)]
@@ -132,6 +132,53 @@ impl<'a> Accounting<'a> {
     }
 }
 fn admit(p: &BranchPlan, base: &Session, l: ViewLimits, response: u64) -> R<Admission> {
+    let (sig, caps) = actual(base, l.legacy)?;
+    let s = p.span;
+    let mut budget = Accounting {
+        backing: vec![],
+        literals: vec![],
+        retained: 0,
+        literal_bytes: 0,
+        output_bytes: 0,
+        view_work: 0,
+    };
+    for (name, v) in &base.bindings {
+        budget.retained = checked_add(
+            budget.retained,
+            remember(&mut budget.backing, v, caps[name]),
+            s,
+        )?;
+    }
+    admit_bounds(p, &sig, &caps, budget, l, response)
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+pub(super) fn admit_declared(
+    p: &BranchPlan,
+    sig: &Sig,
+    caps: &Caps,
+    l: ViewLimits,
+) -> R<Admission> {
+    if !sig.keys().eq(caps.keys()) {
+        return Err(err("R_INPUT_SIGNATURE", ROOT));
+    }
+    let budget = Accounting {
+        backing: vec![],
+        literals: vec![],
+        retained: 0,
+        literal_bytes: 0,
+        output_bytes: 0,
+        view_work: 0,
+    };
+    admit_bounds(p, sig, caps, budget, l, 0)
+}
+fn admit_bounds<'a>(
+    p: &'a BranchPlan,
+    sig: &Sig,
+    caps: &Caps,
+    mut budget: Accounting<'a>,
+    l: ViewLimits,
+    response: u64,
+) -> R<Admission> {
     let s = p.span;
     if p.version != 7
         || p.source.len() > 128 * 1024
@@ -166,23 +213,7 @@ fn admit(p: &BranchPlan, base: &Session, l: ViewLimits, response: u64) -> R<Admi
     if words > MAX_LITERAL_WORDS {
         return Err(err("R_IR_LITERAL", s));
     }
-    let (sig, caps) = actual(base, l.legacy)?;
-    let mut budget = Accounting {
-        backing: vec![],
-        literals: vec![],
-        retained: 0,
-        literal_bytes: 0,
-        output_bytes: 0,
-        view_work: 0,
-    };
-    for (name, v) in &base.bindings {
-        budget.retained = checked_add(
-            budget.retained,
-            remember(&mut budget.backing, v, caps[name]),
-            s,
-        )?;
-    }
-    let a = budget.region(&p.pre, &sig, &caps, l.legacy)?;
+    let a = budget.region(&p.pre, sig, caps, l.legacy)?;
     for i in [p.left, p.right] {
         if !control::scalar_desc(reg(&p.pre.inst, i, s)?.desc) {
             return Err(err("R2_PREDICATE_TYPE", s));
@@ -319,7 +350,18 @@ pub(super) fn execute_native(
     response: u64,
     probe: &mut impl FnMut(Checkpoint, usize) -> bool,
 ) -> R<(ViewReceipt, BranchStats)> {
+    execute_native_retaining(p, base, l, response, None, probe)
+}
+pub(super) fn execute_native_retaining(
+    p: &BranchPlan,
+    base: &mut Session,
+    l: ViewLimits,
+    response: u64,
+    retained: Option<&mut Vec<Arc<Value>>>,
+    probe: &mut impl FnMut(Checkpoint, usize) -> bool,
+) -> R<(ViewReceipt, BranchStats)> {
     control::check(probe, Checkpoint::Entry, p.span, 0)?;
+    let mut pending = retained.is_some().then(Vec::new);
     let a = admit(p, base, l, response)?;
     let mut x = Execution {
         staged: Session {
@@ -348,12 +390,28 @@ pub(super) fn execute_native(
         f
     })?;
     x.check(Checkpoint::AfterPredicate, p.span)?;
+    if let Some(keep) = pending.as_mut() {
+        keep.extend(regs.iter().cloned());
+    }
     drop(regs);
     let at = if taken { 1 } else { 2 };
-    x.region(if taken { &p.yes } else { &p.no }, &a.regions[at], at)?;
+    let regs = x.region(if taken { &p.yes } else { &p.no }, &a.regions[at], at)?;
+    if let Some(keep) = pending.as_mut() {
+        keep.extend(regs);
+    }
+
     boundary(&x.staged, &p.join, &a.join_caps, x.l, p.span, x.count)?;
-    x.region(&p.post, &a.regions[3], 3)?;
+    let regs = x.region(&p.post, &a.regions[3], 3)?;
+    if let Some(keep) = pending.as_mut() {
+        keep.extend(regs);
+    }
     x.check(Checkpoint::BeforeCommit, p.span)?;
+    if let (Some(target), Some(mut entries)) = (retained, pending) {
+        target
+            .try_reserve(entries.len())
+            .map_err(|_| failure("R_PAYLOAD_LIMIT", p.span, x.count))?;
+        target.append(&mut entries);
+    }
     base.bindings = x.staged.bindings;
     Ok((
         ViewReceipt {

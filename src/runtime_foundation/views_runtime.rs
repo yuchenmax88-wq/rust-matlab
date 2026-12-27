@@ -5,6 +5,8 @@ pub(super) mod sparse_runtime;
 use crate::value_foundation::DenseBacking;
 use sparse_runtime::{Budget, Trace};
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "runtime-foundation-experimental")]
+pub mod host;
 mod native_branch;
 #[derive(Clone, Copy, Debug)]
 struct ViewLimits {

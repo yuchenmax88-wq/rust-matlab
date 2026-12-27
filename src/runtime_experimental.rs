@@ -92,3 +92,6 @@ pub fn run_branch_json(
 ) -> Result<String, Diagnostic> {
     crate::runtime_foundation::run_branch_result(source, result, cancel, resident_bytes)
 }
+
+/// Immutable typed host binding and bounded two-case composition.
+pub use crate::runtime_foundation::host;
