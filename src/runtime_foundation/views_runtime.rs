@@ -1,7 +1,9 @@
 //! Private R3 linear verified VM using immutable shared dense views.
 //! R1/R2 remain copy-mode and never admit View inputs.
 use super::*;
+pub(super) mod sparse_runtime;
 use crate::value_foundation::DenseBacking;
+use sparse_runtime::{Budget, Trace};
 use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Clone, Copy, Debug)]
 struct ViewLimits {
@@ -64,6 +66,7 @@ struct ViewReceipt {
     legacy: Receipt,
     estimate: ViewEstimate,
     storage: StorageReceipt,
+    sparse: Option<Trace>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Point {
@@ -94,7 +97,7 @@ fn inspect(v: &Value, l: Limits, s: Span) -> R<(Desc, Option<DenseBacking>)> {
         _ => desc(v, s)?,
     };
     d.quote(l.value, s)?;
-    if d.kind == Kind::CscF64 {
+    if matches!(d.kind, Kind::CscF64 | Kind::CooF64) {
         return Ok((d, None));
     }
     let b = v
@@ -138,7 +141,7 @@ fn seal(p: &ViewPlan) -> [u8; 32] {
 }
 fn verify_views(p: &ViewPlan, base: &Session, l: ViewLimits) -> R<(ViewEstimate, Vec<u64>)> {
     let q = &p.linear;
-    if !matches!((p.version, q.version), (3, 1) | (4, 4) | (5, 5))
+    if !matches!((p.version, q.version), (3, 1) | (4, 4) | (5, 5) | (6, 6))
         || p.guards.len() > 128
         || p.seal != seal(p)
         || q.source.len() > 128 * 1024
@@ -148,6 +151,24 @@ fn verify_views(p: &ViewPlan, base: &Session, l: ViewLimits) -> R<(ViewEstimate,
             .any(|i| i.span.start > i.span.end || i.span.end > q.source.len())
     {
         return Err(err("R3_IDENTITY", ROOT));
+    }
+    if p.version == 6 {
+        let t = sparse_runtime::actual_guards(base, l.legacy)?;
+        if t != p.guards {
+            return Err(err("R_A02_REBIND_SIGNATURE", ROOT));
+        }
+        let old = verify_signature_version(q, &signatures(&t), l.legacy, 6)?;
+        let b = Budget::new(t[0].desc, q.source.len(), l.legacy, l.resident)?;
+        return Ok((
+            ViewEstimate {
+                legacy: old,
+                retained_dense_bound: b.backing,
+                adapter_peak: 0,
+                work: b.work,
+                payload: b.payload,
+            },
+            vec![0; q.inst.len()],
+        ));
     }
     let actual = guards(base, l.legacy)?;
     if actual != p.guards {
@@ -185,6 +206,7 @@ fn verify_views(p: &ViewPlan, base: &Session, l: ViewLimits) -> R<(ViewEstimate,
                 n
             }
             Op::MakeCsc { .. } => 0,
+            Op::NativeCoo(..) | Op::NativeSpmv(..) => return Err(err("R_PLAN_PROFILE", s)),
         };
         match &ins.op {
             Op::MakeCsc { source, .. } | Op::Spmv { rhs: source, .. } => {
@@ -253,6 +275,7 @@ pub(super) struct EvalState {
     bounds: Vec<u64>,
     resident: u64,
     storage: StorageReceipt,
+    sparse: Option<Trace>,
 }
 impl EvalState {
     pub(super) fn resident(&self) -> u64 {
@@ -446,6 +469,13 @@ impl EvalState {
             f.kernels_started = k;
             f
         })?;
+        if let Some(trace) = &mut self.sparse {
+            sparse_runtime::observe_sparse(trace, ins, value, l, s).map_err(|mut f| {
+                f.kernels_started = k;
+                f
+            })?;
+            return Ok(d);
+        }
         if b.map_or(0, |x| x.capacity) > self.bounds[at] {
             return Err(failure("R3_BACKING_BOUND", s, k));
         }
@@ -505,14 +535,60 @@ fn execute_views_with_probe(
     l: ViewLimits,
     probe: &mut impl FnMut(Point, usize) -> bool,
 ) -> R<ViewReceipt> {
+    execute_views_with_probe_retained(p, base, l, 0, probe)
+}
+fn execute_views_with_probe_retained(
+    p: &ViewPlan,
+    base: &mut Session,
+    l: ViewLimits,
+    held: u64,
+    probe: &mut impl FnMut(Point, usize) -> bool,
+) -> R<ViewReceipt> {
     if probe(Point::Entry, 0) {
         return Err(failure("R_CANCELLED", ROOT, 0));
     }
-    let (estimate, bounds) = verify_views(p, base, l)?;
+    let (mut estimate, bounds) = verify_views(p, base, l)?;
+    let mut held = held;
+    if p.version == 6 {
+        let prospective = base
+            .bindings
+            .keys()
+            .chain(p.linear.binds.iter().map(|(name, _)| name))
+            .collect::<std::collections::BTreeSet<_>>();
+        if prospective.len() > 128 {
+            return Err(err("R_BINDINGS", ROOT));
+        }
+        // Public replay is a fresh session; a private transactional rebind may
+        // still own previous values until commit. Count each distinct live
+        // numeric backing once before any kernel and extend the bound.
+        let prior = sparse_runtime::retained_prior_capacity(base, l.legacy)?;
+        estimate.retained_dense_bound = checked_add(estimate.retained_dense_bound, prior, ROOT)?;
+        estimate.payload = checked_add(estimate.payload, prior, ROOT)?;
+        estimate.legacy.payload = checked_add(estimate.legacy.payload, prior, ROOT)?;
+        held = checked_add(held, prior, ROOT)?;
+        if estimate.retained_dense_bound > l.resident.min(sparse_runtime::CAP)
+            || held > estimate.retained_dense_bound
+        {
+            return Err(err("R_A02_BACKING_LIMIT", ROOT));
+        }
+        if estimate.payload > l.legacy.payload {
+            return Err(err("R_A02_PAYLOAD_LIMIT", ROOT));
+        }
+    }
     let mut state = EvalState {
         bounds,
         resident: l.resident,
         storage: StorageReceipt::default(),
+        sparse: if p.version == 6 {
+            Some(sparse_runtime::trace_inputs(
+                base,
+                held,
+                estimate.retained_dense_bound,
+                l.legacy,
+            )?)
+        } else {
+            None
+        },
     };
     let (regs, legacy) = eval_verified_mode(
         &p.linear,
@@ -538,6 +614,7 @@ fn execute_views_with_probe(
         legacy,
         estimate,
         storage: state.storage,
+        sparse: state.sparse,
     })
 }
 fn execute_views(

@@ -1,0 +1,364 @@
+[
+  {
+    "name": "B-1",
+    "input_sha256": "d870598fbfc0adc351b4e425440f6db423a3ef3270a876fd545bc1846ebf34de",
+    "input_bytes": 184,
+    "shape": [
+      3,
+      3
+    ],
+    "raw_count": 5,
+    "nnz": 2,
+    "col_ptr_le64_sha256": "7acccfef7a7e85ef7264470497c1a438a1f281c784c4df9658b37135ba552cc1",
+    "row_idx_le64_sha256": "9d34149fbd1fe777eb238799054c8cbfbce372255f219f8740838def9bfd02db",
+    "value_le64_sha256": "61333f2fb3305d797c8979e7930a25f4d5c37377bcf5ef016254e3472fbc4b6c",
+    "y_le64_sha256": "63bce80a9a2b5fd2b6d16d985ce4fe784679a7657ddf0f8d254212f1aaac89e8",
+    "output_shape": [
+      3,
+      1
+    ],
+    "output_words": 3,
+    "col_ptr": [
+      0,
+      1,
+      1,
+      2
+    ],
+    "row_idx": [
+      0,
+      1
+    ],
+    "value_bits": [
+      "3ff0000000000000",
+      "4010000000000000"
+    ],
+    "y_bits": [
+      "4008000000000000",
+      "403c000000000000",
+      "0000000000000000"
+    ]
+  },
+  {
+    "name": "B-2",
+    "input_sha256": "21f936c9c0bbeb5ff0b9520d97f30ddfa6cdc6950c2ce2cab2da215eaf20fd9a",
+    "input_bytes": 184,
+    "shape": [
+      3,
+      3
+    ],
+    "raw_count": 5,
+    "nnz": 2,
+    "col_ptr_le64_sha256": "7acccfef7a7e85ef7264470497c1a438a1f281c784c4df9658b37135ba552cc1",
+    "row_idx_le64_sha256": "9d34149fbd1fe777eb238799054c8cbfbce372255f219f8740838def9bfd02db",
+    "value_le64_sha256": "61333f2fb3305d797c8979e7930a25f4d5c37377bcf5ef016254e3472fbc4b6c",
+    "y_le64_sha256": "1c180297c4e685171da519d7220a8f27c054b42de6b619f55440fd70832e17a9",
+    "output_shape": [
+      3,
+      1
+    ],
+    "output_words": 3,
+    "col_ptr": [
+      0,
+      1,
+      1,
+      2
+    ],
+    "row_idx": [
+      0,
+      1
+    ],
+    "value_bits": [
+      "3ff0000000000000",
+      "4010000000000000"
+    ],
+    "y_bits": [
+      "3ff0000000000000",
+      "4028000000000000",
+      "0000000000000000"
+    ]
+  },
+  {
+    "name": "rect-1",
+    "input_sha256": "0584e230153207749bb560a73425931a8b5c35864fb6a2571327eff285a3d5dc",
+    "input_bytes": 256,
+    "shape": [
+      4,
+      3
+    ],
+    "raw_count": 8,
+    "nnz": 4,
+    "col_ptr_le64_sha256": "835e130cd58a6d79ff8ee892e680d064682a92d541d7e1ae7bb0714299aa730a",
+    "row_idx_le64_sha256": "0b64ac12c51f8fe8952843ca1f4c639a933e13ef5571bb4072b1cc093a32cdcb",
+    "value_le64_sha256": "059912b869b043b835bcf196ee44acdc57402758358068d6de546c0ea61554b4",
+    "y_le64_sha256": "ba5b191c12c045bd07d0a3153df2d9a2380aa1a102655fbaee3df76dab5431d1",
+    "output_shape": [
+      4,
+      1
+    ],
+    "output_words": 4,
+    "col_ptr": [
+      0,
+      2,
+      3,
+      4
+    ],
+    "row_idx": [
+      0,
+      3,
+      0,
+      3
+    ],
+    "value_bits": [
+      "c010000000000000",
+      "4000000000000000",
+      "4000000000000000",
+      "c000000000000000"
+    ],
+    "y_bits": [
+      "c02c000000000000",
+      "0000000000000000",
+      "0000000000000000",
+      "c010000000000000"
+    ]
+  },
+  {
+    "name": "rect-2",
+    "input_sha256": "5c69bb58b183979adf9219bd8f96ff1639e20d52cd89a3d4846bf3fa8fc116e0",
+    "input_bytes": 256,
+    "shape": [
+      4,
+      3
+    ],
+    "raw_count": 8,
+    "nnz": 6,
+    "col_ptr_le64_sha256": "f4c1bc7747acac569b363805f1f95a8288283fc0cc86057fe007b45a6a2865dd",
+    "row_idx_le64_sha256": "6213170afbaef990798f7c4a0370e6285c369c824da56cfb6307cd79b6a163df",
+    "value_le64_sha256": "b3a52c724327864952e61a7d9ad98eb7cfbded7e9b59a5d56afa7fa3c2cba96b",
+    "y_le64_sha256": "7e2c06e5686a2986fa11e1ab222b047cd83be3c316d81e7fd87bbb3172256657",
+    "output_shape": [
+      4,
+      1
+    ],
+    "output_words": 4,
+    "col_ptr": [
+      0,
+      3,
+      4,
+      6
+    ],
+    "row_idx": [
+      0,
+      2,
+      3,
+      0,
+      1,
+      3
+    ],
+    "value_bits": [
+      "c010000000000000",
+      "3ff0000000000000",
+      "4000000000000000",
+      "4000000000000000",
+      "bff0000000000000",
+      "c000000000000000"
+    ],
+    "y_bits": [
+      "4032000000000000",
+      "bfe0000000000000",
+      "c000000000000000",
+      "c014000000000000"
+    ]
+  },
+  {
+    "name": "round-1",
+    "input_sha256": "8f339ab9e8fe1f58aa06e62fd9b1a8a23e683a2509d9611655df4a9f9d6f2a6f",
+    "input_bytes": 240,
+    "shape": [
+      2,
+      4
+    ],
+    "raw_count": 7,
+    "nnz": 3,
+    "col_ptr_le64_sha256": "dff421d4e5c7553046d40c5abb4758c9f17704c966fe4a35d8e471dcace8eaf2",
+    "row_idx_le64_sha256": "605390e5a369ee568b19ead1733af824c7c1d286d7d24b86283238fc44a99334",
+    "value_le64_sha256": "879b94b2ed951b0f18c4746ef4b1258929ac815bee4165d54491c24c9f8533f7",
+    "y_le64_sha256": "fc62429c3e69001d65972cdeb94fb9aa18a7d9c16bc449e1e474e7e41bb95a7d",
+    "output_shape": [
+      2,
+      1
+    ],
+    "output_words": 2,
+    "col_ptr": [
+      0,
+      0,
+      1,
+      2,
+      3
+    ],
+    "row_idx": [
+      1,
+      1,
+      1
+    ],
+    "value_bits": [
+      "c340000000000000",
+      "3ff0000000000000",
+      "4340000000000000"
+    ],
+    "y_bits": [
+      "0000000000000000",
+      "3ff0000000000000"
+    ]
+  },
+  {
+    "name": "round-2",
+    "input_sha256": "e784519746fa50c3629dde4c24f82d7cd01ae4e2be9802f521ebd0abbc688b4f",
+    "input_bytes": 240,
+    "shape": [
+      2,
+      4
+    ],
+    "raw_count": 7,
+    "nnz": 4,
+    "col_ptr_le64_sha256": "4b27fdee89c42a509e2b1fe309aac7b2b0b0b94957fa45c1782a02db0071661b",
+    "row_idx_le64_sha256": "698bdc7f7bcf2e25a572179df9363572e0119450db2dcd6c67a54cf5eef03be4",
+    "value_le64_sha256": "0842419e3cdef74026c64b6c9aa5db3054d031acfd217c43260fe5a38e9c0df9",
+    "y_le64_sha256": "5f07eef034c5a21fedede8ef2f970fefbcc8ea44c02fd970117dacbee5483005",
+    "output_shape": [
+      2,
+      1
+    ],
+    "output_words": 2,
+    "col_ptr": [
+      0,
+      0,
+      1,
+      3,
+      4
+    ],
+    "row_idx": [
+      1,
+      0,
+      1,
+      1
+    ],
+    "value_bits": [
+      "c340000000000000",
+      "3ff0000000000000",
+      "3ff0000000000000",
+      "4340000000000000"
+    ],
+    "y_bits": [
+      "3ff0000000000000",
+      "3ff0000000000000"
+    ]
+  },
+  {
+    "name": "diag100k-1",
+    "input_sha256": "27d5432ad1a65ccbe51751a4ae6d92cf7f2ab1bb9089a89e355d801e3e500ed7",
+    "input_bytes": 3200040,
+    "shape": [
+      100000,
+      100000
+    ],
+    "raw_count": 100000,
+    "nnz": 100000,
+    "col_ptr_le64_sha256": "4ed88cfb37e9507721d2076959c4ff61f466944f368f2603cd117c642cc35bc4",
+    "row_idx_le64_sha256": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "value_le64_sha256": "2c0e5e65cdf2c2539bb8a69a7fe19f0a5ceb8efd76787e7af96b50e37c085c95",
+    "y_le64_sha256": "2c0e5e65cdf2c2539bb8a69a7fe19f0a5ceb8efd76787e7af96b50e37c085c95",
+    "output_shape": [
+      100000,
+      1
+    ],
+    "output_words": 100000
+  },
+  {
+    "name": "diag100k-2",
+    "input_sha256": "e52b672a5adc46ac9264867d74c0f3abcd2180a408e0caf4d88a27100422050c",
+    "input_bytes": 3200040,
+    "shape": [
+      100000,
+      100000
+    ],
+    "raw_count": 100000,
+    "nnz": 100000,
+    "col_ptr_le64_sha256": "4ed88cfb37e9507721d2076959c4ff61f466944f368f2603cd117c642cc35bc4",
+    "row_idx_le64_sha256": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "value_le64_sha256": "2c0e5e65cdf2c2539bb8a69a7fe19f0a5ceb8efd76787e7af96b50e37c085c95",
+    "y_le64_sha256": "6ba9187f1c8f86097ab51dba4962491e5003eaa5509f3cc61fcc882e5b0a8609",
+    "output_shape": [
+      100000,
+      1
+    ],
+    "output_words": 100000
+  },
+  {
+    "name": "empty-1",
+    "input_sha256": "b00f1e0129dde247a9a5b2b2ba14fdd3278a9809c39adf500d91e191cbb56dc1",
+    "input_bytes": 72,
+    "shape": [
+      3,
+      4
+    ],
+    "raw_count": 0,
+    "nnz": 0,
+    "col_ptr_le64_sha256": "2c34ce1df23b838c5abf2a7f6437cca3d3067ed509ff25f11df6b11b582b51eb",
+    "row_idx_le64_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "value_le64_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "y_le64_sha256": "9d908ecfb6b256def8b49a7c504e6c889c4b0e41fe6ce3e01863dd7b61a20aa0",
+    "output_shape": [
+      3,
+      1
+    ],
+    "output_words": 3,
+    "col_ptr": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "row_idx": [],
+    "value_bits": [],
+    "y_bits": [
+      "0000000000000000",
+      "0000000000000000",
+      "0000000000000000"
+    ]
+  },
+  {
+    "name": "empty-2",
+    "input_sha256": "26bf6f85253506da032632cc7d47c836804d2bc82905ede99eca2c3e1b5c22af",
+    "input_bytes": 72,
+    "shape": [
+      3,
+      4
+    ],
+    "raw_count": 0,
+    "nnz": 0,
+    "col_ptr_le64_sha256": "2c34ce1df23b838c5abf2a7f6437cca3d3067ed509ff25f11df6b11b582b51eb",
+    "row_idx_le64_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "value_le64_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "y_le64_sha256": "9d908ecfb6b256def8b49a7c504e6c889c4b0e41fe6ce3e01863dd7b61a20aa0",
+    "output_shape": [
+      3,
+      1
+    ],
+    "output_words": 3,
+    "col_ptr": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "row_idx": [],
+    "value_bits": [],
+    "y_bits": [
+      "0000000000000000",
+      "0000000000000000",
+      "0000000000000000"
+    ]
+  }
+]

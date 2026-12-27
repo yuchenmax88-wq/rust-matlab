@@ -107,3 +107,15 @@ CLI, and persistent CLI sessions remain outside this slice.
 `--resident-bytes N` 只能降低保留数值 backing 准入。有关复制收据、原子拒绝与
 独立验证见 [NV-A01-COW](NV-A01-COW.md)，不代表通用 N 维写入、重叠赋值、
 稀疏 CLI 或持续会话。
+
+
+## Opt-in sparse replay v6 / 显式稀疏重绑 v6
+
+The independent experimental plan `--plan sparse-replay-v1` uses the same
+compiler and VM with a typed two-input COO carrier, direct CSC and ordinary
+SpMV. See [NV-A02-SPARSE](NV-A02-SPARSE.md) for the reproducible synthetic
+fixtures, verified bounds and explicit refusals. It does not alter v4 or
+v5 or introduce a new stable file format.
+
+新入口复用同一编译与执行架构，支持受限原生稀疏类型、双输入重绑及逐位校验，
+不改 v4/v5 或默认 `calc`；参见 [A02 实验契约](NV-A02-SPARSE.md#中文说明)。

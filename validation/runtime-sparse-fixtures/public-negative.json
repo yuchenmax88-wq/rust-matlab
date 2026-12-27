@@ -1,0 +1,82 @@
+{
+  "badmagic": {
+    "sha256": "60fbde733ed611d71bb0822fb1c13134bf1aff93117579a13b52e45a450aaeb5",
+    "bytes": 184,
+    "expected_stage": "header"
+  },
+  "axis0": {
+    "sha256": "86580d4c06801ad1161b6766e1df078c1981a2f8115c754aae855762bf9d201f",
+    "bytes": 184,
+    "expected_stage": "header"
+  },
+  "axis-over": {
+    "sha256": "7db9f117d7b224a800c50145b5c50b13ade16242beaf378448ac88d69127811e",
+    "bytes": 184,
+    "expected_stage": "header"
+  },
+  "count-over": {
+    "sha256": "e3f80e4eb17da33b908986e35857f8f69bf136e2831d01e1c7a0d80ca106b6e1",
+    "bytes": 184,
+    "expected_stage": "header"
+  },
+  "count-wrap": {
+    "sha256": "d6befdc88e09257420ce7ec48db91aeb6887f9a067931ae46646eebd7270a9c1",
+    "bytes": 184,
+    "expected_stage": "header"
+  },
+  "x-count": {
+    "sha256": "c6a1240ad5e3bc7f6b6619a414587b82dca0df99c993a5139163cdfc6ece9c3c",
+    "bytes": 184,
+    "expected_stage": "header"
+  },
+  "truncated": {
+    "sha256": "3d1f2467da96343bd2d425f2e5cf609e835560d0a2d07dea6102a85d4654653e",
+    "bytes": 183,
+    "expected_stage": "length"
+  },
+  "trailing": {
+    "sha256": "60dddb2c4054ac0f390d18d33aecc1be2dff164b1bee11dc0d8e2466fcb5b5b5",
+    "bytes": 185,
+    "expected_stage": "length"
+  },
+  "row0": {
+    "sha256": "cf11a1bcb40d924327a14d71e927cd7d6a01812d4e7d305c292548dd9047b0e5",
+    "bytes": 184,
+    "expected_stage": "validation"
+  },
+  "row-over": {
+    "sha256": "4fa3ffae0e892b77c6c095d7fcfc60530c087977ba5235a7100413ef9375f6d6",
+    "bytes": 184,
+    "expected_stage": "validation"
+  },
+  "col-over": {
+    "sha256": "89613950290a95bad9be35a7b666b581570f4a7b6fc304912f9801c90589522f",
+    "bytes": 184,
+    "expected_stage": "validation"
+  },
+  "nan": {
+    "sha256": "f242eb173e9db33c6b20a85f57d5b1444f2c7774411ab66f09cf1a8c019a19ac",
+    "bytes": 184,
+    "expected_stage": "validation"
+  },
+  "inf-x": {
+    "sha256": "cc9db4a13eeea54a45870049a42f8ea0bcd34a88de4a51796d1cca4947b59121",
+    "bytes": 184,
+    "expected_stage": "validation"
+  },
+  "duplicate-overflow": {
+    "sha256": "3dfbea904cda04a1c8cb03759a26948c99ddff728844dd614335c735d110e69d",
+    "bytes": 184,
+    "expected_stage": "assemble"
+  },
+  "product-overflow": {
+    "sha256": "b159c6cfbddd14a47c24485fa2c19fc8707afda48c5f37f4864580fe9a4a0036",
+    "bytes": 184,
+    "expected_stage": "apply"
+  },
+  "stale-shape": {
+    "sha256": "4e0a70c3e0e32be8d2cb566105d5e9eceacc32607e36a0f6f2151b1de24298ea",
+    "bytes": 184,
+    "expected_stage": "rebind"
+  }
+}

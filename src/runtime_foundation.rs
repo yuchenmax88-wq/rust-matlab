@@ -369,6 +369,7 @@ impl Parser {
 enum Kind {
     DenseF64,
     CscF64,
+    CooF64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Desc {
@@ -386,6 +387,11 @@ fn desc(v: &Value, span: Span) -> R<Desc> {
             kind: Kind::DenseF64,
             shape,
             nnz: 0,
+        }),
+        Value::SparseCoo(v) => Ok(Desc {
+            kind: Kind::CooF64,
+            shape,
+            nnz: v.triples.len() as u64,
         }),
         Value::SparseCsc(v) if v.finite_policy() => Ok(Desc {
             kind: Kind::CscF64,
@@ -406,6 +412,7 @@ impl Desc {
         match self.kind {
             Kind::DenseF64 => dense_quote(self.shape, DType::F64, p),
             Kind::CscF64 => csc_quote(self.shape, self.nnz, p),
+            Kind::CooF64 => crate::value_foundation::coo_quote(self.shape, self.nnz, p),
         }
         .map_err(|_| err("R_VALUE_RESOURCE", s))
     }
@@ -544,6 +551,8 @@ impl CowEdit {
 #[derive(Clone, Debug)]
 enum Op {
     CowSet(usize, CowEdit),
+    NativeCoo(usize),
+    NativeSpmv(usize, usize),
     Input(usize),
     Literal(Literal),
     Flatten(usize),
@@ -677,6 +686,38 @@ fn infer(
             let o = dense_desc(rr, cc, p, s)?;
             let q = o.quote(p, s)?;
             (o, 0, q.validation_words, q.payload_bytes)
+        }
+        Op::NativeCoo(i) => {
+            let t = reg(prior, *i, s)?.desc;
+            if t.kind != Kind::CooF64 || t.shape.axes().len() != 2 {
+                return Err(err("R_A02_INPUT_TYPE", s));
+            }
+            let d = Desc {
+                kind: Kind::CscF64,
+                shape: t.shape,
+                nnz: t.nnz.min(t.shape.logical()),
+            };
+            let q = d.quote(p, s)?;
+            (d, 0, q.validation_words, q.payload_bytes)
+        }
+        Op::NativeSpmv(a, b) => {
+            let a = reg(prior, *a, s)?.desc;
+            let b = reg(prior, *b, s)?.desc;
+            if a.kind != Kind::CscF64
+                || b.kind != Kind::DenseF64
+                || a.shape.axes().len() != 2
+                || b.shape.axes() != [a.dims().1, 1]
+            {
+                return Err(err("R_A02_SPMV_SHAPE", s));
+            }
+            let d = dense_desc(a.dims().0, 1, p, s)?;
+            let q = d.quote(p, s)?;
+            (
+                d,
+                0,
+                checked_add(a.nnz, q.validation_words, s)?,
+                q.payload_bytes,
+            )
         }
         Op::CowSet(source, edit) => {
             let d = reg(prior, *source, s)?.desc;
@@ -840,6 +881,7 @@ impl SealRecord {
         self.tag(match d.kind {
             Kind::DenseF64 => 1,
             Kind::CscF64 => 2,
+            Kind::CooF64 => 3,
         });
         self.shape(d.shape);
         self.uint(d.nnz);
@@ -882,6 +924,15 @@ fn fingerprint(p: &Plan) -> [u8; 32] {
         r.uint(ins.span.start as u64);
         r.uint(ins.span.end as u64);
         match &ins.op {
+            Op::NativeCoo(i) => {
+                r.tag(10);
+                r.uint(*i as u64);
+            }
+            Op::NativeSpmv(a, b) => {
+                r.tag(11);
+                r.uint(*a as u64);
+                r.uint(*b as u64);
+            }
             Op::CowSet(i, e) => {
                 r.tag(9);
                 r.uint(*i as u64);
@@ -968,6 +1019,11 @@ impl Compiler {
     }
     fn lower(&mut self, e: Expr) -> R<usize> {
         let s = e.span;
+        if self.plan.version == 6
+            && matches!(e.kind, ExprKind::Number(_) | ExprKind::Literal { .. })
+        {
+            return Err(err("R_A02_SCOPE", s));
+        }
         match e.kind {
             ExprKind::Name(name) => self.env.get(&name).copied().ok_or(err("R_UNKNOWN_NAME", s)),
             ExprKind::Number(v) => {
@@ -1013,7 +1069,19 @@ impl Compiler {
                 )
             }
             ExprKind::Apply(name, args) => {
+                if self.plan.version == 6
+                    && !matches!(
+                        (name.as_str(), args.len()),
+                        ("sparse_coo_f64", 1) | ("spmv", 2)
+                    )
+                {
+                    return Err(err("R_A02_SCOPE", s));
+                }
                 if let Some(&i) = self.env.get(&name) {
+                    if self.plan.version == 6 {
+                        return Err(err("R_A02_SCOPE", s));
+                    }
+
                     let d = self.plan.inst[i].desc;
                     let (r, c) = d.dims();
                     if d.kind != Kind::DenseF64 {
@@ -1064,6 +1132,15 @@ impl Compiler {
                     };
                     let mut args = args.into_iter();
                     match (name.as_str(), args.len()) {
+                        ("sparse_coo_f64", 1) if self.plan.version == 6 => {
+                            let src = self.lower(ex(args.next().unwrap())?)?;
+                            self.emit(Op::NativeCoo(src), s)
+                        }
+                        ("spmv", 2) if self.plan.version == 6 => {
+                            let a = self.lower(ex(args.next().unwrap())?)?;
+                            let b = self.lower(ex(args.next().unwrap())?)?;
+                            self.emit(Op::NativeSpmv(a, b), s)
+                        }
                         ("cow_set_f64", 4) if self.plan.version == 5 => {
                             let src = self.lower(ex(args.next().unwrap())?)?;
                             let (rows, cols) = self.plan.inst[src].desc.dims();
@@ -1202,6 +1279,11 @@ fn compile_ast_version(
         c.env.insert(name, r);
     }
     for stmt in ast {
+        if version == 6
+            && (matches!(stmt.name.as_str(), "T" | "X") || c.env.contains_key(&stmt.name))
+        {
+            return Err(err("R_A02_SCOPE", stmt.expr.span));
+        }
         let r = c.lower(stmt.expr)?;
         c.env.insert(stmt.name.clone(), r);
         c.plan.binds.push((stmt.name, r));
@@ -1228,7 +1310,7 @@ fn verify_signature_version(
     l: Limits,
     version: u32,
 ) -> R<Estimate> {
-    if !matches!(version, 1 | 4 | 5)
+    if !matches!(version, 1 | 4 | 5 | 6)
         || plan.version != version
         || plan.source.len() > 128 * 1024
         || !plan.source.is_ascii()
@@ -1248,10 +1330,12 @@ fn verify_signature_version(
         return Err(err("R_PLAN_IDENTITY", ROOT));
     }
     if plan.inst.iter().any(|i| match &i.op {
+        Op::NativeCoo(..) | Op::NativeSpmv(..) => version != 6,
         Op::CowSet(..) => version != 5,
         Op::GemmF64 { .. } => version != 4,
-        Op::Input(_) | Op::Literal(_) | Op::Column(..) => false,
-        _ => version == 5,
+        Op::Input(_) => false,
+        Op::Literal(_) | Op::Column(..) => version == 6,
+        _ => version == 5 || version == 6,
     }) {
         return Err(err("R_PLAN_PROFILE", ROOT));
     }
@@ -1277,6 +1361,13 @@ fn verify_signature_version(
         return Err(err("R_PLAN_SHAPE", ROOT));
     }
     literal_words(plan)?;
+    if version == 6 {
+        return verify_sparse_signature(plan, actual, l);
+    }
+    if actual.iter().any(|(_, d)| d.kind == Kind::CooF64) {
+        return Err(err("R_PLAN_PROFILE", ROOT));
+    }
+
     let mut payload = 0;
     let mut work = 0;
     let mut scratch = 0;
@@ -1314,6 +1405,58 @@ fn verify_signature_version(
         return Err(err("R_PAYLOAD_LIMIT", ROOT));
     }
     Ok(Estimate { work, payload })
+}
+// Version 6 counts unique registers, not alias binding payloads. The pair
+// bound is also checked before body reads and again by the shared view verifier.
+fn verify_sparse_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Estimate> {
+    if actual.len() != 2
+        || actual[0].0 != "T"
+        || actual[1].0 != "X"
+        || actual[0].1.kind != Kind::CooF64
+        || actual[1].1.kind != Kind::DenseF64
+        || plan.inputs != actual
+    {
+        return Err(err("R_A02_REBIND_SIGNATURE", ROOT));
+    }
+    let t = actual[0].1;
+    let x = actual[1].1;
+    if t.shape.axes().len() != 2 || x.shape.axes() != [t.dims().1, 1] || x.nnz != 0 {
+        return Err(err("R_A02_INPUT_TYPE", ROOT));
+    }
+    t.quote(l.value, ROOT)?;
+    x.quote(l.value, ROOT)?;
+    let mut ctor = None;
+    let mut apply = None;
+    for (i, ins) in plan.inst.iter().enumerate() {
+        let (d, _) = infer(&ins.op, &plan.inst[..i], &plan.inputs, l.value, ins.span)?;
+        if d != ins.desc {
+            return Err(err("R_IR_TYPE", ins.span));
+        }
+        match ins.op {
+            Op::Input(n) if i == n && n < 2 => (),
+            Op::NativeCoo(src) if src == 0 && ctor.is_none() => ctor = Some(i),
+            Op::NativeSpmv(a, b) if Some(a) == ctor && b == 1 && apply.is_none() => apply = Some(i),
+            _ => return Err(err("R_A02_SCOPE", ins.span)),
+        }
+    }
+    if ctor.is_none() || apply.is_none() || plan.inst.len() != 4 {
+        return Err(err("R_A02_SCOPE", ROOT));
+    }
+    let mut names = std::collections::BTreeSet::new();
+    let mut has_ctor_binding = false;
+    let mut has_apply_binding = false;
+    for (n, r) in &plan.binds {
+        reg(&plan.inst, *r, ROOT)?;
+        if matches!(n.as_str(), "T" | "X") || *r < 2 || !names.insert(n) {
+            return Err(err("R_A02_SCOPE", ROOT));
+        }
+        has_ctor_binding |= Some(*r) == ctor;
+        has_apply_binding |= Some(*r) == apply;
+    }
+    if !has_ctor_binding || !has_apply_binding {
+        return Err(err("R_A02_SCOPE", ROOT));
+    }
+    views_runtime::sparse_runtime::pair_estimate(t, plan.source.len(), l)
 }
 #[cfg(test)]
 fn verify(plan: &Plan, base: &Session, l: Limits) -> R<Estimate> {
@@ -1580,6 +1723,26 @@ fn eval_verified_mode(
                             (s, receipt.kernels),
                         )?
                     }
+                    Op::NativeCoo(src) => {
+                        let v = view
+                            .as_deref_mut()
+                            .filter(|_| plan.version == 6)
+                            .ok_or(err("R_PLAN_PROFILE", s))?;
+                        v.native_coo(&regs[*src], l, s).map_err(|mut f| {
+                            f.kernels_started = receipt.kernels;
+                            f
+                        })?
+                    }
+                    Op::NativeSpmv(a, b) => {
+                        let v = view
+                            .as_deref_mut()
+                            .filter(|_| plan.version == 6)
+                            .ok_or(err("R_PLAN_PROFILE", s))?;
+                        v.native_spmv(&regs[*a], &regs[*b], l, s).map_err(|mut f| {
+                            f.kernels_started = receipt.kernels;
+                            f
+                        })?
+                    }
                     Op::CowSet(source, edit) => {
                         let v = view
                             .as_deref_mut()
@@ -1627,6 +1790,8 @@ fn execute(plan: &Plan, base: &mut Session, l: Limits) -> R<Receipt> {
 #[cfg(test)]
 mod control;
 mod views_runtime;
+#[cfg(feature = "runtime-foundation-experimental")]
+pub(crate) use views_runtime::sparse_runtime::run_sparse;
 #[cfg(feature = "runtime-foundation-experimental")]
 pub(crate) use views_runtime::{run_cow_result, run_ordinary_result};
 #[cfg(test)]

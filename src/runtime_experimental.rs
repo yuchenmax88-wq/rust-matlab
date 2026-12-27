@@ -43,3 +43,42 @@ pub fn run_cow_json(
 ) -> std::result::Result<String, Diagnostic> {
     crate::runtime_foundation::run_cow_result(source, result, cancel, resident_bytes)
 }
+/// Version-6 diagnostic; older dense routes retain their exact record shape.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SparseDiagnostic {
+    pub code: &'static str,
+    pub stage: &'static str,
+    pub case: usize,
+    pub input_offset: Option<u64>,
+    pub start: usize,
+    pub end: usize,
+    pub kernels_started: usize,
+    pub case_kernels_started: usize,
+}
+impl SparseDiagnostic {
+    pub fn json(&self) -> String {
+        format!(
+            r#"{{"schema":1,"status":"error","scope":"sparse-runtime-experimental","plan_version":6,"plan":"sparse-replay-v1","code":"{}","stage":"{}","case":{},"input_offset":{},"start":{},"end":{},"kernels_started":{},"case_kernels_started":{}}}"#,
+            self.code,
+            self.stage,
+            self.case,
+            self.input_offset
+                .map_or_else(|| "null".into(), |i| i.to_string()),
+            self.start,
+            self.end,
+            self.kernels_started,
+            self.case_kernels_started
+        )
+    }
+}
+/// Bounded two-case native sparse replay. Only reads the two named inputs.
+pub fn run_sparse_json(
+    source: &str,
+    result: &str,
+    paths: [&std::path::Path; 2],
+    emit: usize,
+    limit: u64,
+    cancel: &AtomicBool,
+) -> Result<String, SparseDiagnostic> {
+    crate::runtime_foundation::run_sparse(source, result, paths, emit, limit, cancel)
+}

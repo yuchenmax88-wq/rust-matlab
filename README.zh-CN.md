@@ -30,8 +30,9 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 可下载版本 | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，预发行，不是正式版。 |
-| 最新已核验代码 | [`fa0c0aa`](https://github.com/yuchenmax88-wq/rust-matlab/commit/fa0c0aa0379f1237b763de01a59b91e15df46ea6)：Linux 默认 699 通过、0 失败、2 忽略；49/49 理想数值验收；Windows/Linux 8 项 CI 作业成功。 |
-| 最新实验源码能力 | NV-A01-01 显式 `--plan cow-v1`：有限二维 F64 写时复制，整矩阵别名零载荷复制，独立列写入只复制该列；旧 `calc` 与 v4 保持。Linux 独立验收，其他平台以 CI 为准。[实验契约](docs/NV-A01-COW.md) |
+| 最新已核验代码 | [`a44fe25`](https://github.com/yuchenmax88-wq/rust-matlab/commit/a44fe252062139e8f9e5b77ed8d7ad403badc593)：Linux 默认 701 通过、0 失败、2 忽略；49/49 理想数值验收；Windows/Linux 8 项 CI 作业成功。 |
+| 最新实验源码能力 | NV-A01-01 显式 `--plan cow-v1`：有限二维 F64 写时复制，整矩阵别名零载荷复制，独立列写入只复制该列；旧 `calc` 与 v4 保持。Linux 及 Windows 独立 CLI 对照与八项 CI 均通过。[实验契约](docs/NV-A01-COW.md) |
+| 新增原生稀疏实验 | NV-A02-01 显式 `--plan sparse-replay-v1`，COO→CSC 后进行稀疏乘向量、同一计划两次重绑。独立 Linux 合成对照已验证 100,000×100,000 逻辑稀疏对角矩阵（仅 10 万非零项）和逐位输出，未扩大原工作量预算；[适用范围与复跑](docs/NV-A02-SPARSE.md#中文说明)。 |
 | 最新总体规划 | [全功能域架构与研发门禁](docs/NUMVERIS-ARCHITECTURE-AND-GATES.zh-CN.md)：18 个功能域、12 个优先工程场景、P0–P4 五阶段。 |
 | 性能研究 | [独立计时证据](docs/NUMVERIS-NV00-EVIDENCE.zh-CN.md)：固定的三组小型方阵 CLI 算例，同机新旧版本配对中位速度比的几何均值 2.055463×；不是 MATLAB 对比。 |
 
@@ -140,7 +141,7 @@ Windows 原生命令行为 `target\release\ruat.exe`。也可参照[公开 RLC �
 | --- | --- |
 | **公开 RC：Linux x86-64** | 默认 623 项通过、0 失败、2 忽略；49/49 独立数值验收。独立可选 MAT5 配置 627/0/2。原同机搬移调用通过，22 项固定 Node/WASM 检查通过。 |
 | **公开 RC：Windows x64** | 原 12 套原生便携测试通过；同一主机两次独立冷构建及 ZIP 组装逐字节一致。实际 5 V RC 工作流显示 501 个样点、5 ms 末值约 4.96631 V；工作台点值检查通过，固定参考未核验。 |
-| **RC 后最新已核验主线（2026-12-27）** | [`fa0c0aa`](https://github.com/yuchenmax88-wq/rust-matlab/commit/fa0c0aa0379f1237b763de01a59b91e15df46ea6)：Linux 默认 699/0/2，Windows 698/0/2；两端 49/49 理想验收、8 项 CI 成功；嵌入 WASM/Node FFT 17 组、8,074 位值、7 拒绝；[各可选功能与独立对照证据](docs/NUMVERIS-NV00-EVIDENCE.zh-CN.md)。 |
+| **RC 后最新已核验主线（2026-12-27）** | [`a44fe25`](https://github.com/yuchenmax88-wq/rust-matlab/commit/a44fe252062139e8f9e5b77ed8d7ad403badc593)：Linux 默认 701/0/2，Windows 700/0/2；两端 49/49 理想验收、8 项 CI 成功；嵌入 WASM/Node FFT 17 组、8,074 位值、7 拒绝；[各可选功能与独立对照证据](docs/NUMVERIS-NV00-EVIDENCE.zh-CN.md)。 |
 
 [发行证据](docs/RELEASE-1.0.0-rc.1.md) · [验收准则](docs/ACCEPTANCE.md) · [研发进度](docs/PROGRESS.md) · [RC 后开发](docs/POST_RC_DEVELOPMENT.md)
 
@@ -164,7 +165,7 @@ cargo run --locked --offline --example quality -- --full --no-bench
 
 | 阶段 | 建设重点 | 当前状态 |
 | --- | --- | --- |
-| P0 | 统一 Value、N 维布局、稀疏表示、可验证 IR 与原生运行计划 | 推进中；已有有限稠密实验入口 |
+| P0 | 统一 Value、N 维布局、稀疏表示、可验证 IR 与原生运行计划 | 推进中；已有有限稠密和原生稀疏实验入口 |
 | P1 | 写时复制、类型输入、控制流/函数、取消、工程持久化、后端接口 | 待逐项验收；第一项有界 COW 切片 Linux 已核验 |
 | P2 | 通用数值算法、可复用分解、FFT、可选高性能后端、规模和资源基线 | 规划 |
 | P3 | 统一 MNA/DAE、分层图、多速率/混合事件、通用物理网络 | 规划；保留既有受限场景 |

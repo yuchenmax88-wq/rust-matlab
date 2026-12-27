@@ -91,10 +91,94 @@ fn run(args: &[OsString]) -> Result<String, Diagnostic> {
     }
 }
 
+fn run_sparse(args: &[OsString]) -> Result<String, ruat::runtime_experimental::SparseDiagnostic> {
+    use ruat::runtime_experimental::{SparseDiagnostic, run_sparse_json};
+    let bad = |code, stage| SparseDiagnostic {
+        code,
+        stage,
+        case: 0,
+        input_offset: None,
+        start: 0,
+        end: 0,
+        kernels_started: 0,
+        case_kernels_started: 0,
+    };
+    let usage = || bad("R_CLI_USAGE", "cli");
+    let [
+        pf,
+        profile,
+        path,
+        rf,
+        result,
+        p,
+        plan,
+        if1,
+        f1,
+        if2,
+        f2,
+        ef,
+        emit,
+        tail @ ..,
+    ] = args
+    else {
+        return Err(usage());
+    };
+    if pf != "--profile"
+        || profile != "ordinary-f64-v1"
+        || rf != "--result"
+        || p != "--plan"
+        || plan != "sparse-replay-v1"
+        || if1 != "--input"
+        || if2 != "--input"
+        || ef != "--emit-case"
+    {
+        return Err(usage());
+    }
+    let emit = match emit.to_str() {
+        Some("1") => 1,
+        Some("2") => 2,
+        _ => return Err(usage()),
+    };
+    let cap = match tail {
+        [] => 8388608,
+        [flag, n] if flag == "--sparse-bytes" => {
+            let n = n.to_str().ok_or_else(usage)?;
+            if n.is_empty()
+                || !n.bytes().all(|b| b.is_ascii_digit())
+                || n.len() > 1 && n.starts_with('0')
+            {
+                return Err(usage());
+            }
+            n.parse::<u64>()
+                .ok()
+                .filter(|x| *x <= 8388608)
+                .ok_or_else(usage)?
+        }
+        _ => return Err(usage()),
+    };
+    let result = result.to_str().ok_or_else(usage)?;
+    let input = source(Path::new(path)).map_err(|e| bad(e.code, "source"))?;
+    run_sparse_json(
+        &input,
+        result,
+        [Path::new(f1), Path::new(f2)],
+        emit,
+        cap,
+        &AtomicBool::new(false),
+    )
+}
 pub(super) fn execute(args: &[OsString]) -> u8 {
-    let (record, status) = match run(args) {
+    let sparse = args
+        .windows(2)
+        .any(|a| a[0] == "--plan" && a[1] == "sparse-replay-v1");
+    let result = if sparse {
+        run_sparse(args).map_err(|e| e.json())
+    } else {
+        run(args).map_err(|e| e.json())
+    };
+    let (record, status) = match result {
         Ok(json) => (json, 0),
-        Err(error) => (error.json(), 2),
+        Err(error) => (error, 2),
     };
     // A failed OS write cannot be atomic. Never append a second diagnostic
     // to a partially delivered record or invoke the generic CLI error path.

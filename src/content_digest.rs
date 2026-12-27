@@ -52,6 +52,16 @@ pub(crate) fn sha256_f64_le(words: &[f64]) -> Option<[u8; 32]> {
     ))
 }
 fn digest_blocks<B: std::borrow::Borrow<[u8; 64]>>(blocks: impl Iterator<Item = B>) -> [u8; 32] {
+    let mut state = INITIAL;
+    for block in blocks {
+        compress(&mut state, block.borrow());
+    }
+    digest_state(state)
+}
+const INITIAL: [u32; 8] = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+];
+fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
@@ -64,49 +74,110 @@ fn digest_blocks<B: std::borrow::Borrow<[u8; 64]>>(blocks: impl Iterator<Item = 
         0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
         0xc67178f2,
     ];
-    let mut state: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-    for block in blocks {
-        let block = block.borrow();
-        let mut w = [0u32; 64];
-        for (i, word) in block.as_chunks::<4>().0.iter().enumerate() {
-            w[i] = u32::from_be_bytes(*word);
-        }
-        for i in 16..64 {
-            let x = w[i - 15];
-            let y = w[i - 2];
-            let s0 = x.rotate_right(7) ^ x.rotate_right(18) ^ (x >> 3);
-            let s1 = y.rotate_right(17) ^ y.rotate_right(19) ^ (y >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let choose = (e & f) ^ (!e & g);
-            let t1 = h
-                .wrapping_add(s1)
-                .wrapping_add(choose)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let majority = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(majority);
-            [a, b, c, d, e, f, g, h] = [t1.wrapping_add(t2), a, b, c, d.wrapping_add(t1), e, f, g];
-        }
-        for (word, delta) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
-            *word = word.wrapping_add(delta);
-        }
+    let mut w = [0u32; 64];
+    for (i, word) in block.as_chunks::<4>().0.iter().enumerate() {
+        w[i] = u32::from_be_bytes(*word);
     }
+    for i in 16..64 {
+        let x = w[i - 15];
+        let y = w[i - 2];
+        let s0 = x.rotate_right(7) ^ x.rotate_right(18) ^ (x >> 3);
+        let s1 = y.rotate_right(17) ^ y.rotate_right(19) ^ (y >> 10);
+        w[i] = w[i - 16]
+            .wrapping_add(s0)
+            .wrapping_add(w[i - 7])
+            .wrapping_add(s1);
+    }
+    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
+    for i in 0..64 {
+        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+        let choose = (e & f) ^ (!e & g);
+        let t1 = h
+            .wrapping_add(s1)
+            .wrapping_add(choose)
+            .wrapping_add(K[i])
+            .wrapping_add(w[i]);
+        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+        let majority = (a & b) ^ (a & c) ^ (b & c);
+        let t2 = s0.wrapping_add(majority);
+        [a, b, c, d, e, f, g, h] = [t1.wrapping_add(t2), a, b, c, d.wrapping_add(t1), e, f, g];
+    }
+    for (word, delta) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
+        *word = word.wrapping_add(delta);
+    }
+}
+fn digest_state(state: [u32; 8]) -> [u8; 32] {
     let mut out = [0; 32];
     for (chunk, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(state) {
         chunk.copy_from_slice(&word.to_be_bytes());
     }
     out
+}
+
+/// Bounded incremental wrapper sharing the existing compression function.
+#[cfg(any(test, feature = "runtime-foundation-experimental"))]
+pub(crate) struct StreamSha {
+    state: [u32; 8],
+    tail: [u8; 64],
+    used: usize,
+    len: u64,
+}
+#[cfg(any(test, feature = "runtime-foundation-experimental"))]
+impl StreamSha {
+    pub(crate) fn new() -> Self {
+        Self {
+            state: INITIAL,
+            tail: [0; 64],
+            used: 0,
+            len: 0,
+        }
+    }
+    pub(crate) fn update(&mut self, mut bytes: &[u8]) -> Option<()> {
+        self.len = self.len.checked_add(bytes.len() as u64)?;
+        self.len.checked_mul(8)?;
+        if self.used != 0 {
+            let n = bytes.len().min(64 - self.used);
+            self.tail[self.used..self.used + n].copy_from_slice(&bytes[..n]);
+            self.used += n;
+            bytes = &bytes[n..];
+            if self.used < 64 {
+                return Some(());
+            }
+            compress(&mut self.state, &self.tail);
+            self.used = 0;
+        }
+        let (blocks, rem) = bytes.as_chunks::<64>();
+        for b in blocks {
+            compress(&mut self.state, b);
+        }
+        self.tail[..rem.len()].copy_from_slice(rem);
+        self.used = rem.len();
+        Some(())
+    }
+    pub(crate) fn finish(mut self) -> [u8; 32] {
+        self.tail[self.used..].fill(0);
+        self.tail[self.used] = 0x80;
+        if self.used > 55 {
+            compress(&mut self.state, &self.tail);
+            self.tail.fill(0);
+        }
+        self.tail[56..].copy_from_slice(&(8 * self.len).to_be_bytes());
+        compress(&mut self.state, &self.tail);
+        digest_state(self.state)
+    }
+}
+#[test]
+fn a02_stream_sha_padding_and_chunk_boundaries() {
+    let data: Vec<u8> = (0..4097).map(|i| (i % 251) as u8).collect();
+    for n in [0, 1, 55, 56, 63, 64, 65, 127, 128, 4097] {
+        for chunk in [1, 7, 24, 63, 64, 65, 1024] {
+            let mut h = StreamSha::new();
+            for slice in data[..n].chunks(chunk) {
+                h.update(slice).unwrap();
+            }
+            assert_eq!(h.finish(), sha256(&data[..n]));
+        }
+    }
 }
 
 /// Existing C19 content addressing: domain + u64be lengths + exact field

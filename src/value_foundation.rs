@@ -711,6 +711,50 @@ impl Dense {
     }
 }
 
+/// The private v6 carrier retains original one-based U64 coordinate pairs and
+/// binary64 words. Raw count is distinct from a canonical sparse nnz.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Coo {
+    pub shape: Shape,
+    pub triples: Vec<[u64; 3]>,
+    quote: Quote,
+}
+pub(super) fn coo_quote(shape: Shape, k: u64, p: Policy) -> R<Quote> {
+    shape.checked_for(p)?;
+    if shape.axes().len() != 2 || shape.logical() == 0 || k > 100000 || k > p.max_nnz {
+        return Err(Reject::SparseLimit);
+    }
+    let words = plus(times(k, 3)?, 2)?;
+    Quote {
+        payload_bytes: times(words, 8)?,
+        validation_words: words,
+    }
+    .check(p)
+}
+impl Coo {
+    pub fn from_owned(shape: Shape, triples: Vec<[u64; 3]>, p: Policy) -> R<Self> {
+        let quote = coo_quote(shape, triples.len() as u64, p)?;
+        let [m, n] = shape.axes() else {
+            return Err(Reject::SparseRank);
+        };
+        if triples.capacity() != triples.len()
+            || triples.iter().any(|t| {
+                t[0] == 0
+                    || t[0] > *m
+                    || t[1] == 0
+                    || t[1] > *n
+                    || !f64::from_bits(t[2]).is_finite()
+            })
+        {
+            return Err(Reject::SparseStructure);
+        }
+        Ok(Self {
+            shape,
+            triples,
+            quote,
+        })
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Csc {
     shape: Shape,
@@ -738,6 +782,70 @@ pub(super) fn csc_quote(shape: Shape, nnz: u64, p: Policy) -> R<Quote> {
     .check(p)
 }
 impl Csc {
+    /// Adopt already-owned, strictly canonical sum-drop buffers without copies.
+    /// The legacy wire/CSR adapters keep their previous explicit-zero policy.
+    pub fn from_owned_sum_drop(
+        shape: Shape,
+        col_ptr: Vec<u64>,
+        row_idx: Vec<u64>,
+        raw: Vec<u8>,
+        p: Policy,
+    ) -> R<Self> {
+        let nnz = row_idx.len() as u64;
+        let quote = csc_quote(shape, nnz, p)?;
+        let x = Self {
+            shape,
+            col_ptr,
+            row_idx,
+            raw,
+            float_policy: FloatPolicy::Finite,
+            quote,
+        };
+        x.validate_sum_drop(p)?;
+        Ok(x)
+    }
+    pub fn validate_sum_drop(&self, p: Policy) -> R<()> {
+        let [rows, cols] = self.shape.axes() else {
+            return Err(Reject::SparseRank);
+        };
+        let nnz = self.row_idx.len() as u64;
+        if csc_quote(self.shape, nnz, p)? != self.quote
+            || !self.finite_policy()
+            || self.col_ptr.len() != count(plus(*cols, 1)?)?
+            || self.raw.len() != count(times(nnz, 8)?)?
+            || self.col_ptr.first() != Some(&0)
+            || self.col_ptr.last() != Some(&nnz)
+        {
+            return Err(Reject::SparseStructure);
+        }
+        for pair in self.col_ptr.windows(2) {
+            if pair[0] > pair[1] || pair[1] > nnz {
+                return Err(Reject::SparseStructure);
+            }
+            let r = &self.row_idx[count(pair[0])?..count(pair[1])?];
+            if r.iter().any(|x| x >= rows) || r.windows(2).any(|x| x[0] >= x[1]) {
+                return Err(Reject::SparseStructure);
+            }
+        }
+        if self.raw.as_chunks::<8>().0.iter().any(|w| {
+            let x = f64::from_le_bytes(*w);
+            !x.is_finite() || x == 0.
+        }) {
+            return Err(Reject::SparseStructure);
+        }
+        Ok(())
+    }
+    pub fn native_buffers(&self) -> (&[u64], &[u64], &[u8]) {
+        (&self.col_ptr, &self.row_idx, &self.raw)
+    }
+    pub fn native_capacities(&self) -> [u64; 3] {
+        [
+            self.col_ptr.capacity() as u64 * 8,
+            self.row_idx.capacity() as u64 * 8,
+            self.raw.capacity() as u64,
+        ]
+    }
+
     pub fn from_wire(
         shape: Shape,
         col_ptr: &[u64],
@@ -888,6 +996,7 @@ pub(super) enum Value {
     Dense(Arc<Dense>),
     DenseView(views::View),
     SparseCsc(Csc),
+    SparseCoo(Coo),
 }
 impl Value {
     /// Borrow canonical finite real rank-2 F64 bytes from live owned storage
@@ -924,7 +1033,7 @@ impl Value {
                     resident: capacity_bound,
                 })?
             }
-            Self::SparseCsc(_) => return Err(Reject::LegacyType.into()),
+            Self::SparseCsc(_) | Self::SparseCoo(_) => return Err(Reject::LegacyType.into()),
         };
         if values.len() != expected {
             return Err(ViewReject::Layout);
@@ -938,7 +1047,7 @@ impl Value {
         match self {
             Self::Dense(d) => d.f64_at(coords),
             Self::DenseView(v) => v.f64_at(coords).map_err(ViewReject::into_value),
-            Self::SparseCsc(_) => Err(Reject::LegacyType),
+            Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType),
         }
     }
     pub fn dense(v: Dense) -> Self {
@@ -949,6 +1058,7 @@ impl Value {
             Self::Dense(v) => v.shape(),
             Self::DenseView(v) => v.shape(),
             Self::SparseCsc(v) => v.shape(),
+            Self::SparseCoo(v) => v.shape,
         }
     }
     pub fn quote(&self) -> Quote {
@@ -956,13 +1066,14 @@ impl Value {
             Self::Dense(v) => v.quote(),
             Self::DenseView(v) => v.quote(),
             Self::SparseCsc(v) => v.quote(),
+            Self::SparseCoo(v) => v.quote,
         }
     }
     fn as_view(&self, b: views::ViewBudget) -> views::VResult<views::View> {
         match self {
             Self::Dense(v) => views::View::from_shared(Arc::clone(v), b),
             Self::DenseView(v) => v.checked_clone(b),
-            Self::SparseCsc(_) => Err(Reject::LegacyType.into()),
+            Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType.into()),
         }
     }
     #[cfg(test)]
@@ -970,7 +1081,7 @@ impl Value {
         match self {
             Self::Dense(v) => v.word(coords, plane),
             Self::DenseView(v) => v.word(coords, plane).map_err(ViewReject::into_value),
-            Self::SparseCsc(_) => Err(Reject::LegacyType),
+            Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType),
         }
     }
     pub fn dense_backing_info(&self, p: Policy) -> views::VResult<DenseBacking> {
@@ -984,7 +1095,7 @@ impl Value {
             )?
             .backing_info(p),
             Self::DenseView(v) => v.backing_info(p),
-            Self::SparseCsc(_) => Err(Reject::LegacyType.into()),
+            Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType.into()),
         }
     }
     pub fn shares_dense_backing(&self, other: &Self) -> bool {
@@ -992,7 +1103,7 @@ impl Value {
             match v {
                 Self::Dense(d) => Some(Arc::as_ptr(d)),
                 Self::DenseView(v) => Some(v.backing_ptr()),
-                Self::SparseCsc(_) => None,
+                Self::SparseCsc(_) | Self::SparseCoo(_) => None,
             }
         };
         matches!((ptr(self),ptr(other)),(Some(a),Some(b)) if a==b)
@@ -1028,7 +1139,7 @@ impl Value {
                 .to_numeric_checked(p, u64::MAX)
                 .map(|(n, _)| n)
                 .map_err(ViewReject::into_value),
-            Self::SparseCsc(_) => Err(Reject::LegacyType),
+            Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType),
         }
     }
 }
