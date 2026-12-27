@@ -1,5 +1,7 @@
 # C6a · Static qualification of mixed typed control (test-only)
 
+> **Historical static contract:** C6b actual execution discovered the old evaluator calls the cancellation probe before and after each successful instruction. The observer W/P figures in this historical C6a page omitted the second callback; they are superseded by the [source-corrected C6b contract](NV-A03E0C-C6B-MIXED-EXECUTION.md). No production VM change. 历史 C6a 观察预算已被 C6b 双探针源证据修正。
+
 [中文说明](#中文说明) · [Control architecture](NV-A03E0C-CONTROL-GRAPH.md)
 
 **Scope:** a static, private qualification, not a new executor, language grammar, CLI plan, host API or release. Branch, repeat and function execution remain on the production C5 shared driver. This gate constructs and verifies a bounded mixed graph before any numeric execution. Dynamic mixed scheduling (C6b), cancellation and transaction qualification (C6c), and any public opt-in surface (C7) remain separate gates.

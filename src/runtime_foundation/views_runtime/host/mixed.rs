@@ -1,4 +1,4 @@
-//! Test-only C6a typed composition, static admission only. No mixed execution.
+//! Test-only C6a static typed composition and C6b/C6c private mixed execution.
 use super::super::native_branch::{RepeatRegion, repeat_region, repeat_transfer_caps};
 use super::*;
 use std::collections::BTreeSet;
@@ -1467,7 +1467,7 @@ fn dynamic(p: &MixedPlan, tree: &[Resolved]) -> M<Dynamic> {
                         .filter(|i| !matches!(i.op, Op::Input(_)))
                         .count())?,
                     instructions: num(plan.inst.len())?,
-                    probes: plus(2, num(plan.inst.len())?)?,
+                    probes: plus(2, times(2, num(plan.inst.len())?)?)?,
                     transitions: 3,
                     ..Dynamic::default()
                 }
@@ -2244,7 +2244,7 @@ mod tests {
                 let q = &a.quote;
                 assert_eq!(
                     (q.backing, q.work, q.payload, q.response),
-                    (112 + 24 * max, 24662 + 15849 * max, 32672 + 51072 * max, 0)
+                    (112 + 24 * max, 25622 + 17257 * max, 40352 + 62336 * max, 0)
                 );
                 assert_eq!(
                     (
@@ -2298,7 +2298,7 @@ mod tests {
                             q.alias_w,
                             q.alias_p
                         ),
-                        (124, 240, 365, 23360, 186880, 16358, 3376, 52000, 132080)
+                        (124, 387, 512, 32768, 262144, 16358, 3376, 52000, 132080)
                     );
                     assert_eq!(
                         (
@@ -2610,7 +2610,7 @@ mod tests {
         );
         assert_eq!(
             (q.probe_rows, q.transition_rows, q.observer_rows),
-            (50, 26, 77)
+            (83, 26, 110)
         );
         no_numeric();
     }
@@ -2685,4 +2685,496 @@ mod tests {
         }
         no_numeric();
     }
+    #[test]
+    fn runtime_a03e0c_c6b_successful_m1_all_counts_and_identity() {
+        use super::runtime::{CutKind, ProbePhase, Row, Scope, run_mixed};
+        use crate::runtime_foundation::views_runtime::c2::{Phase, id};
+        use std::sync::Weak;
+        struct Gen {
+            trip: u8,
+            def: u8,
+            object: Weak<Value>,
+            backing: Weak<Dense>,
+        }
+        let p = compile(6);
+        let mut previous = Vec::new();
+        let expected = [
+            ("", 0, 0x4000000000000000, 0),
+            ("B", 0x4000000000000000, 0, 0xc000000000000000),
+            ("BB", 0, 0xbff0000000000000, 0xbff0000000000000),
+            ("BBA", 0xbff0000000000000, 0xbff0000000000000, 0),
+            (
+                "BBAA",
+                0xbff0000000000000,
+                0xbfe0000000000000,
+                0x3fe0000000000000,
+            ),
+            ("BBAAA", 0xbfe0000000000000, 0, 0x3fe0000000000000),
+            ("BBAAAB", 0, 0x3fd0000000000000, 0x3fd0000000000000),
+        ];
+        for (n, (path, pbits, e, v)) in expected.into_iter().enumerate() {
+            reset();
+            let input = values(n as f64);
+            let mut generated = Vec::<Gen>::new();
+            let a = run_mixed(
+                &p,
+                &input,
+                JobLimits::default(),
+                ControlLimits::default(),
+                &mut |_| false,
+                &mut |h, refs| {
+                    if h.kind == CutKind::BeforeBind
+                        && ((h.def == 0 && h.step == 2) || (h.def == 1 && h.step == 0))
+                    {
+                        let r = refs
+                            .iter()
+                            .rev()
+                            .find(|r| r.scope == Scope::Register)
+                            .unwrap();
+                        let Value::Dense(d) = r.value.as_ref() else {
+                            panic!("actual generated dense")
+                        };
+                        generated.push(Gen {
+                            trip: h.iteration,
+                            def: h.def,
+                            object: Arc::downgrade(r.value),
+                            backing: Arc::downgrade(d),
+                        });
+                    }
+                    if h.iteration > 1
+                        && ((h.kind == CutKind::AfterBind && h.def == 0 && h.step == 2)
+                            || h.kind == CutKind::Return)
+                    {
+                        let def = if h.kind == CutKind::Return { 1 } else { 0 };
+                        let old = generated
+                            .iter()
+                            .find(|x| x.trip == h.iteration - 1 && x.def == def)
+                            .unwrap();
+                        assert!(old.object.upgrade().is_none() && old.backing.upgrade().is_none());
+                    }
+                },
+            );
+            let r = a.result.unwrap_or_else(|e| panic!("n{n}: {e:?}"));
+            let q = &r.receipt.quote;
+            assert_eq!(
+                (q.backing, q.work, q.payload, q.response),
+                (256, 129164, 414368, 0)
+            );
+            let x = &r.bindings["X"];
+            assert_eq!(
+                x.as_f64()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.to_bits())
+                    .collect::<Vec<_>>(),
+                [e, v]
+            );
+            assert_eq!(r.bindings["P"].as_f64().unwrap()[0].to_bits(), pbits);
+            assert!(r.bindings["Y"].same_handle(x) && r.bindings["Saved"].same_handle(&input[3].1));
+            assert_eq!(x.same_handle(&r.bindings["Saved"]), n == 0);
+            let selected = usize::from(path.as_bytes().last() == Some(&b'B') || n == 0);
+            assert!(r.bindings["M"].same_handle(&input[selected].1));
+            assert_eq!(r.bindings["P"].same_handle(&input[4].1), n == 0);
+            for (name, h) in &input {
+                if name != "X" {
+                    assert!(r.bindings[name].same_handle(h));
+                }
+            }
+            assert_eq!(r.bindings["Saved"].as_f64().unwrap(), [2.0, 0.0]);
+            assert_eq!(r.bindings.len(), 10);
+            let pr = r.receipt.progress;
+            let st = r.receipt.storage;
+            assert_eq!(
+                (
+                    pr.kernels,
+                    pr.regions,
+                    pr.started,
+                    pr.returned,
+                    pr.latches,
+                    pr.predicates,
+                    pr.max_depth
+                ),
+                (2 * n, 3 * n + 2, n, n, n as u64, n, usize::from(n > 0))
+            );
+            assert_eq!(
+                (
+                    pr.edges,
+                    pr.edge_pairs,
+                    pr.frame_copy_bytes,
+                    pr.return_copy_bytes
+                ),
+                (8 * n + 3, (28 + 59 * n) as u64, 0, 0)
+            );
+            assert_eq!(
+                (
+                    st.gemm_calls,
+                    st.gemm_adopted_buffers,
+                    st.gemm_work,
+                    st.gemm_borrowed_bytes,
+                    st.gemm_output_bytes,
+                    st.gemm_input_copy_bytes,
+                    st.gemm_scratch_heap_peak
+                ),
+                (
+                    2 * n,
+                    2 * n,
+                    25 * n as u64,
+                    80 * n as u64,
+                    24 * n as u64,
+                    0,
+                    0
+                )
+            );
+            assert_eq!(
+                (pr.peak, pr.final_live),
+                if n == 0 {
+                    (112, 112)
+                } else if n == 1 {
+                    (136, 136)
+                } else {
+                    (152, 136)
+                }
+            );
+            assert_eq!(
+                (r.receipt.census_cuts, r.receipt.census_candidates),
+                (5 + 8 * n, 59 + 101 * n)
+            );
+            let mut want = vec![(id(0, 0), 0)];
+            for (i, arm) in path.bytes().enumerate() {
+                let i = (i + 1) as u64;
+                want.extend([
+                    (id(0, 1), 0),
+                    (id(0, 2), i),
+                    (id(0, 3), i),
+                    (id(0, if arm == b'A' { 4 } else { 5 }), i),
+                    (id(0, 6), i),
+                    (id(1, 0), i),
+                    (id(1, 1), i),
+                    (id(0, 7), i),
+                ]);
+            }
+            want.extend([(id(0, 1), 0), (id(0, 8), 0), (id(0, 9), 0)]);
+            let got = a
+                .trace
+                .rows
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Transition { event, .. } if event.transition.phase == Phase::Dispatch => {
+                        Some((event.transition.block, event.iteration))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(got, want);
+            let polls = a
+                .trace
+                .rows
+                .iter()
+                .filter_map(|r| if let Row::Probe(p) = r { Some(p) } else { None })
+                .collect::<Vec<_>>();
+            assert_eq!(polls.len(), 39 + 58 * n);
+            assert_eq!(a.trace.rows.len(), 39 + 58 * n + 19 * n + 10);
+            assert_eq!(
+                polls
+                    .iter()
+                    .filter_map(|p| if p.phase == ProbePhase::AfterPredicate {
+                        p.choice.map(|x| if x { 'A' } else { 'B' })
+                    } else {
+                        None
+                    })
+                    .collect::<String>(),
+                path
+            );
+            let mut live = vec![112, 112];
+            for i in 1..=n {
+                if i == 1 {
+                    live.extend([120, 120, 120, 120, 120, 136, 136, 136]);
+                } else {
+                    live.extend([144, 136, 136, 136, 136, 152, 152, 136]);
+                }
+            }
+            live.extend([pr.final_live; 3]);
+            assert_eq!(
+                a.trace
+                    .cuts
+                    .iter()
+                    .map(|h| h.live_bytes)
+                    .collect::<Vec<_>>(),
+                live
+            );
+            assert_eq!(generated.len(), 2 * n);
+            for g in &generated {
+                assert_eq!(
+                    (g.object.upgrade().is_some(), g.backing.upgrade().is_some()),
+                    (g.trip as usize == n, g.trip as usize == n)
+                );
+            }
+            assert_eq!(take_compiler_observations(), (0, 0, 3 * n + 2));
+            assert_eq!(take_source_ownership_count(), 0);
+            assert_eq!(take_control_issues(), 0);
+            let obs = crate::runtime_foundation::views_runtime::region_execution::observer::take();
+            assert_eq!(
+                (obs.entries, obs.evals, obs.bindings, obs.inserts),
+                (3 * n + 2, 3 * n + 2, 3 * n + 2, 4 + 3 * n)
+            );
+            previous.push((r, [e, v]));
+        }
+        for (r, bits) in previous {
+            assert_eq!(
+                r.bindings["X"]
+                    .as_f64()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.to_bits())
+                    .collect::<Vec<_>>(),
+                bits
+            );
+        }
+    }
+    #[test]
+    fn runtime_a03e0c_c6b_signed_zero_and_actual_cold_max0() {
+        use super::runtime::run_mixed;
+        for max in [0, 6] {
+            let p = compile(max);
+            reset();
+            let mut input = values(-0.0);
+            input[4].1 = Handle::dense([1, 1], vec![-0.0]).unwrap();
+            let a = run_mixed(
+                &p,
+                &input,
+                JobLimits::default(),
+                ControlLimits::default(),
+                &mut |_| false,
+                &mut |_, _| {},
+            );
+            let r = a.result.unwrap();
+            assert_eq!(
+                (
+                    r.receipt.quote.backing,
+                    r.receipt.quote.work,
+                    r.receipt.quote.payload
+                ),
+                (112 + 24 * max, 25622 + 17257 * max, 40352 + 62336 * max)
+            );
+            assert_eq!(
+                (
+                    r.receipt.progress.kernels,
+                    r.receipt.progress.started,
+                    r.receipt.progress.regions
+                ),
+                (0, 0, 2)
+            );
+            assert!(r.bindings["P"].same_handle(&input[4].1));
+            assert_eq!(
+                r.bindings["P"].as_f64().unwrap()[0].to_bits(),
+                (-0.0f64).to_bits()
+            );
+            assert_eq!(take_compiler_observations(), (0, 0, 2));
+            assert_eq!(take_source_ownership_count(), 0);
+            assert_eq!(take_control_issues(), 0);
+            let c = crate::runtime_foundation::views_runtime::region_execution::observer::take();
+            assert_eq!((c.entries, c.evals, c.bindings, c.inserts), (2, 2, 2, 4));
+        }
+    }
+    #[test]
+    fn runtime_a03e0c_c6b_overflow_and_selected_late_stops() {
+        use super::runtime::{CutKind, ProbePhase, Row, Scope, run_mixed};
+        use crate::runtime_foundation::views_runtime::c2::Phase;
+        let p = compile(6);
+        let original = values(6.0);
+        let previous = run_mixed(
+            &p,
+            &original,
+            JobLimits::default(),
+            ControlLimits::default(),
+            &mut |_| false,
+            &mut |_, _| {},
+        )
+        .result
+        .unwrap();
+        let run_fail = |input: &[(String, Handle)], stop: Option<ProbePhase>| {
+            reset();
+            let mut weak = vec![];
+            let a = run_mixed(
+                &p,
+                input,
+                JobLimits::default(),
+                ControlLimits::default(),
+                &mut |p| stop == Some(p.phase) && p.occurrence == Some(2),
+                &mut |h, refs| {
+                    if h.kind == CutKind::BeforeBind
+                        && ((h.def == 0 && h.step == 2) || (h.def == 1 && h.step == 0))
+                    {
+                        let r = refs
+                            .iter()
+                            .rev()
+                            .find(|r| r.scope == Scope::Register)
+                            .unwrap();
+                        if let Value::Dense(d) = r.value.as_ref() {
+                            weak.push((Arc::downgrade(r.value), Arc::downgrade(d)));
+                        }
+                    }
+                },
+            );
+            assert!(
+                weak.iter()
+                    .all(|(a, b)| a.upgrade().is_none() && b.upgrade().is_none())
+            );
+            let e = a.result.unwrap_err();
+            assert!(matches!(a.trace.rows.last(),Some(Row::Abort(x)) if *x==e));
+            assert!(!a.trace.rows.iter().any(
+                |r| matches!(r,Row::Transition{event,..} if event.transition.phase==Phase::Finish)
+            ));
+            let obs = crate::runtime_foundation::views_runtime::region_execution::observer::take();
+            assert_eq!(take_compiler_observations(), (0, 0, obs.evals));
+            assert_eq!(take_source_ownership_count(), 0);
+            assert_eq!(take_control_issues(), 0);
+            (e, a.evidence.unwrap(), obs)
+        };
+        for n in 0..=2 {
+            let mut cold = values(n as f64);
+            cold[0].1 = Handle::dense([2, 2], vec![f64::MAX, -0.5, f64::MAX, 0.5]).unwrap();
+            let a = run_mixed(
+                &p,
+                &cold,
+                JobLimits::default(),
+                ControlLimits::default(),
+                &mut |_| false,
+                &mut |_, _| {},
+            );
+            assert!(a.result.is_ok());
+        }
+        let mut bad = values(3.0);
+        bad[0].1 = Handle::dense([2, 2], vec![f64::MAX, -0.5, f64::MAX, 0.5]).unwrap();
+        let (e, ev, obs) = run_fail(&bad, None);
+        assert_eq!(
+            (e.code, e.span, e.kernels_started),
+            (
+                "R4_GEMM_NONFINITE_OUTPUT",
+                Span {
+                    start: 147,
+                    end: 160
+                },
+                6
+            )
+        );
+        assert_eq!(
+            (
+                e.origin.calls_started,
+                e.origin.calls_completed,
+                e.origin.latches
+            ),
+            (3, 2, 2)
+        );
+        assert_eq!(
+            (obs.entries, obs.evals, obs.bindings, obs.inserts),
+            (10, 10, 9, 11)
+        );
+        assert_eq!(
+            (ev.storage.gemm_calls, ev.storage.gemm_adopted_buffers),
+            (5, 5)
+        );
+        for (phase, done) in [(ProbePhase::BeforeReturn, 1), (ProbePhase::AfterReturn, 2)] {
+            let (e, _, _) = run_fail(&original, Some(phase));
+            assert_eq!(
+                (
+                    e.code,
+                    e.span,
+                    e.kernels_started,
+                    e.origin.phase,
+                    e.origin.iteration,
+                    e.origin.calls_started,
+                    e.origin.calls_completed,
+                    e.origin.latches
+                ),
+                ("R_CANCELLED", ROOT, 4, phase, 2, 2, done, 1)
+            );
+        }
+        assert_eq!(previous.bindings["X"].as_f64().unwrap(), [0.25, 0.25]);
+        reset();
+        let a = run_mixed(
+            &p,
+            &original,
+            JobLimits::default(),
+            ControlLimits::default(),
+            &mut |_| false,
+            &mut |_, _| {},
+        );
+        assert_eq!(
+            a.result.unwrap().bindings["X"].as_f64().unwrap(),
+            [0.25, 0.25]
+        );
+        assert_eq!(take_compiler_observations(), (0, 0, 20));
+    }
+    #[test]
+    fn runtime_a03e0c_c6b_public_identity_bypass_no_numeric_child() {
+        use super::runtime::run_mixed;
+        let raw = concat!(
+            "Saved=X; P=Z;\n",
+            "P=gemm_f64(H,X);\n",
+            "Y=X;\n",
+            "R=gemm_f64(U,V);\n"
+        );
+        let r = Request {
+            root: vec![
+                Piece::Numeric(range(0, 2, 0, 13)),
+                Piece::Loop {
+                    count: "N".into(),
+                    max: 3,
+                    body: vec![
+                        Piece::Numeric(range(2, 1, 14, 30)),
+                        Piece::If {
+                            left: "P".into(),
+                            right: "Z".into(),
+                            yes: vec![Piece::Call {
+                                callee: "step".into(),
+                                args: vec!["A".into(), "X".into()],
+                                target: "X".into(),
+                            }],
+                            no: vec![Piece::Identity],
+                        },
+                    ],
+                },
+                Piece::Numeric(range(3, 1, 31, 35)),
+            ],
+            child: Definition {
+                name: "step".into(),
+                formals: vec!["U".into(), "V".into()],
+                ret: "R".into(),
+                body: vec![range(4, 1, 36, 52)],
+            },
+        };
+        let p = compile_mixed(raw, &r, &specs()).unwrap();
+        let input = values(3.0);
+        reset();
+        let a = run_mixed(
+            &p,
+            &input,
+            JobLimits::default(),
+            ControlLimits::default(),
+            &mut |_| false,
+            &mut |_, _| {},
+        );
+        let r = a.result.unwrap();
+        let pr = r.receipt.progress;
+        assert_eq!(
+            (
+                pr.started,
+                pr.returned,
+                pr.max_depth,
+                pr.kernels,
+                pr.regions,
+                pr.latches,
+                pr.predicates
+            ),
+            (0, 0, 0, 3, 5, 3, 3)
+        );
+        assert!(
+            r.bindings["X"].same_handle(&input[3].1) && r.bindings["Y"].same_handle(&input[3].1)
+        );
+        assert_eq!(r.receipt.quote.dynamic.calls, 3);
+        assert_eq!(take_compiler_observations(), (0, 0, 5));
+    }
 }
+
+mod runtime;

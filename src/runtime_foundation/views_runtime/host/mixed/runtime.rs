@@ -1,0 +1,1690 @@
+//! C6b private test-only runtime adapter for the already admitted C6a graph.
+#![expect(
+    clippy::result_large_err,
+    reason = "mixed test abort retains a bounded inline origin diagnostic; boxing would allocate during rollback"
+)]
+use super::*;
+use crate::runtime_foundation::views_runtime::{
+    c2,
+    region_execution::{RegionRun, RegisterLifetime, execute_numeric_region},
+};
+use std::cell::{Cell, RefCell};
+
+fn cid(i: Id) -> c2::BlockId {
+    c2::id(i.def, i.step)
+}
+fn mid(i: c2::BlockId) -> Id {
+    Id {
+        def: i.def,
+        step: i.step,
+    }
+}
+fn erole(r: KindOfEdge) -> c2::EdgeRole {
+    use c2::EdgeRole as E;
+    match r {
+        KindOfEdge::Jump => E::Jump,
+        KindOfEdge::True => E::True,
+        KindOfEdge::False => E::False,
+        KindOfEdge::LoopBody => E::LoopBody,
+        KindOfEdge::LoopExit => E::LoopExit,
+        KindOfEdge::Latch => E::Latch,
+        KindOfEdge::Enter => E::Enter,
+        KindOfEdge::Continue => E::Continue,
+    }
+}
+fn add_path(a: c2::PathCount, b: c2::PathCount) -> M<c2::PathCount> {
+    let add = |a: usize, b: usize| a.checked_add(b).ok_or(reject("C6_CONTROL_LIMIT"));
+    Ok(c2::PathCount {
+        visits: add(a.visits, b.visits)?,
+        regions: add(a.regions, b.regions)?,
+        calls: add(a.calls, b.calls)?,
+    })
+}
+// Static path obligations, never used to select an arm or run a numeric region.
+fn exact_path(seq: &[Resolved], selected: bool) -> M<c2::PathCount> {
+    let mut r = c2::PathCount::default();
+    for s in seq {
+        let x = match s {
+            Resolved::Numeric(_) => c2::PathCount {
+                visits: 1,
+                regions: 1,
+                calls: 0,
+            },
+            Resolved::Identity(_) => c2::PathCount {
+                visits: 1,
+                ..Default::default()
+            },
+            Resolved::If { yes, no, .. } => add_path(
+                c2::PathCount {
+                    visits: 1,
+                    ..Default::default()
+                },
+                exact_path(if selected { yes } else { no }, selected)?,
+            )?,
+            Resolved::Call { body, .. } => add_path(
+                c2::PathCount {
+                    visits: 2,
+                    calls: 1,
+                    regions: 0,
+                },
+                exact_path(body, selected)?,
+            )?,
+            Resolved::Loop { .. } => return Err(reject("C6_PATH")),
+        };
+        r = add_path(r, x)?;
+    }
+    Ok(r)
+}
+#[derive(Clone, Copy)]
+enum Site<'a> {
+    Numeric {
+        block: &'a Block,
+        plan: &'a Plan,
+        quote: &'a RepeatRegion,
+    },
+    Call(&'a Block),
+}
+struct MixedView<'a> {
+    p: &'a MixedPlan,
+    spec: c2::MixedSpec,
+    sites: [Option<Site<'a>>; MAX_BLOCKS],
+}
+fn usize64(n: u64) -> M<usize> {
+    usize::try_from(n).map_err(|_| reject("C6_CONTROL_LIMIT"))
+}
+impl<'a> MixedView<'a> {
+    fn new(a: &Admission<'a>) -> M<Self> {
+        let p = a.plan;
+        let g = &p.stat.graph;
+        let mut outside = c2::PathCount {
+            visits: 1,
+            ..Default::default()
+        };
+        let mut body = None;
+        let mut latch = None;
+        for x in &p.stat.tree {
+            if let Resolved::Loop {
+                head,
+                latch: l,
+                body: b,
+            } = x
+            {
+                need(body.is_none() && *head == p.stat.closure.head, "C6_GRAPH")?;
+                body = Some(&b[..]);
+                latch = Some(*l);
+            } else {
+                outside = add_path(outside, exact_path(std::slice::from_ref(x), false)?)?;
+            }
+        }
+        let body = body.ok_or(reject("C6_GRAPH"))?;
+        let call = g
+            .iter()
+            .find(|b| matches!(b.term, Term::Call { .. }))
+            .ok_or(reject("C6_CALL"))?;
+        let Term::Call { child_return, .. } = call.term else {
+            return Err(reject("C6_CALL"));
+        };
+        let Term::Head { max, .. } = g.block(p.stat.closure.head)?.term else {
+            return Err(reject("C6_GRAPH"));
+        };
+        let d = a.quote.dynamic;
+        let spec = c2::MixedSpec {
+            requested: a.requested,
+            max,
+            head: cid(p.stat.closure.head),
+            latch: cid(latch.ok_or(reject("C6_GRAPH"))?),
+            finish: cid(p.stat.finish),
+            call: cid(call.id),
+            child_end: child_return.step,
+            budget: c2::PathCount {
+                visits: usize64(d.visits)?,
+                regions: usize64(d.regions)?,
+                calls: usize64(d.calls)?,
+            },
+            true_body: exact_path(body, true)?,
+            false_body: exact_path(body, false)?,
+            outside,
+        };
+        let mut v = Self {
+            p,
+            spec,
+            sites: [None; MAX_BLOCKS],
+        };
+        for b in g.iter() {
+            let site = match &b.term {
+                Term::Numeric(_) => Some(Site::Numeric {
+                    block: b,
+                    plan: plan_at(p, b.id)?,
+                    quote: p.stat.quotes.get(&b.id).ok_or(reject("C6_GUARD"))?,
+                }),
+                Term::Call { .. } => Some(Site::Call(b)),
+                _ => None,
+            };
+            let i = v.index(b.id).ok_or(reject("C6_GRAPH"))?;
+            v.sites[i] = site;
+        }
+        Ok(v)
+    }
+    fn index(&self, i: Id) -> Option<usize> {
+        let g = &self.p.stat.graph;
+        g.frames.get(i.def)?.get(i.step)?;
+        let n = if i.def == 0 {
+            i.step
+        } else {
+            g.frames[0].len().checked_add(i.step)?
+        };
+        (n < MAX_BLOCKS).then_some(n)
+    }
+    fn site(&self, i: Id) -> c2::ControlResult<&Site<'a>> {
+        self.index(i)
+            .and_then(|n| self.sites.get(n))
+            .and_then(Option::as_ref)
+            .ok_or(c2::fault("C6_CONTEXT", Some(cid(i))))
+    }
+    fn call_meta(&self, serial: usize) -> c2::ControlResult<c2::CallMeta> {
+        let Site::Call(b) = self.site(mid(self.spec.call))? else {
+            return Err(c2::fault("C6_CALL", Some(self.spec.call)));
+        };
+        let continuation = b
+            .edges
+            .iter()
+            .find(|e| e.role == KindOfEdge::Continue)
+            .ok_or(c2::fault("C6_CALL", Some(self.spec.call)))?;
+        Ok(c2::CallMeta {
+            id: serial,
+            parent: 0,
+            depth: 1,
+            at: self.spec.call,
+            callee: 1,
+            continuation: cid(continuation.to),
+            child_end: self.spec.child_end,
+        })
+    }
+}
+impl<'a> c2::GraphView for MixedView<'a> {
+    type Quote = Site<'a>;
+    fn root_ok(&self) -> bool {
+        self.p.stat.graph.frames[0]
+            .first()
+            .is_some_and(|b| b.id == Id { def: 0, step: 0 })
+    }
+    fn schedule(&self) -> c2::Schedule {
+        c2::Schedule::Mixed(self.spec)
+    }
+    fn node(&self, pc: c2::BlockId) -> c2::ControlResult<c2::Node<'_, Self::Quote>> {
+        Err(c2::fault("C6_ROUTE", Some(pc)))
+    }
+    fn node_at_mixed(
+        &self,
+        pos: c2::Position,
+        iteration: u64,
+        next_id: usize,
+    ) -> c2::ControlResult<c2::Node<'_, Self::Quote>> {
+        use c2::{Role as R, Terminator as T};
+        let i = mid(pos.pc);
+        if pos.depth != i.def
+            || pos.depth > 1
+            || (i.def == 0 && (pos.call_id != 0 || pos.path != [0, 0]))
+            || (i.def == 1
+                && (pos.call_id == 0
+                    || pos.call_id > next_id
+                    || iteration == 0
+                    || pos.path != [self.spec.call.step, 0]))
+        {
+            return Err(c2::fault("C6_FRAME", Some(pos.pc)));
+        }
+        let b = self
+            .p
+            .stat
+            .graph
+            .block(i)
+            .map_err(|_| c2::fault("C6_GRAPH", Some(pos.pc)))?;
+        let mut region = None;
+        let mut call = None;
+        let (role, term, span) = match &b.term {
+            Term::Numeric(a) => {
+                let site = self.site(i)?;
+                let Site::Numeric { block, plan, .. } = site else {
+                    return Err(c2::fault("C6_CONTEXT", Some(pos.pc)));
+                };
+                if !std::ptr::eq(*block, b) {
+                    return Err(c2::fault("C6_CONTEXT", Some(pos.pc)));
+                }
+                region = Some(c2::RegionRef { plan, quote: site });
+                (R::Region, T::Jump, a.span)
+            }
+            Term::Identity => (R::Identity, T::Identity, ROOT),
+            Term::Lt { left, right } => {
+                let index = |name: &String| {
+                    b.input
+                        .keys()
+                        .position(|n| n == name)
+                        .ok_or(c2::fault("C6_PREDICATE", Some(pos.pc)))
+                };
+                (
+                    R::FramePredicate,
+                    T::FrameLt {
+                        left: index(left)?,
+                        right: index(right)?,
+                    },
+                    ROOT,
+                )
+            }
+            Term::Head { max, .. } => (
+                R::Head,
+                T::LoopHead {
+                    max: *max,
+                    count_span: ROOT,
+                    max_span: ROOT,
+                },
+                ROOT,
+            ),
+            Term::Latch { .. } => (R::LoopLatch, T::PureLatch, ROOT),
+            Term::Call { .. } => {
+                call = Some(c2::CallRef {
+                    meta: self.call_meta(next_id)?,
+                    quote: self.site(i)?,
+                });
+                (R::Call, T::Call { callee: 1 }, ROOT)
+            }
+            Term::Return { .. } => {
+                call = Some(c2::CallRef {
+                    meta: self.call_meta(pos.call_id)?,
+                    quote: self.site(mid(self.spec.call))?,
+                });
+                (R::Return, T::Return, ROOT)
+            }
+            Term::Finish => (R::Finish, T::Finish, ROOT),
+        };
+        let mut edges = [None; 2];
+        for e in &b.edges {
+            let (scope_delta, release) = match e.role {
+                KindOfEdge::Enter => (1, c2::Release::PushFrame),
+                KindOfEdge::Continue => (-1, c2::Release::PopFrame),
+                _ => (0, c2::Release::KeepScope),
+            };
+            let slot = edges
+                .get_mut(e.ordinal)
+                .ok_or(c2::fault("C6_EDGE", Some(pos.pc)))?;
+            if slot.is_some() {
+                return Err(c2::fault("C6_EDGE", Some(pos.pc)));
+            }
+            *slot = Some(c2::StepEdge {
+                role: erole(e.role),
+                ordinal: e.ordinal,
+                target: cid(e.to),
+                scope_delta,
+                release,
+                span: Some(span),
+            });
+        }
+        let mut node = c2::Node::new(
+            c2::BlockMeta {
+                id: pos.pc,
+                role,
+                span: Some(span),
+                term,
+                edges,
+            },
+            region,
+        );
+        node.call = call;
+        node.frame = Some(c2::FrameMeta {
+            call_id: pos.call_id,
+            depth: pos.depth,
+            end: if i.def == 0 {
+                self.spec.finish.step
+            } else {
+                self.spec.child_end
+            },
+        });
+        Ok(node)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ProbePhase {
+    Entry,
+    BeforeCount,
+    AfterCount,
+    RegionEntry,
+    KernelBefore,
+    KernelAfter,
+    RegionBoundary,
+    Head,
+    BeforePredicate,
+    AfterPredicate,
+    BeforeEnter,
+    AfterEnter,
+    BeforeReturn,
+    AfterReturn,
+    BeforeLatch,
+    BeforeCommit,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Probe {
+    pub(super) phase: ProbePhase,
+    pub(super) instruction: Option<usize>,
+    pub(super) block: Option<c2::BlockId>,
+    pub(super) span: Span,
+    pub(super) iteration: u64,
+    pub(super) frame_call_id: usize,
+    pub(super) frame_depth: usize,
+    pub(super) occurrence: Option<usize>,
+    pub(super) entry_prefix: usize,
+    pub(super) active_frames: usize,
+    pub(super) kernels: usize,
+    pub(super) calls_started: usize,
+    pub(super) calls_completed: usize,
+    pub(super) latches: u64,
+    pub(super) regions: usize,
+    pub(super) predicates: usize,
+    pub(super) choice: Option<bool>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct MixedFailure {
+    pub(super) code: &'static str,
+    pub(super) span: Span,
+    pub(super) kernels_started: usize,
+    pub(super) origin: Probe,
+}
+type X<T> = Result<T, MixedFailure>;
+impl Probe {
+    fn error(self, code: &'static str, span: Span, k: usize) -> MixedFailure {
+        MixedFailure {
+            code,
+            span,
+            kernels_started: k,
+            origin: Probe {
+                span,
+                kernels: k,
+                ..self
+            },
+        }
+    }
+    fn failed(self, f: Failure) -> MixedFailure {
+        self.error(f.kind, f.span, f.kernels_started)
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Progress {
+    pub(super) kernels: usize,
+    pub(super) regions: usize,
+    pub(super) started: usize,
+    pub(super) returned: usize,
+    pub(super) latches: u64,
+    pub(super) predicates: usize,
+    pub(super) peak: u64,
+    pub(super) final_live: u64,
+    pub(super) edge_pairs: u64,
+    pub(super) edges: usize,
+    pub(super) max_depth: usize,
+    pub(super) frame_copy_bytes: u64,
+    pub(super) return_copy_bytes: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Context {
+    block: Option<c2::BlockId>,
+    span: Span,
+    iteration: u64,
+    frame: usize,
+    depth: usize,
+    occurrence: Option<usize>,
+    entry_prefix: usize,
+}
+impl Context {
+    fn static_root() -> Self {
+        Self {
+            block: None,
+            span: ROOT,
+            iteration: 0,
+            frame: 0,
+            depth: 0,
+            occurrence: None,
+            entry_prefix: 0,
+        }
+    }
+    fn node(b: &c2::BlockMeta, v: c2::Visit) -> M<Self> {
+        let f = v.function.ok_or(reject("C6_FRAME"))?;
+        Ok(Self {
+            block: Some(b.id),
+            span: b.span.unwrap_or(ROOT),
+            iteration: v.iteration,
+            frame: f.frame_call_id,
+            depth: f.frame_depth,
+            occurrence: f.occurrence,
+            entry_prefix: f.entry_prefix,
+        })
+    }
+    fn probe(self, phase: ProbePhase, p: Progress, frames: usize, choice: Option<bool>) -> Probe {
+        Probe {
+            phase,
+            instruction: None,
+            block: self.block,
+            span: self.span,
+            iteration: self.iteration,
+            frame_call_id: self.frame,
+            frame_depth: self.depth,
+            occurrence: self.occurrence,
+            entry_prefix: self.entry_prefix,
+            active_frames: frames,
+            kernels: p.kernels,
+            calls_started: p.started,
+            calls_completed: p.returned,
+            latches: p.latches,
+            regions: p.regions,
+            predicates: p.predicates,
+            choice,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Row {
+    Probe(Probe),
+    Transition {
+        event: c2::MixedTransition,
+        span: Span,
+    },
+    Abort(MixedFailure),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum CutKind {
+    BeforeBind,
+    AfterBind,
+    Enter,
+    Return,
+    Final,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub(super) struct CutHeader {
+    pub(super) live_bytes: u64,
+    pub(super) trace_index: u32,
+    pub(super) first: u32,
+    pub(super) count: u32,
+    pub(super) kernels: u32,
+    pub(super) kind: CutKind,
+    pub(super) def: u8,
+    pub(super) step: u8,
+    pub(super) iteration: u8,
+    pub(super) frames: u8,
+    pub(super) started: u8,
+    pub(super) returned: u8,
+    pub(super) latches: u8,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum Scope {
+    Fixed,
+    Frame,
+    Register,
+}
+#[derive(Clone, Copy)]
+pub(super) struct LiveRef<'a> {
+    pub(super) scope: Scope,
+    pub(super) frame_call_id: usize,
+    pub(super) slot: usize,
+    pub(super) value: &'a Arc<Value>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub(super) struct AliasRow {
+    pub(super) scope: Scope,
+    pub(super) frame_call_id: usize,
+    pub(super) slot: usize,
+    pub(super) handle_class: usize,
+    pub(super) backing_class: usize,
+    pub(super) offset_bytes: u64,
+    pub(super) full_cap: u64,
+    pub(super) rows: u64,
+    pub(super) cols: u64,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct MixedTrace {
+    pub(super) rows: Vec<Row>,
+    pub(super) cuts: Vec<CutHeader>,
+    pub(super) aliases: Vec<AliasRow>,
+    row_limit: usize,
+    cut_limit: usize,
+    alias_limit: usize,
+    max_h: usize,
+}
+impl MixedTrace {
+    fn initial() -> Self {
+        Self {
+            rows: Vec::with_capacity(4),
+            cuts: vec![],
+            aliases: vec![],
+            row_limit: 4,
+            cut_limit: 0,
+            alias_limit: 0,
+            max_h: 0,
+        }
+    }
+    fn reserve(&mut self, q: &MixedQuote) -> M<()> {
+        need(
+            std::mem::size_of::<Row>() <= 512
+                && std::mem::size_of::<CutHeader>() <= 32
+                && std::mem::size_of::<AliasRow>() <= 80,
+            "C6_TRACE_LIMIT",
+        )?;
+        self.row_limit = usize64(q.observer_rows)?;
+        self.cut_limit = usize64(q.census.cuts)?;
+        self.max_h = usize64(q.max_h)?;
+        self.alias_limit = self
+            .cut_limit
+            .checked_mul(self.max_h)
+            .ok_or(reject("C6_TRACE_LIMIT"))?;
+        need(
+            self.max_h <= 176 && self.rows.len() < self.row_limit,
+            "C6_TRACE_LIMIT",
+        )?;
+        self.rows
+            .try_reserve_exact(self.row_limit - self.rows.len())
+            .map_err(|_| reject("C6_TRACE_LIMIT"))?;
+        self.cuts
+            .try_reserve_exact(self.cut_limit)
+            .map_err(|_| reject("C6_TRACE_LIMIT"))?;
+        self.aliases
+            .try_reserve_exact(self.alias_limit)
+            .map_err(|_| reject("C6_TRACE_LIMIT"))?;
+        need(
+            self.rows.capacity() <= self.row_limit
+                && self.cuts.capacity() <= self.cut_limit
+                && self.aliases.capacity() <= self.alias_limit,
+            "C6_TRACE_LIMIT",
+        )
+    }
+    fn push(&mut self, row: Row) -> M<()> {
+        // One row is reserved for the relational abort; no allocation on replay.
+        let limit = self.row_limit - usize::from(!matches!(row, Row::Abort(_)));
+        need(
+            self.rows.len() < limit && self.rows.len() < self.rows.capacity(),
+            "C6_TRACE_LIMIT",
+        )?;
+        self.rows.push(row);
+        Ok(())
+    }
+}
+fn emit_probe(
+    trace: &RefCell<MixedTrace>,
+    callback: &mut impl FnMut(Probe) -> bool,
+    p: Probe,
+) -> X<()> {
+    trace
+        .borrow_mut()
+        .push(Row::Probe(p))
+        .map_err(|f| p.error(f.kind, f.span, p.kernels))?;
+    if callback(p) {
+        Err(p.error("R_CANCELLED", p.span, p.kernels))
+    } else {
+        Ok(())
+    }
+}
+fn tiny(n: usize) -> M<u8> {
+    u8::try_from(n).map_err(|_| reject("C6_TRACE_LIMIT"))
+}
+fn small(n: usize) -> M<u32> {
+    u32::try_from(n).map_err(|_| reject("C6_TRACE_LIMIT"))
+}
+#[derive(Clone, Copy)]
+struct CutPoint {
+    kind: CutKind,
+    origin: Probe,
+}
+fn cut(
+    trace: &RefCell<MixedTrace>,
+    observer: &mut impl FnMut(&CutHeader, &[LiveRef<'_>]),
+    fixed: &Ledger,
+    active: &[Session],
+    regs: &[Arc<Value>],
+    child: Option<usize>,
+    point: CutPoint,
+) -> M<u64> {
+    let CutPoint { kind, origin } = point;
+    let first_fixed = fixed.values.first().ok_or(reject("C6_ALIAS"))?;
+    let placeholder = LiveRef {
+        scope: Scope::Fixed,
+        frame_call_id: 0,
+        slot: 0,
+        value: &first_fixed.0,
+    };
+    let mut refs = [placeholder; 176];
+    let mut n = 0;
+    let mut add = |x| -> M<()> {
+        *refs.get_mut(n).ok_or(reject("C6_TRACE_LIMIT"))? = x;
+        n += 1;
+        Ok(())
+    };
+    for (i, h) in fixed.values.iter().enumerate() {
+        add(LiveRef {
+            scope: Scope::Fixed,
+            frame_call_id: 0,
+            slot: i,
+            value: &h.0,
+        })?;
+    }
+    for (i, f) in active.iter().enumerate() {
+        let id = if i == 0 {
+            0
+        } else {
+            child.ok_or(reject("C6_FRAME"))?
+        };
+        for (j, v) in f.bindings.values().enumerate() {
+            add(LiveRef {
+                scope: Scope::Frame,
+                frame_call_id: id,
+                slot: j,
+                value: v,
+            })?;
+        }
+    }
+    for (j, v) in regs.iter().enumerate() {
+        add(LiveRef {
+            scope: Scope::Register,
+            frame_call_id: child.unwrap_or(0),
+            slot: j,
+            value: v,
+        })?;
+    }
+    let live = live_numeric_backing(fixed, active, regs).map_err(host)?;
+    let mut t = trace.borrow_mut();
+    need(
+        n <= t.max_h
+            && t.cuts.len() < t.cut_limit
+            && t.aliases
+                .len()
+                .checked_add(n)
+                .is_some_and(|x| x <= t.alias_limit),
+        "C6_TRACE_LIMIT",
+    )?;
+    let start = t.aliases.len();
+    for i in 0..n {
+        let r = refs[i];
+        let mut handle = None;
+        let mut backing = None;
+        for (j, prev) in refs[..i].iter().enumerate() {
+            if handle.is_none() && Arc::ptr_eq(r.value, prev.value) {
+                handle = Some(t.aliases[start + j].handle_class);
+            }
+            if backing.is_none() && r.value.shares_dense_backing(prev.value) {
+                backing = Some(t.aliases[start + j].backing_class);
+            }
+            if handle.is_some() && backing.is_some() {
+                break;
+            }
+        }
+        let info = r
+            .value
+            .dense_backing_info(Policy::default())
+            .map_err(|_| reject("C6_ALIAS"))?;
+        let [rows, cols] = info.shape.axes() else {
+            return Err(reject("C6_ALIAS"));
+        };
+        t.aliases.push(AliasRow {
+            scope: r.scope,
+            frame_call_id: r.frame_call_id,
+            slot: r.slot,
+            handle_class: handle.unwrap_or(i),
+            backing_class: backing.unwrap_or(i),
+            offset_bytes: times(info.offset, 8)?,
+            full_cap: info.capacity,
+            rows: *rows,
+            cols: *cols,
+        });
+    }
+    let id = origin.block.ok_or(reject("C6_GRAPH"))?;
+    let header = CutHeader {
+        live_bytes: live,
+        trace_index: small(t.rows.len())?,
+        first: small(start)?,
+        count: small(n)?,
+        kernels: small(origin.kernels)?,
+        kind,
+        def: tiny(id.def)?,
+        step: tiny(id.step)?,
+        iteration: tiny(usize64(origin.iteration)?)?,
+        frames: tiny(active.len())?,
+        started: tiny(origin.calls_started)?,
+        returned: tiny(origin.calls_completed)?,
+        latches: tiny(usize64(origin.latches)?)?,
+    };
+    t.cuts.push(header);
+    drop(t);
+    observer(&header, &refs[..n]);
+    Ok(live)
+}
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct MixedReceipt {
+    pub(super) quote: MixedQuote,
+    pub(super) progress: Progress,
+    pub(super) storage: StorageReceipt,
+    pub(super) census_cuts: usize,
+    pub(super) census_candidates: usize,
+}
+#[derive(Debug)]
+pub(super) struct MixedResult {
+    pub(super) bindings: BTreeMap<String, Handle>,
+    pub(super) receipt: MixedReceipt,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct AttemptEvidence {
+    pub(super) progress: Progress,
+    pub(super) storage: StorageReceipt,
+}
+#[derive(Debug)]
+pub(super) struct Attempt {
+    pub(super) result: X<MixedResult>,
+    pub(super) trace: MixedTrace,
+    pub(super) evidence: Option<AttemptEvidence>,
+}
+
+struct Runner<'p, 'r, P, O> {
+    p: &'p MixedPlan,
+    requested: u64,
+    fixed: &'r Ledger,
+    quote: &'r MixedQuote,
+    active: Vec<Session>,
+    child: Option<usize>,
+    state: EvalState,
+    progress: Progress,
+    trace: &'r RefCell<MixedTrace>,
+    probe: &'r mut P,
+    observer: RefCell<&'r mut O>,
+    last: Cell<Probe>,
+    trace_fault: Cell<bool>,
+    committed: bool,
+}
+impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> Runner<'p, '_, P, O> {
+    fn context(&self, b: &c2::BlockMeta, v: c2::Visit) -> X<Context> {
+        Context::node(b, v).map_err(|f| self.last.get().failed(f))
+    }
+    fn failure(&self, c: Context, phase: ProbePhase, code: &'static str) -> MixedFailure {
+        c.probe(phase, self.progress, self.active.len(), None)
+            .error(code, ROOT, self.progress.kernels)
+    }
+    fn poll(&mut self, c: Context, phase: ProbePhase, choice: Option<bool>) -> X<()> {
+        let p = c.probe(phase, self.progress, self.active.len(), choice);
+        self.last.set(p);
+        if self.trace_fault.get() {
+            return Err(p.error("C6_TRACE_LIMIT", ROOT, p.kernels));
+        }
+        emit_probe(self.trace, self.probe, p)
+    }
+    fn block(&self, id: c2::BlockId) -> X<&'p Block> {
+        self.p
+            .stat
+            .graph
+            .block(mid(id))
+            .map_err(|f| self.last.get().failed(f))
+    }
+    fn rec_edge(&mut self, n: usize, origin: Probe) -> X<()> {
+        self.progress.edges = self
+            .progress
+            .edges
+            .checked_add(1)
+            .ok_or_else(|| origin.error("C6_CONTROL_LIMIT", ROOT, origin.kernels))?;
+        self.progress.edge_pairs = plus(
+            self.progress.edge_pairs,
+            num(n).map_err(|f| origin.failed(f))?,
+        )
+        .map_err(|f| origin.failed(f))?;
+        if self.progress.edge_pairs > self.quote.edge_pairs {
+            return Err(origin.error("C6_EDGE", ROOT, origin.kernels));
+        }
+        Ok(())
+    }
+    fn observe_live(&mut self, kind: CutKind, c: Context, phase: ProbePhase) -> X<u64> {
+        let p = c.probe(phase, self.progress, self.active.len(), None);
+        let live = cut(
+            self.trace,
+            &mut **self.observer.borrow_mut(),
+            self.fixed,
+            &self.active,
+            &[],
+            self.child,
+            CutPoint { kind, origin: p },
+        )
+        .map_err(|f| p.error(f.kind, f.span, p.kernels))?;
+        if live > self.quote.backing {
+            return Err(p.error("C6_BACKING_LIMIT", ROOT, p.kernels));
+        }
+        self.progress.peak = self.progress.peak.max(live);
+        self.progress.final_live = live;
+        Ok(live)
+    }
+    fn numeric(&mut self, n: &c2::Node<'_, Site<'p>>, v: c2::Visit) -> X<()> {
+        let c = self.context(&n.meta, v)?;
+        let r = n
+            .region
+            .as_ref()
+            .ok_or_else(|| self.failure(c, ProbePhase::RegionEntry, "C6_REGION"))?;
+        let Site::Numeric { block, plan, quote } = *r.quote else {
+            return Err(self.failure(c, ProbePhase::RegionEntry, "C6_REGION"));
+        };
+        if block.id != mid(n.meta.id)
+            || !std::ptr::eq(plan, r.plan)
+            || self.active.len() != c.depth + 1
+        {
+            return Err(self.failure(c, ProbePhase::RegionEntry, "C6_REGION"));
+        }
+        self.poll(c, ProbePhase::RegionEntry, None)?;
+        let prior = self.progress.kernels;
+        let progress = self.progress;
+        let frames = self.active.len();
+        let fixed = self.fixed;
+        let child = self.child;
+        let bound = self.quote.backing;
+        let trace = self.trace;
+        let callback = &mut *self.probe;
+        let observer = &self.observer;
+        let last = &self.last;
+        let probe_error = Cell::new(None);
+        // Existing VM invokes its real callback before and after each instruction.
+        // Count actual calls, distinguish parity, and never synthesize a post poll.
+        let vm_polls = Cell::new(0usize);
+        let kernel_prefix = Cell::new(prior);
+        let outcome = execute_numeric_region(
+            RegionRun {
+                plan,
+                limits: Limits::default(),
+                estimate: quote.estimate,
+                bounds: &quote.bounds,
+                prior,
+                lifetime: RegisterLifetime::Drop,
+            },
+            &mut self.state,
+            &mut self.active,
+            |span, k| {
+                let ordinal = vm_polls.get();
+                let at = ordinal / 2;
+                let after = ordinal % 2 == 1;
+                let phase = if after {
+                    ProbePhase::KernelAfter
+                } else {
+                    ProbePhase::KernelBefore
+                };
+                let p = Probe {
+                    span,
+                    kernels: k,
+                    instruction: Some(at),
+                    ..c.probe(phase, progress, frames, None)
+                };
+                last.set(p);
+                let Some(inst) = plan.inst.get(at) else {
+                    probe_error.set(Some(p.error("C6_VM_PROTOCOL", span, k)));
+                    return true;
+                };
+                let expected =
+                    kernel_prefix.get() + usize::from(after && !matches!(inst.op, Op::Input(_)));
+                if inst.span != span || expected != k {
+                    probe_error.set(Some(p.error("C6_VM_PROTOCOL", span, k)));
+                    return true;
+                }
+                if after {
+                    kernel_prefix.set(k);
+                }
+                vm_polls.set(ordinal + 1);
+                match emit_probe(trace, callback, p) {
+                    Ok(()) => false,
+                    Err(f) => {
+                        probe_error.set(Some(f));
+                        true
+                    }
+                }
+            },
+            |f| last.get().failed(f),
+            |active, regs, total| {
+                let p = Probe {
+                    kernels: total,
+                    ..c.probe(ProbePhase::RegionBoundary, progress, active.len(), None)
+                };
+                let live = cut(
+                    trace,
+                    &mut **observer.borrow_mut(),
+                    fixed,
+                    active,
+                    regs,
+                    child,
+                    CutPoint {
+                        kind: CutKind::BeforeBind,
+                        origin: p,
+                    },
+                )
+                .map_err(|f| p.error(f.kind, f.span, total))?;
+                if live > bound {
+                    return Err(p.error("C6_BACKING_LIMIT", ROOT, total));
+                }
+                Ok(live)
+            },
+            |active, peak, total| {
+                let p = Probe {
+                    kernels: total,
+                    ..c.probe(ProbePhase::RegionBoundary, progress, active.len(), None)
+                };
+                let frame = active
+                    .last()
+                    .ok_or_else(|| p.error("C6_FRAME", ROOT, total))?;
+                check_region_boundary(frame, &block.output, &quote.outputs, "C6_BOUNDARY")
+                    .map_err(|e| {
+                        p.error(
+                            e.code,
+                            Span {
+                                start: e.start,
+                                end: e.end,
+                            },
+                            total,
+                        )
+                    })?;
+                let live = cut(
+                    trace,
+                    &mut **observer.borrow_mut(),
+                    fixed,
+                    active,
+                    &[],
+                    child,
+                    CutPoint {
+                        kind: CutKind::AfterBind,
+                        origin: p,
+                    },
+                )
+                .map_err(|f| p.error(f.kind, f.span, total))?;
+                if live > peak || live > bound {
+                    return Err(p.error("C6_BACKING_LIMIT", ROOT, total));
+                }
+                Ok((peak, live))
+            },
+        );
+        let out = match outcome {
+            Ok(o) => o,
+            Err(f) => return Err(probe_error.get().unwrap_or(f)),
+        };
+        if out.registers.is_some()
+            || vm_polls.get() != 2 * plan.inst.len()
+            || kernel_prefix.get() != out.total_kernels
+        {
+            let p = Probe {
+                kernels: out.total_kernels,
+                ..c.probe(ProbePhase::RegionBoundary, progress, frames, None)
+            };
+            return Err(p.error("C6_VM_PROTOCOL", ROOT, out.total_kernels));
+        }
+        self.progress.kernels = out.total_kernels;
+        self.progress.regions += 1;
+        let (peak, live) = out.witness;
+        self.progress.peak = self.progress.peak.max(peak);
+        self.progress.final_live = live;
+        self.poll(c, ProbePhase::RegionBoundary, None)
+    }
+    fn normal_edge(&mut self, b: &c2::BlockMeta, role: c2::EdgeRole, v: c2::Visit) -> X<()> {
+        let c = self.context(b, v)?;
+        let p = c.probe(
+            self.last.get().phase,
+            self.progress,
+            self.active.len(),
+            None,
+        );
+        let source = self.block(b.id)?;
+        let e = source
+            .edges
+            .iter()
+            .find(|e| erole(e.role) == role)
+            .ok_or_else(|| p.error("C6_EDGE", ROOT, p.kernels))?;
+        let target = self
+            .p
+            .stat
+            .graph
+            .block(e.to)
+            .map_err(|f| p.error(f.kind, f.span, p.kernels))?;
+        if source.id.def != target.id.def
+            || e.maps.iter().any(|m| {
+                m.from.block != source.id
+                    || m.from.side != Side::Output
+                    || m.to.block != target.id
+                    || m.to.side != Side::Input
+                    || m.from.name != m.to.name
+            })
+        {
+            return Err(p.error("C6_EDGE", ROOT, p.kernels));
+        }
+        let frame = self
+            .active
+            .last()
+            .ok_or_else(|| p.error("C6_FRAME", ROOT, p.kernels))?;
+        check_region_boundary(frame, &target.input, &target.in_caps, "C6_EDGE").map_err(|e| {
+            p.error(
+                e.code,
+                Span {
+                    start: e.start,
+                    end: e.end,
+                },
+                p.kernels,
+            )
+        })?;
+        self.rec_edge(e.maps.len(), p)
+    }
+    fn enter_once(&mut self, n: &c2::Node<'_, Site<'p>>, v: c2::Visit) -> X<usize> {
+        let mut c = self.context(&n.meta, v)?;
+        let prior = self.progress.kernels;
+        c.entry_prefix = prior;
+        let id = c
+            .occurrence
+            .ok_or_else(|| self.failure(c, ProbePhase::BeforeEnter, "C6_CALL"))?;
+        let call = n
+            .call
+            .as_ref()
+            .ok_or_else(|| self.failure(c, ProbePhase::BeforeEnter, "C6_CALL"))?;
+        let Site::Call(b) = *call.quote else {
+            return Err(self.failure(c, ProbePhase::BeforeEnter, "C6_CALL"));
+        };
+        if b.id != mid(n.meta.id)
+            || c.depth != 0
+            || self.active.len() != 1
+            || self.child.is_some()
+            || id != self.progress.started + 1
+        {
+            return Err(self.failure(c, ProbePhase::BeforeEnter, "C6_CALL"));
+        }
+        self.poll(c, ProbePhase::BeforeEnter, None)?;
+        let p = c.probe(ProbePhase::BeforeEnter, self.progress, 1, None);
+        let Term::Call { args, formals, .. } = &b.term else {
+            return Err(p.error("C6_CALL", ROOT, prior));
+        };
+        let e = b
+            .edges
+            .iter()
+            .find(|e| e.role == KindOfEdge::Enter)
+            .ok_or_else(|| p.error("C6_EDGE", ROOT, prior))?;
+        let dest = self
+            .p
+            .stat
+            .graph
+            .block(e.to)
+            .map_err(|f| p.error(f.kind, f.span, prior))?;
+        if e.maps.len() != formals.len() || args.len() != formals.len() {
+            return Err(p.error("C6_CALL", ROOT, prior));
+        }
+        let parent = self
+            .active
+            .last()
+            .ok_or_else(|| p.error("C6_FRAME", ROOT, prior))?;
+        let mut child = Session {
+            bindings: BTreeMap::new(),
+        };
+        for ((arg, formal), m) in args.iter().zip(formals).zip(&e.maps) {
+            if m.from.block != b.id
+                || m.from.side != Side::Input
+                || m.from.name != *arg
+                || m.to.block != dest.id
+                || m.to.side != Side::Input
+                || m.to.name != *formal
+            {
+                return Err(p.error("C6_EDGE", ROOT, prior));
+            }
+            let x = parent
+                .bindings
+                .get(arg)
+                .ok_or_else(|| p.error("C6_CALL", ROOT, prior))?;
+            if child.bindings.insert(formal.clone(), x.clone()).is_some() {
+                return Err(p.error("C6_CALL", ROOT, prior));
+            }
+            if !Arc::ptr_eq(&child.bindings[formal], x) {
+                return Err(p.error("C6_COPY", ROOT, prior));
+            }
+        }
+        check_region_boundary(&child, &dest.input, &dest.in_caps, "C6_CALL")
+            .map_err(|e| p.error(e.code, ROOT, prior))?;
+        self.active.push(child);
+        self.child = Some(id);
+        self.progress.started += 1;
+        self.progress.max_depth = self.progress.max_depth.max(1);
+        self.observe_live(CutKind::Enter, c, ProbePhase::AfterEnter)?;
+        self.poll(c, ProbePhase::AfterEnter, None)?;
+        self.rec_edge(
+            e.maps.len(),
+            c.probe(ProbePhase::AfterEnter, self.progress, 2, None),
+        )?;
+        Ok(prior)
+    }
+    fn return_once(&mut self, n: &c2::Node<'_, Site<'p>>, v: c2::Visit, prior: usize) -> X<()> {
+        let c = self.context(&n.meta, v)?;
+        let call = n
+            .call
+            .as_ref()
+            .ok_or_else(|| self.failure(c, ProbePhase::BeforeReturn, "C6_RETURN"))?;
+        let Site::Call(b) = *call.quote else {
+            return Err(self.failure(c, ProbePhase::BeforeReturn, "C6_RETURN"));
+        };
+        if c.depth != 1
+            || c.entry_prefix != prior
+            || self.active.len() != 2
+            || self.child != Some(c.frame)
+            || c.occurrence != Some(c.frame)
+            || self.progress.returned >= self.progress.started
+        {
+            return Err(self.failure(c, ProbePhase::BeforeReturn, "C6_RETURN"));
+        }
+        self.poll(c, ProbePhase::BeforeReturn, None)?;
+        let p = c.probe(ProbePhase::BeforeReturn, self.progress, 2, None);
+        let Term::Call {
+            target,
+            ret,
+            child_return,
+            ..
+        } = &b.term
+        else {
+            return Err(p.error("C6_RETURN", ROOT, p.kernels));
+        };
+        if *child_return != mid(n.meta.id) {
+            return Err(p.error("C6_RETURN", ROOT, p.kernels));
+        }
+        let child_block = self.block(n.meta.id)?;
+        let e = b
+            .edges
+            .iter()
+            .find(|e| e.role == KindOfEdge::Continue)
+            .ok_or_else(|| p.error("C6_EDGE", ROOT, p.kernels))?;
+        let next = self
+            .p
+            .stat
+            .graph
+            .block(e.to)
+            .map_err(|f| p.error(f.kind, f.span, p.kernels))?;
+        let child = self
+            .active
+            .last()
+            .ok_or_else(|| p.error("C6_FRAME", ROOT, p.kernels))?;
+        let returned = child
+            .bindings
+            .get(ret)
+            .ok_or_else(|| p.error("C6_RETURN", ROOT, p.kernels))?
+            .clone();
+        let d = *child_block
+            .output
+            .get(ret)
+            .ok_or_else(|| p.error("C6_RETURN", ROOT, p.kernels))?;
+        let cap = *child_block
+            .out_caps
+            .get(ret)
+            .ok_or_else(|| p.error("C6_RETURN", ROOT, p.kernels))?;
+        verify_handle(
+            &Handle(returned.clone()),
+            Guard {
+                d,
+                cap,
+                view: d.shape.axes()[1] == 1,
+            },
+        )
+        .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
+        // Exact admitted mapping: returned target from child, every other
+        // destination from the suspended parent. Only target is overwritten.
+        let mut found = false;
+        for m in &e.maps {
+            if m.to.block != next.id || m.to.side != Side::Input {
+                return Err(p.error("C6_EDGE", ROOT, p.kernels));
+            }
+            if m.to.name == *target {
+                if found
+                    || m.from.block != *child_return
+                    || m.from.side != Side::Output
+                    || m.from.name != *ret
+                {
+                    return Err(p.error("C6_EDGE", ROOT, p.kernels));
+                }
+                found = true;
+            } else if m.from.block != b.id
+                || m.from.side != Side::Input
+                || m.from.name != m.to.name
+                || !self.active[0].bindings.contains_key(&m.from.name)
+            {
+                return Err(p.error("C6_EDGE", ROOT, p.kernels));
+            }
+        }
+        if !found {
+            return Err(p.error("C6_RETURN", ROOT, p.kernels));
+        }
+        drop(
+            self.active
+                .pop()
+                .ok_or_else(|| p.error("C6_FRAME", ROOT, p.kernels))?,
+        );
+        self.child = None;
+        let parent = self
+            .active
+            .last_mut()
+            .ok_or_else(|| p.error("C6_FRAME", ROOT, p.kernels))?;
+        parent.bindings.insert(target.clone(), returned.clone());
+        if !Arc::ptr_eq(&parent.bindings[target], &returned) {
+            return Err(p.error("C6_COPY", ROOT, p.kernels));
+        }
+        drop(returned);
+        check_region_boundary(parent, &b.output, &b.out_caps, "C6_RETURN")
+            .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
+        check_region_boundary(parent, &next.input, &next.in_caps, "C6_EDGE")
+            .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
+        // Frozen order: post-pop census before calls_completed increment.
+        self.observe_live(CutKind::Return, c, ProbePhase::AfterReturn)?;
+        self.progress.returned += 1;
+        self.poll(c, ProbePhase::AfterReturn, None)?;
+        self.rec_edge(
+            e.maps.len(),
+            c.probe(ProbePhase::AfterReturn, self.progress, 1, None),
+        )
+    }
+}
+
+fn wrapped<T>(x: X<T>) -> c2::Result<T, MixedFailure> {
+    x.map_err(c2::DispatchError::Legacy)
+}
+impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> c2::Hooks
+    for Runner<'p, '_, P, O>
+{
+    type Quote = Site<'p>;
+    type Bank = ();
+    type Output = ();
+    type RouteError = MixedFailure;
+    fn region(
+        &mut self,
+        n: &c2::Node<'_, Self::Quote>,
+        v: c2::Visit,
+    ) -> c2::Result<(), MixedFailure> {
+        wrapped(self.numeric(n, v))
+    }
+    fn predicate(
+        &mut self,
+        b: &c2::BlockMeta,
+        _left: usize,
+        _right: usize,
+        _bank: (),
+    ) -> c2::Result<bool, MixedFailure> {
+        Err(c2::DispatchError::Internal(c2::fault(
+            "C6_CONTEXT",
+            Some(b.id),
+        )))
+    }
+    fn jump(&mut self, _b: &c2::BlockMeta, _bank: ()) -> c2::Result<(), MixedFailure> {
+        Ok(())
+    }
+    fn finish(&mut self, b: &c2::BlockMeta, _bank: ()) -> c2::Result<(), MixedFailure> {
+        Err(c2::DispatchError::Internal(c2::fault(
+            "C6_CONTEXT",
+            Some(b.id),
+        )))
+    }
+    fn frame_lt(
+        &mut self,
+        b: &c2::BlockMeta,
+        left: usize,
+        right: usize,
+        v: c2::Visit,
+    ) -> c2::Result<bool, MixedFailure> {
+        wrapped((|| {
+            let c = self.context(b, v)?;
+            self.poll(c, ProbePhase::BeforePredicate, None)?;
+            let p = c.probe(
+                ProbePhase::BeforePredicate,
+                self.progress,
+                self.active.len(),
+                None,
+            );
+            let block = self.block(b.id)?;
+            let Term::Lt {
+                left: lname,
+                right: rname,
+            } = &block.term
+            else {
+                return Err(p.error("C6_PREDICATE", ROOT, p.kernels));
+            };
+            let frame = self
+                .active
+                .last()
+                .ok_or_else(|| p.error("C6_FRAME", ROOT, p.kernels))?;
+            let (a, av) = frame
+                .bindings
+                .iter()
+                .nth(left)
+                .ok_or_else(|| p.error("C6_PREDICATE", ROOT, p.kernels))?;
+            let (z, zv) = frame
+                .bindings
+                .iter()
+                .nth(right)
+                .ok_or_else(|| p.error("C6_PREDICATE", ROOT, p.kernels))?;
+            if a != lname || z != rname {
+                return Err(p.error("C6_PREDICATE", ROOT, p.kernels));
+            }
+            let choice = control::scalar(av, ROOT)
+                .map_err(|f| p.error(f.kind, f.span, p.kernels))?
+                < control::scalar(zv, ROOT).map_err(|f| p.error(f.kind, f.span, p.kernels))?;
+            self.progress.predicates += 1;
+            self.poll(c, ProbePhase::AfterPredicate, Some(choice))?;
+            Ok(choice)
+        })())
+    }
+    fn pure_identity(&mut self, b: &c2::BlockMeta, v: c2::Visit) -> c2::Result<(), MixedFailure> {
+        wrapped((|| {
+            let c = self.context(b, v)?;
+            if self.trace_fault.get() {
+                return Err(self.failure(c, self.last.get().phase, "C6_TRACE_LIMIT"));
+            }
+            if self.block(b.id)?.term != Term::Identity {
+                return Err(self.failure(c, self.last.get().phase, "C6_CONTEXT"));
+            }
+            Ok(())
+        })())
+    }
+    fn mixed_head(&mut self, b: &c2::BlockMeta, v: c2::Visit) -> c2::Result<(), MixedFailure> {
+        wrapped((|| {
+            let c = self.context(b, v)?;
+            if c.iteration != 0 || v.completed != self.progress.latches {
+                return Err(self.failure(c, ProbePhase::Head, "C6_HEAD"));
+            }
+            self.poll(c, ProbePhase::Head, None)
+        })())
+    }
+    fn pure_latch(&mut self, b: &c2::BlockMeta, v: c2::Visit) -> c2::Result<(), MixedFailure> {
+        wrapped((|| {
+            let c = self.context(b, v)?;
+            if self.child.is_some()
+                || self.active.len() != 1
+                || v.completed != self.progress.latches
+                || c.iteration != self.progress.latches + 1
+            {
+                return Err(self.failure(c, ProbePhase::BeforeLatch, "C6_LATCH"));
+            }
+            self.poll(c, ProbePhase::BeforeLatch, None)
+        })())
+    }
+    fn mixed_edge(
+        &mut self,
+        b: &c2::BlockMeta,
+        role: c2::EdgeRole,
+        v: c2::Visit,
+    ) -> c2::Result<(), MixedFailure> {
+        if self.trace_fault.get() {
+            return wrapped(Err(self.last.get().error(
+                "C6_TRACE_LIMIT",
+                ROOT,
+                self.progress.kernels,
+            )));
+        }
+        wrapped(self.normal_edge(b, role, v))
+    }
+    fn mixed_latched(&mut self, completed: u64) -> c2::Result<(), MixedFailure> {
+        if completed != self.progress.latches + 1 || completed > self.requested {
+            return wrapped(Err(self.last.get().error(
+                "C6_LATCH",
+                ROOT,
+                self.progress.kernels,
+            )));
+        }
+        self.progress.latches = completed;
+        Ok(())
+    }
+    fn enter(
+        &mut self,
+        n: &c2::Node<'_, Self::Quote>,
+        v: c2::Visit,
+    ) -> c2::Result<usize, MixedFailure> {
+        wrapped(self.enter_once(n, v))
+    }
+    fn return_call(
+        &mut self,
+        n: &c2::Node<'_, Self::Quote>,
+        v: c2::Visit,
+        prior: usize,
+    ) -> c2::Result<(), MixedFailure> {
+        wrapped(self.return_once(n, v, prior))
+    }
+    fn finish_control(&mut self, b: &c2::BlockMeta) -> c2::Result<(), MixedFailure> {
+        wrapped((|| {
+            let c = Context {
+                block: Some(b.id),
+                span: ROOT,
+                ..Context::static_root()
+            };
+            let p = c.probe(
+                ProbePhase::BeforeCommit,
+                self.progress,
+                self.active.len(),
+                None,
+            );
+            if self.trace_fault.get() {
+                return Err(p.error("C6_TRACE_LIMIT", ROOT, p.kernels));
+            }
+            if self.committed
+                || self.active.len() != 1
+                || self.child.is_some()
+                || self.progress.latches != self.requested
+                || self.progress.started != self.progress.returned
+                || self.progress.predicates as u64 != self.requested
+                || mid(b.id) != self.p.stat.finish
+            {
+                return Err(p.error("C6_FINISH", ROOT, p.kernels));
+            }
+            let block = self.block(b.id)?;
+            check_region_boundary(&self.active[0], &block.input, &block.in_caps, "C6_FINISH")
+                .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
+            self.observe_live(CutKind::Final, c, ProbePhase::BeforeCommit)?;
+            self.poll(c, ProbePhase::BeforeCommit, None)?;
+            self.committed = true;
+            Ok(())
+        })())
+    }
+    fn function_progress(&self) -> c2::FunctionProgress {
+        c2::FunctionProgress {
+            calls_started: self.progress.started,
+            calls_completed: self.progress.returned,
+            regions: self.progress.regions,
+            active_frames: self.active.len(),
+        }
+    }
+    fn kernels(&self) -> usize {
+        self.progress.kernels
+    }
+    fn completed(&self) -> u64 {
+        self.progress.latches
+    }
+    fn mixed_trace(&self, event: c2::MixedTransition) {
+        // Observed at the actual common drive seam. A trace capacity fault
+        // prevents any subsequent hook, and is checked after Finish as well.
+        if self.trace_fault.get() {
+            return;
+        }
+        let span = match self.p.stat.graph.block(mid(event.transition.block)) {
+            Ok(b) => match b.term {
+                Term::Numeric(a) => a.span,
+                _ => ROOT,
+            },
+            Err(_) => {
+                self.trace_fault.set(true);
+                return;
+            }
+        };
+        let source = event.source;
+        let c = Context {
+            block: Some(event.transition.block),
+            span,
+            iteration: event.iteration,
+            frame: source.frame_call_id,
+            depth: source.frame_depth,
+            occurrence: source.occurrence,
+            entry_prefix: source.entry_prefix,
+        };
+        self.last.set(c.probe(
+            self.last.get().phase,
+            self.progress,
+            self.active.len(),
+            None,
+        ));
+        if self
+            .trace
+            .borrow_mut()
+            .push(Row::Transition { event, span })
+            .is_err()
+        {
+            self.trace_fault.set(true);
+        }
+    }
+}
+/// The only test runtime entry. Static admission precedes one actual common
+/// driver invocation. Output Session is moved only after a successful Finish
+/// event; no intermediate result handles or receipt escape on any failure.
+pub(super) fn run_mixed(
+    p: &MixedPlan,
+    values: &[(String, Handle)],
+    limits: JobLimits,
+    control_limits: ControlLimits,
+    probe: &mut impl FnMut(Probe) -> bool,
+    observer: &mut impl FnMut(&CutHeader, &[LiveRef<'_>]),
+) -> Attempt {
+    let trace = RefCell::new(MixedTrace::initial());
+    let evidence = Cell::new(None);
+    let last =
+        Cell::new(Context::static_root().probe(ProbePhase::Entry, Progress::default(), 0, None));
+    let result = (|| -> X<MixedResult> {
+        let pre_error = Cell::new(None);
+        let a = admit_mixed(p, values, limits, control_limits, &mut |phase| {
+            let phase = match phase {
+                StaticPhase::Entry => ProbePhase::Entry,
+                StaticPhase::BeforeCount => ProbePhase::BeforeCount,
+                StaticPhase::AfterCount => ProbePhase::AfterCount,
+            };
+            let point = Context::static_root().probe(phase, Progress::default(), 0, None);
+            last.set(point);
+            match emit_probe(&trace, probe, point) {
+                Ok(()) => false,
+                Err(e) => {
+                    pre_error.set(Some(e));
+                    true
+                }
+            }
+        })
+        .map_err(|f| pre_error.get().unwrap_or_else(|| last.get().failed(f)))?;
+        trace
+            .borrow_mut()
+            .reserve(&a.quote)
+            .map_err(|f| last.get().failed(f))?;
+        let view = MixedView::new(&a).map_err(|f| last.get().failed(f))?;
+        let Admission {
+            plan,
+            requested,
+            base,
+            fixed,
+            quote,
+        } = a;
+        let mut active = Vec::new();
+        active
+            .try_reserve_exact(2)
+            .map_err(|_| last.get().error("C6_TRACE_LIMIT", ROOT, 0))?;
+        if active.capacity() != 2 {
+            return Err(last.get().error("C6_TRACE_LIMIT", ROOT, 0));
+        }
+        active.push(base);
+        let mut runner = Runner {
+            p: plan,
+            requested,
+            fixed: &fixed,
+            quote: &quote,
+            active,
+            child: None,
+            state: EvalState {
+                bounds: vec![],
+                resident: limits.resident_bytes,
+                storage: StorageReceipt::default(),
+                sparse: None,
+            },
+            progress: Progress {
+                peak: fixed.bytes,
+                final_live: fixed.bytes,
+                ..Progress::default()
+            },
+            trace: &trace,
+            probe,
+            observer: RefCell::new(observer),
+            last,
+            trace_fault: Cell::new(false),
+            committed: false,
+        };
+        let driven = c2::drive(&view, &mut runner);
+        evidence.set(Some(AttemptEvidence {
+            progress: runner.progress,
+            storage: runner.state.storage,
+        }));
+        match driven {
+            Ok(()) => {}
+            Err(c2::DispatchError::Legacy(e)) => return Err(e),
+            Err(c2::DispatchError::Internal(e)) => {
+                let mut origin = runner.last.get();
+                if let Some(id) = e.block {
+                    origin.block = Some(id);
+                    origin.span = match runner.p.stat.graph.block(mid(id)) {
+                        Ok(b) => match b.term {
+                            Term::Numeric(a) => a.span,
+                            _ => ROOT,
+                        },
+                        Err(_) => ROOT,
+                    };
+                }
+                return Err(origin.error(e.code, origin.span, runner.progress.kernels));
+            }
+        }
+        let origin = runner.last.get();
+        if runner.trace_fault.get()
+            || !runner.committed
+            || runner.active.len() != 1
+            || runner.child.is_some()
+        {
+            return Err(origin.error("C6_FINISH", ROOT, runner.progress.kernels));
+        }
+        let final_frame = runner
+            .active
+            .pop()
+            .ok_or_else(|| origin.error("C6_FINISH", ROOT, runner.progress.kernels))?;
+        let progress = runner.progress;
+        let storage = runner.state.storage;
+        let t = trace.borrow();
+        let census_cuts = t.cuts.len();
+        let census_candidates = t.cuts.iter().try_fold(0usize, |n, c| {
+            usize::try_from(c.count)
+                .ok()
+                .and_then(|x| x.checked_sub(fixed.values.len()))
+                .and_then(|m| n.checked_add(m))
+                .ok_or_else(|| origin.error("C6_TRACE_LIMIT", ROOT, progress.kernels))
+        })?;
+        drop(t);
+        drop(runner);
+        let bindings = final_frame
+            .bindings
+            .into_iter()
+            .map(|(n, v)| (n, Handle(v)))
+            .collect();
+        Ok(MixedResult {
+            bindings,
+            receipt: MixedReceipt {
+                quote,
+                progress,
+                storage,
+                census_cuts,
+                census_candidates,
+            },
+        })
+    })();
+    let result = match result {
+        Ok(r) => Ok(r),
+        Err(e) => {
+            // The reservation includes one relational abort row even when
+            // failure occurs at the last probe. Never append a fake finish.
+            if trace.borrow_mut().push(Row::Abort(e)).is_err() {
+                Err(e.origin.error("C6_TRACE_LIMIT", ROOT, e.kernels_started))
+            } else {
+                Err(e)
+            }
+        }
+    };
+    Attempt {
+        result,
+        trace: trace.into_inner(),
+        evidence: evidence.get(),
+    }
+}

@@ -1,5 +1,7 @@
 # Numveris / RUAT · E0c typed control graph and scheduler
 
+> **2026-12-27 C6b/C6c:** the [actual shared-driver test-only qualification](NV-A03E0C-C6B-MIXED-EXECUTION.md) corrected the historical C6a observer budget from the original VM double callback and [exhaustively checked cancellation and recovery](NV-A03E0C-C6C-EXHAUSTIVE-CANCEL.md) in the frozen profile. The existing production route remains unchanged. C7 public mixed access is not open; see the [proposed public host gates](NV-A03E0C-C7-PUBLIC-MIXED-DESIGN.md) for the compile-once boundary and real acceptance targets.
+
 > **2026-12-27 gate update:** [C6a static mixed qualification](NV-A03E0C-C6A-STATIC-MIXED.md) has passed its bounded static tests and independently derived abstract resource checks. This does not change the shared C5 production driver or prove C6b mixed execution, actual runtime traces, or C6c cancellation/rollback. C7 remains closed.
 
 **Independent architecture review · 27 December 2026 UTC · proposed engineering design · no implementation or release decision**

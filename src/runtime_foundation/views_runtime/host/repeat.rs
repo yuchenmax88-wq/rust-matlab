@@ -1026,7 +1026,11 @@ fn project_c1_repeat<'a>(
                 c2::Terminator::Jump => Term::Jump,
                 c2::Terminator::Finish => Term::Finish,
                 c2::Terminator::Lt { left, right } => Term::Lt { left, right },
-                c2::Terminator::Call { .. } | c2::Terminator::Return => {
+                c2::Terminator::Call { .. }
+                | c2::Terminator::Return
+                | c2::Terminator::FrameLt { .. }
+                | c2::Terminator::Identity
+                | c2::Terminator::PureLatch => {
                     unreachable!("repeat directory")
                 }
             };

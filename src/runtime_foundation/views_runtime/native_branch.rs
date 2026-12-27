@@ -586,7 +586,10 @@ fn project_c1_branch<'a>(
                 super::c2::Terminator::LoopHead { .. }
                 | super::c2::Terminator::Latch
                 | super::c2::Terminator::Call { .. }
-                | super::c2::Terminator::Return => {
+                | super::c2::Terminator::Return
+                | super::c2::Terminator::FrameLt { .. }
+                | super::c2::Terminator::Identity
+                | super::c2::Terminator::PureLatch => {
                     return Err(refuse("C1_ROLE", Some(m.id)));
                 }
             };
