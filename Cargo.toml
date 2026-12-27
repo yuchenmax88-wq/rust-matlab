@@ -26,3 +26,7 @@ opt-level = 3
 [[example]]
 name = "typed_replay"
 required-features = ["runtime-foundation-experimental"]
+
+[[example]]
+name = "typed_repeat"
+required-features = ["runtime-foundation-experimental"]

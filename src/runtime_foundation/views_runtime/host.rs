@@ -541,6 +541,13 @@ fn verify_handle(h: &Handle, g: Guard) -> H<()> {
     Ok(())
 }
 fn bind(p: &HostPlan, values: &[(String, Handle)], skip: Option<&str>) -> H<Session> {
+    bind_guards(&p.guards, values, skip)
+}
+fn bind_guards(
+    guards: &BTreeMap<String, Guard>,
+    values: &[(String, Handle)],
+    skip: Option<&str>,
+) -> H<Session> {
     if values.len() > 128 {
         return Err(bad("R_A03B_BINDINGS"));
     }
@@ -552,11 +559,11 @@ fn bind(p: &HostPlan, values: &[(String, Handle)], skip: Option<&str>) -> H<Sess
         if Some(name.as_str()) == skip {
             return Err(bad("R_A03B_BINDINGS"));
         }
-        let g = p.guards.get(name).ok_or_else(|| bad("R_A03B_BINDINGS"))?;
+        let g = guards.get(name).ok_or_else(|| bad("R_A03B_BINDINGS"))?;
         verify_handle(h, *g)?;
         m.insert(name.clone(), h.0.clone());
     }
-    if p.guards
+    if guards
         .keys()
         .filter(|n| Some(n.as_str()) != skip)
         .any(|n| !m.contains_key(n))
@@ -775,7 +782,7 @@ pub struct EvidenceRequest {
     pub names: EvidenceNames,
     pub limits: JobLimits,
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Ledger {
     values: Vec<Handle>,
     bytes: u64,
@@ -2028,3 +2035,6 @@ mod tests {
         );
     }
 }
+
+mod repeat;
+pub use repeat::{RepeatError, RepeatPlan, RepeatReceipt, RepeatResult, execute_repeat};

@@ -810,3 +810,193 @@ fn runtime_r7_literal_branch_aggregate_bound() {
     let e = verify_branch(&p, &base, l).unwrap_err();
     assert_eq!((e.kind, e.kernels_started), ("R_IR_LITERAL", 0));
 }
+
+#[cfg(feature = "runtime-foundation-experimental")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RepeatMeta {
+    pub(super) count: String,
+    pub(super) count_span: Span,
+    pub(super) max: u64,
+    pub(super) max_span: Span,
+    pub(super) header: Span,
+    pub(super) end: Span,
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+struct RepeatAst {
+    pre: Vec<Stmt>,
+    body: Vec<Stmt>,
+    post: Vec<Stmt>,
+    meta: RepeatMeta,
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+fn parse_repeat(source: &str) -> R<RepeatAst> {
+    let mut p = Parser {
+        tokens: lex(source)?,
+        at: 0,
+    };
+    let mut count = 0;
+    let pre = assignments(&mut p, Some("repeat"), &mut count)?;
+    let start = p.next()?.span.start;
+    p.expect(&Tok::LP)?;
+    let t = p.next()?;
+    let Tok::Name(name) = t.kind else {
+        return Err(err("R_A03C_COUNT", t.span));
+    };
+    let count_span = t.span;
+    p.expect(&Tok::Comma)?;
+    let t = p.next()?;
+    let max_span = t.span;
+    let raw = source
+        .get(max_span.start..max_span.end)
+        .ok_or(err("R_A03C_MAX", max_span))?;
+    if !matches!(t.kind, Tok::Num(_))
+        || raw.is_empty()
+        || !raw.bytes().all(|b| b.is_ascii_digit())
+        || (raw.len() > 1 && raw.starts_with('0'))
+    {
+        return Err(err("R_A03C_MAX", max_span));
+    }
+    let max = raw
+        .parse::<u64>()
+        .ok()
+        .filter(|n| *n <= 64)
+        .ok_or(err("R_A03C_MAX", max_span))?;
+    let header = Span {
+        start,
+        end: p.expect(&Tok::RP)?.span.end,
+    };
+    separator(&mut p, header)?;
+    let body = assignments(&mut p, Some("end"), &mut count)?;
+    let end = p.next()?.span;
+    if p.peek().is_some() {
+        separator(&mut p, end)?;
+    }
+    let post = assignments(&mut p, None, &mut count)?;
+    if body.is_empty() {
+        return Err(err("R_A03C_SYNTAX", header));
+    }
+    if pre.iter().chain(&body).chain(&post).any(|s| s.name == name) {
+        return Err(err("R_A03C_READONLY", count_span));
+    }
+    Ok(RepeatAst {
+        pre,
+        body,
+        post,
+        meta: RepeatMeta {
+            count: name,
+            count_span,
+            max,
+            max_span,
+            header,
+            end,
+        },
+    })
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+#[derive(Clone, Debug)]
+pub(super) struct RepeatRegions {
+    pub(super) source: String,
+    pub(super) source_digest: [u8; 32],
+    pub(super) meta: RepeatMeta,
+    pub(super) pre: Plan,
+    pub(super) body: Plan,
+    pub(super) post: Plan,
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+pub(super) fn compile_repeat_regions(source: &str, inputs: &Sig, l: Limits) -> R<RepeatRegions> {
+    let a = parse_repeat(source)?;
+    if !inputs.get(&a.meta.count).copied().is_some_and(scalar_desc) {
+        return Err(err("R_A03C_COUNT", a.meta.count_span));
+    }
+    let (pre, _) = region(source, inputs, a.pre, None, l, 7)?;
+    let entry = output(&pre)?;
+    let (body, _) = region(source, &entry, a.body, None, l, 7)?;
+    // Post uses loop-entry descriptors, including zero-trip. Verify each body bind separately below.
+    let (post, _) = region(source, &entry, a.post, None, l, 7)?;
+    let r = RepeatRegions {
+        source: source.to_owned(),
+        source_digest: crate::content_digest::sha256_direct(source.as_bytes()),
+        meta: a.meta,
+        pre,
+        body,
+        post,
+    };
+    verify_repeat_source(&r, inputs)?;
+    Ok(r)
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+pub(super) fn verify_repeat_source(r: &RepeatRegions, inputs: &Sig) -> R<()> {
+    if r.source.len() > 128 * 1024
+        || !r.source.is_ascii()
+        || r.source_digest != crate::content_digest::sha256_direct(r.source.as_bytes())
+    {
+        return Err(err("R_A03C_CAPABILITY", ROOT));
+    }
+    let a = parse_repeat(&r.source)?;
+    if a.meta != r.meta {
+        return Err(err("R_A03C_CAPABILITY", r.meta.header));
+    }
+    if !inputs.get(&r.meta.count).copied().is_some_and(scalar_desc) {
+        return Err(err("R_A03C_COUNT", r.meta.count_span));
+    }
+    let mut instructions = 1;
+    let mut binds = 0;
+    let mut words = 1; // repeat control plus one inline MAX word
+    for (p, ast, start, end) in [
+        (&r.pre, &a.pre, 0, r.meta.header.start),
+        (&r.body, &a.body, r.meta.header.end, r.meta.end.start),
+        (&r.post, &a.post, r.meta.end.end, r.source.len()),
+    ] {
+        if p.inst.len() > 4096
+            || p.binds.len() > 512
+            || p.inputs.len() > 128
+            || p.version != 7
+            || p.source != r.source
+            || p.source_digest != r.source_digest
+            || p.seal != fingerprint(p)
+            || !p
+                .binds
+                .iter()
+                .map(|(n, _)| n)
+                .eq(ast.iter().map(|s| &s.name))
+            || p.inst.iter().any(|i| {
+                if matches!(i.op, Op::Input(_)) {
+                    i.span != ROOT
+                } else {
+                    i.span.start < start || i.span.end > end || i.span.start >= i.span.end
+                }
+            })
+        {
+            return Err(err("R_A03C_CAPABILITY", r.meta.header));
+        }
+        if p.binds.iter().any(|(n, _)| n == &r.meta.count) {
+            return Err(err("R_A03C_READONLY", r.meta.count_span));
+        }
+        instructions = checked_add(instructions, p.inst.len() as u64, ROOT)?;
+        binds = checked_add(binds, p.binds.len() as u64, ROOT)?;
+        words = checked_add(words, literal_words(p)?, ROOT)?;
+    }
+    if instructions > 4096 || binds > 512 || r.body.binds.is_empty() {
+        return Err(err("R_A03C_CAPABILITY", r.meta.header));
+    }
+    if words > MAX_LITERAL_WORDS {
+        return Err(err("R_IR_LITERAL", r.meta.max_span));
+    }
+    if r.pre.inputs != vector(inputs) {
+        return Err(err("R_A03C_CAPABILITY", ROOT));
+    }
+    let entry = output(&r.pre)?;
+    for (n, i) in &r.body.binds {
+        let d = reg(&r.body.inst, *i, ROOT)?;
+        if entry.get(n) != Some(&d.desc) {
+            return Err(err("R_A03C_CARRY", d.span));
+        }
+    }
+    if r.body.inputs != vector(&entry)
+        || r.post.inputs != vector(&entry)
+        || output(&r.body)? != entry
+    {
+        return Err(err("R_A03C_CARRY", r.meta.header));
+    }
+    Ok(())
+}

@@ -103,3 +103,5 @@ jobs:
           python -I -B validation/runtime-branch-v1.py target/release/ruat${{ matrix.suffix }}
           cargo build --locked --offline --release --features runtime-foundation-experimental --example typed_replay
           python -I -B validation/runtime-typed-replay.py target/release/examples/typed_replay${{ matrix.suffix }}
+          cargo build --locked --offline --release --features runtime-foundation-experimental --example typed_repeat
+          python -I -B validation/runtime-typed-repeat.py target/release/examples/typed_repeat${{ matrix.suffix }}

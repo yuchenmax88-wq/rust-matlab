@@ -143,3 +143,17 @@ and default builds remain unchanged.
 新增可选 Rust 宿主接口，通过声明输入规格、类型化句柄和共享执行计划，
 把原生稀疏计算结果直接传入分支计划。双案例整体预检和原子提交。
 见 [实验契约](NV-A03B-HOST.md#中文说明)；没有新文件格式或 CLI 方言。
+
+## Opt-in bounded repeat / 显式有界循环
+
+The host-only `repeat(N,MAX)` experimental control envelope reuses the
+existing typed compiler and numeric VM. It checks the whole body at
+compile/admission, rebinds a finite integer count, and stages one
+transaction with bounded work and backing. Old generations are released
+at region boundaries when not referenced by a live alias. See
+[NV-A03C-REPEAT](NV-A03C-REPEAT.md). No new CLI dialect, persisted IR or
+arbitrary MATLAB loop semantics.
+
+可选 Rust 宿主有界循环复用同一编译器和数值执行 VM，带外部整数次数和
+静态上界，零次也静态校验，按实际存活引用释放旧代数据，错误原子回滚。
+见 [实验契约](NV-A03C-REPEAT.md#中文说明)。

@@ -82,6 +82,9 @@ struct Accounting<'a> {
 impl<'a> Accounting<'a> {
     fn region(&mut self, p: &'a Plan, sig: &Sig, inputs: &Caps, l: Limits) -> R<Region> {
         let estimate = verify_signature_version(p, &control::vector(sig), l, 7)?;
+        self.transfer(p, inputs, l, estimate)
+    }
+    fn transfer(&mut self, p: &'a Plan, inputs: &Caps, l: Limits, estimate: Estimate) -> R<Region> {
         let mut bounds = Vec::with_capacity(p.inst.len());
         for ins in &p.inst {
             let s = ins.span;
@@ -130,6 +133,61 @@ impl<'a> Accounting<'a> {
             outputs,
         })
     }
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+pub(super) struct RepeatRegion {
+    pub(super) estimate: Estimate,
+    pub(super) bounds: Vec<u64>,
+    pub(super) outputs: Caps,
+    pub(super) work: u64,
+    pub(super) generated: u64,
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+fn fresh_accounting<'a>() -> Accounting<'a> {
+    Accounting {
+        backing: vec![],
+        literals: vec![],
+        retained: 0,
+        literal_bytes: 0,
+        output_bytes: 0,
+        view_work: 0,
+    }
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+pub(super) fn repeat_region(p: &Plan, sig: &Sig, caps: &Caps, l: Limits) -> R<RepeatRegion> {
+    if !sig.keys().eq(caps.keys()) {
+        return Err(err("R_INPUT_SIGNATURE", ROOT));
+    }
+    for (name, d) in sig {
+        let cap = caps[name];
+        if cap < checked_mul(d.shape.logical(), 8, ROOT)? || cap > ViewLimits::default().resident {
+            return Err(err("R3_BACKING_BOUND", ROOT));
+        }
+    }
+    let mut account = fresh_accounting();
+    let r = account.region(p, sig, caps, l)?;
+    Ok(RepeatRegion {
+        estimate: r.estimate,
+        bounds: r.bounds,
+        outputs: r.outputs,
+        work: checked_add(r.estimate.work, account.view_work, ROOT)?,
+        generated: account.output_bytes,
+    })
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+pub(super) fn repeat_transfer_caps(p: &Plan, caps: &Caps, l: Limits) -> R<Caps> {
+    // Only for already verified region; scalar metadata transfer, no execution.
+    Ok(fresh_accounting()
+        .transfer(
+            p,
+            caps,
+            l,
+            Estimate {
+                work: 0,
+                payload: 0,
+            },
+        )?
+        .outputs)
 }
 fn admit(p: &BranchPlan, base: &Session, l: ViewLimits, response: u64) -> R<Admission> {
     let (sig, caps) = actual(base, l.legacy)?;
