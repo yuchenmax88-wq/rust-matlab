@@ -32,3 +32,14 @@ pub fn run_ordinary_json(
 ) -> std::result::Result<String, Diagnostic> {
     crate::runtime_foundation::run_ordinary_result(source, result, cancel)
 }
+
+/// Opt-in finite rank-two copy-on-write dialect. The cap applies to admitted
+/// numeric backing capacities during execution, not whole-process memory.
+pub fn run_cow_json(
+    source: &str,
+    result: &str,
+    resident_bytes: u64,
+    cancel: &AtomicBool,
+) -> std::result::Result<String, Diagnostic> {
+    crate::runtime_foundation::run_cow_result(source, result, cancel, resident_bytes)
+}

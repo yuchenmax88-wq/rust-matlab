@@ -14,10 +14,28 @@
   <a href="https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1">Download RC</a> ·
   <a href="docs/demo/README.md">Interactive demo</a> ·
   <a href="docs/ROADMAP.md">Roadmap</a> ·
+  <a href="docs/NUMVERIS-ARCHITECTURE-AND-GATES.md">Architecture &amp; gates</a> ·
   <a href="LICENSE">MIT license</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/yuchenmax88-wq/rust-matlab/actions/workflows/quality.yml"><img src="https://github.com/yuchenmax88-wq/rust-matlab/actions/workflows/quality.yml/badge.svg?branch=main" alt="Quality CI"></a>
+  <a href="https://github.com/yuchenmax88-wq/rust-matlab/actions/workflows/opt-in-quality.yml"><img src="https://github.com/yuchenmax88-wq/rust-matlab/actions/workflows/opt-in-quality.yml/badge.svg?branch=main" alt="Opt-in quality CI"></a>
+</p>
+
 > **Release candidate: v1.0.0-rc.1.** Numveris (数理求真) is the new project identity; the repository and executable name `ruat` remain unchanged. The distributed RC is not a stable release and is not the same as the continually updated `main` branch. New development features do not retroactively change the RC binaries.
+
+## Development snapshot · 2026-12-27
+
+| Track | Verified status |
+| --- | --- |
+| Downloadable release | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1), a prerelease, not a stable release. |
+| Latest qualified code checkpoint | [`fa0c0aa`](https://github.com/yuchenmax88-wq/rust-matlab/commit/fa0c0aa0379f1237b763de01a59b91e15df46ea6): 699 Linux default tests passed, 0 failed, 2 ignored; 49/49 ideal numerical checks; eight Windows/Linux CI jobs succeeded. |
+| New experimental source capability | NV-A01-01 opt-in `--plan cow-v1`: finite rank-2 F64 copy-on-write, no payload copy for aliases, only the selected column copied on a column write; legacy `calc` and v4 preserved. Independent Linux qualification; other platforms follow CI. [Experimental contract](docs/NV-A01-COW.md) |
+| Latest architecture plan | [Full-workflow architecture and engineering gates](docs/NUMVERIS-ARCHITECTURE-AND-GATES.md): 18 capability domains, 12 priority engineering scenarios, five stages P0–P4. |
+| Performance research | [Independent timing evidence](docs/NUMVERIS-NV00-EVIDENCE.md): 2.055463× geometric mean of paired median speed ratios for three fixed small square CLI workloads, old versus new on one host; not a MATLAB comparison. |
+
+**Current engineering priority:** unify native values, reusable execution plans, copy-on-write, sparse data and qualified numerical backends, then consolidate signal and physical solver contracts. Unmerged or unverified candidates are not counted as implemented features. The homepage follows verified source milestones; see [development progress](docs/PROGRESS.md), [main commits](https://github.com/yuchenmax88-wq/rust-matlab/commits/main/) and [live CI](https://github.com/yuchenmax88-wq/rust-matlab/actions).
 
 ## Why Numveris?
 
@@ -65,8 +83,6 @@ cargo build --locked --offline --release --features runtime-foundation-experimen
 The example returns a typed, column-major result with exact raw binary64 words and a scoped computation receipt. [Experimental runtime guide](docs/runtime-foundation-experimental.md) · [Independent CLI validation](validation/runtime-foundation-experimental.py). This is a limited native-language preview, not arbitrary MATLAB execution, a speed benchmark, or a stable runtime API.
 
 [Native execution-plan design and observed performance](docs/RUNTIME-NATIVE-PLAN.md) (fixed synthetic R5/R7 comparisons, not a MATLAB benchmark).
-
-**2026-12-27 main-branch checkpoint (pinned `fa0c0aa`):** Linux default gate 699 passed, 0 failed, 2 ignored; 49/49 ideal numerical checks; all eight Windows/Linux CI jobs succeeded. [Independent acceptance and historical timed-binary binding](docs/NUMVERIS-NV00-EVIDENCE.md). This is not an RC rebuild, full language compatibility, or a comparative MATLAB performance claim.
 
 ## Architecture
 
@@ -124,7 +140,7 @@ The repository also includes [examples](examples/), [sample projects](projects/)
 | --- | --- |
 | **Published RC: Linux x86-64** | Default 623 passed, 0 failed, 2 ignored; 49/49 independent numerical acceptance checks. Separate opt-in MAT5 build 627/0/2. Original same-host relocation calls passed; 22 fixed Node/WASM checks passed. |
 | **Published RC: Windows x64** | Original 12 native portable suites passed; two independent cold builds and ZIP assemblies on the same host were byte-identical. Actual 5 V RC workflow displayed 501 points and ≈ 4.96631 V after 5 ms; workbench point checks passed, pinned reference unchecked. |
-| **Post-RC main (2026-12-26)** | Verified source checkpoint [`833ce37`](https://github.com/yuchenmax88-wq/rust-matlab/commit/833ce376e4fa6edceb5907c3e425c7581f369a9a): Linux full quality gate 662 passed, 0 failed, 2 ignored; 49/49 independent acceptance checks; six Windows/Linux CI jobs passed. The actual embedded WASM/Node comparison included 17 FFT cases, 8,074 bitwise components and 7 refusals. |
+| **Latest qualified post-RC main (2026-12-27)** | [`fa0c0aa`](https://github.com/yuchenmax88-wq/rust-matlab/commit/fa0c0aa0379f1237b763de01a59b91e15df46ea6): Linux default 699/0/2, Windows 698/0/2, 49/49 ideal acceptance and all eight CI jobs succeeded. Embedded WASM/Node FFT: 17 vectors, 8,074 bitwise components, 7 refusals. [Opt-in and independent verification evidence](docs/NUMVERIS-NV00-EVIDENCE.md). |
 
 [Release evidence](docs/RELEASE-1.0.0-rc.1.md) · [Acceptance criteria](docs/ACCEPTANCE.md) · [Development progress](docs/PROGRESS.md) · [Post-RC changes](docs/POST_RC_DEVELOPMENT.md)
 
@@ -144,7 +160,17 @@ cargo run --locked --offline --example quality -- --full --no-bench
 
 ## Roadmap and contributing
 
-The project is evolving from a verified numerical and engineering foundation toward more general solvers, richer native language/types, reusable block and physical models, broader interoperability, cross-platform interfaces and measured performance at scale. Release gates follow independent engineering scenarios and verifiable numerical outputs, not the number of functions or diagrams.
+The long-term target is full MATLAB, Simulink and Simscape workflow coverage: native language, a separate compatibility frontend, numerical libraries, toolboxes, model graphs, physical networks, interchange, desktops and deployment. This is the delivery order, not a completion percentage.
+
+| Stage | Engineering focus | Status |
+| --- | --- | --- |
+| P0 | Shared Value, N-D layout, sparse storage, verified IR and native execution plans | In progress; bounded dense experimental route exists |
+| P1 | Copy-on-write, typed inputs, control flow/functions, cancellation, project persistence, backend interface | Pending staged acceptance; first bounded COW slice verified on Linux |
+| P2 | General numerical algorithms, reusable factors, FFT, optional accelerated providers, resource and scale baselines | Planned |
+| P3 | Shared MNA/DAE, hierarchical graphs, multirate hybrid events and physical networks | Planned; preserve bounded existing cases |
+| P4 | Versioned language/file compatibility, toolboxes, cross-platform desktops, ecosystem and deployment | Planned; scenario-by-scenario qualification |
+
+The [independent gates and coverage ledger](docs/NUMVERIS-ARCHITECTURE-AND-GATES.md) control promotion. Open required rows or dependencies prevent a full replacement claim.
 
 - [Architecture foundation and measurable gates](docs/ARCHITECTURE-GATES.md)
 - [Long-term roadmap](docs/ROADMAP.md)

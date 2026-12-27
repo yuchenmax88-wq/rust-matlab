@@ -495,11 +495,14 @@ impl Literal {
 fn literal_words(plan: &Plan) -> R<u64> {
     let mut words = 0;
     for ins in &plan.inst {
-        if let Op::Literal(lit) = &ins.op {
-            words = checked_add(words, lit.shape.logical(), ins.span)?;
-            if words > MAX_LITERAL_WORDS {
-                return Err(err("R_IR_LITERAL", ins.span));
-            }
+        let n = match &ins.op {
+            Op::Literal(lit) => lit.shape.logical(),
+            Op::CowSet(_, _) => 3, // two inline indices and one binary64 word
+            _ => 0,
+        };
+        words = checked_add(words, n, ins.span)?;
+        if words > MAX_LITERAL_WORDS {
+            return Err(err("R_IR_LITERAL", ins.span));
         }
     }
     Ok(words)
@@ -517,8 +520,30 @@ fn literal_reserve(n: usize, s: Span) -> R<Vec<f64>> {
     }
     Ok(values)
 }
+#[derive(Clone, Copy, Debug)]
+struct CowEdit {
+    row: u64,
+    col: u64,
+    bits: u64,
+}
+impl CowEdit {
+    fn offset(self, d: Desc, s: Span) -> R<usize> {
+        let [r, c] = d.shape.axes() else {
+            return Err(err("R_A01_TYPE", s));
+        };
+        if d.kind != Kind::DenseF64 || d.nnz != 0 || !f64::from_bits(self.bits).is_finite() {
+            return Err(err("R_A01_TYPE", s));
+        }
+        if self.row >= *r || self.col >= *c {
+            return Err(err("R_INDEX", s));
+        }
+        let k = checked_add(checked_mul(self.col, *r, s)?, self.row, s)?;
+        usize::try_from(k).map_err(|_| err("R_INDEX", s))
+    }
+}
 #[derive(Clone, Debug)]
 enum Op {
+    CowSet(usize, CowEdit),
     Input(usize),
     Literal(Literal),
     Flatten(usize),
@@ -652,6 +677,13 @@ fn infer(
             let o = dense_desc(rr, cc, p, s)?;
             let q = o.quote(p, s)?;
             (o, 0, q.validation_words, q.payload_bytes)
+        }
+        Op::CowSet(source, edit) => {
+            let d = reg(prior, *source, s)?.desc;
+            edit.offset(d, s)?;
+            let q = d.quote(p, s)?;
+            let work = checked_add(checked_add(d.shape.logical(), q.validation_words, s)?, 4, s)?;
+            (d, 0, work, q.payload_bytes)
         }
         Op::MakeCsc { source, rows, cols } => {
             let t = reg(prior, *source, s)?.desc;
@@ -850,6 +882,13 @@ fn fingerprint(p: &Plan) -> [u8; 32] {
         r.uint(ins.span.start as u64);
         r.uint(ins.span.end as u64);
         match &ins.op {
+            Op::CowSet(i, e) => {
+                r.tag(9);
+                r.uint(*i as u64);
+                r.uint(e.row);
+                r.uint(e.col);
+                r.uint(e.bits);
+            }
             Op::Input(i) => {
                 r.tag(1);
                 r.uint(*i as u64);
@@ -1025,6 +1064,39 @@ impl Compiler {
                     };
                     let mut args = args.into_iter();
                     match (name.as_str(), args.len()) {
+                        ("cow_set_f64", 4) if self.plan.version == 5 => {
+                            let src = self.lower(ex(args.next().unwrap())?)?;
+                            let (rows, cols) = self.plan.inst[src].desc.dims();
+                            let number = |a: Arg| match a {
+                                Arg::Expr(Expr {
+                                    kind: ExprKind::Number(v),
+                                    span,
+                                }) => Ok((v, span)),
+                                Arg::Expr(e) => Err(err("R_A01_OPERAND", e.span)),
+                                Arg::All(sp) | Arg::End(sp) => Err(err("R_A01_OPERAND", sp)),
+                            };
+                            let index = |(v, sp): (f64, Span), extent: u64| {
+                                if v >= 1. && v.fract() == 0. && v <= extent as f64 {
+                                    Ok(v as u64 - 1)
+                                } else {
+                                    Err(err("R_INDEX", sp))
+                                }
+                            };
+                            let row = index(number(args.next().unwrap())?, rows)?;
+                            let col = index(number(args.next().unwrap())?, cols)?;
+                            let (v, _) = number(args.next().unwrap())?;
+                            self.emit(
+                                Op::CowSet(
+                                    src,
+                                    CowEdit {
+                                        row,
+                                        col,
+                                        bits: v.to_bits(),
+                                    },
+                                ),
+                                s,
+                            )
+                        }
                         ("sparse", 3) => {
                             let source = self.lower(ex(args.next().unwrap())?)?;
                             let rows = dim(args.next().unwrap())?;
@@ -1156,7 +1228,7 @@ fn verify_signature_version(
     l: Limits,
     version: u32,
 ) -> R<Estimate> {
-    if !matches!(version, 1 | 4)
+    if !matches!(version, 1 | 4 | 5)
         || plan.version != version
         || plan.source.len() > 128 * 1024
         || !plan.source.is_ascii()
@@ -1175,12 +1247,12 @@ fn verify_signature_version(
     if plan.seal != fingerprint(plan) {
         return Err(err("R_PLAN_IDENTITY", ROOT));
     }
-    if version == 1
-        && plan
-            .inst
-            .iter()
-            .any(|i| matches!(&i.op, Op::GemmF64 { .. }))
-    {
+    if plan.inst.iter().any(|i| match &i.op {
+        Op::CowSet(..) => version != 5,
+        Op::GemmF64 { .. } => version != 4,
+        Op::Input(_) | Op::Literal(_) | Op::Column(..) => false,
+        _ => version == 5,
+    }) {
         return Err(err("R_PLAN_PROFILE", ROOT));
     }
     if plan.inputs.len() != actual.len()
@@ -1508,6 +1580,17 @@ fn eval_verified_mode(
                             (s, receipt.kernels),
                         )?
                     }
+                    Op::CowSet(source, edit) => {
+                        let v = view
+                            .as_deref_mut()
+                            .filter(|_| plan.version == 5)
+                            .ok_or(err("R_PLAN_PROFILE", s))?;
+                        v.cow_set((at, *source), &regs[*source], *edit, l, s)
+                            .map_err(|mut f| {
+                                f.kernels_started = receipt.kernels;
+                                f
+                            })?
+                    }
                     Op::Input(_) => unreachable!(),
                 };
                 Arc::new(value)
@@ -1545,7 +1628,7 @@ fn execute(plan: &Plan, base: &mut Session, l: Limits) -> R<Receipt> {
 mod control;
 mod views_runtime;
 #[cfg(feature = "runtime-foundation-experimental")]
-pub(crate) use views_runtime::run_ordinary_result;
+pub(crate) use views_runtime::{run_cow_result, run_ordinary_result};
 #[cfg(test)]
 mod tests {
     use super::*;

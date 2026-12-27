@@ -92,3 +92,18 @@ write cannot guarantee atomic stream delivery.
 返回一个结构化错误并退出 2，不输出部分计算结果。资源字段为该次运行的逻辑
 计数与估算，不是实际峰值内存、硬件复制次数或速度实测。版本、平台及性能
 资格必须由独立门禁另行确认。
+
+
+## Opt-in COW plan v5 / 显式写时复制计划 v5
+
+The original command remains plan version 4. Select `--plan cow-v1` to admit
+one finite rank-2 F64 literal-index copy-on-write operation; an optional
+`--resident-bytes N` can only lower retained numeric backing admission.
+See [NV-A01-COW](NV-A01-COW.md) for inputs, copy receipts, refusals and
+independent acceptance. General N-D writes, overlapping assignment, sparse
+CLI, and persistent CLI sessions remain outside this slice.
+
+原有调用仍选择计划 v4；显式 `--plan cow-v1` 才支持有限二维 F64 单点写时复制；
+`--resident-bytes N` 只能降低保留数值 backing 准入。有关复制收据、原子拒绝与
+独立验证见 [NV-A01-COW](NV-A01-COW.md)，不代表通用 N 维写入、重叠赋值、
+稀疏 CLI 或持续会话。

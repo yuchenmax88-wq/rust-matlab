@@ -39,6 +39,9 @@ struct ViewEstimate {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct StorageReceipt {
+    cow_detaches: u64,
+    cow_copied_bytes: u64,
+    cow_written_bytes: u64,
     view_ops: usize,
     view_numeric_bytes_copied: u64,
     created_dense_buffers: usize,
@@ -135,7 +138,7 @@ fn seal(p: &ViewPlan) -> [u8; 32] {
 }
 fn verify_views(p: &ViewPlan, base: &Session, l: ViewLimits) -> R<(ViewEstimate, Vec<u64>)> {
     let q = &p.linear;
-    if !matches!((p.version, q.version), (3, 1) | (4, 4))
+    if !matches!((p.version, q.version), (3, 1) | (4, 4) | (5, 5))
         || p.guards.len() > 128
         || p.seal != seal(p)
         || q.source.len() > 128 * 1024
@@ -172,7 +175,11 @@ fn verify_views(p: &ViewPlan, base: &Session, l: ViewLimits) -> R<(ViewEstimate,
                 extra_work = checked_add(extra_work, 8, s)?;
                 *bounds.get(*i).ok_or(err("R_IR_REGISTER", s))?
             }
-            Op::Literal(_) | Op::Scalar(..) | Op::Spmv { .. } | Op::GemmF64 { .. } => {
+            Op::CowSet(..)
+            | Op::Literal(_)
+            | Op::Scalar(..)
+            | Op::Spmv { .. }
+            | Op::GemmF64 { .. } => {
                 let n = checked_mul(ins.desc.shape.logical(), 8, s)?;
                 retained = checked_add(retained, n, s)?;
                 n
@@ -223,14 +230,14 @@ fn compile_ordinary_views(source: &str, base: &Session, l: ViewLimits) -> R<View
     compile_views_version(source, base, l, 4)
 }
 fn compile_views_version(source: &str, base: &Session, l: ViewLimits, version: u32) -> R<ViewPlan> {
-    if !matches!(version, 3 | 4) {
+    if !matches!(version, 3..=5) {
         return Err(err("R3_IDENTITY", ROOT));
     }
     let guards = guards(base, l.legacy)?;
     let linear = if version == 3 {
         compile_signature(source, signatures(&guards), l.legacy)?
     } else {
-        compile_signature_version(source, signatures(&guards), l.legacy, 4)?
+        compile_signature_version(source, signatures(&guards), l.legacy, version)?
     };
     let mut p = ViewPlan {
         version,
@@ -250,6 +257,50 @@ pub(super) struct EvalState {
 impl EvalState {
     pub(super) fn resident(&self) -> u64 {
         self.resident
+    }
+    /// Registers and staged bindings retain immutable values. Detach only the
+    /// visible contiguous span, including when the input is an offset view.
+    pub(super) fn cow_set(
+        &mut self,
+        (at, src): (usize, usize),
+        input: &Value,
+        edit: CowEdit,
+        l: Limits,
+        s: Span,
+    ) -> R<Value> {
+        let (d, _) = inspect(input, l, s)?;
+        let k = edit.offset(d, s)?;
+        let lanes = input
+            .dense_canonical_f64(l.value, self.bounds[src])
+            .map_err(|_| err("R_A01_LAYOUT", s))?;
+        let needed = std::mem::size_of_val(lanes) as u64;
+        if needed != self.bounds[at] {
+            return Err(err("R3_BACKING_BOUND", s));
+        }
+        let mut out = Vec::new();
+        out.try_reserve_exact(lanes.len())
+            .map_err(|_| err("R_A01_ALLOCATION", s))?;
+        if out.capacity() != lanes.len() {
+            return Err(err("R3_BACKING_BOUND", s));
+        }
+        out.extend_from_slice(lanes);
+        let copied = std::mem::size_of_val(out.as_slice()) as u64;
+        let word = out.get_mut(k).ok_or(err("R_INDEX", s))?;
+        *word = f64::from_bits(edit.bits);
+        let written = std::mem::size_of_val(word) as u64;
+        let ptr = out.as_ptr();
+        let result = Value::from_owned_dense_f64(d.shape, out, l.value)
+            .map_err(|_| err("R_A01_ADOPT", s))?;
+        let adopted = result
+            .dense_canonical_f64(l.value, self.bounds[at])
+            .map_err(|_| err("R_A01_ADOPT", s))?;
+        if adopted.as_ptr() != ptr || result.shares_dense_backing(input) {
+            return Err(err("R_A01_ADOPT", s));
+        }
+        self.storage.cow_detaches = checked_add(self.storage.cow_detaches, 1, s)?;
+        self.storage.cow_copied_bytes = checked_add(self.storage.cow_copied_bytes, copied, s)?;
+        self.storage.cow_written_bytes = checked_add(self.storage.cow_written_bytes, written, s)?;
+        Ok(result)
     }
     pub(super) fn gemm(
         &mut self,
@@ -434,7 +485,7 @@ impl EvalState {
                 self.storage.plan_literal_capacity =
                     checked_add(self.storage.plan_literal_capacity, b.capacity, s)?;
             }
-            Op::Scalar(..) | Op::Spmv { .. } | Op::GemmF64 { .. } => {
+            Op::CowSet(..) | Op::Scalar(..) | Op::Spmv { .. } | Op::GemmF64 { .. } => {
                 let b = b.ok_or(failure("R3_BACKING_BOUND", s, k))?;
                 if !matches!(value.as_ref(), Value::Dense(_)) {
                     return Err(failure("R3_BACKING_BOUND", s, k));
@@ -578,7 +629,11 @@ mod public_api {
             return Err(diag("R_CANCELLED", ROOT, k));
         }
         let mut j = BoundedJson::new(bound, k)?;
-        j.write_str(r#"{"schema":1,"status":"computed","scope":"dense-runtime-experimental","profile":"ordinary-f64-v1","plan_version":4,"source_sha256":""#).map_err(|_|fail())?;
+        if p.version == 5 {
+            j.write_str(r#"{"schema":1,"status":"computed","scope":"dense-runtime-experimental","profile":"ordinary-f64-v1","plan_version":5,"plan":"cow-v1","source_sha256":""#).map_err(|_|fail())?;
+        } else {
+            j.write_str(r#"{"schema":1,"status":"computed","scope":"dense-runtime-experimental","profile":"ordinary-f64-v1","plan_version":4,"source_sha256":""#).map_err(|_|fail())?;
+        }
         hex(&mut j, p.linear.source_digest).map_err(|_| fail())?;
         write!(&mut j,r#"","result":{{"name":"{name}","dtype":"f64","shape":[{rows},{cols}],"order":"column-major","encoding":"ieee754-binary64-hex-word","raw_le_sha256":""#).map_err(|_|fail())?;
         let digest = crate::content_digest::sha256_f64_le(lanes).ok_or_else(fail)?;
@@ -612,6 +667,14 @@ mod public_api {
 
         write!(&mut j,r#"]}},"receipt":{{"kernels_started":{},"gemm_calls":{},"gemm_work":{},"gemm_borrowed_bytes":{},"gemm_input_copy_bytes":{},"gemm_scratch_heap_peak":{},"gemm_output_bytes":{},"gemm_adopted_buffers":{},"view_ops":{},"view_numeric_bytes_copied":{},"created_dense_buffers":{},"created_dense_capacity":{},"estimated_work":{},"estimated_payload":{},"retained_dense_backing_bound":{},"adapter_input_peak":{},"response_bound_bytes":{}"#,
             k,st.gemm_calls,st.gemm_work,st.gemm_borrowed_bytes,st.gemm_input_copy_bytes,st.gemm_scratch_heap_peak,st.gemm_output_bytes,st.gemm_adopted_buffers,st.view_ops,st.view_numeric_bytes_copied,created_buffers,created_capacity,e.work,e.payload,e.retained_dense_bound,e.adapter_peak,bound).map_err(|_|fail())?;
+        if p.version == 5 {
+            write!(
+                &mut j,
+                r#","cow_detaches":{},"cow_copied_bytes":{},"cow_written_bytes":{}"#,
+                st.cow_detaches, st.cow_copied_bytes, st.cow_written_bytes
+            )
+            .map_err(|_| fail())?;
+        }
         j.write_str("}}").map_err(|_| fail())?;
         if cancel.load(Ordering::Acquire) {
             return Err(diag("R_CANCELLED", ROOT, k));
@@ -623,19 +686,54 @@ mod public_api {
         result: &str,
         cancel: &AtomicBool,
     ) -> Out<String> {
+        run_result(source, result, cancel, 4, ViewLimits::default())
+    }
+    pub(crate) fn run_cow_result(
+        source: &str,
+        result: &str,
+        cancel: &AtomicBool,
+        resident: u64,
+    ) -> Out<String> {
+        let defaults = ViewLimits::default();
+        if resident > defaults.resident {
+            return Err(diag("R_CLI_USAGE", ROOT, 0));
+        }
+        run_result(
+            source,
+            result,
+            cancel,
+            5,
+            ViewLimits {
+                resident,
+                ..defaults
+            },
+        )
+    }
+    fn run_result(
+        source: &str,
+        result: &str,
+        cancel: &AtomicBool,
+        version: u32,
+        l: ViewLimits,
+    ) -> Out<String> {
         if cancel.load(Ordering::Acquire) {
             return Err(diag("R_CANCELLED", ROOT, 0));
         }
         if !crate::identifier(result) {
             return Err(diag("R5_RESULT_NAME", ROOT, 0));
         }
-        let l = ViewLimits::default();
         let mut base = Session::default();
-        let p = compile_ordinary_views(source, &base, l).map_err(from_failure)?;
+        let p = if version == 4 {
+            compile_ordinary_views(source, &base, l)
+        } else {
+            compile_views_version(source, &base, l, version)
+        }
+        .map_err(from_failure)?;
         if let Some(i) = p.linear.inst.iter().find(|i| {
             !matches!(
                 &i.op,
-                Op::Input(_)
+                Op::CowSet(..)
+                    | Op::Input(_)
                     | Op::Literal(_)
                     | Op::Flatten(_)
                     | Op::Column(..)
@@ -681,7 +779,7 @@ mod public_api {
     }
 }
 #[cfg(feature = "runtime-foundation-experimental")]
-pub(crate) use public_api::run_ordinary_result;
+pub(crate) use public_api::{run_cow_result, run_ordinary_result};
 
 #[cfg(test)]
 mod tests {
@@ -715,6 +813,93 @@ mod tests {
         assert!(s.bindings.keys().eq(b.keys()));
         for (n, v) in b {
             assert!(Arc::ptr_eq(v, &s.bindings[n]));
+        }
+    }
+    #[test]
+    fn runtime_a01_transaction_detach_identity_and_replay() {
+        let l = ViewLimits::default();
+        let mut base = Session::default();
+        let seed = compile_views_version("A=[1,-0,3;4,5,6];B=A;C=A(:,2);", &base, l, 5).unwrap();
+        let off = AtomicBool::new(false);
+        execute_views(&seed, &mut base, l, &off).unwrap();
+        let before = base.bindings.clone();
+        let original: BTreeMap<_, _> = before.keys().map(|n| (n.clone(), bits(&base, n))).collect();
+        assert!(Arc::ptr_eq(&before["B"], &before["A"]));
+        assert!(before["A"].shares_dense_backing(&before["C"]));
+        let p = compile_views_version(
+            "B=cow_set_f64(B,2,2,-7);D=cow_set_f64(C,2,1,-0);",
+            &base,
+            l,
+            5,
+        )
+        .unwrap();
+        let e = execute_views_with_probe(&p, &mut base, l, &mut |point, k| {
+            point == Point::BeforeCommit && k == 2
+        })
+        .unwrap_err();
+        assert_eq!((e.kind, e.kernels_started), ("R_CANCELLED", 2));
+        unchanged(&base, &before);
+        for (n, w) in &original {
+            assert_eq!(&bits(&base, n), w);
+        }
+        let r = execute_views(&p, &mut base, l, &off).unwrap();
+        assert_eq!(
+            (
+                r.storage.cow_detaches,
+                r.storage.cow_copied_bytes,
+                r.storage.cow_written_bytes
+            ),
+            (2, 64, 16)
+        );
+        assert!(!base.bindings["B"].shares_dense_backing(&before["B"]));
+        assert!(!base.bindings["D"].shares_dense_backing(&before["C"]));
+        for n in ["A", "C"] {
+            assert!(Arc::ptr_eq(&before[n], &base.bindings[n]));
+            assert_eq!(bits(&base, n), original[n]);
+        }
+        assert_eq!(bits(&base, "D"), vec![(-0.0f64).to_bits(); 2]);
+        let mut expected = original["A"].clone();
+        expected[3] = (-7.0f64).to_bits();
+        assert_eq!(bits(&base, "B"), expected);
+    }
+    #[test]
+    fn runtime_a01_resealed_semantic_controls() {
+        let l = ViewLimits::default();
+        let mut base = Session::default();
+        let p = compile_views_version("A=[1,2;3,4];B=cow_set_f64(A,2,1,9);", &base, l, 5).unwrap();
+        for (variant, code) in [
+            "R_IR_REGISTER",
+            "R_IR_TYPE",
+            "R_INDEX",
+            "R_INDEX",
+            "R_A01_TYPE",
+            "R_PLAN_PROFILE",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut bad = p.clone();
+            let inst = bad.linear.inst.last_mut().unwrap();
+            let Op::CowSet(i, edit) = &mut inst.op else {
+                panic!()
+            };
+            match variant {
+                0 => *i = usize::MAX,
+                1 => inst.desc.shape = Shape::new(&[1, 4], l.legacy.value).unwrap(),
+                2 => edit.row = 2,
+                3 => edit.col = u64::MAX,
+                4 => edit.bits = f64::NAN.to_bits(),
+                5 => {
+                    bad.version = 4;
+                    bad.linear.version = 4;
+                }
+                _ => unreachable!(),
+            }
+            bad.linear.seal = fingerprint(&bad.linear);
+            bad.seal = seal(&bad);
+            let e = execute_views(&bad, &mut base, l, &AtomicBool::new(false)).unwrap_err();
+            assert_eq!((e.kind, e.kernels_started), (code, 0));
+            assert!(base.bindings.is_empty());
         }
     }
     #[test]

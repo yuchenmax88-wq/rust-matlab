@@ -14,10 +14,28 @@
   <a href="https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1">下载 RC</a> ·
   <a href="docs/demo/README.md">演示</a> ·
   <a href="docs/ROADMAP.md">研发路线图</a> ·
+  <a href="docs/NUMVERIS-ARCHITECTURE-AND-GATES.zh-CN.md">完整技术规划</a> ·
   <a href="LICENSE">MIT 许可证</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/yuchenmax88-wq/rust-matlab/actions/workflows/quality.yml"><img src="https://github.com/yuchenmax88-wq/rust-matlab/actions/workflows/quality.yml/badge.svg?branch=main" alt="Quality CI"></a>
+  <a href="https://github.com/yuchenmax88-wq/rust-matlab/actions/workflows/opt-in-quality.yml"><img src="https://github.com/yuchenmax88-wq/rust-matlab/actions/workflows/opt-in-quality.yml/badge.svg?branch=main" alt="Opt-in quality CI"></a>
+</p>
+
 > **当前发布候选版：v1.0.0-rc.1。** Numveris（数理求真）为新项目名称，仓库名与可执行程序 `ruat` 保持不变。公开 RC 不是稳定正式版，也不等同于持续更新的 `main` 开发源码。后续开发功能不会自动进入已经分发的 RC 下载包。
+
+## 最新研发状态（2026-12-27）
+
+| 事项 | 已核验的情况 |
+| --- | --- |
+| 可下载版本 | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，预发行，不是正式版。 |
+| 最新已核验代码 | [`fa0c0aa`](https://github.com/yuchenmax88-wq/rust-matlab/commit/fa0c0aa0379f1237b763de01a59b91e15df46ea6)：Linux 默认 699 通过、0 失败、2 忽略；49/49 理想数值验收；Windows/Linux 8 项 CI 作业成功。 |
+| 最新实验源码能力 | NV-A01-01 显式 `--plan cow-v1`：有限二维 F64 写时复制，整矩阵别名零载荷复制，独立列写入只复制该列；旧 `calc` 与 v4 保持。Linux 独立验收，其他平台以 CI 为准。[实验契约](docs/NV-A01-COW.md) |
+| 最新总体规划 | [全功能域架构与研发门禁](docs/NUMVERIS-ARCHITECTURE-AND-GATES.zh-CN.md)：18 个功能域、12 个优先工程场景、P0–P4 五阶段。 |
+| 性能研究 | [独立计时证据](docs/NUMVERIS-NV00-EVIDENCE.zh-CN.md)：固定的三组小型方阵 CLI 算例，同机新旧版本配对中位速度比的几何均值 2.055463×；不是 MATLAB 对比。 |
+
+**当前研发重心：** 统一原生值模型、可复用执行计划、写时复制、稀疏数据和受控数值后端，逐步合并图与物理求解契约。未合入、未验收的候选不列作已实现能力。首页按已验证的源码阶段更新；详见[研发记录](docs/PROGRESS.md)、[主线提交](https://github.com/yuchenmax88-wq/rust-matlab/commits/main/)和[实时 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions)。
 
 ## 为什么开发 Numveris？
 
@@ -65,8 +83,6 @@ cargo build --locked --offline --release --features runtime-foundation-experimen
 合成算例返回带类型、形状与原始 binary64 位值的列优先结果，以及限定范围的计算收据。[实验运行时说明](docs/runtime-foundation-experimental.md) · [独立 CLI 验收](validation/runtime-foundation-experimental.py)。这是有限原生语法的预览，不代表任意 MATLAB 脚本兼容、速度优势或稳定 API。
 
 [原生执行计划架构与实际性能记录](docs/RUNTIME-NATIVE-PLAN.md)（固定合成算例的新旧版本对拍，不是 MATLAB 性能对拍）。
-
-**2026-12-27 主线核验（固定 `fa0c0aa`）：** Linux 默认门禁 699 通过、0 失败、2 忽略，49/49 理想数值验收，Windows/Linux 8 项 CI 作业均通过。[独立验收与历史计时字节绑定](docs/NUMVERIS-NV00-EVIDENCE.zh-CN.md)。此核验不是 RC 重新发布、完整语言兼容或性能超越声明。
 
 ## 技术架构
 
@@ -124,7 +140,7 @@ Windows 原生命令行为 `target\release\ruat.exe`。也可参照[公开 RLC �
 | --- | --- |
 | **公开 RC：Linux x86-64** | 默认 623 项通过、0 失败、2 忽略；49/49 独立数值验收。独立可选 MAT5 配置 627/0/2。原同机搬移调用通过，22 项固定 Node/WASM 检查通过。 |
 | **公开 RC：Windows x64** | 原 12 套原生便携测试通过；同一主机两次独立冷构建及 ZIP 组装逐字节一致。实际 5 V RC 工作流显示 501 个样点、5 ms 末值约 4.96631 V；工作台点值检查通过，固定参考未核验。 |
-| **RC 后 main（2026-12-26）** | 已核验源码节点 [`833ce37`](https://github.com/yuchenmax88-wq/rust-matlab/commit/833ce376e4fa6edceb5907c3e425c7581f369a9a)：Linux 全量质量门禁 662 项通过、0 失败、2 忽略；49/49 独立验收；六项 Windows/Linux CI 通过。真实嵌入 WASM/Node 对照包括 17 组 FFT、8,074 个逐位分量与 7 个拒绝样例。 |
+| **RC 后最新已核验主线（2026-12-27）** | [`fa0c0aa`](https://github.com/yuchenmax88-wq/rust-matlab/commit/fa0c0aa0379f1237b763de01a59b91e15df46ea6)：Linux 默认 699/0/2，Windows 698/0/2；两端 49/49 理想验收、8 项 CI 成功；嵌入 WASM/Node FFT 17 组、8,074 位值、7 拒绝；[各可选功能与独立对照证据](docs/NUMVERIS-NV00-EVIDENCE.zh-CN.md)。 |
 
 [发行证据](docs/RELEASE-1.0.0-rc.1.md) · [验收准则](docs/ACCEPTANCE.md) · [研发进度](docs/PROGRESS.md) · [RC 后开发](docs/POST_RC_DEVELOPMENT.md)
 
@@ -144,7 +160,17 @@ cargo run --locked --offline --example quality -- --full --no-bench
 
 ## 研发路线与贡献
 
-项目将从已经验证的数值与工程底座继续推进通用求解器、丰富的原生语言与类型、可复用模块和物理模型、更广文件交换、跨平台界面与大规模实测性能。每个阶段以可复算的实际工程、独立数值参考和明确的验收门槛判定，而不是以增加函数或版本数量为目标。
+长期目标是覆盖 MATLAB、Simulink、Simscape 的完整工程工作流，包括原生语言、独立兼容前端、数值库、工具箱、建模图、物理网络、数据交换、桌面以及部署生态。以下是推进顺序，而不是完成百分比。
+
+| 阶段 | 建设重点 | 当前状态 |
+| --- | --- | --- |
+| P0 | 统一 Value、N 维布局、稀疏表示、可验证 IR 与原生运行计划 | 推进中；已有有限稠密实验入口 |
+| P1 | 写时复制、类型输入、控制流/函数、取消、工程持久化、后端接口 | 待逐项验收；第一项有界 COW 切片 Linux 已核验 |
+| P2 | 通用数值算法、可复用分解、FFT、可选高性能后端、规模和资源基线 | 规划 |
+| P3 | 统一 MNA/DAE、分层图、多速率/混合事件、通用物理网络 | 规划；保留既有受限场景 |
+| P4 | 分版本语言及文件兼容、工具箱、桌面、生态、部署 | 规划；逐场景对照 |
+
+各阶段以[独立门禁与覆盖台账](docs/NUMVERIS-ARCHITECTURE-AND-GATES.zh-CN.md)为准；任何必选行或依赖缺证均不宣称完整替代。
 
 - [架构底座与可测验收门槛](docs/ARCHITECTURE-GATES.md)
 - [长期研发路线图](docs/ROADMAP.md)

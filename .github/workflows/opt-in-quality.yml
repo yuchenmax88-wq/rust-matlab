@@ -97,3 +97,4 @@ jobs:
           cargo test --locked --offline --features runtime-foundation-experimental
           cargo build --locked --offline --release --features runtime-foundation-experimental --bin ruat
           python -I -B validation/runtime-foundation-experimental.py target/release/ruat${{ matrix.suffix }}
+          python -I -B validation/runtime-cow-v1.py target/release/ruat${{ matrix.suffix }}

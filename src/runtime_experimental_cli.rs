@@ -1,5 +1,5 @@
 //! Feature-only CLI shell; no parser, conversion, or execution fallback here.
-use ruat::runtime_experimental::{Diagnostic, run_ordinary_json};
+use ruat::runtime_experimental::{Diagnostic, run_cow_json, run_ordinary_json};
 use std::{
     ffi::OsString,
     fs::{self, File},
@@ -47,15 +47,48 @@ fn source(path: &Path) -> Result<String, Diagnostic> {
 }
 
 fn run(args: &[OsString]) -> Result<String, Diagnostic> {
-    let [profile_flag, profile, path, result_flag, result] = args else {
+    let [
+        profile_flag,
+        profile,
+        path,
+        result_flag,
+        result,
+        suffix @ ..,
+    ] = args
+    else {
         return Err(diagnostic("R_CLI_USAGE"));
     };
     if profile_flag != "--profile" || profile != "ordinary-f64-v1" || result_flag != "--result" {
         return Err(diagnostic("R_CLI_USAGE"));
     }
     let result = result.to_str().ok_or_else(|| diagnostic("R_CLI_USAGE"))?;
+    const MAX_RESIDENT: u64 = 8 * 1024 * 1024;
+    let resident = match suffix {
+        [] => None,
+        [p, dialect] if p == "--plan" && dialect == "cow-v1" => Some(MAX_RESIDENT),
+        [p, dialect, f, n] if p == "--plan" && dialect == "cow-v1" && f == "--resident-bytes" => {
+            let n = n.to_str().ok_or_else(|| diagnostic("R_CLI_USAGE"))?;
+            if n.is_empty()
+                || !n.bytes().all(|b| b.is_ascii_digit())
+                || n.len() > 1 && n.starts_with('0')
+            {
+                return Err(diagnostic("R_CLI_USAGE"));
+            }
+            Some(
+                n.parse::<u64>()
+                    .ok()
+                    .filter(|x| *x <= MAX_RESIDENT)
+                    .ok_or_else(|| diagnostic("R_CLI_USAGE"))?,
+            )
+        }
+        _ => return Err(diagnostic("R_CLI_USAGE")),
+    };
     let input = source(Path::new(path))?;
-    run_ordinary_json(&input, result, &AtomicBool::new(false))
+    let cancel = AtomicBool::new(false);
+    match resident {
+        Some(cap) => run_cow_json(&input, result, cap, &cancel),
+        None => run_ordinary_json(&input, result, &cancel),
+    }
 }
 
 pub(super) fn execute(args: &[OsString]) -> u8 {
