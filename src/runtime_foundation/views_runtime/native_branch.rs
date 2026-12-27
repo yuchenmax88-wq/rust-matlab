@@ -583,6 +583,9 @@ fn project_c1_branch<'a>(
                 super::c2::Terminator::Lt { left, right } => Term::Lt { left, right },
                 super::c2::Terminator::Jump => Term::Jump,
                 super::c2::Terminator::Finish => Term::Finish,
+                super::c2::Terminator::LoopHead { .. } | super::c2::Terminator::Latch => {
+                    return Err(refuse("C1_ROLE", Some(m.id)));
+                }
             };
             let edges = m
                 .edges
@@ -598,7 +601,7 @@ fn project_c1_branch<'a>(
                     )
                 })
                 .collect();
-            Block::new(
+            Ok(Block::new(
                 m.id,
                 m.role,
                 m.span,
@@ -606,9 +609,9 @@ fn project_c1_branch<'a>(
                 Some(plans[i]),
                 term,
                 edges,
-            )
+            ))
         })
-        .collect();
+        .collect::<C1Result<Vec<_>>>()?;
     let mut contexts = Vec::with_capacity(4);
     for (i, (plan, q)) in [&p.pre, &p.yes, &p.no, &p.post]
         .into_iter()
@@ -699,28 +702,34 @@ impl super::c2::GraphView for BranchView<'_> {
     fn root_ok(&self) -> bool {
         true
     }
-    fn node(&self, pc: super::c2::BlockId) -> super::c2::Result<super::c2::Node<'_, Region>> {
-        use super::c2::internal;
+    fn node(
+        &self,
+        pc: super::c2::BlockId,
+    ) -> super::c2::ControlResult<super::c2::Node<'_, Region>> {
+        use super::c2::fault;
         if pc.def != 0 {
-            return Err(internal("C2_PC", Some(pc)));
+            return Err(fault("C2_PC", Some(pc)));
         }
         let meta = *self
             .directory
             .get(pc.step)
-            .ok_or(internal("C2_PC", Some(pc)))?;
+            .ok_or(fault("C2_PC", Some(pc)))?;
         let p = [
             &self.plan.pre,
             &self.plan.yes,
             &self.plan.no,
             &self.plan.post,
         ];
-        let plan = *p.get(pc.step).ok_or(internal("C2_PC", Some(pc)))?;
+        let plan = *p.get(pc.step).ok_or(fault("C2_PC", Some(pc)))?;
         let quote = self
             .admitted
             .regions
             .get(pc.step)
-            .ok_or(internal("C2_CONTEXT", Some(pc)))?;
-        Ok(super::c2::Node { meta, plan, quote })
+            .ok_or(fault("C2_CONTEXT", Some(pc)))?;
+        Ok(super::c2::Node {
+            meta,
+            region: Some(super::c2::RegionRef { plan, quote }),
+        })
     }
 }
 struct BranchHooks<'a, 'b, 'c, P> {
@@ -736,15 +745,24 @@ struct BranchHooks<'a, 'b, 'c, P> {
 }
 impl<P: FnMut(Checkpoint, usize) -> bool> super::c2::Hooks for BranchHooks<'_, '_, '_, P> {
     type Quote = Region;
+    type RouteError = Failure;
     type Bank = Vec<Arc<Value>>;
     type Output = (ViewReceipt, BranchStats);
     #[cfg(all(test, feature = "runtime-foundation-experimental"))]
     fn kernels(&self) -> usize {
         self.execution.count
     }
-    fn region(&mut self, b: &super::c2::Node<'_, Region>) -> super::c2::Result<Self::Bank> {
+    fn region(
+        &mut self,
+        b: &super::c2::Node<'_, Region>,
+        _visit: super::c2::Visit,
+    ) -> super::c2::Result<Self::Bank> {
         use super::c2::internal;
         let m = &b.meta;
+        let r = b
+            .region
+            .as_ref()
+            .ok_or(internal("C2_CONTEXT", Some(m.id)))?;
         let at = m.id.step;
         let q = self
             .admitted
@@ -758,12 +776,12 @@ impl<P: FnMut(Checkpoint, usize) -> bool> super::c2::Hooks for BranchHooks<'_, '
             &self.plan.post,
         ];
         if m.id.def != 0
-            || !std::ptr::eq(b.quote, q)
-            || !plans.get(at).is_some_and(|p| std::ptr::eq(*p, b.plan))
+            || !std::ptr::eq(r.quote, q)
+            || !plans.get(at).is_some_and(|p| std::ptr::eq(*p, r.plan))
         {
             return Err(internal("C2_QUOTE", Some(m.id)));
         }
-        Ok(self.execution.region(b.plan, b.quote, at)?)
+        Ok(self.execution.region(r.plan, r.quote, at)?)
     }
     fn predicate(
         &mut self,
@@ -1255,6 +1273,8 @@ mod tests {
                         let q = compact.node(c1::id(0, i)).unwrap();
                         let r = rich.node(c1::id(0, i)).unwrap();
                         assert_eq!(q.meta, r.meta);
+                        let q = q.region.unwrap();
+                        let r = r.region.unwrap();
                         assert!(std::ptr::eq(q.plan, r.plan));
                         assert!(std::ptr::eq(q.quote, r.quote));
                         assert!(std::ptr::eq(r.quote, &a.regions[i]));

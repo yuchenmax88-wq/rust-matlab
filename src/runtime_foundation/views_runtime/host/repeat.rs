@@ -1,4 +1,5 @@
 //! Host-only bounded repeat over shared verified v7 numeric regions.
+use super::super::c2;
 use super::super::native_branch::{RepeatRegion, repeat_region, repeat_transfer_caps};
 use super::super::region_execution::{RegionRun, RegisterLifetime, execute_numeric_region};
 use super::*;
@@ -561,7 +562,178 @@ impl<P: FnMut(ProbeArgs) -> bool> Runner<'_, P> {
         )
     }
 }
-fn repeat_probed(
+// Fixed borrowed control directory; the old admitted closed quote owns all regions.
+struct RepeatView<'a> {
+    regions: &'a RepeatRegions,
+    quote: &'a StaticQuote,
+    directory: [c2::BlockMeta; 4],
+    requested: u64,
+}
+impl<'a> RepeatView<'a> {
+    fn new(regions: &'a RepeatRegions, quote: &'a StaticQuote, requested: u64) -> Self {
+        Self {
+            regions,
+            quote,
+            directory: c2::repeat_directory(&regions.meta),
+            requested,
+        }
+    }
+}
+impl c2::GraphView for RepeatView<'_> {
+    type Quote = RepeatRegion;
+    fn root_ok(&self) -> bool {
+        true
+    }
+    fn schedule(&self) -> c2::Schedule {
+        c2::Schedule::Repeat {
+            requested: self.requested,
+            max: self.regions.meta.max,
+        }
+    }
+    fn node(&self, pc: c2::BlockId) -> c2::ControlResult<c2::Node<'_, RepeatRegion>> {
+        if pc.def != 0 {
+            return Err(c2::fault("C4_PC", Some(pc)));
+        }
+        let meta = *self
+            .directory
+            .get(pc.step)
+            .ok_or(c2::fault("C4_PC", Some(pc)))?;
+        let r = self.regions;
+        let q = self.quote;
+        let region = match pc.step {
+            0 => Some(c2::RegionRef {
+                plan: &r.pre,
+                quote: &q.pre,
+            }),
+            1 => None,
+            2 => Some(c2::RegionRef {
+                plan: &r.body,
+                quote: &q.body,
+            }),
+            3 => Some(c2::RegionRef {
+                plan: &r.post,
+                quote: &q.post,
+            }),
+            _ => return Err(c2::fault("C4_PC", Some(pc))),
+        };
+        Ok(c2::Node { meta, region })
+    }
+}
+struct RepeatHooks<'r, 'a, 'p, P> {
+    runner: &'r mut Runner<'a, P>,
+    plan: &'p RepeatPlan,
+    quote: &'p StaticQuote,
+    pins: &'p [Handle],
+    stage: &'static str,
+    iteration: u64,
+}
+fn repeat_fault(code: &'static str, b: c2::BlockId) -> c2::DispatchError<RepeatError> {
+    c2::DispatchError::Internal(c2::fault(code, Some(b)))
+}
+impl<P: FnMut(ProbeArgs) -> bool> c2::Hooks for RepeatHooks<'_, '_, '_, P> {
+    type Quote = RepeatRegion;
+    type Bank = ();
+    type Output = ();
+    type RouteError = RepeatError;
+    fn region(
+        &mut self,
+        b: &c2::Node<'_, RepeatRegion>,
+        visit: c2::Visit,
+    ) -> c2::Result<(), RepeatError> {
+        let m = &b.meta;
+        let region = b.region.as_ref().ok_or(repeat_fault("C4_CONTEXT", m.id))?;
+        let r = &self.plan.regions;
+        let q = self.quote;
+        let (plan, quote, expected, stage, iteration) = match (m.id, m.role) {
+            (id, c2::Role::RepeatPre) if id == c2::id(0, 0) && visit.iteration == 0 => {
+                (&r.pre, &q.pre, &q.entry, "pre", 0)
+            }
+            (id, c2::Role::Body)
+                if id == c2::id(0, 2)
+                    && visit.iteration == visit.completed + 1
+                    && visit.iteration <= self.runner.r.iterations_requested =>
+            {
+                (&r.body, &q.body, &q.entry, "body", visit.iteration)
+            }
+            (id, c2::Role::RepeatPost) if id == c2::id(0, 3) && visit.iteration == 0 => {
+                (&r.post, &q.post, &q.final_sig, "post", 0)
+            }
+            _ => return Err(repeat_fault("C4_CONTEXT", m.id)),
+        };
+        if !std::ptr::eq(region.plan, plan)
+            || !std::ptr::eq(region.quote, quote)
+            || visit.completed != self.runner.r.iterations_completed
+        {
+            return Err(repeat_fault("C4_QUOTE", m.id));
+        }
+        self.stage = stage;
+        self.iteration = iteration;
+        // Keep old full numeric and boundary callback semantics, including receipt completion.
+        Ok(self
+            .runner
+            .region(region.plan, region.quote, expected, stage, iteration)?)
+    }
+    fn predicate(
+        &mut self,
+        b: &c2::BlockMeta,
+        _left: usize,
+        _right: usize,
+        _bank: (),
+    ) -> c2::Result<bool, RepeatError> {
+        Err(repeat_fault("C4_PREDICATE", b.id))
+    }
+    fn jump(&mut self, b: &c2::BlockMeta, _bank: ()) -> c2::Result<(), RepeatError> {
+        if b.role != c2::Role::RepeatPre || self.runner.r.iterations_completed != 0 {
+            return Err(repeat_fault("C4_JUMP", b.id));
+        }
+        Ok(())
+    }
+    fn latch(
+        &mut self,
+        b: &c2::BlockMeta,
+        _bank: (),
+        visit: c2::Visit,
+    ) -> c2::Result<(), RepeatError> {
+        // Runner already incremented receipt count before its successful boundary poll.
+        // Only cursor advances its separate logical obligation after this check.
+        if b.role != c2::Role::Body
+            || visit.iteration != visit.completed + 1
+            || self.runner.r.iterations_completed != visit.iteration
+            || self.runner.r.body_kernels.len() != visit.iteration as usize
+        {
+            return Err(repeat_fault("C4_LATCH", b.id));
+        }
+        Ok(())
+    }
+    fn finish(&mut self, b: &c2::BlockMeta, _bank: ()) -> c2::Result<(), RepeatError> {
+        let total = self.runner.r.total_kernels;
+        let completed = self.runner.r.iterations_completed;
+        if b.role != c2::Role::RepeatPost || completed != self.runner.r.iterations_requested {
+            return Err(repeat_fault("C4_FINISH", b.id));
+        }
+        self.stage = "commit";
+        self.iteration = 0;
+        for h in self.pins {
+            pin_check(h).map_err(|e| tag(host_error(e), "commit", 0, total, completed))?;
+        }
+        cancel(
+            self.runner.probe,
+            (RepeatPhase::Commit, "commit", 0, total, completed),
+        )?;
+        Ok(())
+    }
+    #[cfg(test)]
+    fn kernels(&self) -> usize {
+        self.runner.r.total_kernels
+    }
+    #[cfg(test)]
+    fn completed(&self) -> u64 {
+        self.runner.r.iterations_completed
+    }
+}
+
+#[cfg(test)]
+fn repeat_probed_legacy_reference(
     p: &RepeatPlan,
     values: &Named,
     pins: &[Handle],
@@ -612,6 +784,97 @@ fn repeat_probed(
         runner.probe,
         (RepeatPhase::Commit, "commit", 0, total, completed),
     )?;
+    let s = runner.state.storage;
+    let r = &mut runner.r;
+    r.generated_dense_buffers = s.created_dense_buffers;
+    r.generated_dense_bytes = s.created_dense_capacity;
+    r.plan_literal_refs = s.plan_literal_refs;
+    r.executed_literal_bytes = s.plan_literal_capacity;
+    r.cow_detaches = s.cow_detaches;
+    r.cow_copied_bytes = s.cow_copied_bytes;
+    r.cow_written_bytes = s.cow_written_bytes;
+    r.gemm_calls = s.gemm_calls;
+    r.gemm_work = s.gemm_work;
+    r.gemm_borrowed_bytes = s.gemm_borrowed_bytes;
+    r.gemm_input_copy_bytes = s.gemm_input_copy_bytes;
+    r.gemm_output_bytes = s.gemm_output_bytes;
+    r.gemm_scratch_heap_peak = s.gemm_scratch_heap_peak;
+    r.view_ops = s.view_ops;
+    r.view_numeric_bytes_copied = s.view_numeric_bytes_copied;
+    Ok(RepeatResult {
+        bindings: runner
+            .staged
+            .bindings
+            .into_iter()
+            .map(|(n, v)| (n, Handle(v)))
+            .collect(),
+        receipt: runner.r,
+    })
+}
+fn repeat_probed(
+    p: &RepeatPlan,
+    values: &Named,
+    pins: &[Handle],
+    limits: JobLimits,
+    probe: &mut impl FnMut(ProbeArgs) -> bool,
+) -> RR<RepeatResult> {
+    cancel(probe, (RepeatPhase::Entry, "preflight", 0, 0, 0))?;
+    limits.validate().map_err(host_error)?;
+    let q = p.verify()?;
+    let base = bind_guards(&p.guards, values, None).map_err(host_error)?;
+    cancel(probe, (RepeatPhase::BeforeCount, "preflight", 0, 0, 0))?;
+    let count_handle = Handle(base.bindings[&p.regions.meta.count].clone());
+    let n = count_handle.as_f64().map_err(host_error)?[0]; // one scalar control read, guard verified shape
+    if !n.is_finite() || n < 0. || n.fract() != 0. || n > p.max_iterations() as f64 {
+        return Err(reject("R_A03C_COUNT", p.regions.meta.count_span));
+    }
+    let n = n as u64;
+    cancel(probe, (RepeatPhase::AfterCount, "preflight", 0, 0, 0))?;
+    let (fixed, r) = job_quote(p, &q, &base, pins, limits, n)?;
+    for region in [&p.regions.pre, &p.regions.body, &p.regions.post] {
+        verify_compiler_witness(region).map_err(failed)?;
+    }
+    verify_control_witness(p.control_witness, p.seal).map_err(failed)?;
+    let mut runner = Runner {
+        staged: base,
+        fixed: &fixed,
+        state: EvalState {
+            bounds: vec![],
+            resident: limits.resident_bytes,
+            storage: StorageReceipt::default(),
+            sparse: None,
+        },
+        r,
+        probe,
+    };
+    let g = RepeatView::new(&p.regions, &q, n);
+    {
+        let mut h = RepeatHooks {
+            runner: &mut runner,
+            plan: p,
+            quote: &q,
+            pins,
+            stage: "preflight",
+            iteration: 0,
+        };
+        match c2::drive(&g, &mut h) {
+            Ok(()) => {}
+            Err(c2::DispatchError::Legacy(e)) => return Err(e),
+            Err(c2::DispatchError::Internal(mut e)) => {
+                e.kernels = h.runner.r.total_kernels;
+                #[cfg(test)]
+                c2::observer::fault(e);
+                let _ = (e.code, e.block);
+                return Err(tag(
+                    reject("R_A03C_CAPABILITY", ROOT),
+                    h.stage,
+                    h.iteration,
+                    e.kernels,
+                    h.runner.r.iterations_completed,
+                ));
+            }
+        }
+    }
     let s = runner.state.storage;
     let r = &mut runner.r;
     r.generated_dense_buffers = s.created_dense_buffers;
@@ -742,74 +1005,53 @@ fn project_c1_repeat<'a>(
     }
     let entry = pre.0.clone();
     let output = post.1.clone();
-    let carry = q.entry.clone();
-    let pre_edges = vec![identity_edge(EdgeRole::Jump, 0, id(0, 1), &carry, None)];
-    let head_edges = vec![
-        identity_edge(
-            EdgeRole::LoopBody,
-            0,
-            id(0, 2),
-            &body.0,
-            Some(r.meta.header),
-        ),
-        identity_edge(
-            EdgeRole::LoopExit,
-            1,
-            id(0, 3),
-            &post.0,
-            Some(r.meta.header),
-        ),
-    ];
-    let body_edges = vec![identity_edge(
-        EdgeRole::Latch,
-        0,
-        id(0, 1),
-        &carry,
-        Some(r.meta.end),
-    )];
-    let blocks = vec![
-        Block::new(
-            id(0, 0),
-            Role::RepeatPre,
-            None,
-            pre,
-            Some(&r.pre),
-            Term::Jump,
-            pre_edges,
-        ),
-        Block::new(
-            id(0, 1),
-            Role::Head,
-            Some(r.meta.header),
-            (carry.clone(), carry),
-            None,
-            Term::LoopHead {
-                count: r.meta.count.clone(),
-                max: r.meta.max,
-                count_span: r.meta.count_span,
-                max_span: r.meta.max_span,
-            },
-            head_edges,
-        ),
-        Block::new(
-            id(0, 2),
-            Role::Body,
-            Some(r.meta.end),
-            body,
-            Some(&r.body),
-            Term::Latch,
-            body_edges,
-        ),
-        Block::new(
-            id(0, 3),
-            Role::RepeatPost,
-            None,
-            post,
-            Some(&r.post),
-            Term::Finish,
-            vec![],
-        ),
-    ];
+    let scopes = [pre, (q.entry.clone(), q.entry.clone()), body, post];
+    let plans = [Some(&r.pre), None, Some(&r.body), Some(&r.post)];
+    let blocks = c2::repeat_directory(&r.meta)
+        .into_iter()
+        .map(|m| {
+            let i = m.id.step;
+            let term = match m.term {
+                c2::Terminator::LoopHead {
+                    max,
+                    count_span,
+                    max_span,
+                } => Term::LoopHead {
+                    count: r.meta.count.clone(),
+                    max,
+                    count_span,
+                    max_span,
+                },
+                c2::Terminator::Latch => Term::Latch,
+                c2::Terminator::Jump => Term::Jump,
+                c2::Terminator::Finish => Term::Finish,
+                c2::Terminator::Lt { left, right } => Term::Lt { left, right },
+            };
+            let edges = m
+                .edges
+                .into_iter()
+                .flatten()
+                .map(|e| {
+                    identity_edge(
+                        e.role,
+                        e.ordinal,
+                        e.target,
+                        &scopes[e.target.step].0,
+                        e.span,
+                    )
+                })
+                .collect();
+            Block::new(
+                m.id,
+                m.role,
+                m.span,
+                scopes[i].clone(),
+                plans[i],
+                term,
+                edges,
+            )
+        })
+        .collect();
     let contexts = [
         (0, &r.pre, &q.pre),
         (2, &r.body, &q.body),
@@ -882,6 +1124,371 @@ fn project_c1_repeat<'a>(
 
 #[cfg(test)]
 mod tests {
+    fn c4_expected(n: u64) -> Vec<c2::RepeatTransition> {
+        use c2::{EdgeRole as E, Phase as P, Role};
+        let row = |phase,
+                   step,
+                   kernels,
+                   edge: Option<(E, usize)>,
+                   iteration,
+                   receipt_completed,
+                   cursor_completed| {
+            let role = [Role::RepeatPre, Role::Head, Role::Body, Role::RepeatPost][step];
+            c2::RepeatTransition {
+                transition: c2::Transition {
+                    phase,
+                    block: c2::id(0, step),
+                    role,
+                    edge: edge.map(|e| e.0),
+                    next: edge.map(|e| c2::id(0, e.1)),
+                    kernels,
+                    depth: 1,
+                },
+                requested: n,
+                iteration,
+                receipt_completed,
+                cursor_completed,
+            }
+        };
+        let mut a = vec![
+            row(P::Dispatch, 0, 0, None, 0, 0, 0),
+            row(P::RegionComplete, 0, 0, None, 0, 0, 0),
+            row(P::Edge, 0, 0, Some((E::Jump, 1)), 0, 0, 0),
+        ];
+        for i in 0..=n {
+            a.push(row(P::Dispatch, 1, i as usize, None, 0, i, i));
+            if i < n {
+                a.push(row(P::Edge, 1, i as usize, Some((E::LoopBody, 2)), 0, i, i));
+                a.push(row(P::Dispatch, 2, i as usize, None, i + 1, i, i));
+                a.push(row(
+                    P::RegionComplete,
+                    2,
+                    (i + 1) as usize,
+                    None,
+                    i + 1,
+                    i + 1,
+                    i,
+                ));
+                a.push(row(
+                    P::Edge,
+                    2,
+                    (i + 1) as usize,
+                    Some((E::Latch, 1)),
+                    i + 1,
+                    i + 1,
+                    i + 1,
+                ));
+            } else {
+                a.push(row(P::Edge, 1, i as usize, Some((E::LoopExit, 3)), 0, i, i));
+            }
+        }
+        a.extend([
+            row(P::Dispatch, 3, n as usize, None, 0, n, n),
+            row(P::RegionComplete, 3, n as usize, None, 0, n, n),
+            row(P::Finish, 3, n as usize, None, 0, n, n),
+        ]);
+        a
+    }
+    struct C4Run {
+        result: RR<RepeatResult>,
+        probes: Vec<ProbeArgs>,
+        counts: super::super::super::region_execution::observer::Counts,
+        trace: Vec<c2::RepeatTransition>,
+        values: Named,
+    }
+    fn c4_run(
+        p: &RepeatPlan,
+        n: f64,
+        x: Vec<f64>,
+        l: JobLimits,
+        stop: Option<usize>,
+        actual: bool,
+    ) -> C4Run {
+        use super::super::super::region_execution::observer as obs;
+        let values = input(n, x);
+        let saved = values.clone();
+        let original: Vec<_> = values.iter().map(|(_, v)| bits(v)).collect();
+        obs::take();
+        take_compiler_observations();
+        take_control_issues();
+        take_source_ownership_count();
+        c2::observer::start();
+        let mut probes = vec![];
+        let mut probe = |pt| {
+            let i = probes.len();
+            probes.push(pt);
+            stop == Some(i)
+        };
+        let result = if actual {
+            repeat_probed(p, &values, &[], l, &mut probe)
+        } else {
+            repeat_probed_legacy_reference(p, &values, &[], l, &mut probe)
+        };
+        let cap = c2::observer::take();
+        assert!(cap.events.is_empty() && cap.fault.is_none());
+        if !actual {
+            assert!(cap.repeat_events.is_empty());
+        }
+        let counts = obs::take();
+        assert_eq!(counts.entries, counts.evals);
+        assert_eq!(take_compiler_observations(), (0, 0, counts.evals));
+        assert_eq!(take_control_issues(), 0);
+        assert_eq!(take_source_ownership_count(), 0);
+        for ((a, x), (b, y)) in values.iter().zip(&saved) {
+            assert_eq!(a, b);
+            assert!(x.same_handle(y) && x.shares_backing(y));
+        }
+        assert_eq!(
+            values.iter().map(|(_, h)| bits(h)).collect::<Vec<_>>(),
+            original
+        );
+        C4Run {
+            result,
+            probes,
+            counts,
+            trace: cap.repeat_events,
+            values,
+        }
+    }
+    fn c4_same(a: &C4Run, b: &C4Run) {
+        assert_eq!(a.probes, b.probes);
+        assert_eq!(a.counts, b.counts);
+        let mut x: Vec<_> = a.values.iter().map(|(n, h)| (n.as_str(), h)).collect();
+        let mut y: Vec<_> = b.values.iter().map(|(n, h)| (n.as_str(), h)).collect();
+        match (&a.result, &b.result) {
+            (Ok(a), Ok(b)) => {
+                assert_eq!(a.receipt, b.receipt);
+                x.extend(a.bindings());
+                y.extend(b.bindings());
+            }
+            (Err(a), Err(b)) => assert_eq!(a, b),
+            _ => panic!("C4 old/new status mismatch"),
+        }
+        assert_eq!(x.len(), y.len());
+        for i in 0..x.len() {
+            assert_eq!(x[i].0, y[i].0);
+            assert_eq!(bits(x[i].1), bits(y[i].1));
+            for j in 0..x.len() {
+                assert_eq!(x[i].1.same_handle(x[j].1), y[i].1.same_handle(y[j].1));
+                assert_eq!(x[i].1.shares_backing(x[j].1), y[i].1.shares_backing(y[j].1));
+            }
+        }
+    }
+    #[test]
+    fn runtime_a03e0c_c4_public_actual_loop_all_ordinals() {
+        let p = plan(SOURCE);
+        let l = JobLimits {
+            resident_bytes: 120,
+            work: 443,
+            payload_bytes: 1224,
+            response_bytes: 0,
+        };
+        let mut cancel_cases = 0;
+        for (n, x, want, ordinals) in [
+            (0u64, vec![8., 4.], [8., 4.], 22),
+            (3, vec![4., 8.], [2., 1.], 58),
+            (4, vec![4., 8.], [1.25, 0.5], 70),
+        ] {
+            let old = c4_run(&p, n as f64, x.clone(), l, None, false);
+            let new = c4_run(&p, n as f64, x.clone(), l, None, true);
+            c4_same(&old, &new);
+            let trace = c4_expected(n);
+            assert_eq!(new.trace, trace);
+            assert_eq!(trace.len(), 5 * n as usize + 8);
+            assert_eq!(new.probes.len(), ordinals);
+            assert_eq!(new.counts.entries, n as usize + 2);
+            let r = new.result.as_ref().unwrap();
+            assert_eq!(bits(r.get("Y").unwrap()), want.map(f64::to_bits));
+            assert_eq!(
+                (r.receipt.iterations_completed, r.receipt.total_kernels),
+                (n, n as usize)
+            );
+            assert_eq!(
+                (
+                    r.receipt.combined_backing_bound,
+                    r.receipt.combined_work_bound,
+                    r.receipt.combined_payload_bound
+                ),
+                (120, 443, 1224)
+            );
+            c2::observer::start();
+            let api = execute_repeat(
+                &p,
+                &input(n as f64, x.clone()),
+                &[],
+                l,
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            let cap = c2::observer::take();
+            assert!(cap.events.is_empty() && cap.fault.is_none());
+            assert_eq!(cap.repeat_events, trace);
+            assert_eq!(api.receipt, r.receipt);
+            assert_eq!(bits(api.get("Y").unwrap()), bits(r.get("Y").unwrap()));
+            for (i, pt) in old.probes.iter().copied().enumerate() {
+                let old = c4_run(&p, n as f64, x.clone(), l, Some(i), false);
+                let new = c4_run(&p, n as f64, x.clone(), l, Some(i), true);
+                c4_same(&old, &new);
+                let e = new.result.as_ref().unwrap_err();
+                assert_eq!(
+                    (
+                        e.code,
+                        e.stage,
+                        e.iteration,
+                        e.kernels_started,
+                        e.iterations_completed
+                    ),
+                    ("R_CANCELLED", pt.1, pt.2, pt.3, pt.4)
+                );
+                assert_eq!(new.probes.len(), i + 1);
+                let len = match pt.0 {
+                    RepeatPhase::Entry | RepeatPhase::BeforeCount | RepeatPhase::AfterCount => 0,
+                    RepeatPhase::Commit => 5 * n as usize + 7,
+                    _ => match pt.1 {
+                        "pre" => 1,
+                        "body" => 5 * pt.2 as usize + 1,
+                        "post" => 5 * n as usize + 6,
+                        _ => panic!("old callback stage"),
+                    },
+                };
+                assert_eq!(new.trace, trace[..len]);
+                cancel_cases += 1;
+            }
+        }
+        assert_eq!(cancel_cases, 150);
+        for (short, code) in [
+            (
+                JobLimits {
+                    resident_bytes: 119,
+                    ..l
+                },
+                "R_A03C_BACKING_LIMIT",
+            ),
+            (JobLimits { work: 442, ..l }, "R_A03C_WORK_LIMIT"),
+            (
+                JobLimits {
+                    payload_bytes: 1223,
+                    ..l
+                },
+                "R_A03C_PAYLOAD_LIMIT",
+            ),
+        ] {
+            let old = c4_run(&p, 0., vec![8., 4.], short, None, false);
+            let new = c4_run(&p, 0., vec![8., 4.], short, None, true);
+            c4_same(&old, &new);
+            assert_eq!(new.result.unwrap_err().code, code);
+            assert_eq!(new.counts.entries, 0);
+            assert!(new.trace.is_empty());
+        }
+    }
+    #[test]
+    fn runtime_a03e0c_c4_max_zero_signed_and_64() {
+        for (max, n, n_input) in [(0u64, 0u64, -0.0), (64, 64, 64.0)] {
+            let source = SOURCE.replace("repeat(N,4)", &format!("repeat(N,{max})"));
+            let p = plan(&source);
+            let l = JobLimits::default();
+            let x = vec![4., 8.];
+            let old = c4_run(&p, n_input, x.clone(), l, None, false);
+            let new = c4_run(&p, n_input, x, l, None, true);
+            c4_same(&old, &new);
+            assert_eq!(new.trace, c4_expected(n));
+            assert_eq!(new.trace.len(), 5 * n as usize + 8);
+            assert_eq!(new.counts.entries, n as usize + 2);
+            assert_eq!(new.result.as_ref().unwrap().receipt.iterations_completed, n);
+        }
+    }
+    #[test]
+    fn runtime_a03e0c_c4_rich_compact_same_driver() {
+        use super::super::super::region_execution::observer as obs;
+        use c2::GraphView;
+        let p = plan(SOURCE);
+        let l = JobLimits {
+            resident_bytes: 120,
+            work: 443,
+            payload_bytes: 1224,
+            response_bytes: 0,
+        };
+        let values = input(3., vec![4., 8.]);
+        let q = p.verify().unwrap();
+        let base = bind_guards(&p.guards, &values, None).unwrap();
+        let (fixed, r) = job_quote(&p, &q, &base, &[], l, 3).unwrap();
+        for plan in [&p.regions.pre, &p.regions.body, &p.regions.post] {
+            verify_compiler_witness(plan).unwrap();
+        }
+        verify_control_witness(p.control_witness, p.seal).unwrap();
+        obs::take();
+        take_compiler_observations();
+        take_control_issues();
+        take_source_ownership_count();
+        let g = project_c1_repeat(&p, &q, &r, l).unwrap();
+        let compact = RepeatView::new(&p.regions, &q, 3);
+        let rich = c2::C1View::repeat(&g, [&q.pre, &q.body, &q.post], 3, 4);
+        c2::assert_repeat_cursor_guards(&g, 4);
+        for step in 0..4 {
+            let a = compact.node(c2::id(0, step)).unwrap();
+            let b = rich.node(c2::id(0, step)).unwrap();
+            assert_eq!(a.meta, b.meta);
+            match (a.region, b.region) {
+                (Some(a), Some(b)) => {
+                    assert!(std::ptr::eq(a.plan, b.plan) && std::ptr::eq(a.quote, b.quote));
+                    let i = [0, 99, 1, 2][step];
+                    let c = &g.contexts[i];
+                    assert_eq!(c.estimate, b.quote.estimate);
+                    assert!(
+                        std::ptr::eq(c.bounds, b.quote.bounds.as_slice())
+                            && std::ptr::eq(c.outputs, &b.quote.outputs)
+                    );
+                }
+                (None, None) => assert_eq!(step, 1),
+                _ => panic!("region presence mismatch"),
+            }
+        }
+        assert_eq!(obs::take(), obs::Counts::default());
+        assert_eq!(take_compiler_observations(), (0, 0, 0));
+        assert_eq!(take_control_issues(), 0);
+        assert_eq!(take_source_ownership_count(), 0);
+        // Receipt clone only in this separate test trial because C1 borrows the original static receipt.
+        let mut probe = |_: ProbeArgs| false;
+        let mut runner = Runner {
+            staged: base,
+            fixed: &fixed,
+            state: EvalState {
+                bounds: vec![],
+                resident: l.resident_bytes,
+                storage: StorageReceipt::default(),
+                sparse: None,
+            },
+            r: r.clone(),
+            probe: &mut probe,
+        };
+        {
+            let mut hooks = RepeatHooks {
+                runner: &mut runner,
+                plan: &p,
+                quote: &q,
+                pins: &[],
+                stage: "preflight",
+                iteration: 0,
+            };
+            c2::observer::start();
+            c2::drive(&rich, &mut hooks).unwrap();
+        }
+        let cap = c2::observer::take();
+        assert!(cap.events.is_empty() && cap.fault.is_none());
+        assert_eq!(cap.repeat_events, c4_expected(3));
+        assert_eq!(
+            (runner.r.total_kernels, runner.r.iterations_completed),
+            (3, 3)
+        );
+        assert_eq!(
+            bits(&Handle(runner.staged.bindings["Y"].clone())),
+            [2f64.to_bits(), 1f64.to_bits()]
+        );
+        assert_eq!(obs::take().entries, 5);
+        assert_eq!(take_compiler_observations(), (0, 0, 5));
+        assert_eq!(take_control_issues(), 0);
+        assert_eq!(take_source_ownership_count(), 0);
+    }
     #[test]
     fn runtime_a03e0c_c1_public_repeat_projection() {
         use super::super::super::c1::*;
