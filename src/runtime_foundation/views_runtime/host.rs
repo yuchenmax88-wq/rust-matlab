@@ -103,6 +103,13 @@ fn capacity(v: &Value) -> H<u64> {
     }
 }
 impl Handle {
+    pub fn offset_bytes(&self) -> H<u64> {
+        let b = self
+            .0
+            .dense_backing_info(Policy::default())
+            .map_err(|_| bad("R_A03B_TYPE"))?;
+        mul(b.offset, 8)
+    }
     pub fn dense(axes: [u64; 2], values: Vec<f64>) -> H<Self> {
         let sh = shape(axes)?;
         dense_quote(sh, DType::F64, Policy::default()).map_err(|_| bad("R_A03B_SHAPE"))?;
@@ -2038,3 +2045,8 @@ mod tests {
 
 mod repeat;
 pub use repeat::{RepeatError, RepeatPlan, RepeatReceipt, RepeatResult, execute_repeat};
+
+mod functions;
+pub use functions::{
+    FunctionError, FunctionPlan, FunctionReceipt, FunctionResult, execute_functions,
+};

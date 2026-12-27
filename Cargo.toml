@@ -30,3 +30,7 @@ required-features = ["runtime-foundation-experimental"]
 [[example]]
 name = "typed_repeat"
 required-features = ["runtime-foundation-experimental"]
+
+[[example]]
+name = "typed_functions"
+required-features = ["runtime-foundation-experimental"]

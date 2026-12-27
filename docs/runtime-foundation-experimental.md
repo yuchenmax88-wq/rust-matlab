@@ -157,3 +157,13 @@ arbitrary MATLAB loop semantics.
 可选 Rust 宿主有界循环复用同一编译器和数值执行 VM，带外部整数次数和
 静态上界，零次也静态校验，按实际存活引用释放旧代数据，错误原子回滚。
 见 [实验契约](NV-A03C-REPEAT.md#中文说明)。
+
+## Opt-in native function call frames / 原生函数调用帧
+
+Opaque `FunctionPlan` uses static calls, formal-only child frames, one typed
+return and separately verified occurrence caps over the same numeric VM.
+No source inlining, duplicate interpreter, recursive execution or persistent
+IR. See [NV-A03D-FUNCTIONS](NV-A03D-FUNCTIONS.md).
+
+原生函数使用同一编译器与 VM，形参作用域隔离，逐调用点容量准入、
+真实帧释放及整体事务，见 [实验契约](NV-A03D-FUNCTIONS.md#中文说明)。

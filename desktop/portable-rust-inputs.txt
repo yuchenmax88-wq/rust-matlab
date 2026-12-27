@@ -118,6 +118,7 @@ src/runtime_foundation.rs
 src/runtime_foundation/control.rs
 src/runtime_foundation/views_runtime.rs
 src/runtime_foundation/views_runtime/host.rs
+src/runtime_foundation/views_runtime/host/functions.rs
 src/runtime_foundation/views_runtime/host/repeat.rs
 src/runtime_foundation/views_runtime/native_branch.rs
 src/runtime_foundation/views_runtime/sparse_runtime.rs

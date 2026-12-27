@@ -1000,3 +1000,259 @@ pub(super) fn verify_repeat_source(r: &RepeatRegions, inputs: &Sig) -> R<()> {
     }
     Ok(())
 }
+
+#[cfg(feature = "runtime-foundation-experimental")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CallSite {
+    pub(super) target: String,
+    pub(super) callee: String,
+    pub(super) args: Vec<String>,
+    pub(super) span: Span,
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct FunctionHeader {
+    pub(super) name: String,
+    pub(super) ret: String,
+    pub(super) formals: Vec<String>,
+    pub(super) span: Span,
+    pub(super) end: Span,
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+#[derive(Clone, Debug)]
+pub(super) enum FunctionChunk {
+    Region { span: Span, stmts: Vec<Stmt> },
+    Call(CallSite),
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+#[derive(Clone, Debug)]
+pub(super) struct FunctionAst {
+    pub(super) defs: BTreeMap<String, (FunctionHeader, Vec<FunctionChunk>)>,
+    pub(super) top: Vec<FunctionChunk>,
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+fn control_name(p: &mut Parser) -> R<(String, Span)> {
+    let t = p.next()?;
+    match t.kind {
+        Tok::Name(n) => Ok((n, t.span)),
+        _ => Err(err("R_A03D_SYNTAX", t.span)),
+    }
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+fn has_nested_call(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Apply(name, args) => {
+            name == "call"
+                || args
+                    .iter()
+                    .any(|a| matches!(a,Arg::Expr(x) if has_nested_call(x)))
+        }
+        _ => false,
+    }
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+fn call_name(arg: Arg, s: Span) -> R<String> {
+    match arg {
+        Arg::Expr(Expr {
+            kind: ExprKind::Name(n),
+            ..
+        }) => Ok(n),
+        Arg::End(_) => Ok("end".into()),
+        _ => Err(err("R_A03D_CALL", s)),
+    }
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+fn flush_function_region(items: &mut Vec<FunctionChunk>, pending: &mut Vec<Stmt>, span: Span) {
+    if !pending.is_empty() {
+        items.push(FunctionChunk::Region {
+            span,
+            stmts: std::mem::take(pending),
+        });
+    }
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+fn function_items(p: &mut Parser, stop_end: bool, count: &mut usize) -> R<Vec<FunctionChunk>> {
+    let mut items = vec![];
+    let mut pending = vec![];
+    let mut region_span = ROOT;
+    skip(p);
+    while p.peek().is_some() && !(stop_end && keyword(p, "end")) {
+        let (name, lhs) = control_name(p)?;
+        if matches!(
+            name.as_str(),
+            "if" | "else"
+                | "end"
+                | "for"
+                | "while"
+                | "function"
+                | "return"
+                | "break"
+                | "continue"
+                | "repeat"
+        ) {
+            return Err(err("R_A03D_SYNTAX", lhs));
+        }
+        p.expect(&Tok::Eq)?;
+        let expr = p.expr(0)?;
+        let full = Span {
+            start: lhs.start,
+            end: expr.span.end,
+        };
+        if p.peek().is_some() {
+            separator(p, expr.span)?;
+        }
+        if *count >= 512 {
+            return Err(err("R_STATEMENT_LIMIT", expr.span));
+        }
+        *count += 1;
+        if matches!(&expr.kind,ExprKind::Apply(n,_) if n=="call") {
+            let ExprKind::Apply(_, args) = expr.kind else {
+                unreachable!()
+            };
+            if args.len() < 2 || args.len() > 129 {
+                return Err(err("R_A03D_CALL", full));
+            }
+            let mut args = args.into_iter();
+            let callee = call_name(args.next().ok_or(err("R_A03D_CALL", full))?, full)?;
+            let args = args.map(|x| call_name(x, full)).collect::<R<Vec<_>>>()?;
+            flush_function_region(&mut items, &mut pending, region_span);
+            items.push(FunctionChunk::Call(CallSite {
+                target: name,
+                callee,
+                args,
+                span: full,
+            }));
+        } else {
+            if has_nested_call(&expr) {
+                return Err(err("R_A03D_CALL", expr.span));
+            }
+            if pending.is_empty() {
+                region_span.start = lhs.start;
+            }
+            region_span.end = expr.span.end;
+            pending.push(Stmt { name, expr });
+        }
+    }
+    flush_function_region(&mut items, &mut pending, region_span);
+    if items.is_empty() || (stop_end && p.peek().is_none()) {
+        return Err(err("R_A03D_SYNTAX", ROOT));
+    }
+    Ok(items)
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+pub(super) fn parse_functions(source: &str) -> R<FunctionAst> {
+    let mut p = Parser {
+        tokens: lex(source)?,
+        at: 0,
+    };
+    let mut defs = BTreeMap::new();
+    let mut count = 0;
+    skip(&mut p);
+    while keyword(&p, "function") {
+        if defs.len() >= 2 {
+            return Err(err("R_A03D_CAPABILITY", p.peek().map_or(ROOT, |t| t.span)));
+        }
+        let start = p.next()?.span.start;
+        let (ret, s) = control_name(&mut p)?;
+        p.expect(&Tok::Eq)?;
+        let (name, _) = control_name(&mut p)?;
+        p.expect(&Tok::LP)?;
+        let mut formals = vec![];
+        loop {
+            let (n, span) = control_name(&mut p)?;
+            if n == ret || formals.contains(&n) || formals.len() >= 128 {
+                return Err(err("R_A03D_SIGNATURE", span));
+            }
+            formals.push(n);
+            if p.eat(&Tok::Comma).is_none() {
+                break;
+            }
+        }
+        let span = Span {
+            start,
+            end: p.expect(&Tok::RP)?.span.end,
+        };
+        separator(&mut p, span)?;
+        let body = function_items(&mut p, true, &mut count)?;
+        let end = p.next()?.span;
+        separator(&mut p, end)?;
+        if !body.iter().any(|item| match item {
+            FunctionChunk::Region { stmts, .. } => stmts.iter().any(|stmt| stmt.name == ret),
+            FunctionChunk::Call(c) => c.target == ret,
+        }) {
+            return Err(err("R_A03D_RETURN", s));
+        }
+        let h = FunctionHeader {
+            name: name.clone(),
+            ret,
+            formals,
+            span,
+            end,
+        };
+        if defs.insert(name, (h, body)).is_some() {
+            return Err(err("R_A03D_SIGNATURE", span));
+        }
+    }
+    if defs.is_empty() {
+        return Err(err("R_A03D_SYNTAX", ROOT));
+    }
+    let top = function_items(&mut p, false, &mut count)?;
+    let ast = FunctionAst { defs, top };
+    function_graph(&ast)?;
+    Ok(ast)
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+fn graph_walk(
+    a: &FunctionAst,
+    items: &[FunctionChunk],
+    depth: usize,
+    stack: &mut Vec<String>,
+    seen: &mut std::collections::BTreeSet<String>,
+    count: &mut usize,
+    peak: &mut usize,
+) -> R<()> {
+    for item in items {
+        if let FunctionChunk::Call(c) = item {
+            let (h, body) = a.defs.get(&c.callee).ok_or(err("R_A03D_CALL", c.span))?;
+            if c.args.len() != h.formals.len() {
+                return Err(err("R_A03D_SIGNATURE", c.span));
+            }
+            if stack.contains(&c.callee) || depth >= 2 {
+                return Err(err("R_A03D_DEPTH", c.span));
+            }
+            *count = count
+                .checked_add(1)
+                .ok_or(err("R_A03D_CAPABILITY", c.span))?;
+            if *count > 64 {
+                return Err(err("R_A03D_CAPABILITY", c.span));
+            }
+            *peak = (*peak).max(depth + 1);
+            seen.insert(c.callee.clone());
+            stack.push(c.callee.clone());
+            graph_walk(a, body, depth + 1, stack, seen, count, peak)?;
+            stack.pop();
+        }
+    }
+    Ok(())
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+pub(super) fn function_graph(a: &FunctionAst) -> R<(usize, usize)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let (mut count, mut peak) = (0, 0);
+    graph_walk(a, &a.top, 0, &mut vec![], &mut seen, &mut count, &mut peak)?;
+    if seen.len() != a.defs.len() {
+        return Err(err("R_A03D_CALL", ROOT));
+    }
+    Ok((count, peak))
+}
+#[cfg(feature = "runtime-foundation-experimental")]
+pub(super) fn compile_function_region(
+    source: &str,
+    sig: &Sig,
+    stmts: Vec<Stmt>,
+    l: Limits,
+) -> R<Plan> {
+    let (p, _) = region(source, sig, stmts, None, l, 7)?;
+    verify_signature_version(&p, &vector(sig), l, 7)?;
+    Ok(p)
+}
