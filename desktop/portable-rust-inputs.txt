@@ -135,6 +135,7 @@ src/runtime_foundation/views_runtime/host/canonical_csc.rs
 src/runtime_foundation/views_runtime/host/chol_v1.rs
 src/runtime_foundation/views_runtime/host/chol_v1/public_reference_table.inc.rs
 src/runtime_foundation/views_runtime/host/chol_v1/public_reference_tests.rs
+src/runtime_foundation/views_runtime/host/decomposition_v1.rs
 src/runtime_foundation/views_runtime/host/factor_native.rs
 src/runtime_foundation/views_runtime/host/factor_v1.rs
 src/runtime_foundation/views_runtime/host/factor_v1/public-table.inc.rs

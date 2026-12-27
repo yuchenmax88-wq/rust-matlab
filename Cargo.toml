@@ -13,6 +13,7 @@ runtime-mixed-array-experimental = ["runtime-mixed-csc-experimental"]
 runtime-factor-experimental = ["runtime-mixed-array-experimental"]
 runtime-qr-experimental = ["runtime-factor-experimental"]
 runtime-cholesky-experimental = ["runtime-qr-experimental"]
+runtime-factor-dispatch-experimental = ["runtime-cholesky-experimental"]
 
 [dependencies]
 
@@ -76,3 +77,7 @@ required-features = ["runtime-qr-experimental"]
 [[example]]
 name = "typed_chol_factor"
 required-features = ["runtime-cholesky-experimental"]
+
+[[test]]
+name = "dispatcher_wrapper_public"
+required-features = ["runtime-factor-dispatch-experimental"]
