@@ -14,7 +14,7 @@ This slice follows [C3 branch](NV-A03E0C-C3-BRANCH-SWITCH.md), [C4 repeat](NV-A0
 
 ## Independent evidence
 
-The frozen public and held-out function corpus matched **244 observed jobs, 10,616 actual scheduler events and 493 normalized old records**. It exercised all 80 public cancellation ordinals, late errors, repeated nested call sites, unequal parent backing capacities, noncommuting argument order, resumed child/root numeric regions, signed zero, resource refusals, exact alias identity, the 64-call/129-region/645-event boundary and rejection of a 65th call. Original numerical RegionRun entry/completion and actual weak-reference lifetime observations remained separate from the new control trace. The entire preceding C3/C4 corpus (1,203 jobs, 9,445 scheduler events, 2,420 normalized old records) also remained exact, with no cross-route contamination. The independent scoped Rust overlay ran 25 tests successfully.
+The frozen public and held-out function corpus matched **244 observed jobs, 10,616 actual scheduler events and 493 normalized old records**. It exercised all 80 public cancellation ordinals, late errors, repeated nested call sites, unequal parent backing capacities, noncommuting argument order, resumed child/root numeric regions, signed zero, resource refusals, exact alias identity, the 64-call/129-region/645-event boundary and rejection of a 65th call. Original numerical RegionRun entry/completion and actual weak-reference lifetime observations remained separate from the new control trace. The entire preceding C3/C4 corpus (1,203 jobs, 9,445 scheduler events, 2,420 normalized old records) also remained exact, with no cross-route contamination. The independent scoped Rust overlay ran 24 tests successfully.
 
 ```sh
 cargo test --locked --offline --features runtime-foundation-experimental --lib runtime_a03e0c_c -- --test-threads=1
@@ -38,7 +38,7 @@ C5 按照[分支迁移](NV-A03E0C-C3-BRANCH-SWITCH.md#中文说明)、[循环迁
 - **生命周期与事务**：保持原调用进入、绑定、收据、AfterEnter；成功后才推进逻辑子帧。返回时在子帧存活期间校验返回值，释放子帧，覆盖父绑定并保存包含内层调用的数值核计数，再执行原 AfterReturn；成功后才恢复父续点。迟发取消即使原物理帧或收据已变化，也不推进逻辑游标、不发布任何结果。保留预检、原资源合计报价、数值及控制凭据、引用核验、最终 Commit 顺序和原错误范围。
 - **原有界规模**：展开调用 C≤64，数值区域 R≤2C+1≤129；成功访问 R+2C+1≤258 个调度节点。测试专用轨迹为 3R+4C+2≤645 条。轨迹不持有数值引用，生产构建无轨迹分配。
 
-独立冻结公开和保留用例共 244 个实际函数任务、10,616 个真实调度事件、493 条旧记录完全一致。覆盖全部 80 个公开取消点、迟发错误、重复两层调用、父背板容量差异、非交换参数顺序、父子区段恢复、符号零、资源拒绝、别名身份以及 64 次调用／129 个数值区域／645 个调度事件上限和第 65 次拒绝。实际数值区域及弱引用释放独立核验。C3/C4 的 1,203 个任务、9,445 个旧调度事件及 2,420 条原记录也完全一致，无串路事件。独立专项 Rust 验证 25 项全部通过。
+独立冻结公开和保留用例共 244 个实际函数任务、10,616 个真实调度事件、493 条旧记录完全一致。覆盖全部 80 个公开取消点、迟发错误、重复两层调用、父背板容量差异、非交换参数顺序、父子区段恢复、符号零、资源拒绝、别名身份以及 64 次调用／129 个数值区域／645 个调度事件上限和第 65 次拒绝。实际数值区域及弱引用释放独立核验。C3/C4 的 1,203 个任务、9,445 个旧调度事件及 2,420 条原记录也完全一致，无串路事件。独立专项 Rust 验证 24 项全部通过。
 
 两次独立构建通过 Linux 默认 **733**、可选运行时 **782** 项测试，均零失败、两项既有忽略；49/49 数值验收及真实离线 Node/WASM 通过。七个发行工件（默认三个、可选四个）两次构建逐字节复现，默认三个与 C4 完全一致。旧 17 条发行命令、保留宿主记录与 131,072 字节最大分支源文件结果全部精确。该研发提交的跨平台 CI 另行检查。
 
