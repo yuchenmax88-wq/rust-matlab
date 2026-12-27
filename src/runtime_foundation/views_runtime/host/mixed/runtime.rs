@@ -75,27 +75,34 @@ fn exact_path(seq: &[Resolved], selected: bool) -> M<c2::PathCount> {
     }
     Ok(r)
 }
-#[derive(Clone, Copy)]
-enum Site<'a> {
-    Numeric {
-        block: &'a Block,
-        plan: &'a Plan,
-        quote: &'a RepeatRegion,
-    },
-    Call(&'a Block),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SiteKey {
+    Numeric { block: Id, first: usize },
+    Call(Id),
 }
-struct MixedView<'a> {
-    p: &'a MixedPlan,
-    spec: c2::MixedSpec,
-    sites: [Option<Site<'a>>; MAX_BLOCKS],
+// Immutable static indices, not self-referential borrows or a second graph.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Directory {
+    pub(super) frames: [usize; 2],
+    pub(super) count: String,
+    pub(super) spec: c2::MixedSpec,
+    pub(super) sites: [Option<SiteKey>; MAX_BLOCKS],
+    pub(super) predicate: (Id, usize, usize),
+    pub(super) continuation: Id,
 }
 fn usize64(n: u64) -> M<usize> {
     usize::try_from(n).map_err(|_| reject("C6_CONTROL_LIMIT"))
 }
-impl<'a> MixedView<'a> {
-    fn new(a: &Admission<'a>) -> M<Self> {
-        let p = a.plan;
+impl Directory {
+    pub(super) fn build(p: &MixedPlan, d: Dynamic) -> M<Self> {
         let g = &p.stat.graph;
+        let frames = [g.frames[0].len(), g.frames[1].len()];
+        need(
+            frames[0]
+                .checked_add(frames[1])
+                .is_some_and(|n| n <= MAX_BLOCKS),
+            "C6_CONTROL_LIMIT",
+        )?;
         let mut outside = c2::PathCount {
             visits: 1,
             ..Default::default()
@@ -124,13 +131,18 @@ impl<'a> MixedView<'a> {
         let Term::Call { child_return, .. } = call.term else {
             return Err(reject("C6_CALL"));
         };
-        let Term::Head { max, .. } = g.block(p.stat.closure.head)?.term else {
+        let continuation = call
+            .edges
+            .iter()
+            .find(|e| e.role == KindOfEdge::Continue)
+            .ok_or(reject("C6_CALL"))?
+            .to;
+        let Term::Head { count, max } = &g.block(p.stat.closure.head)?.term else {
             return Err(reject("C6_GRAPH"));
         };
-        let d = a.quote.dynamic;
         let spec = c2::MixedSpec {
-            requested: a.requested,
-            max,
+            requested: 0,
+            max: *max,
             head: cid(p.stat.closure.head),
             latch: cid(latch.ok_or(reject("C6_GRAPH"))?),
             finish: cid(p.stat.finish),
@@ -145,64 +157,98 @@ impl<'a> MixedView<'a> {
             false_body: exact_path(body, false)?,
             outside,
         };
-        let mut v = Self {
-            p,
-            spec,
-            sites: [None; MAX_BLOCKS],
-        };
+        let mut sites = [None; MAX_BLOCKS];
+        let mut predicate = None;
         for b in g.iter() {
             let site = match &b.term {
-                Term::Numeric(_) => Some(Site::Numeric {
-                    block: b,
-                    plan: plan_at(p, b.id)?,
-                    quote: p.stat.quotes.get(&b.id).ok_or(reject("C6_GUARD"))?,
-                }),
-                Term::Call { .. } => Some(Site::Call(b)),
+                Term::Numeric(r) => {
+                    plan_at(p, b.id)?;
+                    p.stat.quotes.get(&b.id).ok_or(reject("C6_GUARD"))?;
+                    Some(SiteKey::Numeric {
+                        block: b.id,
+                        first: r.first,
+                    })
+                }
+                Term::Call { .. } => Some(SiteKey::Call(b.id)),
+                Term::Lt { left, right } => {
+                    need(predicate.is_none(), "C6_PREDICATE")?;
+                    let index = |name: &String| {
+                        b.input
+                            .keys()
+                            .position(|n| n == name)
+                            .ok_or(reject("C6_PREDICATE"))
+                    };
+                    predicate = Some((b.id, index(left)?, index(right)?));
+                    None
+                }
                 _ => None,
             };
-            let i = v.index(b.id).ok_or(reject("C6_GRAPH"))?;
-            v.sites[i] = site;
+            let i = directory_index(frames, b.id).ok_or(reject("C6_GRAPH"))?;
+            sites[i] = site;
         }
-        Ok(v)
+        Ok(Self {
+            frames,
+            count: count.clone(),
+            spec,
+            sites,
+            predicate: predicate.ok_or(reject("C6_PREDICATE"))?,
+            continuation,
+        })
     }
-    fn index(&self, i: Id) -> Option<usize> {
-        let g = &self.p.stat.graph;
-        g.frames.get(i.def)?.get(i.step)?;
-        let n = if i.def == 0 {
-            i.step
-        } else {
-            g.frames[0].len().checked_add(i.step)?
-        };
-        (n < MAX_BLOCKS).then_some(n)
+}
+fn directory_index(frames: [usize; 2], i: Id) -> Option<usize> {
+    if i.step >= *frames.get(i.def)? {
+        return None;
     }
-    fn site(&self, i: Id) -> c2::ControlResult<&Site<'a>> {
-        self.index(i)
-            .and_then(|n| self.sites.get(n))
+    let n = if i.def == 0 {
+        i.step
+    } else {
+        frames[0].checked_add(i.step)?
+    };
+    (n < MAX_BLOCKS).then_some(n)
+}
+struct MixedView<'p, 'd> {
+    p: &'p MixedPlan,
+    directory: &'d Directory,
+    spec: c2::MixedSpec,
+}
+impl<'p, 'd> MixedView<'p, 'd> {
+    fn new(p: &'p MixedPlan, directory: &'d Directory, requested: u64) -> Self {
+        Self {
+            p,
+            directory,
+            spec: c2::MixedSpec {
+                requested,
+                ..directory.spec
+            },
+        }
+    }
+    fn site(&self, i: Id) -> c2::ControlResult<&SiteKey> {
+        directory_index(self.directory.frames, i)
+            .and_then(|n| self.directory.sites.get(n))
             .and_then(Option::as_ref)
             .ok_or(c2::fault("C6_CONTEXT", Some(cid(i))))
     }
     fn call_meta(&self, serial: usize) -> c2::ControlResult<c2::CallMeta> {
-        let Site::Call(b) = self.site(mid(self.spec.call))? else {
+        let SiteKey::Call(b) = *self.site(mid(self.spec.call))? else {
             return Err(c2::fault("C6_CALL", Some(self.spec.call)));
         };
-        let continuation = b
-            .edges
-            .iter()
-            .find(|e| e.role == KindOfEdge::Continue)
-            .ok_or(c2::fault("C6_CALL", Some(self.spec.call)))?;
+        if b != mid(self.spec.call) {
+            return Err(c2::fault("C6_CALL", Some(self.spec.call)));
+        }
         Ok(c2::CallMeta {
             id: serial,
             parent: 0,
             depth: 1,
             at: self.spec.call,
             callee: 1,
-            continuation: cid(continuation.to),
+            continuation: cid(self.directory.continuation),
             child_end: self.spec.child_end,
         })
     }
 }
-impl<'a> c2::GraphView for MixedView<'a> {
-    type Quote = Site<'a>;
+impl c2::GraphView for MixedView<'_, '_> {
+    type Quote = SiteKey;
     fn root_ok(&self) -> bool {
         self.p.stat.graph.frames[0]
             .first()
@@ -244,31 +290,27 @@ impl<'a> c2::GraphView for MixedView<'a> {
         let (role, term, span) = match &b.term {
             Term::Numeric(a) => {
                 let site = self.site(i)?;
-                let Site::Numeric { block, plan, .. } = site else {
+                let SiteKey::Numeric { block, first } = *site else {
                     return Err(c2::fault("C6_CONTEXT", Some(pos.pc)));
                 };
-                if !std::ptr::eq(*block, b) {
+                if block != b.id || first != a.first {
                     return Err(c2::fault("C6_CONTEXT", Some(pos.pc)));
                 }
+                let plan = self
+                    .p
+                    .plans
+                    .get(&first)
+                    .ok_or(c2::fault("C6_CONTEXT", Some(pos.pc)))?;
                 region = Some(c2::RegionRef { plan, quote: site });
                 (R::Region, T::Jump, a.span)
             }
             Term::Identity => (R::Identity, T::Identity, ROOT),
-            Term::Lt { left, right } => {
-                let index = |name: &String| {
-                    b.input
-                        .keys()
-                        .position(|n| n == name)
-                        .ok_or(c2::fault("C6_PREDICATE", Some(pos.pc)))
-                };
-                (
-                    R::FramePredicate,
-                    T::FrameLt {
-                        left: index(left)?,
-                        right: index(right)?,
-                    },
-                    ROOT,
-                )
+            Term::Lt { .. } => {
+                let (at, left, right) = self.directory.predicate;
+                if at != i {
+                    return Err(c2::fault("C6_PREDICATE", Some(pos.pc)));
+                }
+                (R::FramePredicate, T::FrameLt { left, right }, ROOT)
             }
             Term::Head { max, .. } => (
                 R::Head,
@@ -854,16 +896,29 @@ impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> Runner<'
         self.progress.final_live = live;
         Ok(live)
     }
-    fn numeric(&mut self, n: &c2::Node<'_, Site<'p>>, v: c2::Visit) -> X<()> {
+    fn numeric(&mut self, n: &c2::Node<'_, SiteKey>, v: c2::Visit) -> X<()> {
         let c = self.context(&n.meta, v)?;
         let r = n
             .region
             .as_ref()
             .ok_or_else(|| self.failure(c, ProbePhase::RegionEntry, "C6_REGION"))?;
-        let Site::Numeric { block, plan, quote } = *r.quote else {
+        let SiteKey::Numeric { block: at, first } = *r.quote else {
             return Err(self.failure(c, ProbePhase::RegionEntry, "C6_REGION"));
         };
-        if block.id != mid(n.meta.id)
+        let block = self.block(cid(at))?;
+        let plan = self
+            .p
+            .plans
+            .get(&first)
+            .ok_or_else(|| self.failure(c, ProbePhase::RegionEntry, "C6_REGION"))?;
+        let quote = self
+            .p
+            .stat
+            .quotes
+            .get(&at)
+            .ok_or_else(|| self.failure(c, ProbePhase::RegionEntry, "C6_REGION"))?;
+        if !matches!(block.term, Term::Numeric(a) if a.first == first)
+            || block.id != mid(n.meta.id)
             || !std::ptr::eq(plan, r.plan)
             || self.active.len() != c.depth + 1
         {
@@ -1064,7 +1119,7 @@ impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> Runner<'
         })?;
         self.rec_edge(e.maps.len(), p)
     }
-    fn enter_once(&mut self, n: &c2::Node<'_, Site<'p>>, v: c2::Visit) -> X<usize> {
+    fn enter_once(&mut self, n: &c2::Node<'_, SiteKey>, v: c2::Visit) -> X<usize> {
         let mut c = self.context(&n.meta, v)?;
         let prior = self.progress.kernels;
         c.entry_prefix = prior;
@@ -1075,9 +1130,10 @@ impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> Runner<'
             .call
             .as_ref()
             .ok_or_else(|| self.failure(c, ProbePhase::BeforeEnter, "C6_CALL"))?;
-        let Site::Call(b) = *call.quote else {
+        let SiteKey::Call(at) = *call.quote else {
             return Err(self.failure(c, ProbePhase::BeforeEnter, "C6_CALL"));
         };
+        let b = self.block(cid(at))?;
         if b.id != mid(n.meta.id)
             || c.depth != 0
             || self.active.len() != 1
@@ -1147,15 +1203,16 @@ impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> Runner<'
         )?;
         Ok(prior)
     }
-    fn return_once(&mut self, n: &c2::Node<'_, Site<'p>>, v: c2::Visit, prior: usize) -> X<()> {
+    fn return_once(&mut self, n: &c2::Node<'_, SiteKey>, v: c2::Visit, prior: usize) -> X<()> {
         let c = self.context(&n.meta, v)?;
         let call = n
             .call
             .as_ref()
             .ok_or_else(|| self.failure(c, ProbePhase::BeforeReturn, "C6_RETURN"))?;
-        let Site::Call(b) = *call.quote else {
+        let SiteKey::Call(at) = *call.quote else {
             return Err(self.failure(c, ProbePhase::BeforeReturn, "C6_RETURN"));
         };
+        let b = self.block(cid(at))?;
         if c.depth != 1
             || c.entry_prefix != prior
             || self.active.len() != 2
@@ -1280,7 +1337,7 @@ fn wrapped<T>(x: X<T>) -> c2::Result<T, MixedFailure> {
 impl<'p, P: FnMut(Probe) -> bool, O: FnMut(&CutHeader, &[LiveRef<'_>])> c2::Hooks
     for Runner<'p, '_, P, O>
 {
-    type Quote = Site<'p>;
+    type Quote = SiteKey;
     type Bank = ();
     type Output = ();
     type RouteError = MixedFailure;
@@ -1538,13 +1595,52 @@ pub(super) fn run_mixed(
     probe: &mut impl FnMut(Probe) -> bool,
     observer: &mut impl FnMut(&CutHeader, &[LiveRef<'_>]),
 ) -> Attempt {
+    run_attempt(
+        Target::Raw(p),
+        values,
+        limits,
+        control_limits,
+        probe,
+        observer,
+    )
+}
+pub(super) fn run_verified(
+    p: &sealed::VerifiedMixedPlanV1,
+    values: &[(String, Handle)],
+    limits: JobLimits,
+    control_limits: ControlLimits,
+    probe: &mut impl FnMut(Probe) -> bool,
+    observer: &mut impl FnMut(&CutHeader, &[LiveRef<'_>]),
+) -> Attempt {
+    run_attempt(
+        Target::Verified(p),
+        values,
+        limits,
+        control_limits,
+        probe,
+        observer,
+    )
+}
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    Raw(&'a MixedPlan),
+    Verified(&'a sealed::VerifiedMixedPlanV1),
+}
+fn run_attempt(
+    target: Target<'_>,
+    values: &[(String, Handle)],
+    limits: JobLimits,
+    control_limits: ControlLimits,
+    probe: &mut impl FnMut(Probe) -> bool,
+    observer: &mut impl FnMut(&CutHeader, &[LiveRef<'_>]),
+) -> Attempt {
     let trace = RefCell::new(MixedTrace::initial());
     let evidence = Cell::new(None);
     let last =
         Cell::new(Context::static_root().probe(ProbePhase::Entry, Progress::default(), 0, None));
     let result = (|| -> X<MixedResult> {
         let pre_error = Cell::new(None);
-        let a = admit_mixed(p, values, limits, control_limits, &mut |phase| {
+        let mut static_probe = |phase| {
             let phase = match phase {
                 StaticPhase::Entry => ProbePhase::Entry,
                 StaticPhase::BeforeCount => ProbePhase::BeforeCount,
@@ -1559,13 +1655,28 @@ pub(super) fn run_mixed(
                     true
                 }
             }
-        })
+        };
+        let a = match target {
+            Target::Raw(p) => admit_mixed(p, values, limits, control_limits, &mut static_probe),
+            Target::Verified(p) => {
+                sealed::admit_verified(p, values, limits, control_limits, &mut static_probe)
+            }
+        }
         .map_err(|f| pre_error.get().unwrap_or_else(|| last.get().failed(f)))?;
         trace
             .borrow_mut()
             .reserve(&a.quote)
             .map_err(|f| last.get().failed(f))?;
-        let view = MixedView::new(&a).map_err(|f| last.get().failed(f))?;
+        let legacy_directory;
+        let directory = match target {
+            Target::Raw(_) => {
+                legacy_directory =
+                    Directory::build(a.plan, a.quote.dynamic).map_err(|f| last.get().failed(f))?;
+                &legacy_directory
+            }
+            Target::Verified(p) => p.directory(),
+        };
+        let view = MixedView::new(a.plan, directory, a.requested);
         let Admission {
             plan,
             requested,

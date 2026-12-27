@@ -1535,7 +1535,7 @@ fn choose2(n: u64) -> M<u64> {
 fn ledger_units(f: u64, m: u64) -> M<u64> {
     plus(plus(times(f, m)?, choose2(m)?)?, times(2, m)?)
 }
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Census {
     cuts: u64,
     sum_m: u64,
@@ -1551,7 +1551,7 @@ impl Census {
         Ok(())
     }
 }
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct MixedQuote {
     backing: u64,
     work: u64,
@@ -1595,6 +1595,9 @@ struct MixedQuote {
     dynamic: Dynamic,
 }
 fn mixed_quote(p: &MixedPlan, fixed: &Ledger) -> M<MixedQuote> {
+    mixed_quote_ingress(p, fixed.bytes)
+}
+fn mixed_quote_ingress(p: &MixedPlan, ingress: u64) -> M<MixedQuote> {
     let g = &p.stat.graph;
     let root = g.block(Id { def: 0, step: 0 })?;
     let final_block = g.block(p.stat.finish)?;
@@ -1667,7 +1670,6 @@ fn mixed_quote(p: &MixedPlan, fixed: &Ledger) -> M<MixedQuote> {
         }
     }
     census.cut(f, num(final_block.input.len())?, 1)?;
-    let ingress = fixed.bytes;
     let backing = plus(ingress, generated)?;
     let legacy_p = plus(backing, legacy_payload)?;
     let dyns = dynamic(p, &p.stat.tree)?.sum(Dynamic {
@@ -1872,6 +1874,37 @@ impl fmt::Debug for Admission<'_> {
             .finish_non_exhaustive()
     }
 }
+fn count_and_fixed(
+    base: &Session,
+    count: &str,
+    max: u64,
+    probe: &mut impl FnMut(StaticPhase) -> bool,
+) -> M<(u64, Ledger)> {
+    poll(probe, StaticPhase::BeforeCount)?;
+    let n = control::scalar(base.bindings.get(count).ok_or(reject("C6_COUNT"))?, ROOT)?;
+    need(
+        n.is_finite() && n >= 0.0 && n <= max as f64 && n.fract() == 0.0,
+        "C6_COUNT",
+    )?;
+    let requested = n as u64;
+    poll(probe, StaticPhase::AfterCount)?;
+    let mut fixed = Ledger::default();
+    for v in base.bindings.values() {
+        fixed.add(&Handle(v.clone())).map_err(host)?;
+    }
+    Ok((requested, fixed))
+}
+fn admit_quote(quote: &MixedQuote, limits: JobLimits, control_limits: ControlLimits) -> M<()> {
+    for (value, cap, code) in [
+        (quote.backing, limits.resident_bytes, "C6_BACKING_LIMIT"),
+        (quote.work, limits.work, "C6_WORK_LIMIT"),
+        (quote.payload, limits.payload_bytes, "C6_PAYLOAD_LIMIT"),
+        (quote.response, limits.response_bytes, "C6_RESPONSE_LIMIT"),
+    ] {
+        need(value <= cap, code)?;
+    }
+    control_limits.admits(quote)
+}
 fn admit_mixed<'a>(
     p: &'a MixedPlan,
     values: &[(String, Handle)],
@@ -1888,28 +1921,9 @@ fn admit_mixed<'a>(
     let Term::Head { count, max } = &p.stat.graph.block(p.stat.closure.head)?.term else {
         return Err(reject("C6_GRAPH"));
     };
-    poll(probe, StaticPhase::BeforeCount)?;
-    let n = control::scalar(base.bindings.get(count).ok_or(reject("C6_COUNT"))?, ROOT)?;
-    need(
-        n.is_finite() && n >= 0.0 && n <= *max as f64 && n.fract() == 0.0,
-        "C6_COUNT",
-    )?;
-    let requested = n as u64;
-    poll(probe, StaticPhase::AfterCount)?;
-    let mut fixed = Ledger::default();
-    for v in base.bindings.values() {
-        fixed.add(&Handle(v.clone())).map_err(host)?;
-    }
+    let (requested, fixed) = count_and_fixed(&base, count, *max, probe)?;
     let quote = mixed_quote(p, &fixed)?;
-    for (value, cap, code) in [
-        (quote.backing, limits.resident_bytes, "C6_BACKING_LIMIT"),
-        (quote.work, limits.work, "C6_WORK_LIMIT"),
-        (quote.payload, limits.payload_bytes, "C6_PAYLOAD_LIMIT"),
-        (quote.response, limits.response_bytes, "C6_RESPONSE_LIMIT"),
-    ] {
-        need(value <= cap, code)?;
-    }
-    control_limits.admits(&quote)?;
+    admit_quote(&quote, limits, control_limits)?;
     for r in p.plans.values() {
         verify_compiler_witness(r)?;
     }
@@ -3196,3 +3210,5 @@ mod tests {
 mod runtime;
 
 mod builder;
+
+mod sealed;

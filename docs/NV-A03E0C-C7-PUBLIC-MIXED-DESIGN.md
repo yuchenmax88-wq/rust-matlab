@@ -2,7 +2,7 @@
 
 **Purpose:** turn the independently verified C6 private mixed executor into a reusable opt-in host capability, not another hard-coded simulation. It is an architecture step toward the common compiler and execution platform, not a MATLAB language-compatibility claim.
 
-**C7a1 qualification:** the private typed request builder, exact source map and ordinary compiler issuance are implemented and independently qualified: [evidence](NV-A03E0C-C7A1-TYPED-REQUEST.md). C7a2 seal/admission, C7b production interface/pricing and C7c remain open. No public entry point.
+**C7a1 qualification:** the private typed request builder, exact source map and ordinary compiler issuance are implemented and independently qualified: [evidence](NV-A03E0C-C7A1-TYPED-REQUEST.md). [C7a2](NV-A03E0C-C7A2-SEALED-REPLAY.md) independently qualifies the private immutable seal, static template/directory and actual replay using the same runner. C7b production interface/pricing and C7c remain open. No public entry point.
 
 ## 1. Release isolation and public shape
 
@@ -44,7 +44,7 @@ C7c: independent held-out varied typed construction, reference/rollback/cross-st
 
 C7 的目标是将经过独立真实执行验证的 C6 私有混合控制内核转化为公开但默认关闭的原生 Rust 实验宿主能力，而非另一套小众脚本语法或硬编码示例。分阶段完成：
 
-**当前进展：** C7a1 类型化请求、精确映射和原始编译器签发已经完成测试级独立核验；[证据](NV-A03E0C-C7A1-TYPED-REQUEST.md#中文说明)。C7a2 封存及准入、公共生产入口及组合验证仍未实施。
+**当前进展：** C7a1 类型化请求、精确映射和原始编译器签发已经完成测试级独立核验；[证据](NV-A03E0C-C7A1-TYPED-REQUEST.md#中文说明)。[C7a2](NV-A03E0C-C7A2-SEALED-REPLAY.md#中文说明) 私有不可变封存、静态模板和无重建准入已完成独立测试级核验。公共生产入口、生产价格及组合规模验证仍未实施。
 
 1. **C7a：不可变编译结构。** 受限类型化构建器使用精确的数值片段与结构化循环、比较、函数声明、调用；只通过现有 lexer/parser 一次解析，自动确定原始源码范围，拒绝跨片段语法，保留可追踪来源。控制纯元数据，不从注释假造文法。完成全部冷路径的类型、形状、图、定义、资源闭包与原签发凭据验证，然后生成私有不可变计划，缓存经过完整校核的静态报价。规范摘要绑定源码、类型结构、规格、允许视图策略、静态成本、控制义务与版本；内部凭据与公开请求标识区分，不能把 Debug 哈希当跨版本安全协议。公开计划不允许编辑、反序列化或导入执行 IR。重绑时检查实际句柄、类型/形状/容量、计数和预算、当前实际指纹及原始凭据，避免重复构建整套已验证图；证明私有不可变性及完整验证边界后才能取消重复静态分析。
 2. **C7b：真实公开接口。** 另设非默认实验功能开关，保持默认及原实验功能构建产物不变。复用现有 Handle、InputSpec 和既有同一调度器、数值执行器；返回不可变结果、有界收据及结构化诊断，公开调用支持原子取消但不暴露内部观察器、活动 Arc、部分结果或持久化执行计划。抽象生产定价要重新冻结并注明编译、执行及真实入参背板；保留原数值计算、控制、对照、指纹等必要成本，昂贵的测试轨迹、别名观察另设验证预算，不在正常路径分配，不能无声修改历史 C6 预算。记录实测耗时/进程内存，与抽象单位明确分开。

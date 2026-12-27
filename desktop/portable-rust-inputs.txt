@@ -127,6 +127,8 @@ src/runtime_foundation/views_runtime/host/mixed.rs
 src/runtime_foundation/views_runtime/host/mixed/builder.rs
 src/runtime_foundation/views_runtime/host/mixed/builder/tests.rs
 src/runtime_foundation/views_runtime/host/mixed/runtime.rs
+src/runtime_foundation/views_runtime/host/mixed/sealed.rs
+src/runtime_foundation/views_runtime/host/mixed/sealed/tests.rs
 src/runtime_foundation/views_runtime/host/repeat.rs
 src/runtime_foundation/views_runtime/native_branch.rs
 src/runtime_foundation/views_runtime/region_execution.rs

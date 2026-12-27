@@ -554,49 +554,125 @@ pub(super) fn partition(spans: &[Span], fragments: &[Fragment]) -> C7Result<Vec<
         .map(|group| group.ok_or_else(|| refusal("C7_FRAGMENT")))
         .collect()
 }
-struct RequestHasher {
+pub(super) struct RequestHasher {
     hash: crate::content_digest::StreamSha,
     bytes: usize,
 }
+enum RangeEncoding<'a> {
+    Fragments {
+        map: &'a [Fragment],
+        used: [bool; MAX_BLOCKS],
+    },
+    Exact,
+}
 impl RequestHasher {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             hash: crate::content_digest::StreamSha::new(),
             bytes: 0,
         }
     }
-    fn bytes(&mut self, raw: &[u8]) -> C7Result<()> {
+    pub(super) fn bytes(&mut self, raw: &[u8]) -> C7Result<()> {
         self.bytes = add(self.bytes, raw.len())?;
         self.hash.update(raw).ok_or_else(|| refusal("C7_LIMIT"))
     }
-    fn byte(&mut self, b: u8) -> C7Result<()> {
+    pub(super) fn byte(&mut self, b: u8) -> C7Result<()> {
         self.bytes(&[b])
     }
-    fn u32(&mut self, n: usize) -> C7Result<()> {
+    pub(super) fn u32(&mut self, n: usize) -> C7Result<()> {
         self.bytes(
             &u32::try_from(n)
                 .map_err(|_| refusal("C7_LIMIT"))?
                 .to_le_bytes(),
         )
     }
-    fn u64(&mut self, n: u64) -> C7Result<()> {
+    pub(super) fn u64(&mut self, n: u64) -> C7Result<()> {
         self.bytes(&n.to_le_bytes())
     }
-    fn string(&mut self, s: &str) -> C7Result<()> {
+    pub(super) fn index64(&mut self, n: usize) -> C7Result<()> {
+        self.u64(u64::try_from(n).map_err(|_| refusal("C7_LIMIT"))?)
+    }
+    pub(super) fn string(&mut self, s: &str) -> C7Result<()> {
+        name(s)?; // bounded ASCII identifier before any byte scan/hash
         self.u32(s.len())?;
         self.bytes(s.as_bytes())
     }
-    fn sequence(&mut self, seq: &DraftSeqV1) -> C7Result<()> {
+    pub(super) fn span(&mut self, s: Span) -> C7Result<()> {
+        self.index64(s.start)?;
+        self.index64(s.end)
+    }
+    pub(super) fn range(&mut self, r: Range) -> C7Result<()> {
+        self.index64(r.first)?;
+        self.index64(r.count)?;
+        self.span(r.span)
+    }
+    pub(super) fn specs(&mut self, specs: &[InputSpec]) -> C7Result<()> {
+        require(specs.len() <= MAX_SLOTS, "C7_LIMIT")?;
+        self.u32(specs.len())?;
+        for s in specs {
+            let InputKind::Dense {
+                max_backing_bytes,
+                allow_column,
+            } = s.kind
+            else {
+                return Err(refusal("C7_PROFILE"));
+            };
+            self.byte(0x02)?;
+            self.string(&s.name)?;
+            self.byte(1)?;
+            self.byte(2)?;
+            self.u64(s.shape[0])?;
+            self.u64(s.shape[1])?;
+            self.u64(max_backing_bytes)?;
+            self.byte(u8::from(allow_column))?;
+        }
+        Ok(())
+    }
+    pub(super) fn names(&mut self, names: &[String]) -> C7Result<()> {
+        require(names.len() <= MAX_SLOTS, "C7_LIMIT")?;
+        self.u32(names.len())?;
+        for n in names {
+            self.string(n)?;
+        }
+        Ok(())
+    }
+    fn numeric(&mut self, r: Range, mode: &mut RangeEncoding<'_>) -> C7Result<()> {
+        self.byte(0x11)?;
+        match mode {
+            RangeEncoding::Exact => self.range(r),
+            RangeEncoding::Fragments { map, used } => {
+                let Some(MappedSpan::Raw { fragment, .. }) = map_span(map, r.span) else {
+                    return Err(source_map_error(r.span));
+                };
+                let seen = used
+                    .get_mut(fragment)
+                    .ok_or_else(|| refusal("C7_FRAGMENT_USE"))?;
+                require(
+                    !*seen && fragment < map.len() && r.count > 0,
+                    "C7_FRAGMENT_USE",
+                )?;
+                *seen = true;
+                self.u32(fragment)
+            }
+        }
+    }
+    fn sequence(
+        &mut self,
+        seq: &[Piece],
+        mode: &mut RangeEncoding<'_>,
+        depth: usize,
+        nodes: &mut usize,
+    ) -> C7Result<()> {
+        require(depth <= 4 && seq.len() <= MAX_BLOCKS, "C7_LIMIT")?;
+        *nodes = add(*nodes, seq.len())?;
+        require(*nodes <= MAX_BLOCKS, "C7_LIMIT")?;
         self.byte(0x10)?;
-        self.u32(seq.pieces.len())?;
-        for p in &seq.pieces {
-            match &p.piece {
-                DraftPiece::Numeric(t) => {
-                    self.byte(0x11)?;
-                    self.u32(t.ordinal)?;
-                }
-                DraftPiece::Identity => self.byte(0x12)?,
-                DraftPiece::If {
+        self.u32(seq.len())?;
+        for p in seq {
+            match p {
+                Piece::Numeric(r) => self.numeric(*r, mode)?,
+                Piece::Identity => self.byte(0x12)?,
+                Piece::If {
                     left,
                     right,
                     yes,
@@ -605,83 +681,111 @@ impl RequestHasher {
                     self.byte(0x13)?;
                     self.string(left)?;
                     self.string(right)?;
-                    self.sequence(yes)?;
-                    self.sequence(no)?;
+                    self.sequence(yes, mode, depth + 1, nodes)?;
+                    self.sequence(no, mode, depth + 1, nodes)?;
                 }
-                DraftPiece::Repeat { count, max, body } => {
+                Piece::Loop { count, max, body } => {
                     self.byte(0x14)?;
                     self.string(count)?;
                     self.u64(*max)?;
-                    self.sequence(body)?;
+                    self.sequence(body, mode, depth + 1, nodes)?;
                 }
-                DraftPiece::Call {
+                Piece::Call {
                     callee,
                     args,
                     target,
                 } => {
                     self.byte(0x15)?;
                     self.string(callee)?;
-                    self.u32(args.len())?;
-                    for a in args {
-                        self.string(a)?;
-                    }
+                    self.names(args)?;
                     self.string(target)?;
                 }
             }
         }
         Ok(())
     }
+    fn request(&mut self, req: &Request, mode: &mut RangeEncoding<'_>) -> C7Result<()> {
+        let mut nodes = 0;
+        self.sequence(&req.root, mode, 0, &mut nodes)?;
+        let child = &req.child;
+        require(add(nodes, child.body.len())? <= MAX_BLOCKS, "C7_LIMIT")?;
+        self.byte(0x20)?;
+        self.u32(1)?;
+        self.byte(0x21)?;
+        self.string(&child.name)?;
+        self.names(&child.formals)?;
+        self.string(&child.ret)?;
+        self.byte(0x10)?;
+        self.u32(child.body.len())?;
+        for &r in &child.body {
+            self.numeric(r, mode)?;
+        }
+        Ok(())
+    }
+    pub(super) fn exact_request(&mut self, req: &Request) -> C7Result<()> {
+        self.request(req, &mut RangeEncoding::Exact)
+    }
+    pub(super) fn finish(self) -> ([u8; 32], usize) {
+        (self.hash.finish(), self.bytes)
+    }
 }
-fn canonical_id(
-    tape: &DraftTapeV1<'_>,
-    root: &DraftSeqV1,
-    child: &DraftDefinitionV1,
+fn validate_source_map(source: &str, map: &[Fragment]) -> C7Result<()> {
+    require(
+        source.len() <= MAX_TAPE && map.len() <= MAX_BLOCKS,
+        "C7_LIMIT",
+    )?;
+    require(source.is_ascii(), "C7_SOURCE_MAP")?;
+    let mut next = 0;
+    for (ordinal, f) in map.iter().enumerate() {
+        let s = f.extent;
+        if f.ordinal != ordinal
+            || s.start != next
+            || s.start >= s.end
+            || source.as_bytes().get(s.end) != Some(&b'\n')
+        {
+            return Err(source_map_error(s));
+        }
+        next = add(s.end, 1)?;
+    }
+    require(next == source.len(), "C7_SOURCE_MAP")
+}
+// The only RequestID encoder, for both C7a1 issuance and C7a2 seal reencoding.
+pub(super) fn canonical_id(
+    source: &str,
+    fragments: &[Fragment],
+    request: &Request,
     specs: &[InputSpec],
 ) -> C7Result<([u8; 32], usize)> {
+    validate_source_map(source, fragments)?;
     let mut h = RequestHasher::new();
     h.bytes(b"NUMVERIS-MIXED-REQUEST\0")?;
     h.u32(1)?;
-    h.byte(1)?; // bounded native dense F64 v7 profile
-    h.byte(1)?; // exact raw plus one synthetic LF, including after last
+    h.byte(1)?;
+    h.byte(1)?;
     h.byte(0x01)?;
-    h.u32(specs.len())?;
-    for s in specs {
-        let InputKind::Dense {
-            max_backing_bytes,
-            allow_column,
-        } = s.kind
-        else {
-            return Err(refusal("C7_PROFILE"));
-        };
-        h.byte(0x02)?;
-        h.string(&s.name)?;
-        h.byte(1)?; // DenseF64
-        h.byte(2)?; // rank
-        h.u64(s.shape[0])?;
-        h.u64(s.shape[1])?;
-        h.u64(max_backing_bytes)?;
-        h.byte(u8::from(allow_column))?;
-    }
-    h.sequence(root)?;
-    h.byte(0x20)?;
-    h.u32(1)?;
-    h.byte(0x21)?;
-    h.string(&child.name)?;
-    h.u32(child.formals.len())?;
-    for f in &child.formals {
-        h.string(f)?;
-    }
-    h.string(&child.ret)?;
-    h.sequence(&child.body)?;
+    h.specs(specs)?;
+    let mut mode = RangeEncoding::Fragments {
+        map: fragments,
+        used: [false; MAX_BLOCKS],
+    };
+    h.request(request, &mut mode)?;
+    let RangeEncoding::Fragments { used, .. } = mode else {
+        return Err(refusal("C7_FRAGMENT_USE"));
+    };
+    require(
+        used[..fragments.len()].iter().all(|v| *v),
+        "C7_FRAGMENT_USE",
+    )?;
     h.byte(0x30)?;
-    h.u32(tape.raw.len())?;
-    for (ordinal, raw) in tape.raw.iter().enumerate() {
+    h.u32(fragments.len())?;
+    for f in fragments {
+        let raw = &source.as_bytes()[f.extent.start..f.extent.end];
         h.byte(0x31)?;
-        h.u32(ordinal)?;
+        h.u32(f.ordinal)?;
         h.u32(raw.len())?;
-        h.bytes(raw.as_bytes())?;
+        h.bytes(raw)?;
     }
-    Ok((h.hash.finish(), h.bytes))
+    Ok(h.finish())
 }
 fn numeric_range(t: FragmentToken, ranges: &[Range]) -> C7Result<Range> {
     ranges
@@ -747,10 +851,10 @@ fn resolve_child(child: DraftDefinitionV1, ranges: &[Range]) -> C7Result<Definit
 // Arc; each numeric Plan retains that same owner. This core has no outer seal.
 #[derive(Debug)]
 pub(super) struct IssuedRequestV1 {
-    core: MixedPlan,
-    fragments: Vec<Fragment>,
-    request_id: [u8; 32],
-    preimage_bytes: usize,
+    pub(super) core: MixedPlan,
+    pub(super) fragments: Vec<Fragment>,
+    pub(super) request_id: [u8; 32],
+    pub(super) preimage_bytes: usize,
 }
 impl IssuedRequestV1 {
     pub(super) fn core(&self) -> &MixedPlan {
@@ -779,11 +883,11 @@ pub(super) fn finish(
     let (source, fragments) = tape.assemble();
     let (ast, spans) = parse_catalog(&source).map_err(|e| mapped_failure(e, &fragments))?;
     let ranges = partition(&spans, &fragments)?;
-    let (request_id, preimage_bytes) = canonical_id(&tape, &root, &child, specs)?;
     let request = Request {
         root: resolve_draft(root, &ranges)?,
         child: resolve_child(child, &ranges)?,
     };
+    let (request_id, preimage_bytes) = canonical_id(&source, &fragments, &request, specs)?;
     let g = mixed_guards(specs).map_err(|e| mapped_failure(e, &fragments))?;
     let info = request_info(&request, &source).map_err(|e| mapped_failure(e, &fragments))?;
     let core = issue_mixed_parsed(
