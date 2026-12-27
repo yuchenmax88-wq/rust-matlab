@@ -550,13 +550,13 @@ fn verify_handle(h: &Handle, g: Guard) -> H<()> {
     }
     Ok(())
 }
-fn bind(p: &HostPlan, values: &[(String, Handle)], skip: Option<&str>) -> H<Session> {
-    bind_guards(&p.guards, values, skip)
+#[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)] fn bind(p: &HostPlan, values: &[(String, Handle)], skip: Option<&str>) -> H<Session> {
+    bind_guards(&p.guards, values, skip, #[cfg(feature = "runtime-mixed-csc-experimental")] None)
 }
-fn bind_guards(
+#[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)] fn bind_guards(
     guards: &BTreeMap<String, Guard>,
     values: &[(String, Handle)],
-    skip: Option<&str>,
+    skip: Option<&str>, #[cfg(feature = "runtime-mixed-csc-experimental")] mut csc:Option<&mut super::csc_proof::CscIngress>,
 ) -> H<Session> {
     if values.len() > 128 {
         return Err(bad("R_A03B_BINDINGS"));
@@ -569,8 +569,8 @@ fn bind_guards(
         if Some(name.as_str()) == skip {
             return Err(bad("R_A03B_BINDINGS"));
         }
-        let g = guards.get(name).ok_or_else(|| bad("R_A03B_BINDINGS"))?;
-        verify_handle(h, *g)?;
+        let g = guards.get(name).ok_or_else(|| bad("R_A03B_BINDINGS"))?; #[cfg(feature = "runtime-mixed-csc-experimental")] if g.d.kind==Kind::CscF64 { canonical_csc::verify_csc_ingress(h,*g,csc.as_deref_mut().ok_or_else(||bad("R_A03B_TYPE"))?)?; } else { verify_handle(h,*g)?; }
+        #[cfg(not(feature = "runtime-mixed-csc-experimental"))] verify_handle(h, *g)?;
         m.insert(name.clone(), h.0.clone());
     }
     if guards
@@ -836,16 +836,16 @@ fn live_numeric_backing(fixed: &Ledger, active: &[Session], regs: &[Arc<Value>])
     }
     Ok(live.bytes)
 }
-fn check_region_boundary(
+#[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)] fn check_region_boundary(
     base: &Session,
     expected: &Sig,
     caps: &BTreeMap<String, u64>,
-    mismatch_code: &'static str,
+    mismatch_code: &'static str, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:Option<&csc_proof::CscExecution<'_>>,
 ) -> H<()> {
     if !base.bindings.keys().eq(expected.keys()) || !caps.keys().eq(expected.keys()) {
         return Err(bad(mismatch_code));
     }
-    for (name, &d) in expected {
+    for (name, &d) in expected { #[cfg(feature = "runtime-mixed-csc-experimental")] if let Some(csc)=csc { let v=&base.bindings[name]; if d.kind==Kind::CscF64 || matches!(v.as_ref(),Value::SparseCsc(_)) { csc.check(v,Some((d,caps[name])),ROOT).map_err(inner)?; continue; } }
         verify_handle(
             &Handle(base.bindings[name].clone()),
             Guard {
@@ -2632,4 +2632,18 @@ mod mixed;
 #[cfg(feature = "runtime-mixed-host-experimental")]
 pub mod mixed_v1 {
     pub use super::mixed::api::*;
+}
+
+#[cfg(feature = "runtime-mixed-csc-experimental")]
+mod canonical_csc;
+
+#[cfg(feature = "runtime-mixed-csc-experimental")]
+pub mod mixed_csc_v1 {
+    pub use super::canonical_csc::MixedCscInputSpecV1;
+    pub use super::mixed::api::csc::*;
+    pub use super::mixed::api::{
+        MixedCompileQuoteV1, MixedDefinitionV1, MixedDiagnosticV1, MixedJobLimitsV1,
+        MixedJobQuoteV1, MixedPhaseV1, MixedPieceV1, MixedPriceV1, MixedProgressV1, MixedReceiptV1,
+        MixedSequenceV1, MixedSourceLocationV1, MixedStageV1, MixedStorageV1,
+    };
 }

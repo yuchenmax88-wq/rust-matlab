@@ -1735,3 +1735,16 @@ mod source_ownership_control_tests {
         }
     }
 }
+
+#[cfg(feature = "runtime-mixed-csc-experimental")]
+pub(super) fn compile_csc_mixed_region(
+    source: &Arc<str>,
+    source_digest: [u8; 32],
+    sig: &Sig,
+    stmts: Vec<Stmt>,
+    l: Limits,
+) -> R<Plan> {
+    let (p, _) = region(source, source_digest, sig, stmts, None, l, 8)?;
+    verify_signature_version(&p, &vector(sig), l, 8)?;
+    Ok(p)
+}

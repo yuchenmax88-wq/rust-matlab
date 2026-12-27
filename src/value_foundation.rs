@@ -804,7 +804,7 @@ impl Csc {
         x.validate_sum_drop(p)?;
         Ok(x)
     }
-    pub fn validate_sum_drop(&self, p: Policy) -> R<()> {
+    #[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)]    pub fn validate_sum_drop(&self, p: Policy) -> R<()> { #[cfg(all(test, feature = "runtime-mixed-csc-experimental"))] CSC_VALIDATE_CALLS.with(|n|n.set(n.get()+1));
         let [rows, cols] = self.shape.axes() else {
             return Err(Reject::SparseRank);
         };
@@ -1754,4 +1754,11 @@ mod tests {
             "VALUE_R6 typed output pointer preserved, canonical view aliases retained 48 bytes; signed-zero Eq, invalid shape/length/capacity/type/nonfinite refused"
         );
     }
+}
+
+#[cfg(all(test, feature = "runtime-mixed-csc-experimental"))]
+thread_local! {static CSC_VALIDATE_CALLS:std::cell::Cell<u64>=const{std::cell::Cell::new(0)};}
+#[cfg(all(test, feature = "runtime-mixed-csc-experimental"))]
+pub(crate) fn take_csc_validate_calls() -> u64 {
+    CSC_VALIDATE_CALLS.with(std::cell::Cell::take)
 }

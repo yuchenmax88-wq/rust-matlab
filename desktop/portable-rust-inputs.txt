@@ -121,13 +121,17 @@ src/runtime_foundation/views_runtime.rs
 src/runtime_foundation/views_runtime/c1.rs
 src/runtime_foundation/views_runtime/c2.rs
 src/runtime_foundation/views_runtime/c2/mixed_cursor.rs
+src/runtime_foundation/views_runtime/csc_proof.rs
 src/runtime_foundation/views_runtime/host.rs
+src/runtime_foundation/views_runtime/host/canonical_csc.rs
 src/runtime_foundation/views_runtime/host/functions.rs
 src/runtime_foundation/views_runtime/host/mixed.rs
 src/runtime_foundation/views_runtime/host/mixed/api.rs
+src/runtime_foundation/views_runtime/host/mixed/api/csc.rs
 src/runtime_foundation/views_runtime/host/mixed/builder.rs
 src/runtime_foundation/views_runtime/host/mixed/builder/tests.rs
 src/runtime_foundation/views_runtime/host/mixed/price.rs
+src/runtime_foundation/views_runtime/host/mixed/price/csc.rs
 src/runtime_foundation/views_runtime/host/mixed/price/tests.rs
 src/runtime_foundation/views_runtime/host/mixed/runtime.rs
 src/runtime_foundation/views_runtime/host/mixed/runtime/observation.rs

@@ -383,16 +383,21 @@ enum Provider<'a> {
 }
 // Metadata census of how many register records the admitted AST can emit.
 // No parser, descriptor inference, arithmetic or IR construction is duplicated.
-fn expr_records(e: &Expr, names: &BTreeSet<String>) -> M<usize> {
+fn expr_records(e: &Expr, names: &BTreeSet<String>, version: u32) -> M<usize> {
+    let profile = if cfg!(feature = "runtime-mixed-csc-experimental") && version == 8 {
+        "C7_PROFILE"
+    } else {
+        "C6_PROFILE"
+    };
     let arg = |a: &Arg| match a {
-        Arg::Expr(x) => expr_records(x, names),
-        _ => Err(reject("C6_PROFILE")),
+        Arg::Expr(x) => expr_records(x, names, version),
+        _ => Err(reject(profile)),
     };
     match &e.kind {
         ExprKind::Name(_) => Ok(0),
-        ExprKind::Number(_) | ExprKind::Literal { .. } => Err(reject("C6_PROFILE")),
+        ExprKind::Number(_) | ExprKind::Literal { .. } => Err(reject(profile)),
         ExprKind::Apply(n, args) if names.contains(n) => {
-            need(matches!(args.as_slice(), [Arg::All(_), _]), "C6_PROFILE")?;
+            need(matches!(args.as_slice(), [Arg::All(_), _]), profile)?;
             Ok(1)
         }
         ExprKind::Apply(n, args) => match (n.as_str(), args.as_slice()) {
@@ -400,14 +405,29 @@ fn expr_records(e: &Expr, names: &BTreeSet<String>) -> M<usize> {
                 .checked_add(arg(b)?)
                 .and_then(|z| z.checked_add(1))
                 .ok_or(reject("C6_CONTROL_LIMIT")),
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            ("spmv", [a, b]) if version == 8 => arg(a)?
+                .checked_add(arg(b)?)
+                .and_then(|z| z.checked_add(1))
+                .ok_or(reject("C6_CONTROL_LIMIT")),
             ("cow_set_f64", [a, _, _, _]) => {
                 arg(a)?.checked_add(1).ok_or(reject("C6_CONTROL_LIMIT"))
             }
-            _ => Err(reject("C6_PROFILE")),
+            _ => Err(reject(profile)),
         },
     }
 }
+#[cfg(test)]
 fn prealloc_records(body: &[Stmt], input: &Sig, prior_inst: usize, prior_binds: usize) -> M<usize> {
+    prealloc_records_for(body, input, prior_inst, prior_binds, 7)
+}
+fn prealloc_records_for(
+    body: &[Stmt],
+    input: &Sig,
+    prior_inst: usize,
+    prior_binds: usize,
+    version: u32,
+) -> M<usize> {
     let mut names = input.keys().cloned().collect::<BTreeSet<_>>();
     let mut inst = input.len();
     need(
@@ -418,7 +438,7 @@ fn prealloc_records(body: &[Stmt], input: &Sig, prior_inst: usize, prior_binds: 
     )?;
     for s in body {
         inst = inst
-            .checked_add(expr_records(&s.expr, &names)?)
+            .checked_add(expr_records(&s.expr, &names, version)?)
             .ok_or(reject("C6_CONTROL_LIMIT"))?;
         names.insert(s.name.clone());
         need(
@@ -429,6 +449,8 @@ fn prealloc_records(body: &[Stmt], input: &Sig, prior_inst: usize, prior_binds: 
     Ok(inst)
 }
 struct Builder<'a> {
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    version: u32,
     carry: Option<Sig>,
     source: &'a Arc<str>,
     digest: [u8; 32],
@@ -442,6 +464,16 @@ struct Builder<'a> {
     maps: usize,
 }
 impl Builder<'_> {
+    fn numeric_version(&self) -> u32 {
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        {
+            self.version
+        }
+        #[cfg(not(feature = "runtime-mixed-csc-experimental"))]
+        {
+            7
+        }
+    }
     fn emit(&mut self, def: usize, term: Term, weight: u64, input: Sig, output: Sig) -> M<Id> {
         need(
             input.len() <= MAX_SLOTS
@@ -467,6 +499,7 @@ impl Builder<'_> {
         Ok(id)
     }
     fn numeric(&mut self, def: usize, a: Range, weight: u64, input: Sig) -> M<Flow> {
+        let version = self.numeric_version();
         let p = match &mut self.provider {
             Provider::Issue { stmts, plans } => {
                 let end = a
@@ -483,7 +516,26 @@ impl Builder<'_> {
                     def != 0 || body.iter().all(|s| s.name != self.info.count),
                     "C6_COUNT_WRITE",
                 )?;
-                let records = prealloc_records(&body, &input, self.inst, self.binds)?;
+                let records = prealloc_records_for(&body, &input, self.inst, self.binds, version)?;
+                #[cfg(feature = "runtime-mixed-csc-experimental")]
+                let plan = if version == 8 {
+                    control::compile_csc_mixed_region(
+                        self.source,
+                        self.digest,
+                        &input,
+                        body,
+                        Limits::default(),
+                    )?
+                } else {
+                    control::compile_function_region(
+                        self.source,
+                        self.digest,
+                        &input,
+                        body,
+                        Limits::default(),
+                    )?
+                };
+                #[cfg(not(feature = "runtime-mixed-csc-experimental"))]
                 let plan = control::compile_function_region(
                     self.source,
                     self.digest,
@@ -502,7 +554,7 @@ impl Builder<'_> {
                     Arc::ptr_eq(&p.source, self.source) && p.source_digest == self.digest,
                     "C6_SOURCE",
                 )?;
-                verify_signature_version(p, &control::vector(&input), Limits::default(), 7)?;
+                verify_signature_version(p, &control::vector(&input), Limits::default(), version)?;
                 p
             }
         };
@@ -934,6 +986,10 @@ fn cap_ranks(plans: &BTreeMap<usize, Plan>, ingress: &Caps) -> M<Vec<u64>> {
         for i in &p.inst {
             match &i.op {
                 Op::Input(_) | Op::Column(..) => {}
+                #[cfg(feature = "runtime-mixed-csc-experimental")]
+                Op::NativeSpmv(..) if p.version == 8 => {
+                    ranks.insert(times(i.desc.shape.logical(), 8)?);
+                }
                 Op::CowSet(..) | Op::GemmF64 { .. } => {
                     ranks.insert(times(i.desc.shape.logical(), 8)?);
                 }
@@ -949,10 +1005,19 @@ fn cap_ranks(plans: &BTreeMap<usize, Plan>, ingress: &Caps) -> M<Vec<u64>> {
     )?;
     Ok(ranks.into_iter().collect())
 }
-fn guard_caps(sig: &Sig, caps: &Caps, ranks: &[u64]) -> M<()> {
+fn guard_caps(sig: &Sig, caps: &Caps, ranks: &[u64], _version: u32) -> M<()> {
     need(sig.keys().eq(caps.keys()), "C6_GUARD")?;
     for (n, d) in sig {
         let c = caps[n];
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        if _version == 8 && d.kind == Kind::CscF64 {
+            need(
+                c >= super::super::native_branch::csc_backing_floor(*d, ROOT)?
+                    && ranks.binary_search(&c).is_ok(),
+                "C6_GUARD",
+            )?;
+            continue;
+        }
         need(
             d.kind == Kind::DenseF64
                 && d.nnz == 0
@@ -976,6 +1041,7 @@ fn quote_fields(q: &RepeatRegion) -> (Estimate, &[u64], &Caps, u64, u64) {
     (q.estimate, &q.bounds, &q.outputs, q.work, q.generated)
 }
 struct CapPass<'a> {
+    version: u32,
     graph: &'a mut Graph,
     plans: &'a BTreeMap<usize, Plan>,
     ranks: Vec<u64>,
@@ -985,8 +1051,8 @@ struct CapPass<'a> {
 impl CapPass<'_> {
     fn record(&mut self, id: Id, input: &Caps, out: &Caps, commit: bool) -> M<()> {
         let b = self.graph.block(id)?;
-        guard_caps(&b.input, input, &self.ranks)?;
-        guard_caps(&b.output, out, &self.ranks)?;
+        guard_caps(&b.input, input, &self.ranks, self.version)?;
+        guard_caps(&b.output, out, &self.ranks, self.version)?;
         if commit {
             let b = self.graph.block_mut(id)?;
             need(b.in_caps.is_empty() && b.out_caps.is_empty(), "C6_GUARD")?;
@@ -1009,7 +1075,7 @@ impl CapPass<'_> {
                     return Err(reject("C6_GRAPH"));
                 };
                 let p = self.plans.get(&a.first).ok_or(reject("C6_GRAPH"))?;
-                guard_caps(&b.input, &input, &self.ranks)?;
+                guard_caps(&b.input, &input, &self.ranks, self.version)?;
                 let out = if commit {
                     let q = repeat_region(p, &b.input, &input, Limits::default())?;
                     let out = q.outputs.clone();
@@ -1157,10 +1223,13 @@ fn quote_graph(
     finish: Id,
     plans: &BTreeMap<usize, Plan>,
     ingress: Caps,
+    version: u32,
 ) -> M<Static> {
+    need(plans.values().all(|p| p.version == version), "C6_PROFILE")?;
     let ranks = cap_ranks(plans, &ingress)?;
     let (closure, quotes) = {
         let mut pass = CapPass {
+            version,
             graph: &mut graph,
             plans,
             ranks,
@@ -1185,6 +1254,8 @@ struct MixedPlan {
     source: Arc<str>,
     digest: [u8; 32],
     specs: Vec<InputSpec>,
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    csc_specs: Option<Vec<super::canonical_csc::MixedCscInputSpecV1>>,
     request: Request,
     plans: BTreeMap<usize, Plan>,
     stat: Static,
@@ -1250,6 +1321,7 @@ fn compile_mixed(raw: &str, request: &Request, specs: &[InputSpec]) -> M<MixedPl
 }
 // One shared issuer, called only after the ordinary parser and exact region
 // partition. The unsealed core has original numeric witnesses but no outer one.
+#[cfg(test)]
 fn issue_mixed_parsed(
     raw: &str,
     request: &Request,
@@ -1258,8 +1330,20 @@ fn issue_mixed_parsed(
     info: &RequestInfo,
     stmts: Vec<Option<Stmt>>,
 ) -> M<MixedPlan> {
+    issue_mixed_catalog(raw, request, CatalogRef::Legacy(specs), g, info, stmts)
+}
+fn issue_mixed_catalog(
+    raw: &str,
+    request: &Request,
+    catalog: CatalogRef<'_>,
+    g: &BTreeMap<String, Guard>,
+    info: &RequestInfo,
+    stmts: Vec<Option<Stmt>>,
+) -> M<MixedPlan> {
     let (source, digest) = own_source(raw);
     let mut b = Builder {
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        version: catalog.version(),
         carry: None,
         source: &source,
         digest,
@@ -1279,11 +1363,13 @@ fn issue_mixed_parsed(
     let Provider::Issue { plans, .. } = b.provider else {
         return Err(reject("C6_GRAPH"));
     };
-    let stat = quote_graph(b.graph, tree, finish, &plans, caps(g))?;
+    let stat = quote_graph(b.graph, tree, finish, &plans, caps(g), catalog.version())?;
     Ok(MixedPlan {
         source,
         digest,
-        specs: specs.to_vec(),
+        specs: catalog.legacy().to_vec(),
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        csc_specs: catalog.csc().map(<[_]>::to_vec),
         request: request.clone(),
         plans,
         stat,
@@ -1364,6 +1450,8 @@ fn recheck(p: &MixedPlan, g: &BTreeMap<String, Guard>) -> M<()> {
         }
     }
     let mut b = Builder {
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        version: p.catalog().version(),
         carry: None,
         source: &p.source,
         digest: p.digest,
@@ -1380,7 +1468,14 @@ fn recheck(p: &MixedPlan, g: &BTreeMap<String, Guard>) -> M<()> {
         maps: 0,
     };
     let (tree, finish) = b.finish(sig(g))?;
-    let expected = quote_graph(b.graph, tree, finish, &p.plans, caps(g))?;
+    let expected = quote_graph(
+        b.graph,
+        tree,
+        finish,
+        &p.plans,
+        caps(g),
+        p.catalog().version(),
+    )?;
     need(p.stat.equivalent(&expected), "C6_GRAPH")
 }
 #[cfg(test)]
@@ -1876,6 +1971,8 @@ struct Admission<'a> {
     base: Session,
     fixed: Ledger,
     quote: MixedQuote,
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    csc_ingress: Option<super::super::csc_proof::CscIngress>,
 }
 impl fmt::Debug for Admission<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -1930,7 +2027,14 @@ fn admit_mixed<'a>(
     control_limits.validate()?;
     let guards = mixed_guards(&p.specs)?;
     recheck(p, &guards)?;
-    let base = bind_guards(&guards, values, None).map_err(host)?;
+    let base = bind_guards(
+        &guards,
+        values,
+        None,
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        None,
+    )
+    .map_err(host)?;
     let Term::Head { count, max } = &p.stat.graph.block(p.stat.closure.head)?.term else {
         return Err(reject("C6_GRAPH"));
     };
@@ -1948,6 +2052,8 @@ fn admit_mixed<'a>(
         base,
         fixed,
         quote,
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        csc_ingress: None,
     })
 }
 #[cfg(test)]
@@ -3231,3 +3337,62 @@ mod price;
 
 #[cfg(feature = "runtime-mixed-host-experimental")]
 pub(super) mod api;
+
+#[derive(Clone, Copy)]
+enum CatalogRef<'a> {
+    Legacy(&'a [InputSpec]),
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    Csc(&'a [super::canonical_csc::MixedCscInputSpecV1]),
+}
+impl<'a> CatalogRef<'a> {
+    fn legacy(self) -> &'a [InputSpec] {
+        match self {
+            Self::Legacy(v) => v,
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            Self::Csc(_) => &[],
+        }
+    }
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    fn csc(self) -> Option<&'a [super::canonical_csc::MixedCscInputSpecV1]> {
+        match self {
+            Self::Legacy(_) => None,
+            Self::Csc(v) => Some(v),
+        }
+    }
+    fn len(self) -> usize {
+        match self {
+            Self::Legacy(v) => v.len(),
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            Self::Csc(v) => v.len(),
+        }
+    }
+    fn profile(self) -> u8 {
+        match self {
+            Self::Legacy(_) => 1,
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            Self::Csc(_) => 2,
+        }
+    }
+    fn version(self) -> u32 {
+        if self.profile() == 2 { 8 } else { 7 }
+    }
+    fn guards(self) -> M<BTreeMap<String, Guard>> {
+        match self {
+            Self::Legacy(v) => mixed_guards(v),
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            Self::Csc(v) => {
+                need(!v.is_empty() && v.len() <= MAX_SLOTS, "C6_CONTROL_LIMIT")?;
+                super::canonical_csc::csc_guards(v).map_err(host)
+            }
+        }
+    }
+}
+impl MixedPlan {
+    fn catalog(&self) -> CatalogRef<'_> {
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        if let Some(s) = &self.csc_specs {
+            return CatalogRef::Csc(s);
+        }
+        CatalogRef::Legacy(&self.specs)
+    }
+}

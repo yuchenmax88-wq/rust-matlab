@@ -55,6 +55,10 @@ impl VerifiedMixedPlanV1 {
     pub(super) fn seal_bytes(&self) -> usize {
         self.0.seal_bytes
     }
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    pub(super) fn request_bytes(&self) -> usize {
+        self.0.request_bytes
+    }
     pub(super) fn fragments(&self) -> &[Fragment] {
         &self.0.fragments
     }
@@ -76,10 +80,15 @@ pub(super) fn seal(issued: IssuedRequestV1) -> M<VerifiedMixedPlanV1> {
         core.seal == [0; 32] && core.witness.is_none(),
         "C7_IDENTITY",
     )?;
-    let actual = canonical_id(&core.source, &fragments, &core.request, &core.specs)
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    need(
+        core.csc_specs.is_none() || core.specs.is_empty(),
+        "C7_IDENTITY",
+    )?;
+    let actual = canonical_id(&core.source, &fragments, &core.request, core.catalog())
         .map_err(|e| reject(e.failure.kind))?;
     need(actual == (request_id, request_bytes), "C7_IDENTITY")?;
-    let guards = mixed_guards(&core.specs)?;
+    let guards = core.catalog().guards()?;
     // Existing complete typed/cold verifier and capacity closure once at seal.
     recheck(&core, &guards)?;
     for p in core.plans.values() {
@@ -145,6 +154,10 @@ fn current_regions(p: &MixedPlan) -> M<()> {
 }
 pub(super) trait AdmissionPolicy {
     type Quote;
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    fn profile(&self) -> u8 {
+        1
+    }
     fn before_bind(&self, limits: JobLimits) -> M<()>;
     fn check(
         &self,
@@ -192,6 +205,8 @@ pub(super) fn admit_with_policy<'a, P: AdmissionPolicy>(
     control_limits.validate()?;
     policy.before_bind(limits)?;
     let v = &plan.0;
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    need(v.core.catalog().profile() == policy.profile(), "C7_PROFILE")?;
     // Bounded cached metadata used before current identity checks. No traversal
     // of the graph or revalidation of static closure, path or quote here.
     need(
@@ -202,11 +217,24 @@ pub(super) fn admit_with_policy<'a, P: AdmissionPolicy>(
     )?;
     need(
         v.guards.iter().all(|(n, g)| {
-            crate::identifier(n) && g.d.kind == Kind::DenseF64 && g.d.shape.axes().len() == 2
+            let kind = g.d.kind == Kind::DenseF64;
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            let kind = kind || (policy.profile() == 2 && g.d.kind == Kind::CscF64 && !g.view);
+            crate::identifier(n) && kind && g.d.shape.axes().len() == 2
         }),
         "C7_IDENTITY",
     )?;
-    let base = bind_guards(&v.guards, values, None).map_err(host)?;
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    let mut csc_ingress =
+        (policy.profile() == 2).then(super::super::super::csc_proof::CscIngress::default);
+    let base = bind_guards(
+        &v.guards,
+        values,
+        None,
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        csc_ingress.as_mut(),
+    )
+    .map_err(host)?;
     let (requested, fixed) =
         count_and_fixed(&base, &v.directory.count, v.directory.spec.max, probe)?;
     let quote = v.template.for_job(fixed.bytes)?;
@@ -222,6 +250,8 @@ pub(super) fn admit_with_policy<'a, P: AdmissionPolicy>(
             base,
             fixed,
             quote,
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            csc_ingress,
         },
         priced,
     ))
@@ -267,8 +297,16 @@ fn optional(h: &mut RequestHasher, value: Option<[u8; 32]>) -> E<()> {
 }
 fn desc_record(h: &mut RequestHasher, d: Desc) -> E<()> {
     let axes = d.shape.axes();
-    enc_bound(axes.len() == 2 && d.kind == Kind::DenseF64)?;
-    h.byte(1)?;
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    let kind = match d.kind {
+        Kind::DenseF64 => 1,
+        Kind::CscF64 if h.csc_profile() => 2,
+        _ => 0,
+    };
+    #[cfg(not(feature = "runtime-mixed-csc-experimental"))]
+    let kind = if d.kind == Kind::DenseF64 { 1 } else { 0 };
+    enc_bound(axes.len() == 2 && kind != 0)?;
+    h.byte(kind)?;
     h.byte(2)?;
     for &n in axes {
         h.u64(n)?;
@@ -551,7 +589,7 @@ fn encode_outer(v: &VerifiedInnerV1) -> E<([u8; 32], usize)> {
     h.u32(1)?;
     h.byte(1)?;
     h.byte(1)?;
-    h.byte(0x01)?;
+    h.select_profile(p.catalog().profile())?;
     h.bytes(&v.request_id)?;
     h.index64(v.request_bytes)?;
     h.bytes(&p.digest)?;
@@ -566,7 +604,7 @@ fn encode_outer(v: &VerifiedInnerV1) -> E<([u8; 32], usize)> {
         h.span(f.extent)?;
     }
     h.byte(0x03)?;
-    h.specs(&p.specs)?;
+    h.specs(p.catalog())?;
     h.byte(0x04)?;
     h.exact_request(&p.request)?;
     h.byte(0x05)?;

@@ -443,32 +443,32 @@ impl EvalState {
         tr.value_words = (v.len() / 8) as u64;
         Ok(Value::SparseCsc(c))
     }
-    pub(in crate::runtime_foundation) fn native_spmv(
+    #[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)]    pub(in crate::runtime_foundation) fn native_spmv(
         &mut self,
         a: &Value,
         x: &Value,
         l: Limits,
-        s: Span,
-    ) -> R<Value> {
+        s: Span, #[cfg(feature = "runtime-mixed-csc-experimental")] proof:Option<ProvenSpmv<'_>>,
+    ) -> R<Value> { #[cfg(feature = "runtime-mixed-csc-experimental")] let mut route=SpmvRoute::begin(a,self.sparse.as_mut(),proof,s)?; #[cfg(not(feature = "runtime-mixed-csc-experimental"))]
         let tr = self.sparse.as_mut().ok_or(err("R_PLAN_PROFILE", s))?;
         let Value::SparseCsc(a) = a else {
             return Err(err("R_A02_SPMV_SHAPE", s));
-        };
+        }; #[cfg(not(feature = "runtime-mixed-csc-experimental"))] {
         tr.apply += 1;
         a.validate_sum_drop(l.value)
-            .map_err(|_| err("R_A02_CSC_STRUCTURE", s))?;
+            .map_err(|_| err("R_A02_CSC_STRUCTURE", s))?; } #[cfg(feature = "runtime-mixed-csc-experimental")] route.validate(a,l,s)?;
         let shape = a.shape();
         let [m, n] = shape.axes() else {
             return Err(err("R_A02_SPMV_SHAPE", s));
-        };
+        }; #[cfg(not(feature = "runtime-mixed-csc-experimental"))]
         let x = x
             .dense_canonical_f64(l.value, tr.caps[1])
-            .map_err(|_| err("R_A02_SPMV_SHAPE", s))?;
+            .map_err(|_| err("R_A02_SPMV_SHAPE", s))?; #[cfg(feature = "runtime-mixed-csc-experimental")] let x=route.rhs(x,l,s)?;
         if x.len() != *n as usize {
             return Err(err("R_A02_SPMV_SHAPE", s));
-        }
-        let mut y = tr.reserve::<f64>(6, *m as usize)?;
-        y.resize(*m as usize, 0.);
+        } #[cfg(not(feature = "runtime-mixed-csc-experimental"))]
+        let mut y = tr.reserve::<f64>(6, *m as usize)?; #[cfg(feature = "runtime-mixed-csc-experimental")] let mut y=route.reserve(*m as usize,s)?;
+        y.resize(*m as usize, 0.); #[cfg(feature = "runtime-mixed-csc-experimental")] route.traversal_started();
         let (p, r, v) = a.native_buffers();
         for (j, &xj) in x.iter().enumerate() {
             for i in p[j] as usize..p[j + 1] as usize {
@@ -480,19 +480,19 @@ impl EvalState {
                 *w += prod;
                 if !w.is_finite() {
                     return Err(err("R_A02_SPMV_OVERFLOW", s));
-                }
+                } #[cfg(not(feature = "runtime-mixed-csc-experimental"))] {
                 tr.terms += 1;
                 if tr.terms > tr.row_words {
                     return Err(err("R_A02_WORK_LIMIT", s));
-                }
+                } } #[cfg(feature = "runtime-mixed-csc-experimental")] route.term(s)?;
             }
-        }
+        } #[cfg(not(feature = "runtime-mixed-csc-experimental"))] {
         Value::from_owned_dense_f64(
             Shape::new(&[*m, 1], l.value).map_err(|_| err("R_A02_SPMV_SHAPE", s))?,
             y,
             l.value,
         )
-        .map_err(|_| err("R_A02_ALLOCATION", s))
+        .map_err(|_| err("R_A02_ALLOCATION", s)) } #[cfg(feature = "runtime-mixed-csc-experimental")] { route.adopt(*m,y,x,l,s) }
     }
 }
 #[cfg(feature = "runtime-foundation-experimental")]
@@ -1234,6 +1234,13 @@ mod api {
 #[cfg(feature = "runtime-foundation-experimental")]
 pub(crate) use api::run_sparse;
 #[cfg(test)]
+#[cfg_attr(
+    feature = "runtime-mixed-csc-experimental",
+    expect(
+        clippy::items_after_test_module,
+        reason = "append feature-only implementation without relocating legacy source spans"
+    )
+)]
 mod tests {
     use super::*;
 
@@ -1581,5 +1588,187 @@ mod tests {
         ] {
             assert!(Csc::from_owned_sum_drop(sh, p, r, v, l.value).is_err());
         }
+    }
+}
+
+#[cfg(feature = "runtime-mixed-csc-experimental")]
+pub(in crate::runtime_foundation) struct ProvenSpmv<'a> {
+    pub(in crate::runtime_foundation) execution: &'a super::csc_proof::CscExecution<'a>,
+    pub(in crate::runtime_foundation) matrix: &'a Arc<Value>,
+    pub(in crate::runtime_foundation) matrix_desc: Desc,
+    pub(in crate::runtime_foundation) matrix_cap: u64,
+    pub(in crate::runtime_foundation) rhs_cap: u64,
+    pub(in crate::runtime_foundation) output_cap: u64,
+}
+#[cfg(feature = "runtime-mixed-csc-experimental")]
+enum SpmvRoute<'a, 't> {
+    Legacy(&'t mut Trace),
+    Proven {
+        proof: ProvenSpmv<'a>,
+        layout: super::csc_proof::CscLayout,
+        terms: u64,
+    },
+}
+#[cfg(feature = "runtime-mixed-csc-experimental")]
+impl<'a, 't> SpmvRoute<'a, 't> {
+    fn begin(
+        a: &Value,
+        trace: Option<&'t mut Trace>,
+        proof: Option<ProvenSpmv<'a>>,
+        s: Span,
+    ) -> R<Self> {
+        if let Some(proof) = proof {
+            #[cfg(test)]
+            super::csc_proof::observer::update(|o| o.native_attempts += 1);
+            if trace.is_some() || !std::ptr::eq(a, proof.matrix.as_ref()) {
+                return Err(err("C8_CSC_PROVENANCE", s));
+            }
+            let layout = proof.execution.check(
+                proof.matrix,
+                Some((proof.matrix_desc, proof.matrix_cap)),
+                s,
+            )?;
+            Ok(Self::Proven {
+                proof,
+                layout,
+                terms: 0,
+            })
+        } else {
+            Ok(Self::Legacy(trace.ok_or(err("R_PLAN_PROFILE", s))?))
+        }
+    }
+    fn validate(&mut self, a: &Csc, l: Limits, s: Span) -> R<()> {
+        if let Self::Legacy(t) = self {
+            t.apply += 1;
+            a.validate_sum_drop(l.value)
+                .map_err(|_| err("R_A02_CSC_STRUCTURE", s))?;
+        }
+        Ok(())
+    }
+    fn rhs<'v>(&self, x: &'v Value, l: Limits, s: Span) -> R<&'v [f64]> {
+        let cap = match self {
+            Self::Legacy(t) => t.caps[1],
+            Self::Proven { proof, .. } => proof.rhs_cap,
+        };
+        let lanes = x
+            .dense_canonical_f64(l.value, cap)
+            .map_err(|_| err("R_A02_SPMV_SHAPE", s))?;
+        if let Self::Proven { layout, .. } = self
+            && (x.shape().axes() != [layout.cols, 1]
+                || lanes.len() as u64 != layout.cols
+                || !std::ptr::eq(
+                    lanes.as_ptr(),
+                    x.dense_f64_at(&[0, 0])
+                        .map_err(|_| err("R_A02_SPMV_SHAPE", s))?,
+                ))
+        {
+            return Err(err("R_A02_SPMV_SHAPE", s));
+        }
+        Ok(lanes)
+    }
+    fn reserve(&mut self, m: usize, s: Span) -> R<Vec<f64>> {
+        match self {
+            Self::Legacy(t) => t.reserve::<f64>(6, m),
+            Self::Proven { proof, layout, .. } => {
+                if m as u64 != layout.rows || checked_mul(m as u64, 8, s)? != proof.output_cap {
+                    return Err(err("C8_CSC_PROVENANCE", s));
+                }
+                exact_vec::<f64>(m)
+            }
+        }
+    }
+    fn traversal_started(&self) {
+        #[cfg(test)]
+        if matches!(self, Self::Proven { .. }) {
+            super::csc_proof::observer::update(|o| o.native_traversals += 1);
+        }
+    }
+    fn term(&mut self, s: Span) -> R<()> {
+        match self {
+            Self::Legacy(t) => {
+                t.terms += 1;
+                if t.terms > t.row_words {
+                    return Err(err("R_A02_WORK_LIMIT", s));
+                }
+            }
+            Self::Proven { layout, terms, .. } => {
+                *terms = checked_add(*terms, 1, s)?;
+                if *terms > layout.nnz {
+                    return Err(err("C8_CSC_PROVENANCE", s));
+                }
+                #[cfg(test)]
+                super::csc_proof::observer::update(|o| o.native_terms += 1);
+            }
+        }
+        Ok(())
+    }
+    fn adopt(self, rows: u64, y: Vec<f64>, rhs: &[f64], l: Limits, s: Span) -> R<Value> {
+        let adopt = |y| {
+            Value::from_owned_dense_f64(
+                Shape::new(&[rows, 1], l.value).map_err(|_| err("R_A02_SPMV_SHAPE", s))?,
+                y,
+                l.value,
+            )
+            .map_err(|_| err("R_A02_ALLOCATION", s))
+        };
+        match self {
+            Self::Legacy(_) => adopt(y),
+            Self::Proven {
+                proof,
+                layout,
+                terms,
+            } => {
+                let ptr = y.as_ptr();
+                let bytes = checked_mul(y.capacity() as u64, 8, s)?;
+                if bytes != proof.output_cap || y.len() as u64 != layout.rows || rows != layout.rows
+                {
+                    return Err(err("C8_CSC_PROVENANCE", s));
+                }
+                let result = adopt(y)?;
+                let got = result
+                    .dense_canonical_f64(l.value, proof.output_cap)
+                    .map_err(|_| err("C8_CSC_PROVENANCE", s))?;
+                if got.as_ptr() != ptr || got.len() as u64 != rows {
+                    return Err(err("C8_CSC_PROVENANCE", s));
+                }
+                proof.execution.complete_native(
+                    layout,
+                    terms,
+                    checked_mul(rhs.len() as u64, 8, s)?,
+                    bytes,
+                    s,
+                )?;
+                Ok(result)
+            }
+        }
+    }
+}
+
+#[cfg(feature = "runtime-mixed-csc-experimental")]
+impl EvalState {
+    pub(in crate::runtime_foundation) fn proven_spmv(
+        &mut self,
+        (at, a, b): (usize, usize, usize),
+        (matrix, rhs): (&Arc<Value>, &Arc<Value>),
+        matrix_desc: Desc,
+        execution: &super::csc_proof::CscExecution<'_>,
+        l: Limits,
+        s: Span,
+    ) -> R<Value> {
+        let cap = |i| {
+            self.bounds
+                .get(i)
+                .copied()
+                .ok_or(err("C8_CSC_PROVENANCE", s))
+        };
+        let proof = ProvenSpmv {
+            execution,
+            matrix,
+            matrix_desc,
+            matrix_cap: cap(a)?,
+            rhs_cap: cap(b)?,
+            output_cap: cap(at)?,
+        };
+        self.native_spmv(matrix, rhs, l, s, Some(proof))
     }
 }

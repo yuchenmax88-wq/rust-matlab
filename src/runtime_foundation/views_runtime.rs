@@ -466,16 +466,16 @@ impl EvalState {
         }
         Ok(n)
     }
-    pub(super) fn observe(
+    #[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)] #[cfg_attr(feature="runtime-mixed-csc-experimental",expect(clippy::too_many_arguments,reason="feature-only invocation proof accompanies the existing evaluator boundary"))]    pub(super) fn observe(
         &mut self,
         at: usize,
         ins: &Inst,
         regs: &[Arc<Value>],
         value: &Arc<Value>,
         l: Limits,
-        k: usize,
+        k: usize, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:Option<&csc_proof::CscExecution<'_>>,
     ) -> R<Desc> {
-        let s = ins.span;
+        let s = ins.span; #[cfg(feature = "runtime-mixed-csc-experimental")] if let Some(csc)=csc && (ins.desc.kind==Kind::CscF64 || matches!(value.as_ref(),Value::SparseCsc(_))) { if !matches!(ins.op,Op::Input(_)) { return Err(failure("C8_CSC_PROVENANCE",s,k)); } let cap=self.bounds.get(at).copied().ok_or(failure("C8_CSC_PROVENANCE",s,k))?; let got=csc.check(value,Some((ins.desc,cap)),s).map_err(|mut f|{f.kernels_started=k;f})?; return Ok(Desc{kind:Kind::CscF64,shape:value.shape(),nnz:got.nnz}); }
         let (d, b) = inspect(value, l, s).map_err(|mut f| {
             f.kernels_started = k;
             f
@@ -525,7 +525,7 @@ impl EvalState {
                 self.storage.plan_literal_refs += 1;
                 self.storage.plan_literal_capacity =
                     checked_add(self.storage.plan_literal_capacity, b.capacity, s)?;
-            }
+            } #[cfg(feature="runtime-mixed-csc-experimental")] Op::NativeSpmv(..) if csc.is_some()=>{ let b=b.ok_or(failure("R3_BACKING_BOUND",s,k))?; if !matches!(value.as_ref(),Value::Dense(_)) || b.capacity!=self.bounds[at] { return Err(failure("R3_BACKING_BOUND",s,k)); } self.storage.created_dense_buffers+=1; self.storage.created_dense_capacity=checked_add(self.storage.created_dense_capacity,b.capacity,s)?; }
             Op::CowSet(..) | Op::Scalar(..) | Op::Spmv { .. } | Op::GemmF64 { .. } => {
                 let b = b.ok_or(failure("R3_BACKING_BOUND", s, k))?;
                 if !matches!(value.as_ref(), Value::Dense(_)) {
@@ -557,7 +557,7 @@ fn execute_views_with_probe_retained(
 ) -> R<ViewReceipt> {
     execute_views_with_probe_retained_enclosed(p, base, l, held, None, probe)
 }
-fn execute_views_with_probe_retained_enclosed(
+#[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)] fn execute_views_with_probe_retained_enclosed(
     p: &ViewPlan,
     base: &mut Session,
     l: ViewLimits,
@@ -626,7 +626,7 @@ fn execute_views_with_probe_retained_enclosed(
                 Ok(())
             }
         },
-        Some(&mut state),
+        Some(&mut state), #[cfg(feature = "runtime-mixed-csc-experimental")] None,
     )?;
     if probe(Point::BeforeCommit, legacy.kernels) {
         return Err(failure("R_CANCELLED", ROOT, legacy.kernels));
@@ -2269,3 +2269,6 @@ mod tests {
         assert!(base.bindings.is_empty());
     }
 }
+
+#[cfg(feature = "runtime-mixed-csc-experimental")]
+pub(super) mod csc_proof;

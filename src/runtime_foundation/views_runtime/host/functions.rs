@@ -946,8 +946,8 @@ fn check_value(v: &Arc<Value>, d: Desc, cap: u64) -> FResult<()> {
     )
     .map_err(host_error)
 }
-fn check_boundary(base: &Session, expected: &Sig, caps: &Carry) -> FResult<()> {
-    check_region_boundary(base, expected, caps, "R_A03D_CAPABILITY").map_err(host_error)
+#[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)] fn check_boundary(base: &Session, expected: &Sig, caps: &Carry) -> FResult<()> {
+    check_region_boundary(base, expected, caps, "R_A03D_CAPABILITY", #[cfg(feature = "runtime-mixed-csc-experimental")] None).map_err(host_error)
 }
 // Zero charged bytes only after actual Arc, backing and visible borrowed span identity checks.
 fn copy_charge(a: &Arc<Value>, b: &Arc<Value>) -> FResult<u64> {
@@ -1086,7 +1086,7 @@ impl<P: FnMut(ProbeArgs) -> bool> Runner<'_, P> {
             self.r.accounted_numeric_backing_peak_bytes.max(v);
         Ok(())
     }
-    fn region(
+    #[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)]    fn region(
         &mut self,
         plan: &Plan,
         q: &RepeatRegion,
@@ -1121,7 +1121,7 @@ impl<P: FnMut(ProbeArgs) -> bool> Runner<'_, P> {
                 estimate: q.estimate,
                 bounds: &q.bounds,
                 prior,
-                lifetime: RegisterLifetime::Drop,
+                lifetime: RegisterLifetime::Drop, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:None,
             },
             &mut self.state,
             &mut self.active,
@@ -1844,7 +1844,14 @@ fn functions_probed(
     cancel(probe, (FunctionPhase::Entry, "preflight", 0, 0, 0, 0))?;
     limits.validate().map_err(host_error)?;
     let q = p.verify()?;
-    let base = bind_guards(&p.guards, values, None).map_err(host_error)?;
+    let base = bind_guards(
+        &p.guards,
+        values,
+        None,
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        None,
+    )
+    .map_err(host_error)?;
     let (fixed, r) = job_quote(p, &q, &base, pins, limits)?;
     for frame in std::iter::once(&p.top).chain(p.frames.values()) {
         for step in &frame.steps {
@@ -1918,7 +1925,14 @@ fn functions_probed_legacy_reference(
     cancel(probe, (FunctionPhase::Entry, "preflight", 0, 0, 0, 0))?;
     limits.validate().map_err(host_error)?;
     let q = p.verify()?;
-    let base = bind_guards(&p.guards, values, None).map_err(host_error)?;
+    let base = bind_guards(
+        &p.guards,
+        values,
+        None,
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        None,
+    )
+    .map_err(host_error)?;
     let (fixed, r) = job_quote(p, &q, &base, pins, limits)?;
     for frame in std::iter::once(&p.top).chain(p.frames.values()) {
         for step in &frame.steps {
@@ -2170,7 +2184,14 @@ mod tests {
         let q = p.verify().unwrap();
         let l = JobLimits::default();
         let values = input(vec![8., 4.]);
-        let base = bind_guards(&p.guards, &values, None).unwrap();
+        let base = bind_guards(
+            &p.guards,
+            &values,
+            None,
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            None,
+        )
+        .unwrap();
         let (_, receipt) = job_quote(&p, &q, &base, &[], l).unwrap();
         obs::take();
         take_compiler_observations();
@@ -2788,7 +2809,14 @@ mod tests {
         for (source, nest) in [(direct, false), (nested, true)] {
             let p = FunctionPlan::compile(source, &specs).unwrap();
             let q = p.verify().unwrap();
-            let base = bind_guards(&p.guards, &v, None).unwrap();
+            let base = bind_guards(
+                &p.guards,
+                &v,
+                None,
+                #[cfg(feature = "runtime-mixed-csc-experimental")]
+                None,
+            )
+            .unwrap();
             let (_, r) = job_quote(&p, &q, &base, &[], l).unwrap();
             take_compiler_observations();
             take_control_issues();
@@ -3010,7 +3038,14 @@ mod tests {
         p.seal = p.fingerprint();
         p.control_witness = Some(p.seal);
         let q = p.verify().unwrap();
-        let base = bind_guards(&p.guards, &v, None).unwrap();
+        let base = bind_guards(
+            &p.guards,
+            &v,
+            None,
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            None,
+        )
+        .unwrap();
         job_quote(&p, &q, &base, &[], l).unwrap();
         assert_eq!(
             compare_trusted_functions(&p, SOURCE, &trusted).unwrap_err(),
@@ -3095,7 +3130,14 @@ mod tests {
             }
         }
         let q = p.verify().unwrap();
-        let base = bind_guards(&p.guards, &v, None).unwrap();
+        let base = bind_guards(
+            &p.guards,
+            &v,
+            None,
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            None,
+        )
+        .unwrap();
         job_quote(&p, &q, &base, &[], l).unwrap();
         assert_eq!(
             execute_functions(&p, &v, &[], l, &off).unwrap_err(),
@@ -3172,7 +3214,14 @@ mod tests {
         assert_ne!(Some(plan.seal), issued);
         p.seal = p.fingerprint();
         let q = p.verify().unwrap();
-        let base = bind_guards(&p.guards, &v, None).unwrap();
+        let base = bind_guards(
+            &p.guards,
+            &v,
+            None,
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            None,
+        )
+        .unwrap();
         job_quote(&p, &q, &base, &[], l).unwrap();
         assert_eq!(
             execute_functions(&p, &v, &[], l, &off).unwrap_err(),
@@ -3456,7 +3505,14 @@ mod tests {
         let p = public_plan();
         let v = input(vec![8., 4.]);
         let q = p.verify().unwrap();
-        let base = bind_guards(&p.guards, &v, None).unwrap();
+        let base = bind_guards(
+            &p.guards,
+            &v,
+            None,
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            None,
+        )
+        .unwrap();
         let (fixed, r) = job_quote(&p, &q, &base, &[], JobLimits::default()).unwrap();
         let mut probe = |_| false;
         let mut x = Runner {
@@ -3497,7 +3553,14 @@ mod tests {
         let h = Handle::dense([2, 1], vec![-0., 5.]).unwrap();
         let v = vec![("X".into(), h.clone())];
         let q = p.verify().unwrap();
-        let base = bind_guards(&p.guards, &v, None).unwrap();
+        let base = bind_guards(
+            &p.guards,
+            &v,
+            None,
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            None,
+        )
+        .unwrap();
         let (fixed, r) = job_quote(&p, &q, &base, &[], JobLimits::default()).unwrap();
         let mut probe = |_| false;
         let mut x = Runner {

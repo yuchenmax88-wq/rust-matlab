@@ -284,7 +284,12 @@ impl<O: FnMut(&CutHeader, &[LiveRef<'_>])> EvidenceSink for Recording<'_, O> {
                 if handle.is_none() && Arc::ptr_eq(r.value, prev.value) {
                     handle = Some(t.aliases[start + j].handle_class);
                 }
-                if backing.is_none() && r.value.shares_dense_backing(prev.value) {
+                if backing.is_none()
+                    && (r.value.shares_dense_backing(prev.value)
+                        || cfg!(feature = "runtime-mixed-csc-experimental")
+                            && matches!(r.value.as_ref(), Value::SparseCsc(_))
+                            && Arc::ptr_eq(r.value, prev.value))
+                {
                     backing = Some(t.aliases[start + j].backing_class);
                 }
                 if handle.is_some() && backing.is_some() {
@@ -350,9 +355,25 @@ impl<O: FnMut(&CutHeader, &[LiveRef<'_>])> EvidenceSink for Recording<'_, O> {
         )
     }
 }
-fn validate_ref(r: LiveRef<'_>) -> M<ValidatedRef<'_>> {
+fn validate_ref<'a>(
+    r: LiveRef<'a>,
+    #[cfg(feature = "runtime-mixed-csc-experimental")] csc: Option<&csc_proof::CscExecution<'_>>,
+) -> M<ValidatedRef<'a>> {
     #[cfg(test)]
     observe(|o| o.layout_checks += 1);
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    if matches!(r.value.as_ref(), Value::SparseCsc(_)) {
+        let meta = csc
+            .ok_or_else(|| reject("C8_CSC_PROVENANCE"))?
+            .check(r.value, None, ROOT)?;
+        return Ok(ValidatedRef {
+            reference: r,
+            offset_bytes: 0,
+            full_cap: meta.full_cap,
+            rows: meta.rows,
+            cols: meta.cols,
+        });
+    }
     let info = r
         .value
         .dense_backing_info(Policy::default())
@@ -405,6 +426,13 @@ fn live_refs<'a>(
             value,
         }))
 }
+#[cfg_attr(
+    feature = "runtime-mixed-csc-experimental",
+    expect(
+        clippy::too_many_arguments,
+        reason = "one optional ingress provenance travels through the original common live cut"
+    )
+)]
 pub(super) fn cut(
     accounting: &ScalarAccounting,
     sink: &impl EvidenceSink,
@@ -413,6 +441,7 @@ pub(super) fn cut(
     regs: &[Arc<Value>],
     child: Option<usize>,
     point: CutPoint,
+    #[cfg(feature = "runtime-mixed-csc-experimental")] csc: Option<&csc_proof::CscExecution<'_>>,
 ) -> M<u64> {
     #[cfg(test)]
     observe(|o| o.cut_entries += 1);
@@ -435,7 +464,10 @@ pub(super) fn cut(
     observe(|o| o.live_calls += 1);
     let live = live_numeric_backing(fixed, active, regs).map_err(host)?;
     let next = accounting.next_cut(n, fixed.values.len())?;
+    #[cfg(not(feature = "runtime-mixed-csc-experimental"))]
     let mut entries = live_refs(fixed, active, regs, child).map(validate_ref);
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    let mut entries = live_refs(fixed, active, regs, child).map(|r| validate_ref(r, csc));
     sink.record_cut(
         CutData {
             point,

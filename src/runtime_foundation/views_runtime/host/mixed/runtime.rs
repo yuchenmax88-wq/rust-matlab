@@ -754,6 +754,8 @@ struct Runner<'p, 'r, P, S> {
     requested: u64,
     fixed: &'r Ledger,
     quote: &'r MixedQuote,
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    csc: Option<&'r csc_proof::CscExecution<'r>>,
     active: Vec<Session>,
     child: Option<usize>,
     state: EvalState,
@@ -814,6 +816,8 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
             &[],
             self.child,
             CutPoint { kind, origin: p },
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            self.csc,
         )
         .map_err(|f| p.error(f.kind, f.span, p.kernels))?;
         if live > self.quote.backing {
@@ -861,6 +865,8 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
         let child = self.child;
         let bound = self.quote.backing;
         let accounting = self.accounting;
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        let csc = self.csc;
         let sink = self.sink;
         let callback = &mut *self.probe;
         let last = &self.last;
@@ -877,6 +883,8 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
                 bounds: &quote.bounds,
                 prior,
                 lifetime: RegisterLifetime::Drop,
+                #[cfg(feature = "runtime-mixed-csc-experimental")]
+                csc,
             },
             &mut self.state,
             &mut self.active,
@@ -935,6 +943,8 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
                         kind: CutKind::BeforeBind,
                         origin: p,
                     },
+                    #[cfg(feature = "runtime-mixed-csc-experimental")]
+                    csc,
                 )
                 .map_err(|f| p.error(f.kind, f.span, total))?;
                 if live > bound {
@@ -950,17 +960,24 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
                 let frame = active
                     .last()
                     .ok_or_else(|| p.error("C6_FRAME", ROOT, total))?;
-                check_region_boundary(frame, &block.output, &quote.outputs, "C6_BOUNDARY")
-                    .map_err(|e| {
-                        p.error(
-                            e.code,
-                            Span {
-                                start: e.start,
-                                end: e.end,
-                            },
-                            total,
-                        )
-                    })?;
+                check_region_boundary(
+                    frame,
+                    &block.output,
+                    &quote.outputs,
+                    "C6_BOUNDARY",
+                    #[cfg(feature = "runtime-mixed-csc-experimental")]
+                    csc,
+                )
+                .map_err(|e| {
+                    p.error(
+                        e.code,
+                        Span {
+                            start: e.start,
+                            end: e.end,
+                        },
+                        total,
+                    )
+                })?;
                 let live = cut(
                     accounting,
                     sink,
@@ -972,6 +989,8 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
                         kind: CutKind::AfterBind,
                         origin: p,
                     },
+                    #[cfg(feature = "runtime-mixed-csc-experimental")]
+                    csc,
                 )
                 .map_err(|f| p.error(f.kind, f.span, total))?;
                 if live > peak || live > bound {
@@ -1036,7 +1055,15 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
             .active
             .last()
             .ok_or_else(|| p.error("C6_FRAME", ROOT, p.kernels))?;
-        check_region_boundary(frame, &target.input, &target.in_caps, "C6_EDGE").map_err(|e| {
+        check_region_boundary(
+            frame,
+            &target.input,
+            &target.in_caps,
+            "C6_EDGE",
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            self.csc,
+        )
+        .map_err(|e| {
             p.error(
                 e.code,
                 Span {
@@ -1118,8 +1145,15 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
                 return Err(p.error("C6_COPY", ROOT, prior));
             }
         }
-        check_region_boundary(&child, &dest.input, &dest.in_caps, "C6_CALL")
-            .map_err(|e| p.error(e.code, ROOT, prior))?;
+        check_region_boundary(
+            &child,
+            &dest.input,
+            &dest.in_caps,
+            "C6_CALL",
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            self.csc,
+        )
+        .map_err(|e| p.error(e.code, ROOT, prior))?;
         self.active.push(child);
         self.child = Some(id);
         self.progress.started += 1;
@@ -1194,6 +1228,7 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
             .out_caps
             .get(ret)
             .ok_or_else(|| p.error("C6_RETURN", ROOT, p.kernels))?;
+        #[cfg(not(feature = "runtime-mixed-csc-experimental"))]
         verify_handle(
             &Handle(returned.clone()),
             Guard {
@@ -1203,6 +1238,25 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
             },
         )
         .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        {
+            if d.kind == Kind::CscF64 || matches!(returned.as_ref(), Value::SparseCsc(_)) {
+                self.csc
+                    .ok_or_else(|| p.error("C8_CSC_PROVENANCE", ROOT, p.kernels))?
+                    .check(&returned, Some((d, cap)), ROOT)
+                    .map_err(|f| p.error(f.kind, ROOT, p.kernels))?;
+            } else {
+                verify_handle(
+                    &Handle(returned.clone()),
+                    Guard {
+                        d,
+                        cap,
+                        view: d.shape.axes()[1] == 1,
+                    },
+                )
+                .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
+            }
+        }
         // Exact admitted mapping: returned target from child, every other
         // destination from the suspended parent. Only target is overwritten.
         let mut found = false;
@@ -1245,10 +1299,24 @@ impl<'p, P: FnMut(Probe) -> bool, S: EvidenceSink> Runner<'p, '_, P, S> {
             return Err(p.error("C6_COPY", ROOT, p.kernels));
         }
         drop(returned);
-        check_region_boundary(parent, &b.output, &b.out_caps, "C6_RETURN")
-            .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
-        check_region_boundary(parent, &next.input, &next.in_caps, "C6_EDGE")
-            .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
+        check_region_boundary(
+            parent,
+            &b.output,
+            &b.out_caps,
+            "C6_RETURN",
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            self.csc,
+        )
+        .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
+        check_region_boundary(
+            parent,
+            &next.input,
+            &next.in_caps,
+            "C6_EDGE",
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            self.csc,
+        )
+        .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
         // Frozen order: post-pop census before calls_completed increment.
         self.observe_live(CutKind::Return, c, ProbePhase::AfterReturn)?;
         self.progress.returned += 1;
@@ -1447,8 +1515,15 @@ impl<P: FnMut(Probe) -> bool, S: EvidenceSink> c2::Hooks for Runner<'_, '_, P, S
                 return Err(p.error("C6_FINISH", ROOT, p.kernels));
             }
             let block = self.block(b.id)?;
-            check_region_boundary(&self.active[0], &block.input, &block.in_caps, "C6_FINISH")
-                .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
+            check_region_boundary(
+                &self.active[0],
+                &block.input,
+                &block.in_caps,
+                "C6_FINISH",
+                #[cfg(feature = "runtime-mixed-csc-experimental")]
+                self.csc,
+            )
+            .map_err(|e| p.error(e.code, ROOT, p.kernels))?;
             self.observe_live(CutKind::Final, c, ProbePhase::BeforeCommit)?;
             self.poll(c, ProbePhase::BeforeCommit, None)?;
             self.committed = true;
@@ -1565,6 +1640,8 @@ pub(super) struct QuietAttempt {
     pub(super) production_quote: Option<price::MixedJobQuoteV1>,
     #[cfg(feature = "runtime-mixed-host-experimental")]
     pub(super) ingress_unique_roots: usize,
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    pub(super) csc_receipts: Option<(csc_proof::CscProofReceiptV1, csc_proof::NativeSpmvReceiptV1)>,
 }
 #[cfg(test)]
 pub(super) fn run_quiet_verified(
@@ -1607,6 +1684,8 @@ enum Target<'a> {
     Verified(&'a sealed::VerifiedMixedPlanV1),
     #[cfg(feature = "runtime-mixed-host-experimental")]
     Priced(&'a price::ProductionPlan),
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    CscPriced(&'a price::csc::CscProductionPlan),
 }
 fn run_with_evidence(
     target: Target<'_>,
@@ -1623,6 +1702,8 @@ fn run_with_evidence(
     let production_quote = Cell::new(None);
     #[cfg(feature = "runtime-mixed-host-experimental")]
     let ingress_unique_roots = Cell::new(0usize);
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    let csc_receipts = Cell::new(None);
     let evidence = Cell::new(None);
     let last =
         Cell::new(Context::static_root().probe(ProbePhase::Entry, Progress::default(), 0, None));
@@ -1668,6 +1749,17 @@ fn run_with_evidence(
                         a
                     })
             }
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            Target::CscPriced(p) => {
+                #[cfg(test)]
+                observe(|o| o.verified_admissions += 1);
+                p.admit(values, limits, control_limits, &mut static_probe)
+                    .map(|(a, q)| {
+                        production_quote.set(Some(q));
+                        ingress_unique_roots.set(a.fixed.values.len());
+                        a
+                    })
+            }
         }
         .map_err(|f| pre_error.get().unwrap_or_else(|| last.get().failed(f)))?;
         accounting
@@ -1687,6 +1779,8 @@ fn run_with_evidence(
             Target::Verified(p) => p.directory(),
             #[cfg(feature = "runtime-mixed-host-experimental")]
             Target::Priced(p) => p.structural.directory(),
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            Target::CscPriced(p) => p.structural.directory(),
         };
         let view = MixedView::new(a.plan, directory, a.requested);
         let Admission {
@@ -1695,7 +1789,34 @@ fn run_with_evidence(
             base,
             fixed,
             quote,
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            csc_ingress,
         } = a;
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        let csc = match (target, csc_ingress) {
+            (Target::CscPriced(p), Some(ingress)) => {
+                // Borrow the original physically deduplicated fixed roots only.
+                // Final source/compiler/outer/price verification already passed.
+                let q = &p.price;
+                Some(
+                    csc_proof::CscExecution::new(
+                        fixed.values.iter().map(|h| &h.0),
+                        ingress,
+                        q.csc_execution_guard_work,
+                        [
+                            q.native_apply_calls_max,
+                            q.native_apply_terms_max,
+                            q.native_apply_output_bytes_max,
+                        ],
+                    )
+                    .map_err(|f| last.get().failed(f))?,
+                )
+            }
+            (Target::CscPriced(_), None) | (_, Some(_)) => {
+                return Err(last.get().error("C7_PRICE_IDENTITY", ROOT, 0));
+            }
+            (_, None) => None,
+        };
         let mut active = Vec::new();
         active
             .try_reserve_exact(2)
@@ -1709,6 +1830,8 @@ fn run_with_evidence(
             requested,
             fixed: &fixed,
             quote: &quote,
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            csc: csc.as_ref(),
             active,
             child: None,
             state: EvalState {
@@ -1773,6 +1896,16 @@ fn run_with_evidence(
             .map_err(|f| origin.error(f.kind, ROOT, progress.kernels))?;
         let census_cuts = totals.cuts;
         let census_candidates = totals.candidates;
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        csc_receipts.set(
+            csc.as_ref()
+                .map(|proof| {
+                    proof
+                        .receipts()
+                        .map_err(|f| origin.error(f.kind, f.span, progress.kernels))
+                })
+                .transpose()?,
+        );
         drop(runner);
         let bindings = final_frame
             .bindings
@@ -1810,7 +1943,45 @@ fn run_with_evidence(
         production_quote: production_quote.get(),
         #[cfg(feature = "runtime-mixed-host-experimental")]
         ingress_unique_roots: ingress_unique_roots.get(),
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        csc_receipts: csc_receipts.get(),
     }
 }
 #[cfg(test)]
 mod observation_tests;
+
+#[cfg(feature = "runtime-mixed-csc-experimental")]
+pub(super) fn run_csc_priced(
+    p: &price::csc::CscProductionPlan,
+    values: &[(String, Handle)],
+    limits: JobLimits,
+    probe: &mut impl FnMut(Probe) -> bool,
+) -> QuietAttempt {
+    run_with_evidence(
+        Target::CscPriced(p),
+        values,
+        limits,
+        ControlLimits::default(),
+        probe,
+        &NoObservation,
+    )
+}
+#[cfg(all(test, feature = "runtime-mixed-csc-experimental"))]
+pub(super) fn run_csc_priced_recorded(
+    p: &price::csc::CscProductionPlan,
+    values: &[(String, Handle)],
+    limits: JobLimits,
+    probe: &mut impl FnMut(Probe) -> bool,
+    observer: &mut impl FnMut(&CutHeader, &[LiveRef<'_>]),
+) -> (QuietAttempt, MixedTrace) {
+    let sink = Recording::new(observer);
+    let result = run_with_evidence(
+        Target::CscPriced(p),
+        values,
+        limits,
+        ControlLimits::default(),
+        probe,
+        &sink,
+    );
+    (result, sink.into_trace())
+}

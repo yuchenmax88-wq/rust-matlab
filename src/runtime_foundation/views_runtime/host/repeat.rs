@@ -442,7 +442,7 @@ enum RepeatPhase {
     Commit,
 }
 type ProbeArgs = (RepeatPhase, &'static str, u64, usize, u64);
-fn cancel(probe: &mut impl FnMut(ProbeArgs) -> bool, point: ProbeArgs) -> RR<()> {
+#[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)] fn cancel(probe: &mut impl FnMut(ProbeArgs) -> bool, point: ProbeArgs) -> RR<()> {
     if probe(point) {
         Err(tag(
             reject("R_CANCELLED", ROOT),
@@ -463,7 +463,7 @@ struct Runner<'a, P> {
     probe: &'a mut P,
 }
 impl<P: FnMut(ProbeArgs) -> bool> Runner<'_, P> {
-    fn region(
+    #[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)]    fn region(
         &mut self,
         p: &Plan,
         q: &RepeatRegion,
@@ -486,7 +486,7 @@ impl<P: FnMut(ProbeArgs) -> bool> Runner<'_, P> {
                 estimate: q.estimate,
                 bounds: &q.bounds,
                 prior,
-                lifetime: RegisterLifetime::Drop,
+                lifetime: RegisterLifetime::Drop, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:None,
             },
             &mut self.state,
             std::slice::from_mut(&mut self.staged),
@@ -508,7 +508,7 @@ impl<P: FnMut(ProbeArgs) -> bool> Runner<'_, P> {
                 Ok(peak)
             },
             |active, peak, total| {
-                check_region_boundary(&active[0], expected, &q.outputs, "R_A03C_CARRY")
+                check_region_boundary(&active[0], expected, &q.outputs, "R_A03C_CARRY", #[cfg(feature = "runtime-mixed-csc-experimental")] None)
                     .map_err(|e| tag(host_error(e), stage, iteration, total, completed))?;
                 let live = live_numeric_backing(fixed, active, &[])
                     .map_err(|e| tag(host_error(e), stage, iteration, total, completed))?;
@@ -733,7 +733,7 @@ impl<P: FnMut(ProbeArgs) -> bool> c2::Hooks for RepeatHooks<'_, '_, '_, P> {
 }
 
 #[cfg(test)]
-fn repeat_probed_legacy_reference(
+#[rustfmt::skip] fn repeat_probed_legacy_reference(
     p: &RepeatPlan,
     values: &Named,
     pins: &[Handle],
@@ -743,7 +743,7 @@ fn repeat_probed_legacy_reference(
     cancel(probe, (RepeatPhase::Entry, "preflight", 0, 0, 0))?;
     limits.validate().map_err(host_error)?;
     let q = p.verify()?;
-    let base = bind_guards(&p.guards, values, None).map_err(host_error)?;
+    let base = bind_guards(&p.guards, values, None, #[cfg(feature = "runtime-mixed-csc-experimental")] None).map_err(host_error)?;
     cancel(probe, (RepeatPhase::BeforeCount, "preflight", 0, 0, 0))?;
     let count_handle = Handle(base.bindings[&p.regions.meta.count].clone());
     let n = count_handle.as_f64().map_err(host_error)?[0]; // one scalar control read, guard verified shape
@@ -811,7 +811,7 @@ fn repeat_probed_legacy_reference(
         receipt: runner.r,
     })
 }
-fn repeat_probed(
+#[rustfmt::skip] fn repeat_probed(
     p: &RepeatPlan,
     values: &Named,
     pins: &[Handle],
@@ -821,7 +821,7 @@ fn repeat_probed(
     cancel(probe, (RepeatPhase::Entry, "preflight", 0, 0, 0))?;
     limits.validate().map_err(host_error)?;
     let q = p.verify()?;
-    let base = bind_guards(&p.guards, values, None).map_err(host_error)?;
+    let base = bind_guards(&p.guards, values, None, #[cfg(feature = "runtime-mixed-csc-experimental")] None).map_err(host_error)?;
     cancel(probe, (RepeatPhase::BeforeCount, "preflight", 0, 0, 0))?;
     let count_handle = Handle(base.bindings[&p.regions.meta.count].clone());
     let n = count_handle.as_f64().map_err(host_error)?[0]; // one scalar control read, guard verified shape
@@ -1417,7 +1417,14 @@ mod tests {
         };
         let values = input(3., vec![4., 8.]);
         let q = p.verify().unwrap();
-        let base = bind_guards(&p.guards, &values, None).unwrap();
+        let base = bind_guards(
+            &p.guards,
+            &values,
+            None,
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            None,
+        )
+        .unwrap();
         let (fixed, r) = job_quote(&p, &q, &base, &[], l, 3).unwrap();
         for plan in [&p.regions.pre, &p.regions.body, &p.regions.post] {
             verify_compiler_witness(plan).unwrap();
@@ -1518,7 +1525,14 @@ mod tests {
             let v = vals(n as f64);
             let p = RepeatPlan::compile(&source, &specs).unwrap();
             let q = p.verify().unwrap();
-            let base = bind_guards(&p.guards, &v, None).unwrap();
+            let base = bind_guards(
+                &p.guards,
+                &v,
+                None,
+                #[cfg(feature = "runtime-mixed-csc-experimental")]
+                None,
+            )
+            .unwrap();
             let (_, r) = job_quote(&p, &q, &base, &[], l, n).unwrap();
             take_compiler_observations();
             take_control_issues();
@@ -1679,7 +1693,14 @@ mod tests {
         p.seal = p.fingerprint();
         p.control_witness = Some(p.seal);
         let q = p.verify().unwrap();
-        let base = bind_guards(&p.guards, &v, None).unwrap();
+        let base = bind_guards(
+            &p.guards,
+            &v,
+            None,
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            None,
+        )
+        .unwrap();
         job_quote(&p, &q, &base, &[], l, 1).unwrap();
         assert_eq!(
             compare_trusted_repeat(&p, source, &trusted).unwrap_err(),
@@ -1740,7 +1761,14 @@ mod tests {
                 verify_compiler_witness(r).unwrap();
             }
             let q = p.verify().unwrap();
-            let base = bind_guards(&p.guards, &v, None).unwrap();
+            let base = bind_guards(
+                &p.guards,
+                &v,
+                None,
+                #[cfg(feature = "runtime-mixed-csc-experimental")]
+                None,
+            )
+            .unwrap();
             job_quote(&p, &q, &base, &[], l, 0).unwrap();
             assert_eq!(
                 execute_repeat(&p, &v, &[], l, &off).unwrap_err(),
@@ -1826,7 +1854,14 @@ mod tests {
         assert_eq!(p.regions.body.compiler_witness, issued);
         assert_ne!(Some(p.regions.body.seal), issued);
         let q = p.verify().unwrap();
-        let base = bind_guards(&p.guards, &v, None).unwrap();
+        let base = bind_guards(
+            &p.guards,
+            &v,
+            None,
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            None,
+        )
+        .unwrap();
         job_quote(&p, &q, &base, &[], l, 0).unwrap();
         let e = execute_repeat(&p, &v, &[], l, &off).unwrap_err();
         assert_eq!(e, reject("R_IR_COMPILER_WITNESS", ROOT));
@@ -2329,7 +2364,14 @@ mod tests {
             let p = plan(src);
             let v = input(3., vec![4., 8.]);
             let q = p.verify().unwrap();
-            let base = bind_guards(&p.guards, &v, None).unwrap();
+            let base = bind_guards(
+                &p.guards,
+                &v,
+                None,
+                #[cfg(feature = "runtime-mixed-csc-experimental")]
+                None,
+            )
+            .unwrap();
             let (fixed, r) = job_quote(&p, &q, &base, &[], JobLimits::default(), 3).unwrap();
             let mut probe = |_| false;
             let mut runner = Runner {

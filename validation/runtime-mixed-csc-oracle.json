@@ -1,0 +1,2465 @@
+[
+  {
+    "MAX": 6,
+    "N": 0,
+    "actual_native_terms": 0,
+    "backing_quote": 432,
+    "bindings": {
+      "A": {
+        "backing": 72,
+        "f64le_words": [
+          "3fe0000000000000",
+          "3ff0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 3,
+        "ptr": [
+          0,
+          2,
+          3
+        ],
+        "ptr_sha": "c431e82c011aea2f542a2a9f84785b221781ca9fc905cbf2d67b1177f67e5efa",
+        "row": [
+          0,
+          2,
+          1
+        ],
+        "row_sha": "0f004f117335020e1d19c25b8767278bf1edb2fa6ff3fac943d843b6003d0eb5",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "f63a713885f80ec1aaa35595b73ca457b163feb18cf9d86ecea09edec36ab1c6"
+      },
+      "B": {
+        "backing": 88,
+        "f64le_words": [
+          "bff0000000000000",
+          "3fd0000000000000",
+          "3fe0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 4,
+        "ptr": [
+          0,
+          2,
+          4
+        ],
+        "ptr_sha": "a955c6c593a4f03328fb14905a735f8b66b60b5c75756d5ebbb30b81ba47b2ba",
+        "row": [
+          0,
+          1,
+          1,
+          2
+        ],
+        "row_sha": "7acccfef7a7e85ef7264470497c1a438a1f281c784c4df9658b37135ba552cc1",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "266458cfbc85f06cf4b2c59ad525dd75e81aa2577afeb076b7728c4cdca1f128"
+      },
+      "H": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          3
+        ],
+        "values_sha": "725c4777db328932b197731b1c986c84913a069a2090deb3667b697624551c8b"
+      },
+      "M": {
+        "backing": 88,
+        "f64le_words": [
+          "bff0000000000000",
+          "3fd0000000000000",
+          "3fe0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 4,
+        "ptr": [
+          0,
+          2,
+          4
+        ],
+        "ptr_sha": "a955c6c593a4f03328fb14905a735f8b66b60b5c75756d5ebbb30b81ba47b2ba",
+        "row": [
+          0,
+          1,
+          1,
+          2
+        ],
+        "row_sha": "7acccfef7a7e85ef7264470497c1a438a1f281c784c4df9658b37135ba552cc1",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "266458cfbc85f06cf4b2c59ad525dd75e81aa2577afeb076b7728c4cdca1f128"
+      },
+      "N": {
+        "backing": 8,
+        "f64le_words": [
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+      },
+      "Out": {
+        "backing": 24,
+        "f64le_words": [
+          "bff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "17979bbb7ebf261bfbdd534310401c5c0a6eaebd955c413fbaa338d384ee006d"
+      },
+      "P": {
+        "backing": 8,
+        "f64le_words": [
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+      },
+      "SavedY": {
+        "backing": 24,
+        "f64le_words": [
+          "bff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "17979bbb7ebf261bfbdd534310401c5c0a6eaebd955c413fbaa338d384ee006d"
+      },
+      "X": {
+        "backing": 16,
+        "f64le_words": [
+          "4000000000000000",
+          "c010000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          2,
+          1
+        ],
+        "values_sha": "caf04cf1c7bd1a16215bbea67e73b2a25fe3fa01b74c6f507fe3250c5893d000"
+      },
+      "Y": {
+        "backing": 24,
+        "f64le_words": [
+          "bff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "17979bbb7ebf261bfbdd534310401c5c0a6eaebd955c413fbaa338d384ee006d"
+      },
+      "Z": {
+        "backing": 8,
+        "f64le_words": [
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+      }
+    },
+    "bindings_visited": 4,
+    "calls_completed": 0,
+    "calls_started": 0,
+    "census_candidates": 66,
+    "census_cuts": 5,
+    "census_references": 101,
+    "depth": 0,
+    "edge_pairs": 31,
+    "edges": 3,
+    "final": 240,
+    "gemm_borrowed_bytes": 0,
+    "gemm_calls": 0,
+    "gemm_coefficient_sum": 0,
+    "gemm_output_bytes": 0,
+    "gemm_work": 0,
+    "generated_dense_buffers": 0,
+    "generated_dense_capacity": 0,
+    "heads": 1,
+    "ingress": 240,
+    "ingress_roots": 7,
+    "instructions_visited": 17,
+    "kernels": 0,
+    "label": "base-0",
+    "latches": 0,
+    "native_adopted_buffers": 0,
+    "native_borrowed_dense_bytes": 0,
+    "native_calls": 0,
+    "native_output_bytes": 0,
+    "numeric_visits": 2,
+    "owner_classes": {
+      "A": "A",
+      "B": "B",
+      "H": "H",
+      "M": "B",
+      "N": "N",
+      "Out": "Y_ingress",
+      "P": "Z",
+      "SavedY": "Y_ingress",
+      "X": "X",
+      "Y": "Y_ingress",
+      "Z": "Z"
+    },
+    "paths": [],
+    "peak": 240,
+    "predicates": 0,
+    "probes": 43,
+    "transitions": 10,
+    "visits": 4
+  },
+  {
+    "MAX": 6,
+    "N": 1,
+    "actual_native_terms": 3,
+    "backing_quote": 432,
+    "bindings": {
+      "A": {
+        "backing": 72,
+        "f64le_words": [
+          "3fe0000000000000",
+          "3ff0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 3,
+        "ptr": [
+          0,
+          2,
+          3
+        ],
+        "ptr_sha": "c431e82c011aea2f542a2a9f84785b221781ca9fc905cbf2d67b1177f67e5efa",
+        "row": [
+          0,
+          2,
+          1
+        ],
+        "row_sha": "0f004f117335020e1d19c25b8767278bf1edb2fa6ff3fac943d843b6003d0eb5",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "f63a713885f80ec1aaa35595b73ca457b163feb18cf9d86ecea09edec36ab1c6"
+      },
+      "B": {
+        "backing": 88,
+        "f64le_words": [
+          "bff0000000000000",
+          "3fd0000000000000",
+          "3fe0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 4,
+        "ptr": [
+          0,
+          2,
+          4
+        ],
+        "ptr_sha": "a955c6c593a4f03328fb14905a735f8b66b60b5c75756d5ebbb30b81ba47b2ba",
+        "row": [
+          0,
+          1,
+          1,
+          2
+        ],
+        "row_sha": "7acccfef7a7e85ef7264470497c1a438a1f281c784c4df9658b37135ba552cc1",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "266458cfbc85f06cf4b2c59ad525dd75e81aa2577afeb076b7728c4cdca1f128"
+      },
+      "H": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          3
+        ],
+        "values_sha": "725c4777db328932b197731b1c986c84913a069a2090deb3667b697624551c8b"
+      },
+      "M": {
+        "backing": 72,
+        "f64le_words": [
+          "3fe0000000000000",
+          "3ff0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 3,
+        "ptr": [
+          0,
+          2,
+          3
+        ],
+        "ptr_sha": "c431e82c011aea2f542a2a9f84785b221781ca9fc905cbf2d67b1177f67e5efa",
+        "row": [
+          0,
+          2,
+          1
+        ],
+        "row_sha": "0f004f117335020e1d19c25b8767278bf1edb2fa6ff3fac943d843b6003d0eb5",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "f63a713885f80ec1aaa35595b73ca457b163feb18cf9d86ecea09edec36ab1c6"
+      },
+      "N": {
+        "backing": 8,
+        "f64le_words": [
+          "3ff0000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "6c3c396ed6b5c36dcae172271f462051b1266b851e92df3deea8ac65478fd712"
+      },
+      "Out": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "4000000000000000",
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "f4395096626853209658a32ec608879b9de3c175b4a27b943037f1bc8ec076f2"
+      },
+      "P": {
+        "backing": 8,
+        "f64le_words": [
+          "bff0000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "e77817b649821c634355a917817c1224a360514b1244fe09e832bac4e8ea4440"
+      },
+      "SavedY": {
+        "backing": 24,
+        "f64le_words": [
+          "bff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "17979bbb7ebf261bfbdd534310401c5c0a6eaebd955c413fbaa338d384ee006d"
+      },
+      "X": {
+        "backing": 16,
+        "f64le_words": [
+          "4000000000000000",
+          "c010000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          2,
+          1
+        ],
+        "values_sha": "caf04cf1c7bd1a16215bbea67e73b2a25fe3fa01b74c6f507fe3250c5893d000"
+      },
+      "Y": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "4000000000000000",
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "f4395096626853209658a32ec608879b9de3c175b4a27b943037f1bc8ec076f2"
+      },
+      "Z": {
+        "backing": 8,
+        "f64le_words": [
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+      }
+    },
+    "bindings_visited": 7,
+    "calls_completed": 1,
+    "calls_started": 1,
+    "census_candidates": 177,
+    "census_cuts": 13,
+    "census_references": 268,
+    "depth": 1,
+    "edge_pairs": 96,
+    "edges": 11,
+    "final": 272,
+    "gemm_borrowed_bytes": 48,
+    "gemm_calls": 1,
+    "gemm_coefficient_sum": 12,
+    "gemm_output_bytes": 8,
+    "gemm_work": 13,
+    "generated_dense_buffers": 2,
+    "generated_dense_capacity": 32,
+    "heads": 2,
+    "ingress": 240,
+    "ingress_roots": 7,
+    "instructions_visited": 41,
+    "kernels": 2,
+    "label": "base-1",
+    "latches": 1,
+    "native_adopted_buffers": 1,
+    "native_borrowed_dense_bytes": 16,
+    "native_calls": 1,
+    "native_output_bytes": 24,
+    "numeric_visits": 5,
+    "owner_classes": {
+      "A": "A",
+      "B": "B",
+      "H": "H",
+      "M": "A",
+      "N": "N",
+      "Out": "Y_generated",
+      "P": "P_generated",
+      "SavedY": "Y_ingress",
+      "X": "X",
+      "Y": "Y_generated",
+      "Z": "Z"
+    },
+    "paths": [
+      "A"
+    ],
+    "peak": 272,
+    "predicates": 1,
+    "probes": 105,
+    "transitions": 29,
+    "visits": 12
+  },
+  {
+    "MAX": 6,
+    "N": 2,
+    "actual_native_terms": 7,
+    "backing_quote": 432,
+    "bindings": {
+      "A": {
+        "backing": 72,
+        "f64le_words": [
+          "3fe0000000000000",
+          "3ff0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 3,
+        "ptr": [
+          0,
+          2,
+          3
+        ],
+        "ptr_sha": "c431e82c011aea2f542a2a9f84785b221781ca9fc905cbf2d67b1177f67e5efa",
+        "row": [
+          0,
+          2,
+          1
+        ],
+        "row_sha": "0f004f117335020e1d19c25b8767278bf1edb2fa6ff3fac943d843b6003d0eb5",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "f63a713885f80ec1aaa35595b73ca457b163feb18cf9d86ecea09edec36ab1c6"
+      },
+      "B": {
+        "backing": 88,
+        "f64le_words": [
+          "bff0000000000000",
+          "3fd0000000000000",
+          "3fe0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 4,
+        "ptr": [
+          0,
+          2,
+          4
+        ],
+        "ptr_sha": "a955c6c593a4f03328fb14905a735f8b66b60b5c75756d5ebbb30b81ba47b2ba",
+        "row": [
+          0,
+          1,
+          1,
+          2
+        ],
+        "row_sha": "7acccfef7a7e85ef7264470497c1a438a1f281c784c4df9658b37135ba552cc1",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "266458cfbc85f06cf4b2c59ad525dd75e81aa2577afeb076b7728c4cdca1f128"
+      },
+      "H": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          3
+        ],
+        "values_sha": "725c4777db328932b197731b1c986c84913a069a2090deb3667b697624551c8b"
+      },
+      "M": {
+        "backing": 88,
+        "f64le_words": [
+          "bff0000000000000",
+          "3fd0000000000000",
+          "3fe0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 4,
+        "ptr": [
+          0,
+          2,
+          4
+        ],
+        "ptr_sha": "a955c6c593a4f03328fb14905a735f8b66b60b5c75756d5ebbb30b81ba47b2ba",
+        "row": [
+          0,
+          1,
+          1,
+          2
+        ],
+        "row_sha": "7acccfef7a7e85ef7264470497c1a438a1f281c784c4df9658b37135ba552cc1",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "266458cfbc85f06cf4b2c59ad525dd75e81aa2577afeb076b7728c4cdca1f128"
+      },
+      "N": {
+        "backing": 8,
+        "f64le_words": [
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "3f710ac088db33363087de2b9a657541fe5447821debaa9fe5cbd538eb1a5f29"
+      },
+      "Out": {
+        "backing": 24,
+        "f64le_words": [
+          "c000000000000000",
+          "bff8000000000000",
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "1f2098a9d6ca03de1b9d92edf11ac2cc8fd74833bbca971bfe55c9610db7a8c8"
+      },
+      "P": {
+        "backing": 8,
+        "f64le_words": [
+          "3ff0000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "6c3c396ed6b5c36dcae172271f462051b1266b851e92df3deea8ac65478fd712"
+      },
+      "SavedY": {
+        "backing": 24,
+        "f64le_words": [
+          "bff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "17979bbb7ebf261bfbdd534310401c5c0a6eaebd955c413fbaa338d384ee006d"
+      },
+      "X": {
+        "backing": 16,
+        "f64le_words": [
+          "4000000000000000",
+          "c010000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          2,
+          1
+        ],
+        "values_sha": "caf04cf1c7bd1a16215bbea67e73b2a25fe3fa01b74c6f507fe3250c5893d000"
+      },
+      "Y": {
+        "backing": 24,
+        "f64le_words": [
+          "c000000000000000",
+          "bff8000000000000",
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "1f2098a9d6ca03de1b9d92edf11ac2cc8fd74833bbca971bfe55c9610db7a8c8"
+      },
+      "Z": {
+        "backing": 8,
+        "f64le_words": [
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+      }
+    },
+    "bindings_visited": 10,
+    "calls_completed": 2,
+    "calls_started": 2,
+    "census_candidates": 288,
+    "census_cuts": 21,
+    "census_references": 435,
+    "depth": 1,
+    "edge_pairs": 161,
+    "edges": 19,
+    "final": 272,
+    "gemm_borrowed_bytes": 96,
+    "gemm_calls": 2,
+    "gemm_coefficient_sum": 24,
+    "gemm_output_bytes": 16,
+    "gemm_work": 26,
+    "generated_dense_buffers": 4,
+    "generated_dense_capacity": 64,
+    "heads": 3,
+    "ingress": 240,
+    "ingress_roots": 7,
+    "instructions_visited": 65,
+    "kernels": 4,
+    "label": "base-2",
+    "latches": 2,
+    "native_adopted_buffers": 2,
+    "native_borrowed_dense_bytes": 32,
+    "native_calls": 2,
+    "native_output_bytes": 48,
+    "numeric_visits": 8,
+    "owner_classes": {
+      "A": "A",
+      "B": "B",
+      "H": "H",
+      "M": "B",
+      "N": "N",
+      "Out": "Y_generated",
+      "P": "P_generated",
+      "SavedY": "Y_ingress",
+      "X": "X",
+      "Y": "Y_generated",
+      "Z": "Z"
+    },
+    "paths": [
+      "A",
+      "B"
+    ],
+    "peak": 296,
+    "predicates": 2,
+    "probes": 167,
+    "transitions": 48,
+    "visits": 20
+  },
+  {
+    "MAX": 6,
+    "N": 5,
+    "actual_native_terms": 17,
+    "backing_quote": 432,
+    "bindings": {
+      "A": {
+        "backing": 72,
+        "f64le_words": [
+          "3fe0000000000000",
+          "3ff0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 3,
+        "ptr": [
+          0,
+          2,
+          3
+        ],
+        "ptr_sha": "c431e82c011aea2f542a2a9f84785b221781ca9fc905cbf2d67b1177f67e5efa",
+        "row": [
+          0,
+          2,
+          1
+        ],
+        "row_sha": "0f004f117335020e1d19c25b8767278bf1edb2fa6ff3fac943d843b6003d0eb5",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "f63a713885f80ec1aaa35595b73ca457b163feb18cf9d86ecea09edec36ab1c6"
+      },
+      "B": {
+        "backing": 88,
+        "f64le_words": [
+          "bff0000000000000",
+          "3fd0000000000000",
+          "3fe0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 4,
+        "ptr": [
+          0,
+          2,
+          4
+        ],
+        "ptr_sha": "a955c6c593a4f03328fb14905a735f8b66b60b5c75756d5ebbb30b81ba47b2ba",
+        "row": [
+          0,
+          1,
+          1,
+          2
+        ],
+        "row_sha": "7acccfef7a7e85ef7264470497c1a438a1f281c784c4df9658b37135ba552cc1",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "266458cfbc85f06cf4b2c59ad525dd75e81aa2577afeb076b7728c4cdca1f128"
+      },
+      "H": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          3
+        ],
+        "values_sha": "725c4777db328932b197731b1c986c84913a069a2090deb3667b697624551c8b"
+      },
+      "M": {
+        "backing": 72,
+        "f64le_words": [
+          "3fe0000000000000",
+          "3ff0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 3,
+        "ptr": [
+          0,
+          2,
+          3
+        ],
+        "ptr_sha": "c431e82c011aea2f542a2a9f84785b221781ca9fc905cbf2d67b1177f67e5efa",
+        "row": [
+          0,
+          2,
+          1
+        ],
+        "row_sha": "0f004f117335020e1d19c25b8767278bf1edb2fa6ff3fac943d843b6003d0eb5",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "f63a713885f80ec1aaa35595b73ca457b163feb18cf9d86ecea09edec36ab1c6"
+      },
+      "N": {
+        "backing": 8,
+        "f64le_words": [
+          "4014000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "a7ca1349517e14c0690dccc98bf9a515019b2018116a3191f6c7d53831c0432a"
+      },
+      "Out": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "4000000000000000",
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "f4395096626853209658a32ec608879b9de3c175b4a27b943037f1bc8ec076f2"
+      },
+      "P": {
+        "backing": 8,
+        "f64le_words": [
+          "c000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "e25d2084cf6f361fdd6e9d1d8c170efa78f59e25780d0b7c56aee28bc1c6fed7"
+      },
+      "SavedY": {
+        "backing": 24,
+        "f64le_words": [
+          "bff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "17979bbb7ebf261bfbdd534310401c5c0a6eaebd955c413fbaa338d384ee006d"
+      },
+      "X": {
+        "backing": 16,
+        "f64le_words": [
+          "4000000000000000",
+          "c010000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          2,
+          1
+        ],
+        "values_sha": "caf04cf1c7bd1a16215bbea67e73b2a25fe3fa01b74c6f507fe3250c5893d000"
+      },
+      "Y": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "4000000000000000",
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "f4395096626853209658a32ec608879b9de3c175b4a27b943037f1bc8ec076f2"
+      },
+      "Z": {
+        "backing": 8,
+        "f64le_words": [
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+      }
+    },
+    "bindings_visited": 19,
+    "calls_completed": 5,
+    "calls_started": 5,
+    "census_candidates": 621,
+    "census_cuts": 45,
+    "census_references": 936,
+    "depth": 1,
+    "edge_pairs": 356,
+    "edges": 43,
+    "final": 272,
+    "gemm_borrowed_bytes": 240,
+    "gemm_calls": 5,
+    "gemm_coefficient_sum": 60,
+    "gemm_output_bytes": 40,
+    "gemm_work": 65,
+    "generated_dense_buffers": 10,
+    "generated_dense_capacity": 160,
+    "heads": 6,
+    "ingress": 240,
+    "ingress_roots": 7,
+    "instructions_visited": 137,
+    "kernels": 10,
+    "label": "base-5",
+    "latches": 5,
+    "native_adopted_buffers": 5,
+    "native_borrowed_dense_bytes": 80,
+    "native_calls": 5,
+    "native_output_bytes": 120,
+    "numeric_visits": 17,
+    "owner_classes": {
+      "A": "A",
+      "B": "B",
+      "H": "H",
+      "M": "A",
+      "N": "N",
+      "Out": "Y_generated",
+      "P": "P_generated",
+      "SavedY": "Y_ingress",
+      "X": "X",
+      "Y": "Y_generated",
+      "Z": "Z"
+    },
+    "paths": [
+      "A",
+      "B",
+      "A",
+      "B",
+      "A"
+    ],
+    "peak": 296,
+    "predicates": 5,
+    "probes": 353,
+    "transitions": 105,
+    "visits": 44
+  },
+  {
+    "MAX": 6,
+    "N": 6,
+    "actual_native_terms": 21,
+    "backing_quote": 432,
+    "bindings": {
+      "A": {
+        "backing": 72,
+        "f64le_words": [
+          "3fe0000000000000",
+          "3ff0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 3,
+        "ptr": [
+          0,
+          2,
+          3
+        ],
+        "ptr_sha": "c431e82c011aea2f542a2a9f84785b221781ca9fc905cbf2d67b1177f67e5efa",
+        "row": [
+          0,
+          2,
+          1
+        ],
+        "row_sha": "0f004f117335020e1d19c25b8767278bf1edb2fa6ff3fac943d843b6003d0eb5",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "f63a713885f80ec1aaa35595b73ca457b163feb18cf9d86ecea09edec36ab1c6"
+      },
+      "B": {
+        "backing": 88,
+        "f64le_words": [
+          "bff0000000000000",
+          "3fd0000000000000",
+          "3fe0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 4,
+        "ptr": [
+          0,
+          2,
+          4
+        ],
+        "ptr_sha": "a955c6c593a4f03328fb14905a735f8b66b60b5c75756d5ebbb30b81ba47b2ba",
+        "row": [
+          0,
+          1,
+          1,
+          2
+        ],
+        "row_sha": "7acccfef7a7e85ef7264470497c1a438a1f281c784c4df9658b37135ba552cc1",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "266458cfbc85f06cf4b2c59ad525dd75e81aa2577afeb076b7728c4cdca1f128"
+      },
+      "H": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          3
+        ],
+        "values_sha": "725c4777db328932b197731b1c986c84913a069a2090deb3667b697624551c8b"
+      },
+      "M": {
+        "backing": 88,
+        "f64le_words": [
+          "bff0000000000000",
+          "3fd0000000000000",
+          "3fe0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 4,
+        "ptr": [
+          0,
+          2,
+          4
+        ],
+        "ptr_sha": "a955c6c593a4f03328fb14905a735f8b66b60b5c75756d5ebbb30b81ba47b2ba",
+        "row": [
+          0,
+          1,
+          1,
+          2
+        ],
+        "row_sha": "7acccfef7a7e85ef7264470497c1a438a1f281c784c4df9658b37135ba552cc1",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "266458cfbc85f06cf4b2c59ad525dd75e81aa2577afeb076b7728c4cdca1f128"
+      },
+      "N": {
+        "backing": 8,
+        "f64le_words": [
+          "4018000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "3e6357a56fbae74413051d518261f4b70e5b3758172a70e7f101e996e00a9ee0"
+      },
+      "Out": {
+        "backing": 24,
+        "f64le_words": [
+          "c000000000000000",
+          "bff8000000000000",
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "1f2098a9d6ca03de1b9d92edf11ac2cc8fd74833bbca971bfe55c9610db7a8c8"
+      },
+      "P": {
+        "backing": 8,
+        "f64le_words": [
+          "3ff0000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "6c3c396ed6b5c36dcae172271f462051b1266b851e92df3deea8ac65478fd712"
+      },
+      "SavedY": {
+        "backing": 24,
+        "f64le_words": [
+          "bff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "17979bbb7ebf261bfbdd534310401c5c0a6eaebd955c413fbaa338d384ee006d"
+      },
+      "X": {
+        "backing": 16,
+        "f64le_words": [
+          "4000000000000000",
+          "c010000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          2,
+          1
+        ],
+        "values_sha": "caf04cf1c7bd1a16215bbea67e73b2a25fe3fa01b74c6f507fe3250c5893d000"
+      },
+      "Y": {
+        "backing": 24,
+        "f64le_words": [
+          "c000000000000000",
+          "bff8000000000000",
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "1f2098a9d6ca03de1b9d92edf11ac2cc8fd74833bbca971bfe55c9610db7a8c8"
+      },
+      "Z": {
+        "backing": 8,
+        "f64le_words": [
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+      }
+    },
+    "bindings_visited": 22,
+    "calls_completed": 6,
+    "calls_started": 6,
+    "census_candidates": 732,
+    "census_cuts": 53,
+    "census_references": 1103,
+    "depth": 1,
+    "edge_pairs": 421,
+    "edges": 51,
+    "final": 272,
+    "gemm_borrowed_bytes": 288,
+    "gemm_calls": 6,
+    "gemm_coefficient_sum": 72,
+    "gemm_output_bytes": 48,
+    "gemm_work": 78,
+    "generated_dense_buffers": 12,
+    "generated_dense_capacity": 192,
+    "heads": 7,
+    "ingress": 240,
+    "ingress_roots": 7,
+    "instructions_visited": 161,
+    "kernels": 12,
+    "label": "base-6",
+    "latches": 6,
+    "native_adopted_buffers": 6,
+    "native_borrowed_dense_bytes": 96,
+    "native_calls": 6,
+    "native_output_bytes": 144,
+    "numeric_visits": 20,
+    "owner_classes": {
+      "A": "A",
+      "B": "B",
+      "H": "H",
+      "M": "B",
+      "N": "N",
+      "Out": "Y_generated",
+      "P": "P_generated",
+      "SavedY": "Y_ingress",
+      "X": "X",
+      "Y": "Y_generated",
+      "Z": "Z"
+    },
+    "paths": [
+      "A",
+      "B",
+      "A",
+      "B",
+      "A",
+      "B"
+    ],
+    "peak": 296,
+    "predicates": 6,
+    "probes": 415,
+    "transitions": 124,
+    "visits": 52
+  },
+  {
+    "MAX": 6,
+    "N": 3,
+    "actual_native_terms": 4,
+    "backing_quote": 384,
+    "bindings": {
+      "A": {
+        "backing": 24,
+        "f64le_words": [],
+        "kind": "CSC",
+        "nnz": 0,
+        "ptr": [
+          0,
+          0,
+          0
+        ],
+        "ptr_sha": "9d908ecfb6b256def8b49a7c504e6c889c4b0e41fe6ce3e01863dd7b61a20aa0",
+        "row": [],
+        "row_sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "B": {
+        "backing": 88,
+        "f64le_words": [
+          "bff0000000000000",
+          "3fd0000000000000",
+          "3fe0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 4,
+        "ptr": [
+          0,
+          2,
+          4
+        ],
+        "ptr_sha": "a955c6c593a4f03328fb14905a735f8b66b60b5c75756d5ebbb30b81ba47b2ba",
+        "row": [
+          0,
+          1,
+          1,
+          2
+        ],
+        "row_sha": "7acccfef7a7e85ef7264470497c1a438a1f281c784c4df9658b37135ba552cc1",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "266458cfbc85f06cf4b2c59ad525dd75e81aa2577afeb076b7728c4cdca1f128"
+      },
+      "H": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          3
+        ],
+        "values_sha": "725c4777db328932b197731b1c986c84913a069a2090deb3667b697624551c8b"
+      },
+      "M": {
+        "backing": 24,
+        "f64le_words": [],
+        "kind": "CSC",
+        "nnz": 0,
+        "ptr": [
+          0,
+          0,
+          0
+        ],
+        "ptr_sha": "9d908ecfb6b256def8b49a7c504e6c889c4b0e41fe6ce3e01863dd7b61a20aa0",
+        "row": [],
+        "row_sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "N": {
+        "backing": 8,
+        "f64le_words": [
+          "4008000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "161f4c0b1a18a0501127332c387e782b5acc10c6c7a9f7e494c1e3394c49bad5"
+      },
+      "Out": {
+        "backing": 24,
+        "f64le_words": [
+          "0000000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "9d908ecfb6b256def8b49a7c504e6c889c4b0e41fe6ce3e01863dd7b61a20aa0"
+      },
+      "P": {
+        "backing": 8,
+        "f64le_words": [
+          "c000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "e25d2084cf6f361fdd6e9d1d8c170efa78f59e25780d0b7c56aee28bc1c6fed7"
+      },
+      "SavedY": {
+        "backing": 24,
+        "f64le_words": [
+          "bff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "17979bbb7ebf261bfbdd534310401c5c0a6eaebd955c413fbaa338d384ee006d"
+      },
+      "X": {
+        "backing": 16,
+        "f64le_words": [
+          "4000000000000000",
+          "c010000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          2,
+          1
+        ],
+        "values_sha": "caf04cf1c7bd1a16215bbea67e73b2a25fe3fa01b74c6f507fe3250c5893d000"
+      },
+      "Y": {
+        "backing": 24,
+        "f64le_words": [
+          "0000000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "9d908ecfb6b256def8b49a7c504e6c889c4b0e41fe6ce3e01863dd7b61a20aa0"
+      },
+      "Z": {
+        "backing": 8,
+        "f64le_words": [
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+      }
+    },
+    "bindings_visited": 13,
+    "calls_completed": 3,
+    "calls_started": 3,
+    "census_candidates": 399,
+    "census_cuts": 29,
+    "census_references": 602,
+    "depth": 1,
+    "edge_pairs": 226,
+    "edges": 27,
+    "final": 224,
+    "gemm_borrowed_bytes": 144,
+    "gemm_calls": 3,
+    "gemm_coefficient_sum": 36,
+    "gemm_output_bytes": 24,
+    "gemm_work": 39,
+    "generated_dense_buffers": 6,
+    "generated_dense_capacity": 96,
+    "heads": 4,
+    "ingress": 192,
+    "ingress_roots": 7,
+    "instructions_visited": 89,
+    "kernels": 6,
+    "label": "empty-A",
+    "latches": 3,
+    "native_adopted_buffers": 3,
+    "native_borrowed_dense_bytes": 48,
+    "native_calls": 3,
+    "native_output_bytes": 72,
+    "numeric_visits": 11,
+    "owner_classes": {
+      "A": "A",
+      "B": "B",
+      "H": "H",
+      "M": "A",
+      "N": "N",
+      "Out": "Y_generated",
+      "P": "P_generated",
+      "SavedY": "Y_ingress",
+      "X": "X",
+      "Y": "Y_generated",
+      "Z": "Z"
+    },
+    "paths": [
+      "A",
+      "B",
+      "A"
+    ],
+    "peak": 248,
+    "predicates": 3,
+    "probes": 229,
+    "transitions": 67,
+    "visits": 28
+  },
+  {
+    "MAX": 6,
+    "N": 3,
+    "actual_native_terms": 9,
+    "backing_quote": 344,
+    "bindings": {
+      "A": {
+        "backing": 72,
+        "f64le_words": [
+          "3fe0000000000000",
+          "3ff0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 3,
+        "ptr": [
+          0,
+          2,
+          3
+        ],
+        "ptr_sha": "c431e82c011aea2f542a2a9f84785b221781ca9fc905cbf2d67b1177f67e5efa",
+        "row": [
+          0,
+          2,
+          1
+        ],
+        "row_sha": "0f004f117335020e1d19c25b8767278bf1edb2fa6ff3fac943d843b6003d0eb5",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "f63a713885f80ec1aaa35595b73ca457b163feb18cf9d86ecea09edec36ab1c6"
+      },
+      "B": {
+        "backing": 72,
+        "f64le_words": [
+          "3fe0000000000000",
+          "3ff0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 3,
+        "ptr": [
+          0,
+          2,
+          3
+        ],
+        "ptr_sha": "c431e82c011aea2f542a2a9f84785b221781ca9fc905cbf2d67b1177f67e5efa",
+        "row": [
+          0,
+          2,
+          1
+        ],
+        "row_sha": "0f004f117335020e1d19c25b8767278bf1edb2fa6ff3fac943d843b6003d0eb5",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "f63a713885f80ec1aaa35595b73ca457b163feb18cf9d86ecea09edec36ab1c6"
+      },
+      "H": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          3
+        ],
+        "values_sha": "725c4777db328932b197731b1c986c84913a069a2090deb3667b697624551c8b"
+      },
+      "M": {
+        "backing": 72,
+        "f64le_words": [
+          "3fe0000000000000",
+          "3ff0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 3,
+        "ptr": [
+          0,
+          2,
+          3
+        ],
+        "ptr_sha": "c431e82c011aea2f542a2a9f84785b221781ca9fc905cbf2d67b1177f67e5efa",
+        "row": [
+          0,
+          2,
+          1
+        ],
+        "row_sha": "0f004f117335020e1d19c25b8767278bf1edb2fa6ff3fac943d843b6003d0eb5",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "f63a713885f80ec1aaa35595b73ca457b163feb18cf9d86ecea09edec36ab1c6"
+      },
+      "N": {
+        "backing": 8,
+        "f64le_words": [
+          "4008000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "161f4c0b1a18a0501127332c387e782b5acc10c6c7a9f7e494c1e3394c49bad5"
+      },
+      "Out": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "4000000000000000",
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "f4395096626853209658a32ec608879b9de3c175b4a27b943037f1bc8ec076f2"
+      },
+      "P": {
+        "backing": 8,
+        "f64le_words": [
+          "3ff0000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "6c3c396ed6b5c36dcae172271f462051b1266b851e92df3deea8ac65478fd712"
+      },
+      "SavedY": {
+        "backing": 24,
+        "f64le_words": [
+          "bff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "17979bbb7ebf261bfbdd534310401c5c0a6eaebd955c413fbaa338d384ee006d"
+      },
+      "X": {
+        "backing": 16,
+        "f64le_words": [
+          "4000000000000000",
+          "c010000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          2,
+          1
+        ],
+        "values_sha": "caf04cf1c7bd1a16215bbea67e73b2a25fe3fa01b74c6f507fe3250c5893d000"
+      },
+      "Y": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "4000000000000000",
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "f4395096626853209658a32ec608879b9de3c175b4a27b943037f1bc8ec076f2"
+      },
+      "Z": {
+        "backing": 8,
+        "f64le_words": [
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+      }
+    },
+    "bindings_visited": 13,
+    "calls_completed": 3,
+    "calls_started": 3,
+    "census_candidates": 399,
+    "census_cuts": 29,
+    "census_references": 573,
+    "depth": 1,
+    "edge_pairs": 226,
+    "edges": 27,
+    "final": 184,
+    "gemm_borrowed_bytes": 144,
+    "gemm_calls": 3,
+    "gemm_coefficient_sum": 36,
+    "gemm_output_bytes": 24,
+    "gemm_work": 39,
+    "generated_dense_buffers": 6,
+    "generated_dense_capacity": 96,
+    "heads": 4,
+    "ingress": 152,
+    "ingress_roots": 6,
+    "instructions_visited": 89,
+    "kernels": 6,
+    "label": "same-owner-AB",
+    "latches": 3,
+    "native_adopted_buffers": 3,
+    "native_borrowed_dense_bytes": 48,
+    "native_calls": 3,
+    "native_output_bytes": 72,
+    "numeric_visits": 11,
+    "owner_classes": {
+      "A": "A",
+      "B": "A",
+      "H": "H",
+      "M": "A",
+      "N": "N",
+      "Out": "Y_generated",
+      "P": "P_generated",
+      "SavedY": "Y_ingress",
+      "X": "X",
+      "Y": "Y_generated",
+      "Z": "Z"
+    },
+    "paths": [
+      "A",
+      "B",
+      "B"
+    ],
+    "peak": 208,
+    "predicates": 3,
+    "probes": 229,
+    "transitions": 67,
+    "visits": 28
+  },
+  {
+    "MAX": 6,
+    "N": 3,
+    "actual_native_terms": 9,
+    "backing_quote": 416,
+    "bindings": {
+      "A": {
+        "backing": 72,
+        "f64le_words": [
+          "3fe0000000000000",
+          "3ff0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 3,
+        "ptr": [
+          0,
+          2,
+          3
+        ],
+        "ptr_sha": "c431e82c011aea2f542a2a9f84785b221781ca9fc905cbf2d67b1177f67e5efa",
+        "row": [
+          0,
+          2,
+          1
+        ],
+        "row_sha": "0f004f117335020e1d19c25b8767278bf1edb2fa6ff3fac943d843b6003d0eb5",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "f63a713885f80ec1aaa35595b73ca457b163feb18cf9d86ecea09edec36ab1c6"
+      },
+      "B": {
+        "backing": 72,
+        "f64le_words": [
+          "3fe0000000000000",
+          "3ff0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 3,
+        "ptr": [
+          0,
+          2,
+          3
+        ],
+        "ptr_sha": "c431e82c011aea2f542a2a9f84785b221781ca9fc905cbf2d67b1177f67e5efa",
+        "row": [
+          0,
+          2,
+          1
+        ],
+        "row_sha": "0f004f117335020e1d19c25b8767278bf1edb2fa6ff3fac943d843b6003d0eb5",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "f63a713885f80ec1aaa35595b73ca457b163feb18cf9d86ecea09edec36ab1c6"
+      },
+      "H": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          3
+        ],
+        "values_sha": "725c4777db328932b197731b1c986c84913a069a2090deb3667b697624551c8b"
+      },
+      "M": {
+        "backing": 72,
+        "f64le_words": [
+          "3fe0000000000000",
+          "3ff0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 3,
+        "ptr": [
+          0,
+          2,
+          3
+        ],
+        "ptr_sha": "c431e82c011aea2f542a2a9f84785b221781ca9fc905cbf2d67b1177f67e5efa",
+        "row": [
+          0,
+          2,
+          1
+        ],
+        "row_sha": "0f004f117335020e1d19c25b8767278bf1edb2fa6ff3fac943d843b6003d0eb5",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "f63a713885f80ec1aaa35595b73ca457b163feb18cf9d86ecea09edec36ab1c6"
+      },
+      "N": {
+        "backing": 8,
+        "f64le_words": [
+          "4008000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "161f4c0b1a18a0501127332c387e782b5acc10c6c7a9f7e494c1e3394c49bad5"
+      },
+      "Out": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "4000000000000000",
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "f4395096626853209658a32ec608879b9de3c175b4a27b943037f1bc8ec076f2"
+      },
+      "P": {
+        "backing": 8,
+        "f64le_words": [
+          "3ff0000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "6c3c396ed6b5c36dcae172271f462051b1266b851e92df3deea8ac65478fd712"
+      },
+      "SavedY": {
+        "backing": 24,
+        "f64le_words": [
+          "bff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "17979bbb7ebf261bfbdd534310401c5c0a6eaebd955c413fbaa338d384ee006d"
+      },
+      "X": {
+        "backing": 16,
+        "f64le_words": [
+          "4000000000000000",
+          "c010000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          2,
+          1
+        ],
+        "values_sha": "caf04cf1c7bd1a16215bbea67e73b2a25fe3fa01b74c6f507fe3250c5893d000"
+      },
+      "Y": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "4000000000000000",
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "f4395096626853209658a32ec608879b9de3c175b4a27b943037f1bc8ec076f2"
+      },
+      "Z": {
+        "backing": 8,
+        "f64le_words": [
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+      }
+    },
+    "bindings_visited": 13,
+    "calls_completed": 3,
+    "calls_started": 3,
+    "census_candidates": 399,
+    "census_cuts": 29,
+    "census_references": 602,
+    "depth": 1,
+    "edge_pairs": 226,
+    "edges": 27,
+    "final": 256,
+    "gemm_borrowed_bytes": 144,
+    "gemm_calls": 3,
+    "gemm_coefficient_sum": 36,
+    "gemm_output_bytes": 24,
+    "gemm_work": 39,
+    "generated_dense_buffers": 6,
+    "generated_dense_capacity": 96,
+    "heads": 4,
+    "ingress": 224,
+    "ingress_roots": 7,
+    "instructions_visited": 89,
+    "kernels": 6,
+    "label": "equal-content-distinct-AB",
+    "latches": 3,
+    "native_adopted_buffers": 3,
+    "native_borrowed_dense_bytes": 48,
+    "native_calls": 3,
+    "native_output_bytes": 72,
+    "numeric_visits": 11,
+    "owner_classes": {
+      "A": "A",
+      "B": "B",
+      "H": "H",
+      "M": "B",
+      "N": "N",
+      "Out": "Y_generated",
+      "P": "P_generated",
+      "SavedY": "Y_ingress",
+      "X": "X",
+      "Y": "Y_generated",
+      "Z": "Z"
+    },
+    "paths": [
+      "A",
+      "B",
+      "B"
+    ],
+    "peak": 280,
+    "predicates": 3,
+    "probes": 229,
+    "transitions": 67,
+    "visits": 28
+  },
+  {
+    "MAX": 6,
+    "N": 1,
+    "actual_native_terms": 3,
+    "backing_quote": 448,
+    "bindings": {
+      "A": {
+        "backing": 88,
+        "f64le_words": [
+          "3fe0000000000000",
+          "3ff0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 3,
+        "ptr": [
+          0,
+          2,
+          3
+        ],
+        "ptr_sha": "c431e82c011aea2f542a2a9f84785b221781ca9fc905cbf2d67b1177f67e5efa",
+        "row": [
+          0,
+          2,
+          1
+        ],
+        "row_sha": "0f004f117335020e1d19c25b8767278bf1edb2fa6ff3fac943d843b6003d0eb5",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "f63a713885f80ec1aaa35595b73ca457b163feb18cf9d86ecea09edec36ab1c6"
+      },
+      "B": {
+        "backing": 88,
+        "f64le_words": [
+          "bff0000000000000",
+          "3fd0000000000000",
+          "3fe0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 4,
+        "ptr": [
+          0,
+          2,
+          4
+        ],
+        "ptr_sha": "a955c6c593a4f03328fb14905a735f8b66b60b5c75756d5ebbb30b81ba47b2ba",
+        "row": [
+          0,
+          1,
+          1,
+          2
+        ],
+        "row_sha": "7acccfef7a7e85ef7264470497c1a438a1f281c784c4df9658b37135ba552cc1",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "266458cfbc85f06cf4b2c59ad525dd75e81aa2577afeb076b7728c4cdca1f128"
+      },
+      "H": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          3
+        ],
+        "values_sha": "725c4777db328932b197731b1c986c84913a069a2090deb3667b697624551c8b"
+      },
+      "M": {
+        "backing": 88,
+        "f64le_words": [
+          "3fe0000000000000",
+          "3ff0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 3,
+        "ptr": [
+          0,
+          2,
+          3
+        ],
+        "ptr_sha": "c431e82c011aea2f542a2a9f84785b221781ca9fc905cbf2d67b1177f67e5efa",
+        "row": [
+          0,
+          2,
+          1
+        ],
+        "row_sha": "0f004f117335020e1d19c25b8767278bf1edb2fa6ff3fac943d843b6003d0eb5",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "f63a713885f80ec1aaa35595b73ca457b163feb18cf9d86ecea09edec36ab1c6"
+      },
+      "N": {
+        "backing": 8,
+        "f64le_words": [
+          "3ff0000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "6c3c396ed6b5c36dcae172271f462051b1266b851e92df3deea8ac65478fd712"
+      },
+      "Out": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "4000000000000000",
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "f4395096626853209658a32ec608879b9de3c175b4a27b943037f1bc8ec076f2"
+      },
+      "P": {
+        "backing": 8,
+        "f64le_words": [
+          "bff0000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "e77817b649821c634355a917817c1224a360514b1244fe09e832bac4e8ea4440"
+      },
+      "SavedY": {
+        "backing": 24,
+        "f64le_words": [
+          "bff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "17979bbb7ebf261bfbdd534310401c5c0a6eaebd955c413fbaa338d384ee006d"
+      },
+      "X": {
+        "backing": 16,
+        "f64le_words": [
+          "4000000000000000",
+          "c010000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          2,
+          1
+        ],
+        "values_sha": "caf04cf1c7bd1a16215bbea67e73b2a25fe3fa01b74c6f507fe3250c5893d000"
+      },
+      "Y": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "4000000000000000",
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "f4395096626853209658a32ec608879b9de3c175b4a27b943037f1bc8ec076f2"
+      },
+      "Z": {
+        "backing": 8,
+        "f64le_words": [
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+      }
+    },
+    "bindings_visited": 7,
+    "calls_completed": 1,
+    "calls_started": 1,
+    "census_candidates": 177,
+    "census_cuts": 13,
+    "census_references": 268,
+    "depth": 1,
+    "edge_pairs": 96,
+    "edges": 11,
+    "final": 288,
+    "gemm_borrowed_bytes": 48,
+    "gemm_calls": 1,
+    "gemm_coefficient_sum": 12,
+    "gemm_output_bytes": 8,
+    "gemm_work": 13,
+    "generated_dense_buffers": 2,
+    "generated_dense_capacity": 32,
+    "heads": 2,
+    "ingress": 256,
+    "ingress_roots": 7,
+    "instructions_visited": 41,
+    "kernels": 2,
+    "label": "legacy-reserve-A-N1",
+    "latches": 1,
+    "native_adopted_buffers": 1,
+    "native_borrowed_dense_bytes": 16,
+    "native_calls": 1,
+    "native_output_bytes": 24,
+    "numeric_visits": 5,
+    "owner_classes": {
+      "A": "A",
+      "B": "B",
+      "H": "H",
+      "M": "A",
+      "N": "N",
+      "Out": "Y_generated",
+      "P": "P_generated",
+      "SavedY": "Y_ingress",
+      "X": "X",
+      "Y": "Y_generated",
+      "Z": "Z"
+    },
+    "paths": [
+      "A"
+    ],
+    "peak": 288,
+    "predicates": 1,
+    "probes": 105,
+    "transitions": 29,
+    "visits": 12
+  },
+  {
+    "MAX": 6,
+    "N": 2,
+    "actual_native_terms": 7,
+    "backing_quote": 448,
+    "bindings": {
+      "A": {
+        "backing": 88,
+        "f64le_words": [
+          "3fe0000000000000",
+          "3ff0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 3,
+        "ptr": [
+          0,
+          2,
+          3
+        ],
+        "ptr_sha": "c431e82c011aea2f542a2a9f84785b221781ca9fc905cbf2d67b1177f67e5efa",
+        "row": [
+          0,
+          2,
+          1
+        ],
+        "row_sha": "0f004f117335020e1d19c25b8767278bf1edb2fa6ff3fac943d843b6003d0eb5",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "f63a713885f80ec1aaa35595b73ca457b163feb18cf9d86ecea09edec36ab1c6"
+      },
+      "B": {
+        "backing": 88,
+        "f64le_words": [
+          "bff0000000000000",
+          "3fd0000000000000",
+          "3fe0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 4,
+        "ptr": [
+          0,
+          2,
+          4
+        ],
+        "ptr_sha": "a955c6c593a4f03328fb14905a735f8b66b60b5c75756d5ebbb30b81ba47b2ba",
+        "row": [
+          0,
+          1,
+          1,
+          2
+        ],
+        "row_sha": "7acccfef7a7e85ef7264470497c1a438a1f281c784c4df9658b37135ba552cc1",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "266458cfbc85f06cf4b2c59ad525dd75e81aa2577afeb076b7728c4cdca1f128"
+      },
+      "H": {
+        "backing": 24,
+        "f64le_words": [
+          "3ff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          3
+        ],
+        "values_sha": "725c4777db328932b197731b1c986c84913a069a2090deb3667b697624551c8b"
+      },
+      "M": {
+        "backing": 88,
+        "f64le_words": [
+          "bff0000000000000",
+          "3fd0000000000000",
+          "3fe0000000000000",
+          "bfe0000000000000"
+        ],
+        "kind": "CSC",
+        "nnz": 4,
+        "ptr": [
+          0,
+          2,
+          4
+        ],
+        "ptr_sha": "a955c6c593a4f03328fb14905a735f8b66b60b5c75756d5ebbb30b81ba47b2ba",
+        "row": [
+          0,
+          1,
+          1,
+          2
+        ],
+        "row_sha": "7acccfef7a7e85ef7264470497c1a438a1f281c784c4df9658b37135ba552cc1",
+        "shape": [
+          3,
+          2
+        ],
+        "values_sha": "266458cfbc85f06cf4b2c59ad525dd75e81aa2577afeb076b7728c4cdca1f128"
+      },
+      "N": {
+        "backing": 8,
+        "f64le_words": [
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "3f710ac088db33363087de2b9a657541fe5447821debaa9fe5cbd538eb1a5f29"
+      },
+      "Out": {
+        "backing": 24,
+        "f64le_words": [
+          "c000000000000000",
+          "bff8000000000000",
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "1f2098a9d6ca03de1b9d92edf11ac2cc8fd74833bbca971bfe55c9610db7a8c8"
+      },
+      "P": {
+        "backing": 8,
+        "f64le_words": [
+          "3ff0000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "6c3c396ed6b5c36dcae172271f462051b1266b851e92df3deea8ac65478fd712"
+      },
+      "SavedY": {
+        "backing": 24,
+        "f64le_words": [
+          "bff0000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "17979bbb7ebf261bfbdd534310401c5c0a6eaebd955c413fbaa338d384ee006d"
+      },
+      "X": {
+        "backing": 16,
+        "f64le_words": [
+          "4000000000000000",
+          "c010000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          2,
+          1
+        ],
+        "values_sha": "caf04cf1c7bd1a16215bbea67e73b2a25fe3fa01b74c6f507fe3250c5893d000"
+      },
+      "Y": {
+        "backing": 24,
+        "f64le_words": [
+          "c000000000000000",
+          "bff8000000000000",
+          "4000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          3,
+          1
+        ],
+        "values_sha": "1f2098a9d6ca03de1b9d92edf11ac2cc8fd74833bbca971bfe55c9610db7a8c8"
+      },
+      "Z": {
+        "backing": 8,
+        "f64le_words": [
+          "0000000000000000"
+        ],
+        "kind": "Dense",
+        "shape": [
+          1,
+          1
+        ],
+        "values_sha": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+      }
+    },
+    "bindings_visited": 10,
+    "calls_completed": 2,
+    "calls_started": 2,
+    "census_candidates": 288,
+    "census_cuts": 21,
+    "census_references": 435,
+    "depth": 1,
+    "edge_pairs": 161,
+    "edges": 19,
+    "final": 288,
+    "gemm_borrowed_bytes": 96,
+    "gemm_calls": 2,
+    "gemm_coefficient_sum": 24,
+    "gemm_output_bytes": 16,
+    "gemm_work": 26,
+    "generated_dense_buffers": 4,
+    "generated_dense_capacity": 64,
+    "heads": 3,
+    "ingress": 256,
+    "ingress_roots": 7,
+    "instructions_visited": 65,
+    "kernels": 4,
+    "label": "legacy-reserve-A-N2",
+    "latches": 2,
+    "native_adopted_buffers": 2,
+    "native_borrowed_dense_bytes": 32,
+    "native_calls": 2,
+    "native_output_bytes": 48,
+    "numeric_visits": 8,
+    "owner_classes": {
+      "A": "A",
+      "B": "B",
+      "H": "H",
+      "M": "B",
+      "N": "N",
+      "Out": "Y_generated",
+      "P": "P_generated",
+      "SavedY": "Y_ingress",
+      "X": "X",
+      "Y": "Y_generated",
+      "Z": "Z"
+    },
+    "paths": [
+      "A",
+      "B"
+    ],
+    "peak": 312,
+    "predicates": 2,
+    "probes": 167,
+    "transitions": 48,
+    "visits": 20
+  }
+]

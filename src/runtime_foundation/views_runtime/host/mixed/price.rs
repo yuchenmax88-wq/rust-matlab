@@ -185,7 +185,24 @@ fn price_digest(structural: [u8; 32], price: &MixedPriceV1) -> M<[u8; 32]> {
     Ok(h.finish())
 }
 fn actual_price(p: &sealed::VerifiedMixedPlanV1, compile: MixedCompileQuoteV1) -> M<MixedPriceV1> {
+    actual_price_common(
+        p,
+        compile,
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        None,
+    )
+}
+fn actual_price_common(
+    p: &sealed::VerifiedMixedPlanV1,
+    compile: MixedCompileQuoteV1,
+    #[cfg(feature = "runtime-mixed-csc-experimental")] extra: Option<&csc::Extras>,
+) -> M<MixedPriceV1> {
     let core = p.core();
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    need(
+        (core.catalog().profile() == 2) == extra.is_some(),
+        "C7_PRICE_IDENTITY",
+    )?;
     let q = p.template();
     need(
         compile == compile_price(core.source.len())? && q.ingress == 0,
@@ -212,6 +229,8 @@ fn actual_price(p: &sealed::VerifiedMixedPlanV1, compile: MixedCompileQuoteV1) -
                 Op::GemmF64 { .. } => 141,
                 Op::Column(..) => 140,
                 Op::CowSet(..) => 156,
+                #[cfg(feature = "runtime-mixed-csc-experimental")]
+                Op::NativeSpmv(..) if extra.is_some() && plan.version == 8 => 140,
                 _ => return Err(reject("C7_PRICE_IDENTITY")),
             };
             numeric_hash_bytes = plus(numeric_hash_bytes, bytes)?;
@@ -226,15 +245,19 @@ fn actual_price(p: &sealed::VerifiedMixedPlanV1, compile: MixedCompileQuoteV1) -
             )?;
         }
     }
-    let max_ingress_bytes = core.specs.iter().try_fold(0u64, |a, s| {
-        let InputKind::Dense {
-            max_backing_bytes, ..
-        } = s.kind
-        else {
-            return Err(reject("C7_PRICE_IDENTITY"));
-        };
-        plus(a, max_backing_bytes)
-    })?;
+    let max_ingress_bytes = match core.catalog() {
+        CatalogRef::Legacy(v) => v.iter().try_fold(0u64, |a, s| {
+            let InputKind::Dense {
+                max_backing_bytes, ..
+            } = s.kind
+            else {
+                return Err(reject("C7_PRICE_IDENTITY"));
+            };
+            plus(a, max_backing_bytes)
+        })?,
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        CatalogRef::Csc(v) => v.iter().try_fold(0u64, |a, s| plus(a, s.cap()))?,
+    };
     let f = q.fixed_roots;
     let final_slots = num(final_block.input.len())?;
     let root_binding_work = hsum(&root.input)?;
@@ -268,6 +291,16 @@ fn actual_price(p: &sealed::VerifiedMixedPlanV1, compile: MixedCompileQuoteV1) -
         execution_edge_work,
         execution_result_work,
     ])?;
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    let execution_work = if let Some(e) = extra {
+        sum([
+            execution_work,
+            e.csc_execution_guard_work,
+            e.native_apply_extra_work,
+        ])?
+    } else {
+        execution_work
+    };
     let execution_metadata_payload = sum([
         times(128, q.max_h)?,
         times(16, max_region_instructions)?,
@@ -275,9 +308,22 @@ fn actual_price(p: &sealed::VerifiedMixedPlanV1, compile: MixedCompileQuoteV1) -
         times(192, f)?,
         1024,
     ])?;
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    let execution_metadata_payload = if let Some(e) = extra {
+        plus(execution_metadata_payload, e.metadata_payload)?
+    } else {
+        execution_metadata_payload
+    };
     let payload_without_ingress = sum([q.legacy_p, q.edge_p, execution_metadata_payload])?;
     let source_hash_bytes = num(core.source.len())?;
     let structural_hash_bytes = num(p.seal_bytes())?;
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    let price_hash_bytes = if extra.is_some() {
+        csc::PRICE_BYTES_CSC
+    } else {
+        PRICE_BYTES
+    };
+    #[cfg(not(feature = "runtime-mixed-csc-experimental"))]
     let price_hash_bytes = PRICE_BYTES;
     let source_hash_blocks = sha_blocks(source_hash_bytes)?;
     let numeric_hash_blocks = sum([
@@ -312,6 +358,12 @@ fn actual_price(p: &sealed::VerifiedMixedPlanV1, compile: MixedCompileQuoteV1) -
         times(8, plus(structural_hash_bytes, price_hash_bytes)?)?,
         96,
     ])?;
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    let admission_metadata_work = if let Some(e) = extra {
+        plus(admission_metadata_work, e.table_work)?
+    } else {
+        admission_metadata_work
+    };
     let admission_work = sum([
         root_binding_work,
         initial_ledger_work,
@@ -320,6 +372,12 @@ fn actual_price(p: &sealed::VerifiedMixedPlanV1, compile: MixedCompileQuoteV1) -
         hash_work,
         admission_metadata_work,
     ])?;
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    let admission_work = if let Some(e) = extra {
+        plus(admission_work, e.canonical_admission_work)?
+    } else {
+        admission_work
+    };
     let total_work = plus(admission_work, execution_work)?;
     need(total_work <= WORK, "C7_PRICE_LIMIT")?;
     Ok(MixedPriceV1 {
@@ -427,17 +485,7 @@ impl sealed::AdmissionPolicy for ProductionPlan {
         limits: JobLimits,
         control_limits: ControlLimits,
     ) -> M<Self::Quote> {
-        let q = self.price.quote(old.ingress)?;
-        for (used, cap, code) in [
-            (q.backing_bytes, limits.resident_bytes, "C7_BACKING_LIMIT"),
-            (q.total_work, limits.work, "C7_WORK_LIMIT"),
-            (q.payload_bytes, limits.payload_bytes, "C7_PAYLOAD_LIMIT"),
-            (q.response_bytes, limits.response_bytes, "C7_RESPONSE_LIMIT"),
-        ] {
-            need(used <= cap, code)?;
-        }
-        control_limits.admits(old)?;
-        Ok(q)
+        check_common_price(&self.price, old, limits, control_limits)
     }
     fn verify_price(&self) -> M<()> {
         need(
@@ -450,3 +498,25 @@ impl sealed::AdmissionPolicy for ProductionPlan {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature = "runtime-mixed-csc-experimental")]
+pub(super) mod csc;
+
+fn check_common_price(
+    price: &MixedPriceV1,
+    old: &MixedQuote,
+    limits: JobLimits,
+    control_limits: ControlLimits,
+) -> M<MixedJobQuoteV1> {
+    let q = price.quote(old.ingress)?;
+    for (used, cap, code) in [
+        (q.backing_bytes, limits.resident_bytes, "C7_BACKING_LIMIT"),
+        (q.total_work, limits.work, "C7_WORK_LIMIT"),
+        (q.payload_bytes, limits.payload_bytes, "C7_PAYLOAD_LIMIT"),
+        (q.response_bytes, limits.response_bytes, "C7_RESPONSE_LIMIT"),
+    ] {
+        need(used <= cap, code)?;
+    }
+    control_limits.admits(old)?;
+    Ok(q)
+}

@@ -393,7 +393,7 @@ fn preflight(
     tape: &DraftTapeV1<'_>,
     root: &DraftSeqV1,
     child: &DraftDefinitionV1,
-    specs: &[InputSpec],
+    specs: CatalogRef<'_>,
 ) -> C7Result<()> {
     tape.check_lengths()?;
     require(
@@ -438,10 +438,20 @@ fn preflight(
         "C7_PROFILE",
     )?;
     profile_seq(root, false)?;
-    require(!specs.is_empty(), "C7_PROFILE")?;
-    for s in specs {
-        name(&s.name)?;
-        require(matches!(&s.kind, InputKind::Dense { .. }), "C7_PROFILE")?;
+    require(specs.len() != 0, "C7_PROFILE")?;
+    match specs {
+        CatalogRef::Legacy(v) => {
+            for s in v {
+                name(&s.name)?;
+                require(matches!(&s.kind, InputKind::Dense { .. }), "C7_PROFILE")?;
+            }
+        }
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        CatalogRef::Csc(v) => {
+            for s in v {
+                name(&s.name)?;
+            }
+        }
     }
     Ok(())
 }
@@ -561,6 +571,8 @@ pub(super) fn partition(spans: &[Span], fragments: &[Fragment]) -> C7Result<Vec<
 pub(super) struct RequestHasher {
     hash: crate::content_digest::StreamSha,
     bytes: usize,
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    profile: u8,
 }
 enum RangeEncoding<'a> {
     Fragments {
@@ -574,7 +586,24 @@ impl RequestHasher {
         Self {
             hash: crate::content_digest::StreamSha::new(),
             bytes: 0,
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            profile: 1,
         }
+    }
+    pub(super) fn select_profile(&mut self, profile: u8) -> C7Result<()> {
+        #[cfg(feature = "runtime-mixed-csc-experimental")]
+        {
+            self.profile = profile;
+        }
+        require(
+            profile == 1 || cfg!(feature = "runtime-mixed-csc-experimental") && profile == 2,
+            "C7_PROFILE",
+        )?;
+        self.byte(profile)
+    }
+    #[cfg(feature = "runtime-mixed-csc-experimental")]
+    pub(super) fn csc_profile(&self) -> bool {
+        self.profile == 2
     }
     pub(super) fn bytes(&mut self, raw: &[u8]) -> C7Result<()> {
         self.bytes = add(self.bytes, raw.len())?;
@@ -610,25 +639,51 @@ impl RequestHasher {
         self.index64(r.count)?;
         self.span(r.span)
     }
-    pub(super) fn specs(&mut self, specs: &[InputSpec]) -> C7Result<()> {
+    pub(super) fn specs(&mut self, specs: CatalogRef<'_>) -> C7Result<()> {
         require(specs.len() <= MAX_SLOTS, "C7_LIMIT")?;
         self.u32(specs.len())?;
-        for s in specs {
-            let InputKind::Dense {
-                max_backing_bytes,
-                allow_column,
-            } = s.kind
-            else {
-                return Err(refusal("C7_PROFILE"));
-            };
-            self.byte(0x02)?;
-            self.string(&s.name)?;
-            self.byte(1)?;
-            self.byte(2)?;
-            self.u64(s.shape[0])?;
-            self.u64(s.shape[1])?;
-            self.u64(max_backing_bytes)?;
-            self.byte(u8::from(allow_column))?;
+        match specs {
+            CatalogRef::Legacy(v) => {
+                for s in v {
+                    let InputKind::Dense {
+                        max_backing_bytes,
+                        allow_column,
+                    } = s.kind
+                    else {
+                        return Err(refusal("C7_PROFILE"));
+                    };
+                    self.byte(0x02)?;
+                    self.string(&s.name)?;
+                    self.byte(1)?;
+                    self.byte(2)?;
+                    self.u64(s.shape[0])?;
+                    self.u64(s.shape[1])?;
+                    self.u64(max_backing_bytes)?;
+                    self.byte(u8::from(allow_column))?;
+                }
+            }
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            CatalogRef::Csc(v) => {
+                use super::super::canonical_csc::CscSpecKind;
+                require(self.csc_profile(), "C7_PROFILE")?;
+                for s in v {
+                    self.byte(0x02)?;
+                    self.string(&s.name)?;
+                    let (kind, cap, view, max) = match s.kind {
+                        CscSpecKind::Dense { cap, view } => (1, cap, view, None),
+                        CscSpecKind::Csc { max_nnz, cap } => (2, cap, false, Some(max_nnz)),
+                    };
+                    self.byte(kind)?;
+                    self.byte(2)?;
+                    self.u64(s.axes[0])?;
+                    self.u64(s.axes[1])?;
+                    if let Some(u) = max {
+                        self.u64(u)?;
+                    }
+                    self.u64(cap)?;
+                    self.byte(u8::from(view))?;
+                }
+            }
         }
         Ok(())
     }
@@ -758,7 +813,7 @@ pub(super) fn canonical_id(
     source: &str,
     fragments: &[Fragment],
     request: &Request,
-    specs: &[InputSpec],
+    specs: CatalogRef<'_>,
 ) -> C7Result<([u8; 32], usize)> {
     validate_source_map(source, fragments)?;
     let mut h = RequestHasher::new();
@@ -766,7 +821,7 @@ pub(super) fn canonical_id(
     h.u32(1)?;
     h.byte(1)?;
     h.byte(1)?;
-    h.byte(0x01)?;
+    h.select_profile(specs.profile())?;
     h.specs(specs)?;
     let mut mode = RangeEncoding::Fragments {
         map: fragments,
@@ -887,6 +942,14 @@ pub(super) fn finish(
     child: DraftDefinitionV1,
     specs: &[InputSpec],
 ) -> C7Result<IssuedRequestV1> {
+    finish_catalog(tape, root, child, CatalogRef::Legacy(specs))
+}
+pub(super) fn finish_catalog(
+    tape: DraftTapeV1<'_>,
+    root: DraftSeqV1,
+    child: DraftDefinitionV1,
+    specs: CatalogRef<'_>,
+) -> C7Result<IssuedRequestV1> {
     preflight(&tape, &root, &child, specs)?;
     let (source, fragments) = tape.assemble();
     let (ast, spans) = parse_catalog(&source).map_err(|e| mapped_failure(e, &fragments))?;
@@ -896,9 +959,9 @@ pub(super) fn finish(
         child: resolve_child(child, &ranges)?,
     };
     let (request_id, preimage_bytes) = canonical_id(&source, &fragments, &request, specs)?;
-    let g = mixed_guards(specs).map_err(|e| mapped_failure(e, &fragments))?;
+    let g = specs.guards().map_err(|e| mapped_failure(e, &fragments))?;
     let info = request_info(&request, &source).map_err(|e| mapped_failure(e, &fragments))?;
-    let core = issue_mixed_parsed(
+    let core = issue_mixed_catalog(
         &source,
         &request,
         specs,

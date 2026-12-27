@@ -8,6 +8,7 @@ mat5-mxdouble-experimental = []
 mat5-typed-experimental = []
 runtime-foundation-experimental = []
 runtime-mixed-host-experimental = ["runtime-foundation-experimental"]
+runtime-mixed-csc-experimental = ["runtime-mixed-host-experimental"]
 
 [dependencies]
 
@@ -43,3 +44,11 @@ required-features = ["runtime-mixed-host-experimental"]
 [[example]]
 name = "typed_mixed_scale"
 required-features = ["runtime-mixed-host-experimental"]
+
+[[example]]
+name = "typed_mixed_csc_static"
+required-features = ["runtime-mixed-csc-experimental"]
+
+[[example]]
+name = "typed_mixed_csc"
+required-features = ["runtime-mixed-csc-experimental"]

@@ -81,11 +81,11 @@ struct Accounting<'a> {
     view_work: u64,
 }
 impl<'a> Accounting<'a> {
-    fn region(&mut self, p: &'a Plan, sig: &Sig, inputs: &Caps, l: Limits) -> R<Region> {
-        let estimate = verify_signature_version(p, &control::vector(sig), l, 7)?;
+    #[rustfmt::skip]    fn region(&mut self, p: &'a Plan, sig: &Sig, inputs: &Caps, l: Limits) -> R<Region> {
+        #[cfg(feature = "runtime-mixed-csc-experimental")] let version=if p.version==8 {8} else {7}; #[cfg(not(feature = "runtime-mixed-csc-experimental"))] let version=7; let estimate = verify_signature_version(p, &control::vector(sig), l, version)?;
         self.transfer(p, inputs, l, estimate)
     }
-    fn transfer(&mut self, p: &'a Plan, inputs: &Caps, l: Limits, estimate: Estimate) -> R<Region> {
+    #[rustfmt::skip]    fn transfer(&mut self, p: &'a Plan, inputs: &Caps, l: Limits, estimate: Estimate) -> R<Region> {
         let mut bounds = Vec::with_capacity(p.inst.len());
         for ins in &p.inst {
             let s = ins.span;
@@ -111,7 +111,7 @@ impl<'a> Accounting<'a> {
                     )?;
                     cap
                 }
-                Op::CowSet(..) | Op::GemmF64 { .. } => {
+                #[cfg(feature = "runtime-mixed-csc-experimental")] Op::NativeSpmv(..) if p.version==8 => { let cap=checked_mul(ins.desc.shape.logical(),8,s)?; self.output_bytes=checked_add(self.output_bytes,cap,s)?; self.retained=checked_add(self.retained,cap,s)?; cap } Op::CowSet(..) | Op::GemmF64 { .. } => {
                     let cap = checked_mul(ins.desc.shape.logical(), 8, s)?;
                     self.output_bytes = checked_add(self.output_bytes, cap, s)?;
                     self.retained = checked_add(self.retained, cap, s)?;
@@ -155,13 +155,13 @@ fn fresh_accounting<'a>() -> Accounting<'a> {
     }
 }
 #[cfg(feature = "runtime-foundation-experimental")]
-pub(super) fn repeat_region(p: &Plan, sig: &Sig, caps: &Caps, l: Limits) -> R<RepeatRegion> {
+#[rustfmt::skip] pub(super) fn repeat_region(p: &Plan, sig: &Sig, caps: &Caps, l: Limits) -> R<RepeatRegion> {
     if !sig.keys().eq(caps.keys()) {
         return Err(err("R_INPUT_SIGNATURE", ROOT));
     }
     for (name, d) in sig {
         let cap = caps[name];
-        if cap < checked_mul(d.shape.logical(), 8, ROOT)? || cap > ViewLimits::default().resident {
+        #[cfg(feature = "runtime-mixed-csc-experimental")] let floor=if p.version==8 && d.kind==Kind::CscF64 { csc_backing_floor(*d,ROOT)? } else { checked_mul(d.shape.logical(),8,ROOT)? }; #[cfg(not(feature = "runtime-mixed-csc-experimental"))] let floor=checked_mul(d.shape.logical(),8,ROOT)?; if cap < floor || cap > ViewLimits::default().resident {
             return Err(err("R3_BACKING_BOUND", ROOT));
         }
     }
@@ -363,7 +363,7 @@ struct Execution<'a, P> {
     probe: &'a mut P,
 }
 impl<P: FnMut(Checkpoint, usize) -> bool> Execution<'_, P> {
-    fn region(&mut self, p: &Plan, r: &Region, at: usize) -> R<Vec<Arc<Value>>> {
+    #[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)]    fn region(&mut self, p: &Plan, r: &Region, at: usize) -> R<Vec<Arc<Value>>> {
         let l = self.l;
         let outcome = execute_numeric_region(
             RegionRun {
@@ -372,7 +372,7 @@ impl<P: FnMut(Checkpoint, usize) -> bool> Execution<'_, P> {
                 estimate: r.estimate,
                 bounds: &r.bounds,
                 prior: self.count,
-                lifetime: RegisterLifetime::Retain,
+                lifetime: RegisterLifetime::Retain, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:None,
             },
             &mut self.state,
             std::slice::from_mut(&mut self.staged),
@@ -971,6 +971,15 @@ fn execute_c2_branch(
         return Err(Error::Internal(f));
     }
     result.map_err(Error::Legacy)
+}
+
+#[cfg(feature = "runtime-mixed-csc-experimental")]
+pub(super) fn csc_backing_floor(d: Desc, s: Span) -> R<u64> {
+    if d.kind != Kind::CscF64 || d.shape.axes().len() != 2 {
+        return Err(err("R_PLAN_PROFILE", s));
+    }
+    let ptr = checked_mul(checked_add(d.dims().1, 1, s)?, 8, s)?;
+    checked_add(ptr, checked_mul(d.nnz, 16, s)?, s)
 }
 
 #[cfg(test)]

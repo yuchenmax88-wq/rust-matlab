@@ -1102,16 +1102,16 @@ impl Compiler {
         COMPILER_ISSUES.with(|n| n.set(n.get() + 1));
         self.plan
     }
-    fn emit(&mut self, op: Op, s: Span) -> R<usize> {
+    #[rustfmt::skip]    fn emit(&mut self, op: Op, s: Span) -> R<usize> {
         if self.plan.inst.len() >= 4096 {
             return Err(err("R_REGISTER_LIMIT", s));
         }
-        let (desc, _) = infer(&op, &self.plan.inst, &self.plan.inputs, self.p, s)?;
+        #[cfg(feature = "runtime-mixed-csc-experimental")] if self.plan.version == 8 { csc_static_op(&op, &self.plan.inst, &self.plan.inputs, s)?; } let (desc, _) = infer(&op, &self.plan.inst, &self.plan.inputs, self.p, s)?;
         let i = self.plan.inst.len();
         self.plan.inst.push(Inst { op, desc, span: s });
         Ok(i)
     }
-    fn lower(&mut self, e: Expr) -> R<usize> {
+    #[rustfmt::skip]    fn lower(&mut self, e: Expr) -> R<usize> {
         #[cfg(test)]
         COMPILER_LOWERS.with(|n| n.set(n.get() + 1));
         let s = e.span;
@@ -1181,7 +1181,7 @@ impl Compiler {
                     let d = self.plan.inst[i].desc;
                     let (r, c) = d.dims();
                     if d.kind != Kind::DenseF64 {
-                        return Err(err("R_INDEX_TYPE", s));
+                        #[cfg(feature = "runtime-mixed-csc-experimental")] if self.plan.version == 8 { return Err(err("C7_PROFILE", s)); } return Err(err("R_INDEX_TYPE", s));
                     }
                     let index = |a: &Arg, axis: u64, shadow: bool| -> R<u64> {
                         match a {
@@ -1232,12 +1232,12 @@ impl Compiler {
                             let src = self.lower(ex(args.next().unwrap())?)?;
                             self.emit(Op::NativeCoo(src), s)
                         }
-                        ("spmv", 2) if self.plan.version == 6 => {
+                        ("spmv", 2) if self.plan.version == 6 || cfg!(feature = "runtime-mixed-csc-experimental") && self.plan.version == 8 => {
                             let a = self.lower(ex(args.next().unwrap())?)?;
                             let b = self.lower(ex(args.next().unwrap())?)?;
                             self.emit(Op::NativeSpmv(a, b), s)
                         }
-                        ("cow_set_f64", 4) if matches!(self.plan.version, 5 | 7) => {
+                        ("cow_set_f64", 4) if matches!(self.plan.version, 5 | 7) || cfg!(feature = "runtime-mixed-csc-experimental") && self.plan.version == 8 => {
                             let src = self.lower(ex(args.next().unwrap())?)?;
                             let (rows, cols) = self.plan.inst[src].desc.dims();
                             let number = |a: Arg| match a {
@@ -1281,7 +1281,7 @@ impl Compiler {
                             let rhs = self.lower(ex(args.next().unwrap())?)?;
                             self.emit(Op::Spmv { matrix, rhs }, s)
                         }
-                        ("gemm_f64", 2) if matches!(self.plan.version, 4 | 7) => {
+                        ("gemm_f64", 2) if matches!(self.plan.version, 4 | 7) || cfg!(feature = "runtime-mixed-csc-experimental") && self.plan.version == 8 => {
                             let left = self.lower(ex(args.next().unwrap())?)?;
                             let right = self.lower(ex(args.next().unwrap())?)?;
                             self.emit(
@@ -1293,7 +1293,7 @@ impl Compiler {
                                 s,
                             )
                         }
-                        _ => Err(err("R_UNSUPPORTED_CALL", s)),
+                        #[cfg(feature = "runtime-mixed-csc-experimental")] _ if self.plan.version == 8 => Err(err("C7_PROFILE", s)), _ => Err(err("R_UNSUPPORTED_CALL", s)),
                     }
                 }
             }
@@ -1402,13 +1402,13 @@ struct Estimate {
 fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Estimate> {
     verify_signature_version(plan, actual, l, 1)
 }
-fn verify_signature_version(
+#[rustfmt::skip] fn verify_signature_version(
     plan: &Plan,
     actual: &[(String, Desc)],
     l: Limits,
     version: u32,
 ) -> R<Estimate> {
-    if !matches!(version, 1 | 4 | 5 | 6 | 7)
+    if !(matches!(version, 1 | 4 | 5 | 6 | 7) || cfg!(feature = "runtime-mixed-csc-experimental") && version == 8)
         || plan.version != version
         || plan.source.len() > 128 * 1024
         || !plan.source.is_ascii()
@@ -1427,7 +1427,7 @@ fn verify_signature_version(
     if plan.seal != fingerprint(plan) {
         return Err(err("R_PLAN_IDENTITY", ROOT));
     }
-    if plan.inst.iter().any(|i| match &i.op {
+    if !(cfg!(feature = "runtime-mixed-csc-experimental") && version == 8) && plan.inst.iter().any(|i| match &i.op {
         Op::NativeCoo(..) | Op::NativeSpmv(..) => version != 6,
         Op::CowSet(..) => !matches!(version, 5 | 7),
         Op::GemmF64 { .. } => !matches!(version, 4 | 7),
@@ -1480,7 +1480,7 @@ fn verify_signature_version(
         }
         payload = checked_add(payload, d.quote(l.value, ROOT)?.payload_bytes, ROOT)?;
     }
-    for (i, ins) in plan.inst.iter().enumerate() {
+    for (i, ins) in plan.inst.iter().enumerate() { #[cfg(feature = "runtime-mixed-csc-experimental")] if version == 8 { csc_static_op(&ins.op, &plan.inst[..i], &plan.inputs, ins.span)?; }
         let (d, c) = infer(&ins.op, &plan.inst[..i], &plan.inputs, l.value, ins.span)?;
         if d != ins.desc {
             return Err(err("R_IR_TYPE", ins.span));
@@ -1592,23 +1592,23 @@ struct Receipt {
     products: usize,
 }
 #[cfg(test)]
-fn eval_verified(
+#[rustfmt::skip] fn eval_verified(
     plan: &Plan,
     base: &Session,
     l: Limits,
     estimate: Estimate,
     cancel: &mut impl FnMut(Span, usize) -> R<()>,
 ) -> R<(Vec<Arc<Value>>, Receipt)> {
-    eval_verified_mode(plan, base, l, estimate, cancel, None)
+    eval_verified_mode(plan, base, l, estimate, cancel, None, #[cfg(feature = "runtime-mixed-csc-experimental")] None)
 }
-fn eval_verified_mode(
+#[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)] fn eval_verified_mode(
     plan: &Plan,
     base: &Session,
     l: Limits,
     estimate: Estimate,
     cancel: &mut impl FnMut(Span, usize) -> R<()>,
-    mut view: Option<&mut views_runtime::EvalState>,
-) -> R<(Vec<Arc<Value>>, Receipt)> {
+    mut view: Option<&mut views_runtime::EvalState>, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:Option<&views_runtime::csc_proof::CscExecution<'_>>,
+) -> R<(Vec<Arc<Value>>, Receipt)> { #[cfg(feature = "runtime-mixed-csc-experimental")] if (plan.version == 8) != csc.is_some() || csc.is_some() && view.is_none() { return Err(err("R_PLAN_PROFILE", ROOT)); }
     #[cfg(test)]
     COMPILER_EVAL_ENTRIES.with(|n| n.set(n.get() + 1));
     let mut receipt = Receipt {
@@ -1804,7 +1804,7 @@ fn eval_verified_mode(
                         right,
                         profile: GemmProfile::OrdinaryF64V1,
                     } => {
-                        if !matches!(plan.version, 4 | 7) {
+                        if !(matches!(plan.version, 4 | 7) || cfg!(feature = "runtime-mixed-csc-experimental") && plan.version == 8) {
                             return Err(Failure {
                                 kind: "R_PLAN_PROFILE",
                                 span: s,
@@ -1832,13 +1832,13 @@ fn eval_verified_mode(
                             f.kernels_started = receipt.kernels;
                             f
                         })?
-                    }
+                    } #[cfg(feature = "runtime-mixed-csc-experimental")] Op::NativeSpmv(a,b) if plan.version==8 => { let v=view.as_deref_mut().ok_or(Failure {kind:"R_PLAN_PROFILE",span:s,kernels_started:receipt.kernels})?; let proof=csc.ok_or(Failure {kind:"R_PLAN_PROFILE",span:s,kernels_started:receipt.kernels})?; v.proven_spmv((at,*a,*b),(&regs[*a],&regs[*b]),plan.inst[*a].desc,proof,l,s).map_err(|mut f| { f.kernels_started=receipt.kernels;f })? }
                     Op::NativeSpmv(a, b) => {
                         let v = view
                             .as_deref_mut()
                             .filter(|_| plan.version == 6)
                             .ok_or(err("R_PLAN_PROFILE", s))?;
-                        v.native_spmv(&regs[*a], &regs[*b], l, s).map_err(|mut f| {
+                        v.native_spmv(&regs[*a], &regs[*b], l, s, #[cfg(feature = "runtime-mixed-csc-experimental")] None).map_err(|mut f| {
                             f.kernels_started = receipt.kernels;
                             f
                         })?
@@ -1846,7 +1846,7 @@ fn eval_verified_mode(
                     Op::CowSet(source, edit) => {
                         let v = view
                             .as_deref_mut()
-                            .filter(|_| matches!(plan.version, 5 | 7))
+                            .filter(|_| matches!(plan.version, 5 | 7) || cfg!(feature = "runtime-mixed-csc-experimental") && plan.version==8)
                             .ok_or(err("R_PLAN_PROFILE", s))?;
                         v.cow_set((at, *source), &regs[*source], *edit, l, s)
                             .map_err(|mut f| {
@@ -1860,7 +1860,7 @@ fn eval_verified_mode(
             }
         };
         let actual = if let Some(v) = view.as_deref_mut() {
-            v.observe(at, ins, &regs, &value, l, receipt.kernels)?
+            v.observe(at, ins, &regs, &value, l, receipt.kernels, #[cfg(feature = "runtime-mixed-csc-experimental")] csc)?
         } else {
             desc(&value, s)?
         };
@@ -2388,5 +2388,24 @@ mod source_ownership_tests {
             );
             assert_eq!(take_source_ownership_count(), 0);
         }
+    }
+}
+
+#[cfg(feature = "runtime-mixed-csc-experimental")]
+fn csc_static_op(op: &Op, prior: &[Inst], inputs: &[(String, Desc)], s: Span) -> R<()> {
+    let dense = |i| Ok::<bool, Failure>(reg(prior, i, s)?.desc.kind == Kind::DenseF64);
+    let ok = match op {
+        Op::Input(i) => inputs
+            .get(*i)
+            .is_some_and(|(_, d)| matches!(d.kind, Kind::DenseF64 | Kind::CscF64)),
+        Op::NativeSpmv(..) => true, // The original typed infer checks the exact operand shapes.
+        Op::Column(i, ..) | Op::CowSet(i, ..) => dense(*i)?,
+        Op::GemmF64 { left, right, .. } => dense(*left)? && dense(*right)?,
+        _ => false,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(err("C7_PROFILE", s))
     }
 }

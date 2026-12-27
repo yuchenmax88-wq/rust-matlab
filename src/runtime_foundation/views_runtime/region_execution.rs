@@ -6,13 +6,13 @@ pub(super) enum RegisterLifetime {
     Retain,
     Drop,
 }
-pub(super) struct RegionRun<'a> {
+#[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)] pub(super) struct RegionRun<'a> {
     pub(super) plan: &'a Plan,
     pub(super) limits: Limits,
     pub(super) estimate: Estimate,
     pub(super) bounds: &'a [u64],
     pub(super) prior: usize,
-    pub(super) lifetime: RegisterLifetime,
+    pub(super) lifetime: RegisterLifetime, #[cfg(feature = "runtime-mixed-csc-experimental")] pub(super) csc:Option<&'a csc_proof::CscExecution<'a>>,
 }
 pub(super) struct RegionOutcome<C> {
     pub(super) kernels: usize,
@@ -25,7 +25,7 @@ pub(super) struct RegionOutcome<C> {
 // private staged target; earlier active frames are only visible to the hooks.
 // A failed after hook may leave that private target modified. The enclosing
 // transaction owner must discard it (and speculative EvalState counters).
-pub(super) fn execute_numeric_region<E, B, C>(
+#[cfg_attr(all(test, feature = "runtime-mixed-csc-experimental"), rustfmt::skip)] pub(super) fn execute_numeric_region<E, B, C>(
     run: RegionRun<'_>,
     state: &mut EvalState,
     active: &mut [Session],
@@ -42,9 +42,9 @@ pub(super) fn execute_numeric_region<E, B, C>(
         estimate,
         bounds,
         prior,
-        lifetime,
+        lifetime, #[cfg(feature = "runtime-mixed-csc-experimental")] csc,
     } = run;
-    debug_assert_eq!(plan.version, 7);
+    debug_assert!(plan.version==7 || cfg!(feature = "runtime-mixed-csc-experimental") && plan.version==8);
     let frame = active.last().expect("admitted region has a staged frame");
     state.bounds = bounds.to_vec();
     #[cfg(test)]
@@ -61,7 +61,7 @@ pub(super) fn execute_numeric_region<E, B, C>(
                 Ok(())
             }
         },
-        Some(state),
+        Some(state), #[cfg(feature = "runtime-mixed-csc-experimental")] csc,
     )
     .map_err(|mut f| {
         f.kernels_started += prior;
@@ -186,6 +186,8 @@ mod tests {
             bounds,
             prior,
             lifetime,
+            #[cfg(feature = "runtime-mixed-csc-experimental")]
+            csc: None,
         }
     }
     fn counts(entries: usize, bindings: usize, inserts: usize) -> Counts {
