@@ -56,7 +56,7 @@ The first priority is F1 and F2 as a runnable vertical slice, while preserving t
 
 首要顺序是 F1 → F2 的最小真实执行闭环，并保持原工程内核可用；F3–F6 依代表性工程逐项并行深入，不再用版本编号驱动横向功能堆砌。目标是架构更现代、系统能力更强、资源效率更高；最终结论由独立可复跑证据决定。
 
-See [Replacement roadmap](REPLACEMENT-ROADMAP.md), [Capability coverage](MATLAB-COVERAGE.md), [reference projects](RUST-MATLAB-REFERENCES.md), and [current development evidence](POST_RC_DEVELOPMENT.md).
+See the [2026-12-27 detailed full-workflow architecture and engineering gates](NUMVERIS-ARCHITECTURE-AND-GATES.md) ([中文](NUMVERIS-ARCHITECTURE-AND-GATES.zh-CN.md)), [Replacement roadmap](REPLACEMENT-ROADMAP.md), [Capability coverage](MATLAB-COVERAGE.md), [reference projects](RUST-MATLAB-REFERENCES.md), and [current development evidence](POST_RC_DEVELOPMENT.md).
 
 ## Detailed engineering specification / 底层详细设计
 

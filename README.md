@@ -66,6 +66,8 @@ The example returns a typed, column-major result with exact raw binary64 words a
 
 [Native execution-plan design and observed performance](docs/RUNTIME-NATIVE-PLAN.md) (fixed synthetic R5/R7 comparisons, not a MATLAB benchmark).
 
+**2026-12-27 main-branch checkpoint (pinned `fa0c0aa`):** Linux default gate 699 passed, 0 failed, 2 ignored; 49/49 ideal numerical checks; all eight Windows/Linux CI jobs succeeded. [Independent acceptance and historical timed-binary binding](docs/NUMVERIS-NV00-EVIDENCE.md). This is not an RC rebuild, full language compatibility, or a comparative MATLAB performance claim.
+
 ## Architecture
 
 ![Conceptual overview: CLI, Windows workbench and offline WASM over the Rust numerical core, engineering records, outputs and separate bounded exchange](docs/assets/numveris-architecture.svg)
@@ -147,6 +149,7 @@ The project is evolving from a verified numerical and engineering foundation tow
 - [Architecture foundation and measurable gates](docs/ARCHITECTURE-GATES.md)
 - [Long-term roadmap](docs/ROADMAP.md)
 - [Replacement goals and acceptance gates](docs/REPLACEMENT-ROADMAP.md)
+- [Full workflow replacement architecture and engineering gates](docs/NUMVERIS-ARCHITECTURE-AND-GATES.md)
 - [MATLAB coverage inventory](docs/MATLAB-COVERAGE.md)
 - [Open an issue](https://github.com/yuchenmax88-wq/rust-matlab/issues) with a minimal reproducible example, expected result, platform and source/release version.
 

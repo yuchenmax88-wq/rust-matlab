@@ -66,6 +66,8 @@ cargo build --locked --offline --release --features runtime-foundation-experimen
 
 [原生执行计划架构与实际性能记录](docs/RUNTIME-NATIVE-PLAN.md)（固定合成算例的新旧版本对拍，不是 MATLAB 性能对拍）。
 
+**2026-12-27 主线核验（固定 `fa0c0aa`）：** Linux 默认门禁 699 通过、0 失败、2 忽略，49/49 理想数值验收，Windows/Linux 8 项 CI 作业均通过。[独立验收与历史计时字节绑定](docs/NUMVERIS-NV00-EVIDENCE.zh-CN.md)。此核验不是 RC 重新发布、完整语言兼容或性能超越声明。
+
 ## 技术架构
 
 ![Numveris 架构概念示意：原生命令行、Windows 工作台和离线 WASM，Rust 数值内核、工程数据、结果和独立限定交换](docs/assets/numveris-architecture.svg)
@@ -147,6 +149,7 @@ cargo run --locked --offline --example quality -- --full --no-bench
 - [架构底座与可测验收门槛](docs/ARCHITECTURE-GATES.md)
 - [长期研发路线图](docs/ROADMAP.md)
 - [完整替代目标与验收](docs/REPLACEMENT-ROADMAP.md)
+- [总体架构、全功能域和研发监管门禁](docs/NUMVERIS-ARCHITECTURE-AND-GATES.zh-CN.md)
 - [MATLAB 能力覆盖清单](docs/MATLAB-COVERAGE.md)
 - 如果发现问题，欢迎[提交 Issue](https://github.com/yuchenmax88-wq/rust-matlab/issues)，附最小复现工程、预期输出、系统及源码或发行版本。
 

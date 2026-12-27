@@ -4,6 +4,8 @@
 
 **2026-12-26 架构优先级更新**：以 [现代科学计算架构与验收门槛](ARCHITECTURE-GATES.md) 为当前承重层的执行标准。先打通统一 Value → 源位置 AST → 带类型 IR → 可复用事务式 Rust VM，以及真正的一等稀疏数据表示；在可信参考内核之外，按独立证据扩展可选高性能后端。长期对标完整能力和实测效率，在达到同等精度与工程验收以前不宣称超越 MATLAB 或其他项目。既有物理、图、工程文件和数值证据继续保留，不因整改而拆除现有正确路径。
 
+[2026-12-27 总体架构、功能域、工程场景及独立验收门禁（中文）](NUMVERIS-ARCHITECTURE-AND-GATES.zh-CN.md) · [English](NUMVERIS-ARCHITECTURE-AND-GATES.md)。详细规划在不撤销既有产品约定的前提下定义后续审查与实施步骤。
+
 对照范围从[官方全功能清单](MATLAB-COVERAGE.md)逐级展开；MATLAB 本体、官方工具箱、Simulink/Simscape 各有独立覆盖记录。
 
 ## 必须交付的能力
