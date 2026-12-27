@@ -116,6 +116,7 @@ src/runtime_experimental.rs
 src/runtime_experimental_cli.rs
 src/runtime_foundation.rs
 src/runtime_foundation/control.rs
+src/runtime_foundation/trusted_compare.rs
 src/runtime_foundation/views_runtime.rs
 src/runtime_foundation/views_runtime/host.rs
 src/runtime_foundation/views_runtime/host/functions.rs

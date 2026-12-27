@@ -30,7 +30,7 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 可下载版本 | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，预发行，不是正式版。 |
-| 最新已核验代码 | [`0d987a3`](https://github.com/yuchenmax88-wq/rust-matlab/commit/0d987a343d84f950b0fcba41e449ff03d0f82f50)：Linux 默认 723 通过、0 失败、2 忽略；49/49 理想数值验收；Windows/Linux 8 项 CI 作业成功，函数实际输出逐字节一致。[CI 记录](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52078685403)。 |
+| 最新已核验代码 | [`abbf20b`](https://github.com/yuchenmax88-wq/rust-matlab/commit/abbf20bbd69a0d57de69865eb3d9cd1b8be31123)：Linux 默认 727 通过、0 失败、2 忽略；49/49 理想数值验收；Windows/Linux 8 项 CI 作业成功，函数实际输出逐字节一致。[CI 记录](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52081702554)。 |
 | 最新实验源码能力 | NV-A01-01 显式 `--plan cow-v1`：有限二维 F64 写时复制，整矩阵别名零载荷复制，独立列写入只复制该列；旧 `calc` 与 v4 保持。Linux 及 Windows 独立 CLI 对照与八项 CI 均通过。[实验契约](docs/NV-A01-COW.md) |
 | 新增原生稀疏实验 | NV-A02-01 显式 `--plan sparse-replay-v1`，COO→CSC 后进行稀疏乘向量、同一计划两次重绑。独立 Linux 合成对照已验证 100,000×100,000 逻辑稀疏对角矩阵（仅 10 万非零项）和逐位输出，未扩大原工作量预算；Linux 和 Windows CI 的原生发行构建逐位对照均通过；[适用范围与复跑](docs/NV-A02-SPARSE.md#中文说明)。 |
 | 原生结构化分支实验 | NV-A03-01a 显式 `--plan branch-v1`：共用编译器和虚拟机、双臂静态校验、只执行选中分支并原子提交。独立 Linux 合成验证 101 次 CLI 调用、4 项内部独立检查；双平台运行时门禁通过。[范围及复跑](docs/NV-A03-BRANCH.md#中文说明)。 |
@@ -41,6 +41,7 @@
 | 共享不可变源码 | NV-A03e0b1：每次编译的全部静态区段共用一份原始源码，保留原始字节、位置、计划 ID 和旧协议。[架构记录](docs/NV-A03E0B1-SOURCE-OWNERSHIP.md#中文说明)。 |
 | 编译器签发数值凭据 | NV-A03e0b2a：启动计算核前核对原始数值区域摘要，覆盖未执行区段及组合任务的两个计划。[设计与复跑](docs/NV-A03E0B2A-COMPILER-WITNESS.md#中文说明)。 |
 | 编译器签发外层控制凭据 | NV-A03e0b2b1：分支、视图、宿主、循环、函数保留首次外层摘要；完整原预检和数值凭据检查后、计算前核验。[设计与复跑](docs/NV-A03E0B2B1-CONTROL-WITNESS.md#中文说明)。 |
+| 可信源码精确对照（测试专用） | NV-A03e0b2b2：从独立提供的源码与编译规格正常编译，逐字段对照类型化 IR、字面量原始位和控制结构；不进入生产执行。[设计与复跑](docs/NV-A03E0B2B2-TRUSTED-SOURCE.md#中文说明)。 |
 | 最新总体规划 | [全功能域架构与研发门禁](docs/NUMVERIS-ARCHITECTURE-AND-GATES.zh-CN.md)：18 个功能域、12 个优先工程场景、P0–P4 五阶段。 |
 | 性能研究 | [独立计时证据](docs/NUMVERIS-NV00-EVIDENCE.zh-CN.md)：固定的三组小型方阵 CLI 算例，同机新旧版本配对中位速度比的几何均值 2.055463×；不是 MATLAB 对比。 |
 
@@ -149,7 +150,7 @@ Windows 原生命令行为 `target\release\ruat.exe`。也可参照[公开 RLC �
 | --- | --- |
 | **公开 RC：Linux x86-64** | 默认 623 项通过、0 失败、2 忽略；49/49 独立数值验收。独立可选 MAT5 配置 627/0/2。原同机搬移调用通过，22 项固定 Node/WASM 检查通过。 |
 | **公开 RC：Windows x64** | 原 12 套原生便携测试通过；同一主机两次独立冷构建及 ZIP 组装逐字节一致。实际 5 V RC 工作流显示 501 个样点、5 ms 末值约 4.96631 V；工作台点值检查通过，固定参考未核验。 |
-| **RC 后最新已核验主线（2026-12-27）** | [`0d987a3`](https://github.com/yuchenmax88-wq/rust-matlab/commit/0d987a343d84f950b0fcba41e449ff03d0f82f50)：Linux 默认 723/0/2，Windows 722/0/2；两端 49/49 理想验收、8 项 CI 成功；嵌入 WASM/Node FFT 17 组、8,074 位值、7 拒绝；[各可选功能与独立对照证据](docs/NUMVERIS-NV00-EVIDENCE.zh-CN.md)。 |
+| **RC 后最新已核验主线（2026-12-27）** | [`abbf20b`](https://github.com/yuchenmax88-wq/rust-matlab/commit/abbf20bbd69a0d57de69865eb3d9cd1b8be31123)：Linux 默认 727/0/2，Windows 726/0/2；两端 49/49 理想验收、8 项 CI 成功；嵌入 WASM/Node FFT 17 组、8,074 位值、7 拒绝；[各可选功能与独立对照证据](docs/NUMVERIS-NV00-EVIDENCE.zh-CN.md)。 |
 
 [发行证据](docs/RELEASE-1.0.0-rc.1.md) · [验收准则](docs/ACCEPTANCE.md) · [研发进度](docs/PROGRESS.md) · [RC 后开发](docs/POST_RC_DEVELOPMENT.md)
 

@@ -652,8 +652,140 @@ pub fn execute_repeat(
     })
 }
 #[cfg(test)]
+fn compare_trusted_repeat(
+    candidate: &RepeatPlan,
+    source: &str,
+    specs: &[InputSpec],
+) -> crate::runtime_foundation::trusted_compare::CompareResult {
+    use crate::runtime_foundation::trusted_compare::{
+        Comparison, MismatchKind::*, compare_numeric_structure, mismatch, ordered, require,
+    };
+    let route = "repeat";
+    require(
+        candidate.regions.source.as_bytes() == source.as_bytes(),
+        SourceBytes,
+        route,
+        None,
+    )?;
+    require(candidate.version == 1, Profile, route, None)?;
+    let expected =
+        RepeatPlan::compile(source, specs).map_err(|_| mismatch(TrustedCompile, route, None))?;
+    ordered(&candidate.specs, &expected.specs, Specs, route)?;
+    require(candidate.guards == expected.guards, Guards, route, None)?;
+    let a = &candidate.regions;
+    let e = &expected.regions;
+    require(
+        a.meta.count == e.meta.count && a.meta.max == e.meta.max,
+        Structure,
+        "repeat.meta",
+        None,
+    )?;
+    require(
+        a.meta.count_span == e.meta.count_span
+            && a.meta.max_span == e.meta.max_span
+            && a.meta.header == e.meta.header
+            && a.meta.end == e.meta.end,
+        Span,
+        "repeat.meta",
+        None,
+    )?;
+    require(
+        candidate.entry_caps == expected.entry_caps
+            && candidate.closed_caps == expected.closed_caps,
+        Guards,
+        "repeat.caps",
+        None,
+    )?;
+    let mut comparison = Comparison::default();
+    for (role, a, e) in [
+        ("pre", &a.pre, &e.pre),
+        ("body", &a.body, &e.body),
+        ("post", &a.post, &e.post),
+    ] {
+        compare_numeric_structure(
+            a,
+            e,
+            Policy::default(),
+            &format!("repeat.{role}"),
+            &mut comparison,
+        )?;
+    }
+    comparison.identity(route, None, Some(a.source_digest), Some(e.source_digest));
+    comparison.identity(route, None, Some(candidate.seal), Some(expected.seal));
+    comparison.identity(
+        route,
+        None,
+        candidate.control_witness,
+        expected.control_witness,
+    );
+    comparison.finish()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_a03e0b2b2_trusted_repeat_body_and_meta() {
+        use crate::runtime_foundation::trusted_compare::{MismatchKind, mismatch};
+        let l = JobLimits::default();
+        let off = AtomicBool::new(false);
+        let v = input(1., vec![4., 8.]);
+        let source = "Initial=X;repeat(N,4);X=cow_set_f64(X,1,1,-0);end;Y=X;";
+        let trusted = specs();
+        take_compiler_observations();
+        take_control_issues();
+        take_source_ownership_count();
+        let mut p = RepeatPlan::compile(source, &trusted).unwrap();
+        assert_compiler_issued(3);
+        assert_eq!(take_control_issues(), 1);
+        compare_trusted_repeat(&p, source, &trusted).unwrap();
+        assert_compiler_issued(3);
+        assert_eq!(take_control_issues(), 1);
+        let index = p
+            .regions
+            .body
+            .inst
+            .iter()
+            .position(|i| matches!(i.op, Op::CowSet(..)))
+            .unwrap();
+        let Op::CowSet(_, e) = &mut p.regions.body.inst[index].op else {
+            panic!()
+        };
+        e.bits = 0f64.to_bits();
+        p.regions.body.seal = fingerprint(&p.regions.body);
+        p.regions.body.compiler_witness = Some(p.regions.body.seal);
+        p.seal = p.fingerprint();
+        p.control_witness = Some(p.seal);
+        let q = p.verify().unwrap();
+        let base = bind_guards(&p.guards, &v, None).unwrap();
+        job_quote(&p, &q, &base, &[], l, 1).unwrap();
+        assert_eq!(
+            compare_trusted_repeat(&p, source, &trusted).unwrap_err(),
+            mismatch(MismatchKind::Operands, "repeat.body", Some(index))
+        );
+        assert_compiler_issued(3);
+        assert_eq!(take_control_issues(), 1);
+        let r = execute_repeat(&p, &v, &[], l, &off).unwrap();
+        assert_eq!(bits(r.get("Y").unwrap()), [0f64.to_bits(), 8f64.to_bits()]);
+        assert_compiler_replay(3);
+        assert_eq!(take_control_issues(), 0);
+        p.regions.meta.max = 5;
+        p.seal = p.fingerprint();
+        p.control_witness = Some(p.seal);
+        assert_eq!(
+            execute_repeat(&p, &v, &[], l, &off).unwrap_err().code,
+            "R_A03C_CAPABILITY"
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        assert_eq!(
+            compare_trusted_repeat(&p, source, &trusted).unwrap_err(),
+            mismatch(MismatchKind::Structure, "repeat.meta", None)
+        );
+        assert_compiler_issued(3);
+        assert_eq!(take_control_issues(), 1);
+    }
 
     #[test]
     fn runtime_a03e0b2b1_repeat_coherent_alternate_regions_and_old_priority() {

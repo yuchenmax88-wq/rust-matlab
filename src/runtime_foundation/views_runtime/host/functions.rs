@@ -1525,8 +1525,223 @@ pub fn execute_functions(
     })
 }
 #[cfg(test)]
+fn compare_trusted_frame(
+    a: &Frame,
+    e: &Frame,
+    route: &str,
+    comparison: &mut crate::runtime_foundation::trusted_compare::Comparison,
+) -> crate::runtime_foundation::trusted_compare::CompareResult {
+    use crate::runtime_foundation::trusted_compare::{
+        MismatchKind::*, compare_numeric_structure, mismatch, require,
+    };
+    require(a.entry == e.entry, InputSignature, route, None)?;
+    require(a.out == e.out, Descriptor, route, None)?;
+    require(
+        a.steps.len() == e.steps.len(),
+        Structure,
+        route,
+        Some(a.steps.len().min(e.steps.len())),
+    )?;
+    for (index, (a, e)) in a.steps.iter().zip(&e.steps).enumerate() {
+        let path = format!("{route}.steps.{index}");
+        match e {
+            Step::Region { span, plan } => {
+                let Step::Region {
+                    span: actual_span,
+                    plan: actual_plan,
+                } = a
+                else {
+                    return Err(mismatch(Structure, &path, Some(index)));
+                };
+                require(actual_span == span, Span, &path, Some(index))?;
+                compare_numeric_structure(actual_plan, plan, Policy::default(), &path, comparison)?;
+            }
+            Step::Call(expected) => {
+                let Step::Call(actual) = a else {
+                    return Err(mismatch(Structure, &path, Some(index)));
+                };
+                require(actual == expected, CallSite, &path, Some(index))?;
+            }
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+fn compare_trusted_functions(
+    candidate: &FunctionPlan,
+    source: &str,
+    specs: &[InputSpec],
+) -> crate::runtime_foundation::trusted_compare::CompareResult {
+    use crate::runtime_foundation::trusted_compare::{
+        Comparison, MismatchKind::*, mismatch, ordered, require,
+    };
+    let route = "functions";
+    require(
+        candidate.source.as_bytes() == source.as_bytes(),
+        SourceBytes,
+        route,
+        None,
+    )?;
+    require(candidate.version == 1, Profile, route, None)?;
+    let expected =
+        FunctionPlan::compile(source, specs).map_err(|_| mismatch(TrustedCompile, route, None))?;
+    ordered(&candidate.specs, &expected.specs, Specs, route)?;
+    require(candidate.guards == expected.guards, Guards, route, None)?;
+    require(
+        candidate.headers.keys().eq(expected.headers.keys()),
+        Structure,
+        "functions.headers",
+        None,
+    )?;
+    for (name, a) in &candidate.headers {
+        let e = &expected.headers[name];
+        let path = format!("functions.defs.{name}.header");
+        require(
+            a.name == e.name && a.ret == e.ret && a.formals == e.formals,
+            Structure,
+            &path,
+            None,
+        )?;
+        require(a.span == e.span && a.end == e.end, Span, &path, None)?;
+    }
+    require(
+        candidate.call_count == expected.call_count
+            && candidate.max_depth == expected.max_depth
+            && candidate.region_count == expected.region_count,
+        Structure,
+        route,
+        None,
+    )?;
+    require(
+        candidate.frames.keys().eq(expected.frames.keys()),
+        Structure,
+        "functions.defs",
+        None,
+    )?;
+    let mut comparison = Comparison::default();
+    compare_trusted_frame(
+        &candidate.top,
+        &expected.top,
+        "functions.top",
+        &mut comparison,
+    )?;
+    for (name, a) in &candidate.frames {
+        compare_trusted_frame(
+            a,
+            &expected.frames[name],
+            &format!("functions.defs.{name}"),
+            &mut comparison,
+        )?;
+    }
+    require(
+        candidate.occurrences.len() == expected.occurrences.len(),
+        Guards,
+        "functions.occurrences",
+        Some(candidate.occurrences.len().min(expected.occurrences.len())),
+    )?;
+    for (i, (a, e)) in candidate
+        .occurrences
+        .iter()
+        .zip(&expected.occurrences)
+        .enumerate()
+    {
+        require(a.call == e.call, CallSite, "functions.occurrences", Some(i))?;
+        require(a == e, Guards, "functions.occurrences", Some(i))?;
+    }
+    ordered(
+        &candidate.region_guards,
+        &expected.region_guards,
+        Guards,
+        "functions.region_guards",
+    )?;
+    comparison.identity(route, None, Some(candidate.digest), Some(expected.digest));
+    comparison.identity(route, None, Some(candidate.seal), Some(expected.seal));
+    comparison.identity(
+        route,
+        None,
+        candidate.control_witness,
+        expected.control_witness,
+    );
+    comparison.finish()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_a03e0b2b2_trusted_function_nested_body_and_callsite() {
+        use crate::runtime_foundation::trusted_compare::{MismatchKind, mismatch};
+        let l = JobLimits::default();
+        let off = AtomicBool::new(false);
+        let v = input(vec![8., 4.]);
+        let trusted = specs();
+        take_compiler_observations();
+        take_control_issues();
+        take_source_ownership_count();
+        let mut p = FunctionPlan::compile(SOURCE, &trusted).unwrap();
+        assert_compiler_issued(2);
+        assert_eq!(take_control_issues(), 1);
+        compare_trusted_functions(&p, SOURCE, &trusted).unwrap();
+        assert_compiler_issued(2);
+        assert_eq!(take_control_issues(), 1);
+        let Step::Region { plan, .. } = &mut p.frames.get_mut("step").unwrap().steps[0] else {
+            panic!()
+        };
+        let index = plan
+            .inst
+            .iter()
+            .position(|i| matches!(i.op, Op::CowSet(..)))
+            .unwrap();
+        let Op::CowSet(_, e) = &mut plan.inst[index].op else {
+            panic!()
+        };
+        e.bits = 0f64.to_bits();
+        plan.seal = fingerprint(plan);
+        plan.compiler_witness = Some(plan.seal);
+        p.seal = p.fingerprint();
+        p.control_witness = Some(p.seal);
+        let q = p.verify().unwrap();
+        let base = bind_guards(&p.guards, &v, None).unwrap();
+        job_quote(&p, &q, &base, &[], l).unwrap();
+        assert_eq!(
+            compare_trusted_functions(&p, SOURCE, &trusted).unwrap_err(),
+            mismatch(
+                MismatchKind::Operands,
+                "functions.defs.step.steps.0",
+                Some(index)
+            )
+        );
+        assert_compiler_issued(2);
+        assert_eq!(take_control_issues(), 1);
+        let r = execute_functions(&p, &v, &[], l, &off).unwrap();
+        assert_eq!((r.receipt.total_kernels, r.receipt.calls_completed), (4, 3));
+        assert_compiler_replay(3);
+        assert_eq!(take_control_issues(), 0);
+        let i = p.top.steps.len() - 1;
+        let Step::Call(c) = &mut p.top.steps[i] else {
+            panic!()
+        };
+        c.target = "Saved".into();
+        p.seal = p.fingerprint();
+        p.control_witness = Some(p.seal);
+        assert_eq!(
+            execute_functions(&p, &v, &[], l, &off).unwrap_err().code,
+            "R_A03D_CAPABILITY"
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        assert_eq!(
+            compare_trusted_functions(&p, SOURCE, &trusted).unwrap_err(),
+            mismatch(
+                MismatchKind::CallSite,
+                &format!("functions.top.steps.{i}"),
+                Some(i)
+            )
+        );
+        assert_compiler_issued(2);
+        assert_eq!(take_control_issues(), 1);
+    }
 
     #[test]
     fn runtime_a03e0b2b1_functions_coherent_alternate_envelope_and_old_control() {

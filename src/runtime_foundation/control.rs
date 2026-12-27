@@ -573,8 +573,107 @@ fn execute_branch(
     execute_branch_with_probe(p, base, l, &mut |_, _| cancel.load(Ordering::Acquire))
 }
 #[cfg(test)]
+pub(super) fn compare_branch_structure(
+    a: &BranchPlan,
+    e: &BranchPlan,
+    policy: Policy,
+    route: &str,
+    comparison: &mut super::trusted_compare::Comparison,
+) -> super::trusted_compare::CompareResult {
+    use super::trusted_compare::{MismatchKind::*, compare_numeric_structure, require};
+    require(
+        a.source.as_bytes() == e.source.as_bytes(),
+        SourceBytes,
+        route,
+        None,
+    )?;
+    require(a.version == e.version, Profile, route, None)?;
+    require(
+        a.left == e.left && a.right == e.right,
+        Predicate,
+        route,
+        None,
+    )?;
+    require(a.span == e.span, Span, route, None)?;
+    require(a.join == e.join, Structure, route, None)?;
+    for (role, a, e) in [
+        ("pre", &a.pre, &e.pre),
+        ("then", &a.yes, &e.yes),
+        ("else", &a.no, &e.no),
+        ("post", &a.post, &e.post),
+    ] {
+        compare_numeric_structure(a, e, policy, &format!("{route}.{role}"), comparison)?;
+    }
+    comparison.identity(route, None, Some(a.source_digest), Some(e.source_digest));
+    comparison.identity(route, None, Some(a.seal), Some(e.seal));
+    comparison.identity(route, None, a.control_witness, e.control_witness);
+    Ok(())
+}
+#[cfg(test)]
+pub(super) fn compare_trusted_branch(
+    candidate: &BranchPlan,
+    source: &str,
+    inputs: &Sig,
+    limits: Limits,
+    version: u32,
+) -> super::trusted_compare::CompareResult {
+    use super::trusted_compare::{Comparison, MismatchKind::*, mismatch, require};
+    let route = "branch";
+    require(
+        candidate.source.as_bytes() == source.as_bytes(),
+        SourceBytes,
+        route,
+        None,
+    )?;
+    require(candidate.version == version, Profile, route, None)?;
+    let expected = compile_branch_regions(source, inputs.clone(), limits, version)
+        .map_err(|_| mismatch(TrustedCompile, route, None))?;
+    let mut comparison = Comparison::default();
+    compare_branch_structure(candidate, &expected, limits.value, route, &mut comparison)?;
+    comparison.finish()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_a03e0b2b2_trusted_v2_predicate() {
+        use crate::runtime_foundation::trusted_compare::{MismatchKind, mismatch};
+        let l = Limits::default();
+        let off = AtomicBool::new(false);
+        let mut base = Session::default();
+        base.bindings.insert("N".into(), input(1, 1, vec![-1.], l));
+        let inputs = session_sig(&base).unwrap();
+        let source = "if lt(N,0);Y=3;else;Y=7;end;";
+        take_compiler_observations();
+        take_control_issues();
+        take_source_ownership_count();
+        let p = compile_branch(source, &base, l).unwrap();
+        assert_compiler_issued(4);
+        assert_eq!(take_control_issues(), 1);
+        let mut bad = p.clone();
+        std::mem::swap(&mut bad.left, &mut bad.right);
+        bad.seal = seal(&bad);
+        bad.control_witness = Some(bad.seal);
+        verify_branch(&bad, &base, l).unwrap();
+        verify_branch_witness(&bad).unwrap();
+        verify_control_witness(bad.control_witness, bad.seal).unwrap();
+        compare_trusted_branch(&p, source, &inputs, l, 2).unwrap();
+        assert_compiler_issued(4);
+        assert_eq!(take_control_issues(), 1);
+        assert_eq!(
+            compare_trusted_branch(&bad, source, &inputs, l, 2).unwrap_err(),
+            mismatch(MismatchKind::Predicate, "branch", None)
+        );
+        assert_compiler_issued(4);
+        assert_eq!(take_control_issues(), 1);
+        let r = execute_branch(&bad, &mut base, l, &off).unwrap();
+        assert!(!r.taken_then);
+        assert_eq!(scalar(&base.bindings["Y"], ROOT).unwrap(), 7.);
+        assert_compiler_replay(3);
+        assert_eq!(take_control_issues(), 0);
+    }
 
     #[test]
     fn runtime_a03e0b2b1_legacy_v2_issued_arm_swap_unissued() {

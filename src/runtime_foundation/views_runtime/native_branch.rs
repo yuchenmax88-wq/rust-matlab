@@ -499,8 +499,84 @@ pub(super) fn execute_native_retaining_enclosed(
 }
 
 #[cfg(test)]
+fn compare_trusted_native_branch(
+    candidate: &BranchPlan,
+    source: &str,
+    base: &Session,
+    l: ViewLimits,
+) -> crate::runtime_foundation::trusted_compare::CompareResult {
+    use crate::runtime_foundation::trusted_compare::{
+        Comparison, MismatchKind::*, mismatch, require,
+    };
+    let route = "branch";
+    require(
+        candidate.source.as_bytes() == source.as_bytes(),
+        SourceBytes,
+        route,
+        None,
+    )?;
+    require(candidate.version == 7, Profile, route, None)?;
+    let expected =
+        compile_native(source, base, l).map_err(|_| mismatch(TrustedCompile, route, None))?;
+    let mut comparison = Comparison::default();
+    control::compare_branch_structure(
+        candidate,
+        &expected,
+        l.legacy.value,
+        route,
+        &mut comparison,
+    )?;
+    comparison.finish()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_a03e0b2b2_trusted_native_arm_role_and_global_identity_last() {
+        use crate::runtime_foundation::trusted_compare::{MismatchKind, mismatch};
+        let l = ViewLimits::default();
+        let mut base = seed(1, l);
+        let source = "if lt(X,2);Y=A;else;Y=B;end;";
+        take_compiler_observations();
+        take_control_issues();
+        take_source_ownership_count();
+        let p = compile_native(source, &base, l).unwrap();
+        assert_compiler_issued(4);
+        assert_eq!(take_control_issues(), 1);
+        let mut bad = p.clone();
+        std::mem::swap(&mut bad.yes, &mut bad.no);
+        bad.seal = control::seal(&bad);
+        bad.control_witness = Some(bad.seal);
+        admit(&bad, &base, l, 0).unwrap();
+        control::verify_branch_witness(&bad).unwrap();
+        verify_control_witness(bad.control_witness, bad.seal).unwrap();
+        compare_trusted_native_branch(&p, source, &base, l).unwrap();
+        assert_compiler_issued(4);
+        assert_eq!(take_control_issues(), 1);
+        assert_eq!(
+            compare_trusted_native_branch(&bad, source, &base, l).unwrap_err(),
+            mismatch(MismatchKind::Bindings, "branch.then", Some(0))
+        );
+        assert_compiler_issued(4);
+        assert_eq!(take_control_issues(), 1);
+        let mut mixed = p.clone();
+        mixed.pre.compiler_witness = None;
+        mixed.no.binds[0].1 = mixed.no.inputs.iter().position(|(n, _)| n == "A").unwrap();
+        assert_eq!(
+            compare_trusted_native_branch(&mixed, source, &base, l).unwrap_err(),
+            mismatch(MismatchKind::Bindings, "branch.else", Some(0))
+        );
+        assert_compiler_issued(4);
+        assert_eq!(take_control_issues(), 1);
+        let initial = base.bindings["B"].clone();
+        let (_, r) = execute_native(&bad, &mut base, l, 0, &mut |_, _| false).unwrap();
+        assert!(r.taken_then);
+        assert!(Arc::ptr_eq(&initial, &base.bindings["Y"]));
+        assert_compiler_replay(3);
+        assert_eq!(take_control_issues(), 0);
+    }
 
     #[test]
     fn runtime_a03e0b2b1_public_whole_arm_swap_and_priority() {

@@ -1582,8 +1582,152 @@ pub fn run_pair_evidence(
     serialize_pair(&q, &r, &mut probe)
 }
 #[cfg(test)]
+fn compare_trusted_host(
+    candidate: &HostPlan,
+    kind: PlanKind,
+    source: &str,
+    specs: &[InputSpec],
+) -> crate::runtime_foundation::trusted_compare::CompareResult {
+    use crate::runtime_foundation::trusted_compare::{
+        Comparison, MismatchKind::*, mismatch, ordered, require,
+    };
+    let route = "host";
+    let raw = match &candidate.body {
+        Engine::Sparse(p) => p.linear.source.as_ref(),
+        Engine::Branch(p) => p.source.as_ref(),
+    };
+    require(
+        raw.as_bytes() == source.as_bytes(),
+        SourceBytes,
+        route,
+        None,
+    )?;
+    require(candidate.kind() == kind, Profile, route, None)?;
+    let expected = HostPlan::compile(kind, source, specs)
+        .map_err(|_| mismatch(TrustedCompile, route, None))?;
+    ordered(&candidate.specs, &expected.specs, Specs, route)?;
+    require(candidate.guards == expected.guards, Guards, route, None)?;
+    let mut comparison = Comparison::default();
+    // Host's normal compiler uses the fixed default Policy and compile Limits.
+    let policy = Policy::default();
+    match &expected.body {
+        Engine::Sparse(e) => {
+            let Engine::Sparse(a) = &candidate.body else {
+                return Err(mismatch(Profile, route, None));
+            };
+            compare_view_structure(a, e, policy, "host.sparse", &mut comparison)?;
+        }
+        Engine::Branch(e) => {
+            let Engine::Branch(a) = &candidate.body else {
+                return Err(mismatch(Profile, route, None));
+            };
+            control::compare_branch_structure(a, e, policy, "host.branch", &mut comparison)?;
+        }
+    }
+    comparison.identity(route, None, Some(candidate.seal), Some(expected.seal));
+    comparison.identity(
+        route,
+        None,
+        candidate.control_witness,
+        expected.control_witness,
+    );
+    comparison.finish()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_a03e0b2b2_trusted_host_specs_and_nested_operands() {
+        use crate::runtime_foundation::trusted_compare::{MismatchKind, mismatch};
+        let l = JobLimits::default();
+        let off = AtomicBool::new(false);
+        let ps = [
+            InputSpec::coo("T", [3, 3], 5),
+            InputSpec::dense("X", [3, 1], 24, false),
+        ];
+        let cs = [
+            InputSpec::dense("B", [3, 1], 24, false),
+            InputSpec::dense("P", [1, 1], 8, false),
+        ];
+        take_compiler_observations();
+        take_control_issues();
+        take_source_ownership_count();
+        let (p, mut c, _, _, _) = fixture();
+        let (i, low, e) = take_compiler_observations();
+        assert_eq!((i, e), (5, 0));
+        assert!(low > 0);
+        assert_eq!(take_source_ownership_count(), 2);
+        assert_eq!(take_control_issues(), 4);
+        compare_trusted_host(&p, PlanKind::Sparse, P, &ps).unwrap();
+        assert_compiler_issued(1);
+        assert_eq!(take_control_issues(), 2);
+        compare_trusted_host(&c, PlanKind::Branch, C, &cs).unwrap();
+        assert_compiler_issued(4);
+        assert_eq!(take_control_issues(), 2);
+        c.specs[0].kind = InputKind::Dense {
+            max_backing_bytes: 24,
+            allow_column: true,
+        };
+        c.guards = guards_for(&c.specs).unwrap();
+        c.seal = c.fingerprint();
+        c.control_witness = Some(c.seal);
+        c.verify().unwrap();
+        verify_host_witness(&c).unwrap();
+        verify_host_control_witness(&c).unwrap();
+        assert_eq!(
+            compare_trusted_host(&c, PlanKind::Branch, C, &cs).unwrap_err(),
+            mismatch(MismatchKind::Specs, "host", Some(0))
+        );
+        assert_compiler_issued(4);
+        assert_eq!(take_control_issues(), 2);
+        let vals = vec![
+            (
+                "B".into(),
+                Handle::dense([3, 1], vec![1., 28., 0.]).unwrap(),
+            ),
+            ("P".into(), Handle::dense([1, 1], vec![-2.]).unwrap()),
+        ];
+        execute_stage(&c, &vals, l, &off).unwrap();
+        assert_compiler_replay(3);
+        assert_eq!(take_control_issues(), 0);
+        c.specs = cs.to_vec();
+        c.guards = guards_for(&c.specs).unwrap();
+        let Engine::Branch(b) = &mut c.body else {
+            panic!()
+        };
+        let index = b
+            .yes
+            .inst
+            .iter()
+            .position(|i| matches!(i.op, Op::CowSet(..)))
+            .unwrap();
+        let Op::CowSet(_, edit) = &mut b.yes.inst[index].op else {
+            panic!()
+        };
+        edit.bits = 0f64.to_bits();
+        b.yes.seal = fingerprint(&b.yes);
+        b.yes.compiler_witness = Some(b.yes.seal);
+        b.seal = control::seal(b);
+        b.control_witness = Some(b.seal);
+        c.seal = c.fingerprint();
+        c.control_witness = Some(c.seal);
+        c.verify().unwrap();
+        verify_host_witness(&c).unwrap();
+        verify_host_control_witness(&c).unwrap();
+        assert_eq!(
+            compare_trusted_host(&c, PlanKind::Branch, C, &cs).unwrap_err(),
+            mismatch(MismatchKind::Operands, "host.branch.then", Some(index))
+        );
+        assert_compiler_issued(4);
+        assert_eq!(take_control_issues(), 2);
+        let r = execute_stage(&c, &vals, l, &off).unwrap();
+        assert_eq!(words(r.get("C").unwrap())[0], 0f64.to_bits());
+        assert_compiler_replay(3);
+        assert_eq!(take_control_issues(), 0);
+    }
+
     #[test]
     fn runtime_a03e0b2b1_host_outer_at_deep_admission_and_pair_numeric_priority() {
         let l = JobLimits::default();

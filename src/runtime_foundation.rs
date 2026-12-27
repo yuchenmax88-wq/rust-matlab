@@ -1889,6 +1889,8 @@ fn execute(plan: &Plan, base: &mut Session, l: Limits) -> R<Receipt> {
     Ok(receipt)
 }
 mod control;
+#[cfg(test)]
+mod trusted_compare;
 mod views_runtime;
 #[cfg(feature = "runtime-foundation-experimental")]
 pub use views_runtime::host;

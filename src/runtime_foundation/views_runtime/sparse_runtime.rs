@@ -1238,6 +1238,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn runtime_a03e0b2b2_trusted_sparse_alias_binding() {
+        use crate::runtime_foundation::trusted_compare::{MismatchKind, mismatch};
+        let l = ViewLimits::default();
+        let mut base = seed();
+        let td = desc(&base.bindings["T"], ROOT).unwrap();
+        let source = "S=sparse_coo_f64(T);Alias=S;Y=spmv(Alias,X);";
+        take_compiler_observations();
+        take_control_issues();
+        take_source_ownership_count();
+        let p = compile_pair(source, td, l).unwrap();
+        assert_compiler_issued(1);
+        assert_eq!(take_control_issues(), 1);
+        let mut bad = p.clone();
+        let y = bad.linear.binds.iter().find(|(n, _)| n == "Y").unwrap().1;
+        let index = bad
+            .linear
+            .binds
+            .iter()
+            .position(|(n, _)| n == "Alias")
+            .unwrap();
+        bad.linear.binds[index].1 = y;
+        bad.linear.seal = fingerprint(&bad.linear);
+        bad.linear.compiler_witness = Some(bad.linear.seal);
+        bad.seal = seal(&bad);
+        bad.control_witness = Some(bad.seal);
+        verify_views(&bad, &base, l).unwrap();
+        verify_compiler_witness(&bad.linear).unwrap();
+        verify_control_witness(bad.control_witness, bad.seal).unwrap();
+        compare_trusted_view(&p, source, &base, l, 6).unwrap();
+        assert_compiler_issued(1);
+        assert_eq!(take_control_issues(), 1);
+        assert_eq!(
+            compare_trusted_view(&bad, source, &base, l, 6).unwrap_err(),
+            mismatch(MismatchKind::Bindings, "view.linear", Some(index))
+        );
+        assert_compiler_issued(1);
+        assert_eq!(take_control_issues(), 1);
+        execute_views(&bad, &mut base, l, &AtomicBool::new(false)).unwrap();
+        assert!(Arc::ptr_eq(&base.bindings["Alias"], &base.bindings["Y"]));
+        assert_compiler_replay(1);
+        assert_eq!(take_control_issues(), 0);
+    }
+
+    #[test]
     fn runtime_a03e0b2b1_sparse_view_outer_and_prior_held() {
         let l = ViewLimits::default();
         let off = AtomicBool::new(false);

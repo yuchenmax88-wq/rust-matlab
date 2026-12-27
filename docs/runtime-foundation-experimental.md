@@ -217,3 +217,20 @@ IR or persisted plans. [Design and reproduction](NV-A03E0B2B1-CONTROL-WITNESS.md
 核对。合法子区段被换到错误位置也能拒绝；完整新编译并拥有自己凭据的合法
 程序仍可执行。正常重放不重新编译。
 [设计与复跑](NV-A03E0B2B1-CONTROL-WITNESS.md#中文说明)。
+
+
+## Trusted-source structural comparison (tests only) / 可信源码逐字段对照
+
+A bounded test-only checker recompiles an independent trusted source
+and compile request via the existing normal compiler and directly
+compares the typed structure, literal raw bits and control metadata.
+It compares structural differences before the digest metadata.
+Neither candidate nor reference is evaluated during comparison.
+This is not a compiler-correctness proof or external executable IR
+interface, and the ordinary runtime never calls it.
+[Design and reproduction](NV-A03E0B2B2-TRUSTED-SOURCE.md).
+
+测试专用比较器依据独立提供的源码与请求生成参照 IR，逐项比较数据类型、
+操作数、原始位及控制结构，最后才核对摘要；不执行任何计算核。
+正常运行不会调用比较器。
+[设计与复跑](NV-A03E0B2B2-TRUSTED-SOURCE.md#中文说明)。

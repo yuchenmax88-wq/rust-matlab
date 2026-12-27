@@ -957,8 +957,170 @@ mod public_api {
 pub(crate) use public_api::{run_branch_result, run_cow_result, run_ordinary_result};
 
 #[cfg(test)]
+fn compare_view_structure(
+    a: &ViewPlan,
+    e: &ViewPlan,
+    policy: Policy,
+    route: &str,
+    comparison: &mut super::trusted_compare::Comparison,
+) -> super::trusted_compare::CompareResult {
+    use super::trusted_compare::{MismatchKind::*, compare_numeric_structure, ordered, require};
+    let linear_route = format!("{route}.linear");
+    require(
+        a.linear.source.as_bytes() == e.linear.source.as_bytes(),
+        SourceBytes,
+        &linear_route,
+        None,
+    )?;
+    require(a.version == e.version, Profile, route, None)?;
+    ordered(&a.guards, &e.guards, Guards, route)?;
+    compare_numeric_structure(&a.linear, &e.linear, policy, &linear_route, comparison)?;
+    comparison.identity(route, None, Some(a.seal), Some(e.seal));
+    comparison.identity(route, None, a.control_witness, e.control_witness);
+    Ok(())
+}
+#[cfg(test)]
+fn compare_trusted_view(
+    candidate: &ViewPlan,
+    source: &str,
+    base: &Session,
+    l: ViewLimits,
+    version: u32,
+) -> super::trusted_compare::CompareResult {
+    use super::trusted_compare::{Comparison, MismatchKind::*, mismatch, require};
+    let route = "view";
+    require(
+        candidate.linear.source.as_bytes() == source.as_bytes(),
+        SourceBytes,
+        "view.linear",
+        None,
+    )?;
+    require(candidate.version == version, Profile, route, None)?;
+    let expected = if version == 6 {
+        let guards = sparse_runtime::actual_guards(base, l.legacy)
+            .map_err(|_| mismatch(TrustedCompile, route, None))?;
+        let t = guards
+            .iter()
+            .find(|g| g.name == "T")
+            .ok_or_else(|| mismatch(TrustedCompile, route, None))?
+            .desc;
+        sparse_runtime::compile_pair(source, t, l)
+    } else {
+        compile_views_version(source, base, l, version)
+    }
+    .map_err(|_| mismatch(TrustedCompile, route, None))?;
+    let mut comparison = Comparison::default();
+    compare_view_structure(candidate, &expected, l.legacy.value, route, &mut comparison)?;
+    comparison.finish()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn runtime_a03e0b2b2_public_trusted_gemm_actual_and_direct_comparison() {
+        use crate::runtime_foundation::trusted_compare::{MismatchKind, mismatch};
+        let l = ViewLimits::default();
+        let make = || {
+            let mk = |w: Vec<f64>| {
+                Arc::new(
+                    Value::from_owned_dense_f64(
+                        Shape::new(&[2, 2], l.legacy.value).unwrap(),
+                        w,
+                        l.legacy.value,
+                    )
+                    .unwrap(),
+                )
+            };
+            Session {
+                bindings: BTreeMap::from([
+                    ("A".into(), mk(vec![2., 1., 4., 3.])),
+                    ("B".into(), mk(vec![3., 2., 1., 5.])),
+                ]),
+            }
+        };
+        let source = "Y=gemm_f64(A,B);";
+        let alternate = "Y=gemm_f64(B,A);";
+        take_compiler_observations();
+        take_control_issues();
+        take_source_ownership_count();
+        let p = compile_views_version(source, &make(), l, 4).unwrap();
+        assert_compiler_issued(1);
+        assert_eq!(take_control_issues(), 1);
+        let q = compile_views_version(alternate, &make(), l, 4).unwrap();
+        assert_compiler_issued(1);
+        assert_eq!(take_control_issues(), 1);
+        let mut bad = p.clone();
+        let index = bad
+            .linear
+            .inst
+            .iter()
+            .position(|i| matches!(i.op, Op::GemmF64 { .. }))
+            .unwrap();
+        let Op::GemmF64 { left, right, .. } = &mut bad.linear.inst[index].op else {
+            panic!()
+        };
+        std::mem::swap(left, right);
+        bad.linear.seal = fingerprint(&bad.linear);
+        bad.linear.compiler_witness = Some(bad.linear.seal);
+        bad.seal = seal(&bad);
+        bad.control_witness = Some(bad.seal);
+        verify_views(&bad, &make(), l).unwrap();
+        verify_compiler_witness(&bad.linear).unwrap();
+        verify_control_witness(bad.control_witness, bad.seal).unwrap();
+        compare_trusted_view(&p, source, &make(), l, 4).unwrap();
+        assert_compiler_issued(1);
+        assert_eq!(take_control_issues(), 1);
+        assert_eq!(
+            compare_trusted_view(&bad, source, &make(), l, 4).unwrap_err(),
+            mismatch(MismatchKind::Operands, "view.linear", Some(index))
+        );
+        assert_compiler_issued(1);
+        assert_eq!(take_control_issues(), 1);
+        compare_trusted_view(&q, alternate, &make(), l, 4).unwrap();
+        assert_compiler_issued(1);
+        assert_eq!(take_control_issues(), 1);
+        assert_eq!(
+            compare_trusted_view(&q, source, &make(), l, 4)
+                .unwrap_err()
+                .kind,
+            MismatchKind::SourceBytes
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let mut identity = p.clone();
+        identity.control_witness = None;
+        assert_eq!(
+            compare_trusted_view(&identity, source, &make(), l, 4)
+                .unwrap_err()
+                .kind,
+            MismatchKind::Identity
+        );
+        assert_compiler_issued(1);
+        assert_eq!(take_control_issues(), 1);
+        let mut guards = p.clone();
+        guards.guards.swap(0, 1);
+        assert_eq!(
+            compare_trusted_view(&guards, source, &make(), l, 4)
+                .unwrap_err()
+                .kind,
+            MismatchKind::Guards
+        );
+        assert_compiler_issued(1);
+        assert_eq!(take_control_issues(), 1);
+        for (plan, want) in [
+            (&p, [14., 9., 22., 16.]),
+            (&bad, [7., 9., 15., 23.]),
+            (&q, [7., 9., 15., 23.]),
+        ] {
+            let mut s = make();
+            let r = execute_views_with_probe(plan, &mut s, l, &mut |_, _| false).unwrap();
+            assert_eq!(r.legacy.kernels, 1);
+            assert_eq!(bits(&s, "Y"), want.map(f64::to_bits));
+            assert_compiler_replay(1);
+            assert_eq!(take_control_issues(), 0);
+        }
+    }
 
     #[test]
     fn runtime_a03e0b2b1_view_whole_issued_linear_replacement() {
