@@ -409,10 +409,23 @@ pub(super) fn execute_native_retaining(
     retained: Option<&mut Vec<Arc<Value>>>,
     probe: &mut impl FnMut(Checkpoint, usize) -> bool,
 ) -> R<(ViewReceipt, BranchStats)> {
+    execute_native_retaining_enclosed(p, base, l, response, retained, None, probe)
+}
+pub(super) fn execute_native_retaining_enclosed(
+    p: &BranchPlan,
+    base: &mut Session,
+    l: ViewLimits,
+    response: u64,
+    retained: Option<&mut Vec<Arc<Value>>>,
+    parent: Option<EnclosingWitness>,
+    probe: &mut impl FnMut(Checkpoint, usize) -> bool,
+) -> R<(ViewReceipt, BranchStats)> {
     control::check(probe, Checkpoint::Entry, p.span, 0)?;
     let mut pending = retained.is_some().then(Vec::new);
     let a = admit(p, base, l, response)?;
     control::verify_branch_witness(p)?;
+    verify_control_witness(p.control_witness, p.seal)?;
+    verify_enclosing_witness(parent)?;
     let mut x = Execution {
         staged: Session {
             bindings: base.bindings.clone(),
@@ -488,6 +501,127 @@ pub(super) fn execute_native_retaining(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_a03e0b2b1_public_whole_arm_swap_and_priority() {
+        let l = ViewLimits::default();
+        let mk = |n: f64| {
+            let value = |x: Vec<f64>| {
+                Arc::new(
+                    Value::from_owned_dense_f64(
+                        Shape::new(&[x.len() as u64, 1], l.legacy.value).unwrap(),
+                        x,
+                        l.legacy.value,
+                    )
+                    .unwrap(),
+                )
+            };
+            Session {
+                bindings: BTreeMap::from([
+                    ("A".into(), value(vec![3., 5.])),
+                    ("B".into(), value(vec![7., 11.])),
+                    ("N".into(), value(vec![n])),
+                ]),
+            }
+        };
+        let mut base = mk(-1.);
+        let prior = base.bindings.clone();
+        take_control_issues();
+        take_compiler_observations();
+        take_source_ownership_count();
+        let p = compile_native("if lt(N,0);Y=A;else;Y=B;end;", &base, l).unwrap();
+        assert_compiler_issued(4);
+        assert_eq!(take_control_issues(), 1);
+        let mut bad = p.clone();
+        std::mem::swap(&mut bad.yes, &mut bad.no);
+        bad.seal = control::seal(&bad);
+        assert_eq!(bad.control_witness, p.control_witness);
+        assert_ne!(bad.seal, p.seal);
+        assert_eq!(bad.source_digest, p.source_digest);
+        control::verify_branch_witness(&bad).unwrap();
+        admit(&bad, &base, l, 0).unwrap();
+        let mut keep = vec![prior["A"].clone()];
+        assert_eq!(
+            execute_native_retaining(&bad, &mut base, l, 0, Some(&mut keep), &mut |_, _| false)
+                .unwrap_err(),
+            err("R_IR_CONTROL_WITNESS", ROOT)
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        assert_eq!(keep.len(), 1);
+        assert!(Arc::ptr_eq(&keep[0], &prior["A"]));
+        assert!(prior.iter().all(|(n, v)| Arc::ptr_eq(v, &base.bindings[n])));
+        assert!(base.bindings.keys().eq(prior.keys()));
+        let tight = ViewLimits { resident: 0, ..l };
+        let old = admit(&bad, &base, tight, 0).unwrap_err();
+        assert_eq!(
+            execute_native(&bad, &mut base, tight, 0, &mut |_, _| false).unwrap_err(),
+            old
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let mut mixed = bad.clone();
+        mixed.yes.binds[0].1 = mixed.yes.inputs.iter().position(|(n, _)| n == "A").unwrap();
+        mixed.yes.seal = fingerprint(&mixed.yes);
+        mixed.seal = control::seal(&mixed);
+        admit(&mixed, &base, l, 0).unwrap();
+        assert_eq!(
+            execute_native(&mixed, &mut base, l, 0, &mut |_, _| false).unwrap_err(),
+            err("R_IR_COMPILER_WITNESS", ROOT)
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        mixed.yes.binds[0].0 = "Other".into();
+        mixed.yes.seal = fingerprint(&mixed.yes);
+        mixed.seal = control::seal(&mixed);
+        let old = admit(&mixed, &base, l, 0).unwrap_err();
+        assert_eq!(old.kind, "R2_JOIN_NAMES");
+        assert_eq!(
+            execute_native(&mixed, &mut base, l, 0, &mut |_, _| false).unwrap_err(),
+            old
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        assert_eq!(
+            execute_native(&bad, &mut base, l, 0, &mut |_, _| true)
+                .unwrap_err()
+                .kind,
+            "R_CANCELLED"
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let q = compile_native("if lt(N,0);Y=B;else;Y=A;end;", &base, l).unwrap();
+        assert_compiler_issued(4);
+        assert_eq!(take_control_issues(), 1);
+        assert_ne!(p.source_digest, q.source_digest);
+        let duplicate = compile_native("if lt(N,0);Y=A;else;Y=B;end;", &base, l).unwrap();
+        assert_compiler_issued(4);
+        assert_eq!(take_control_issues(), 1);
+        assert_eq!(
+            (p.seal, p.control_witness),
+            (duplicate.seal, duplicate.control_witness)
+        );
+        assert!(!Arc::ptr_eq(&p.source, &duplicate.source));
+        for (plan, n, want) in [
+            (&p, -1., [3., 5.]),
+            (&q, -1., [7., 11.]),
+            (&duplicate, 0., [7., 11.]),
+        ] {
+            let mut v = mk(n);
+            let (_, r) = execute_native(plan, &mut v, l, 0, &mut |_, _| false).unwrap();
+            assert_eq!(r.taken_then, n < 0.);
+            assert_eq!(r.kernels.iter().sum::<usize>(), 1);
+            assert_eq!(
+                [
+                    v.bindings["Y"].dense_f64_at(&[0, 0]).unwrap().to_bits(),
+                    v.bindings["Y"].dense_f64_at(&[1, 0]).unwrap().to_bits()
+                ],
+                want.map(f64::to_bits)
+            );
+            assert_compiler_replay(3);
+            assert_eq!(take_control_issues(), 0);
+        }
+    }
 
     #[test]
     fn runtime_a03e0b2a_native_v7_inactive_old_precedence_and_retained_atomic() {

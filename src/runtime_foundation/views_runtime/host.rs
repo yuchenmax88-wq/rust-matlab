@@ -349,6 +349,7 @@ pub struct HostPlan {
     guards: BTreeMap<String, Guard>,
     body: Engine,
     seal: [u8; 32],
+    control_witness: Option<[u8; 32]>,
 }
 impl fmt::Debug for HostPlan {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -402,9 +403,11 @@ impl HostPlan {
             guards: g,
             body,
             seal: [0; 32],
+            control_witness: None,
         };
         p.seal = p.fingerprint();
         p.verify()?;
+        issue_control_witness(&mut p.control_witness, p.seal);
         Ok(p)
     }
     pub fn kind(&self) -> PlanKind {
@@ -647,29 +650,38 @@ fn run_bound(
     l: ViewLimits,
     probe: &mut impl FnMut(Phase, usize) -> bool,
 ) -> H<StageResult> {
+    let parent = Some((p.control_witness, p.seal));
     let mut retained = vec![];
     let (r, b) = match &p.body {
         Engine::Sparse(p) => (
-            execute_views_with_probe(p, &mut base, l, &mut |point, k| {
-                probe(
-                    match point {
-                        Point::Entry => Phase::Entry,
-                        Point::Kernel => Phase::Kernel,
-                        Point::BeforeCommit => Phase::StageCommit,
-                    },
-                    k,
-                )
-            })
+            execute_views_with_probe_retained_enclosed(
+                p,
+                &mut base,
+                l,
+                0,
+                parent,
+                &mut |point, k| {
+                    probe(
+                        match point {
+                            Point::Entry => Phase::Entry,
+                            Point::Kernel => Phase::Kernel,
+                            Point::BeforeCommit => Phase::StageCommit,
+                        },
+                        k,
+                    )
+                },
+            )
             .map_err(inner)?,
             None,
         ),
         Engine::Branch(p) => {
-            let (r, b) = native_branch::execute_native_retaining(
+            let (r, b) = native_branch::execute_native_retaining_enclosed(
                 p,
                 &mut base,
                 l,
                 0,
                 Some(&mut retained),
+                parent,
                 &mut |point, k| probe(checkpoint(point), k),
             )
             .map_err(inner)?;
@@ -1153,6 +1165,14 @@ fn verify_host_witness(p: &HostPlan) -> H<()> {
     }
     .map_err(inner)
 }
+fn verify_host_control_witness(p: &HostPlan) -> H<()> {
+    match &p.body {
+        Engine::Sparse(view) => verify_control_witness(view.control_witness, view.seal),
+        Engine::Branch(branch) => verify_control_witness(branch.control_witness, branch.seal),
+    }
+    .map_err(inner)?;
+    verify_control_witness(p.control_witness, p.seal).map_err(inner)
+}
 fn cancel_at(
     probe: &mut impl FnMut(Phase, usize, usize) -> bool,
     phase: Phase,
@@ -1174,6 +1194,8 @@ fn run_pair_probed(
     let (mut ledger, mut receipt) = preflight(q)?;
     verify_host_witness(q.p)?;
     verify_host_witness(q.c)?;
+    verify_host_control_witness(q.p)?;
+    verify_host_control_witness(q.c)?;
     let mut results = Vec::with_capacity(2);
     for (i, case) in q.cases.iter().enumerate() {
         let ci = i + 1;
@@ -1562,6 +1584,227 @@ pub fn run_pair_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn runtime_a03e0b2b1_host_outer_at_deep_admission_and_pair_numeric_priority() {
+        let l = JobLimits::default();
+        let off = AtomicBool::new(false);
+        take_control_issues();
+        take_compiler_observations();
+        take_source_ownership_count();
+        let (mut p, mut c, e, cases, names) = fixture();
+        let (issued, lowered, evals) = take_compiler_observations();
+        assert_eq!((issued, evals), (5, 0));
+        assert!(lowered > 0);
+        assert_eq!(take_source_ownership_count(), 2);
+        assert_eq!(take_control_issues(), 4);
+        let saved = cases.clone();
+        let old_c = c.control_witness;
+        c.specs.iter_mut().find(|s| s.name == "B").unwrap().kind = InputKind::Dense {
+            max_backing_bytes: 24,
+            allow_column: true,
+        };
+        c.guards = guards_for(&c.specs).unwrap();
+        c.seal = c.fingerprint();
+        assert_eq!(c.control_witness, old_c);
+        assert_ne!(Some(c.seal), old_c);
+        c.verify().unwrap();
+        verify_host_witness(&c).unwrap();
+        let vals = vec![
+            ("B".into(), Handle::dense([3, 1], vec![1., 2., 3.]).unwrap()),
+            ("P".into(), Handle::dense([1, 1], vec![2.]).unwrap()),
+        ];
+        assert_eq!(
+            execute_stage(&c, &vals, l, &off).unwrap_err(),
+            bad("R_IR_CONTROL_WITNESS")
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let err = execute_stage(
+            &c,
+            &vals,
+            JobLimits {
+                resident_bytes: 0,
+                ..l
+            },
+            &off,
+        )
+        .unwrap_err();
+        assert_eq!((err.code, err.kernels_started), ("R3_RESIDENT_LIMIT", 0));
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let err = execute_stage(&c, &vals[1..].to_vec(), l, &off).unwrap_err();
+        assert_eq!(err.code, "R_A03B_BINDINGS");
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let q = PairRequest {
+            p: &p,
+            c: &c,
+            edge: &e,
+            cases: &cases,
+            pins: &[],
+            limits: l,
+            evidence: Some(&names),
+        };
+        preflight(&q).unwrap();
+        assert_eq!(
+            run_pair_probed(&q, &mut |_, _, _| false).unwrap_err(),
+            bad("R_IR_CONTROL_WITNESS")
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let req = EvidenceRequest {
+            names: names.clone(),
+            limits: l,
+        };
+        assert_eq!(
+            run_pair_evidence(&p, &c, &e, &cases, &[], &req, &off).unwrap_err(),
+            bad("R_IR_CONTROL_WITNESS")
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let mut duplicate = cases.clone();
+        let dup = duplicate[1].producer[0].clone();
+        duplicate[1].producer.push(dup);
+        let err = run_pair(&p, &c, &e, &duplicate, &[], l, &off).unwrap_err();
+        assert_eq!(
+            (err.code, err.stage, err.case, err.kernels_started),
+            ("R_A03B_NAME", "preflight", 2, 0)
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        assert_eq!(
+            run_pair(&p, &c, &e, &cases, &[], JobLimits { work: 0, ..l }, &off).unwrap_err(),
+            bad("R_A03B_WORK_LIMIT")
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let req = EvidenceRequest {
+            names: names.clone(),
+            limits: JobLimits {
+                response_bytes: 0,
+                ..l
+            },
+        };
+        assert_eq!(
+            run_pair_evidence(&p, &c, &e, &cases, &[], &req, &off).unwrap_err(),
+            bad("R_A03B_RESPONSE_LIMIT")
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let Engine::Branch(b) = &mut c.body else {
+            panic!()
+        };
+        std::mem::swap(&mut b.yes, &mut b.no);
+        b.seal = control::seal(b);
+        c.seal = c.fingerprint();
+        verify_host_witness(&c).unwrap();
+        let q = PairRequest {
+            p: &p,
+            c: &c,
+            edge: &e,
+            cases: &cases,
+            pins: &[],
+            limits: l,
+            evidence: Some(&names),
+        };
+        preflight(&q).unwrap();
+        assert_eq!(
+            run_pair(&p, &c, &e, &cases, &[], l, &off).unwrap_err(),
+            bad("R_IR_CONTROL_WITNESS")
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let new = HostPlan::compile(
+            PlanKind::Sparse,
+            "S=sparse_coo_f64(T);Y=spmv(S,X);Alias=S;\n",
+            &p.specs,
+        )
+        .unwrap();
+        assert_compiler_issued(1);
+        assert_eq!(take_control_issues(), 2);
+        let old_p = p.control_witness;
+        p.body = new.body;
+        p.seal = p.fingerprint();
+        assert_eq!(p.control_witness, old_p);
+        assert_ne!(Some(p.seal), old_p);
+        p.verify().unwrap();
+        verify_host_witness(&p).unwrap();
+        assert_eq!(
+            execute_stage(&p, &cases[0].producer, l, &off).unwrap_err(),
+            bad("R_IR_CONTROL_WITNESS")
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let err = execute_stage(
+            &p,
+            &cases[0].producer,
+            JobLimits {
+                resident_bytes: 0,
+                ..l
+            },
+            &off,
+        )
+        .unwrap_err();
+        assert_eq!((err.code, err.kernels_started), ("R_A02_BACKING_LIMIT", 0));
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let Engine::Branch(b) = &mut c.body else {
+            panic!()
+        };
+        let i = b
+            .yes
+            .inst
+            .iter_mut()
+            .find(|i| matches!(i.op, Op::CowSet(..)))
+            .unwrap();
+        let Op::CowSet(_, edit) = &mut i.op else {
+            panic!()
+        };
+        edit.bits = 8f64.to_bits();
+        b.yes.seal = fingerprint(&b.yes);
+        b.seal = control::seal(b);
+        c.seal = c.fingerprint();
+        let q = PairRequest {
+            p: &p,
+            c: &c,
+            edge: &e,
+            cases: &cases,
+            pins: &[],
+            limits: l,
+            evidence: Some(&names),
+        };
+        preflight(&q).unwrap();
+        assert_eq!(
+            run_pair_probed(&q, &mut |_, _, _| false).unwrap_err(),
+            bad("R_IR_COMPILER_WITNESS")
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        for (a, b) in cases.iter().zip(&saved) {
+            for ((an, av), (bn, bv)) in a
+                .producer
+                .iter()
+                .chain(&a.consumer)
+                .zip(b.producer.iter().chain(&b.consumer))
+            {
+                assert_eq!(an, bn);
+                assert!(av.same_handle(bv));
+                assert_eq!(words(av), words(bv));
+            }
+        }
+        let (p, c, e, cases, _) = fixture();
+        let (issued, lowered, evals) = take_compiler_observations();
+        assert_eq!((issued, evals), (5, 0));
+        assert!(lowered > 0);
+        assert_eq!(take_source_ownership_count(), 2);
+        assert_eq!(take_control_issues(), 4);
+        let r = run_pair(&p, &c, &e, &cases, &[], l, &off).unwrap();
+        public_results(&r);
+        assert_eq!(r.receipt.total_kernels, 10);
+        assert_compiler_replay(8);
+        assert_eq!(take_control_issues(), 0);
+    }
+
     #[test]
     fn runtime_a03e0b2a_pair_consumer_witness_before_producer_and_old_priority() {
         let off = AtomicBool::new(false);

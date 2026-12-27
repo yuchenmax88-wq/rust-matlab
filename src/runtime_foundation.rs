@@ -600,6 +600,37 @@ fn verify_compiler_witness(plan: &Plan) -> R<()> {
         Err(err("R_IR_COMPILER_WITNESS", ROOT))
     }
 }
+// Original enclosing compiler seal. This is a fixed in-process witness,
+// checked only after the entire old preflight and its numeric witnesses.
+// It does not authenticate source or externally provided artifacts.
+fn issue_control_witness(original: &mut Option<[u8; 32]>, seal: [u8; 32]) {
+    assert!(original.is_none(), "compiler outer witness issued twice");
+    *original = Some(seal);
+    #[cfg(test)]
+    CONTROL_ISSUES.with(|n| n.set(n.get() + 1));
+}
+fn verify_control_witness(original: Option<[u8; 32]>, seal: [u8; 32]) -> R<()> {
+    if original == Some(seal) {
+        Ok(())
+    } else {
+        Err(err("R_IR_CONTROL_WITNESS", ROOT))
+    }
+}
+type EnclosingWitness = (Option<[u8; 32]>, [u8; 32]);
+fn verify_enclosing_witness(parent: Option<EnclosingWitness>) -> R<()> {
+    if let Some((original, seal)) = parent {
+        verify_control_witness(original, seal)?;
+    }
+    Ok(())
+}
+#[cfg(test)]
+thread_local! {
+    static CONTROL_ISSUES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+#[cfg(test)]
+fn take_control_issues() -> usize {
+    CONTROL_ISSUES.with(|n| n.take())
+}
 #[cfg(test)]
 thread_local! {
     static COMPILER_ISSUES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

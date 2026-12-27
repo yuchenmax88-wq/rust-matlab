@@ -201,3 +201,19 @@ authenticate authorship or accept persisted/untrusted executable IR.
 核验，包括未选分支、零次循环、所有静态函数区段及组合任务的两个计划。
 此检查不新增任意源码语义证明、外部可执行 IR 导入或持久化功能。
 [设计、边界及复跑](NV-A03E0B2A-COMPILER-WITNESS.md#中文说明)。
+
+
+## Original outer control-envelope witness / 外层控制计划凭据
+
+The branch, view, host, repeat and function envelopes preserve their
+original compiler-issued checksums. Check only after existing full
+admission and the numeric-region witnesses, including both hierarchies
+of a composed job before its producer can execute. Whole valid
+region replacements under a stale enclosing witness are rejected.
+This does not authorize arbitrary source, externally supplied executable
+IR or persisted plans. [Design and reproduction](NV-A03E0B2B1-CONTROL-WITNESS.md).
+
+外层计划首次签发摘要；原任务预检与数值凭据检查结束后，在计算核启动前
+核对。合法子区段被换到错误位置也能拒绝；完整新编译并拥有自己凭据的合法
+程序仍可执行。正常重放不重新编译。
+[设计与复跑](NV-A03E0B2B1-CONTROL-WITNESS.md#中文说明)。

@@ -34,6 +34,7 @@ struct ViewPlan {
     linear: Plan,
     guards: Vec<InputGuard>,
     seal: [u8; 32],
+    control_witness: Option<[u8; 32]>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ViewEstimate {
@@ -142,6 +143,18 @@ fn signatures(g: &[InputGuard]) -> Vec<(String, Desc)> {
 }
 fn seal(p: &ViewPlan) -> [u8; 32] {
     crate::content_digest::sha256(format!("{:?}", (p.version, p.linear.seal, &p.guards)).as_bytes())
+}
+fn finish_view_plan(version: u32, linear: Plan, guards: Vec<InputGuard>) -> ViewPlan {
+    let mut p = ViewPlan {
+        version,
+        linear,
+        guards,
+        seal: [0; 32],
+        control_witness: None,
+    };
+    p.seal = seal(&p);
+    issue_control_witness(&mut p.control_witness, p.seal);
+    p
 }
 fn verify_views(p: &ViewPlan, base: &Session, l: ViewLimits) -> R<(ViewEstimate, Vec<u64>)> {
     let q = &p.linear;
@@ -265,13 +278,7 @@ fn compile_views_version(source: &str, base: &Session, l: ViewLimits, version: u
     } else {
         compile_signature_version(source, signatures(&guards), l.legacy, version)?
     };
-    let mut p = ViewPlan {
-        version,
-        linear,
-        guards,
-        seal: [0; 32],
-    };
-    p.seal = seal(&p);
+    let p = finish_view_plan(version, linear, guards);
     verify_views(&p, base, l)?;
     Ok(p)
 }
@@ -548,6 +555,16 @@ fn execute_views_with_probe_retained(
     held: u64,
     probe: &mut impl FnMut(Point, usize) -> bool,
 ) -> R<ViewReceipt> {
+    execute_views_with_probe_retained_enclosed(p, base, l, held, None, probe)
+}
+fn execute_views_with_probe_retained_enclosed(
+    p: &ViewPlan,
+    base: &mut Session,
+    l: ViewLimits,
+    held: u64,
+    parent: Option<EnclosingWitness>,
+    probe: &mut impl FnMut(Point, usize) -> bool,
+) -> R<ViewReceipt> {
     if probe(Point::Entry, 0) {
         return Err(failure("R_CANCELLED", ROOT, 0));
     }
@@ -595,6 +612,8 @@ fn execute_views_with_probe_retained(
         },
     };
     verify_compiler_witness(&p.linear)?;
+    verify_control_witness(p.control_witness, p.seal)?;
+    verify_enclosing_witness(parent)?;
     let (regs, legacy) = eval_verified_mode(
         &p.linear,
         base,
@@ -940,6 +959,82 @@ pub(crate) use public_api::{run_branch_result, run_cow_result, run_ordinary_resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_a03e0b2b1_view_whole_issued_linear_replacement() {
+        let l = ViewLimits::default();
+        let off = AtomicBool::new(false);
+        let make = || Session {
+            bindings: BTreeMap::from([
+                ("A".into(), dense(2, 1, vec![3., 5.], l.legacy)),
+                ("B".into(), dense(2, 1, vec![7., 11.], l.legacy)),
+            ]),
+        };
+        for version in [3, 4, 5] {
+            let mut base = make();
+            let prior = base.bindings.clone();
+            take_control_issues();
+            take_compiler_observations();
+            take_source_ownership_count();
+            let p = compile_views_version("Y=A;", &base, l, version).unwrap();
+            assert_compiler_issued(1);
+            assert_eq!(take_control_issues(), 1);
+            let q = compile_views_version("Y=B;", &base, l, version).unwrap();
+            assert_compiler_issued(1);
+            assert_eq!(take_control_issues(), 1);
+            let mut bad = p.clone();
+            bad.linear = q.linear.clone();
+            bad.seal = seal(&bad);
+            assert_ne!(bad.seal, p.seal);
+            assert_eq!(bad.control_witness, p.control_witness);
+            verify_compiler_witness(&bad.linear).unwrap();
+            verify_views(&bad, &base, l).unwrap();
+            assert_eq!(
+                execute_views(&bad, &mut base, l, &off).unwrap_err(),
+                err("R_IR_CONTROL_WITNESS", ROOT)
+            );
+            assert_compiler_replay(0);
+            assert_eq!(take_control_issues(), 0);
+            unchanged(&base, &prior);
+            let mut draft = p.clone();
+            draft.control_witness = None;
+            assert_eq!(
+                execute_views(&draft, &mut base, l, &off).unwrap_err(),
+                err("R_IR_CONTROL_WITNESS", ROOT)
+            );
+            assert_compiler_replay(0);
+            assert_eq!(take_control_issues(), 0);
+            let mut mixed = bad.clone();
+            mixed.linear.binds[0].1 = 0;
+            mixed.linear.seal = fingerprint(&mixed.linear);
+            mixed.seal = seal(&mixed);
+            verify_views(&mixed, &base, l).unwrap();
+            assert_eq!(
+                execute_views(&mixed, &mut base, l, &off).unwrap_err(),
+                err("R_IR_COMPILER_WITNESS", ROOT)
+            );
+            assert_compiler_replay(0);
+            assert_eq!(take_control_issues(), 0);
+            let tight = ViewLimits { resident: 0, ..l };
+            let old = verify_views(&bad, &base, tight).unwrap_err();
+            assert_eq!(
+                execute_views(&bad, &mut base, tight, &off).unwrap_err(),
+                old
+            );
+            assert_compiler_replay(0);
+            assert_eq!(take_control_issues(), 0);
+            for (plan, name) in [(&p, "A"), (&q, "B"), (&p, "A")] {
+                let mut s = make();
+                let v = s.bindings[name].clone();
+                let r = execute_views(plan, &mut s, l, &off).unwrap();
+                assert_eq!(r.legacy.kernels, 0);
+                assert!(Arc::ptr_eq(&s.bindings["Y"], &v));
+                assert_compiler_replay(1);
+                assert_eq!(take_control_issues(), 0);
+            }
+        }
+    }
+
     #[test]
     fn runtime_a03e0b2a_public_noncommuting_compiler_witness() {
         let l = ViewLimits::default();

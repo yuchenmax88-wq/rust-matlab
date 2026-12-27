@@ -585,6 +585,7 @@ pub struct FunctionPlan {
     occurrences: Vec<OccurrenceGuard>,
     region_guards: Vec<RegionGuard>,
     seal: [u8; 32],
+    control_witness: Option<[u8; 32]>,
 }
 impl fmt::Debug for FunctionPlan {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -627,11 +628,13 @@ impl FunctionPlan {
             occurrences: vec![],
             region_guards: vec![],
             seal: [0; 32],
+            control_witness: None,
         };
         let q = quote_all(&p)?;
         p.occurrences = q.occurrences;
         p.region_guards = q.regions;
         p.seal = p.fingerprint();
+        issue_control_witness(&mut p.control_witness, p.seal);
         Ok(p)
     }
     pub fn identity(&self) -> [u8; 32] {
@@ -1429,6 +1432,7 @@ fn functions_probed(
             }
         }
     }
+    verify_control_witness(p.control_witness, p.seal).map_err(failed)?;
     let mut runner = Runner {
         active: vec![base],
         fixed: &fixed,
@@ -1523,6 +1527,98 @@ pub fn execute_functions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_a03e0b2b1_functions_coherent_alternate_envelope_and_old_control() {
+        let v = input(vec![8., 4.]);
+        let held = v[1].1.clone();
+        let original = bits(&held);
+        let off = AtomicBool::new(false);
+        let l = JobLimits::default();
+        let alternate = SOURCE.replace("-0", "-7");
+        take_control_issues();
+        take_compiler_observations();
+        take_source_ownership_count();
+        let mut p = public_plan();
+        assert_compiler_issued(2);
+        assert_eq!(take_control_issues(), 1);
+        let q = FunctionPlan::compile(&alternate, &specs()).unwrap();
+        assert_compiler_issued(2);
+        assert_eq!(take_control_issues(), 1);
+        let original_outer = p.control_witness;
+        let alt_id = q.identity();
+        p.version = q.version;
+        p.source = q.source;
+        p.digest = q.digest;
+        p.specs = q.specs;
+        p.guards = q.guards;
+        p.headers = q.headers;
+        p.frames = q.frames;
+        p.top = q.top;
+        p.call_count = q.call_count;
+        p.max_depth = q.max_depth;
+        p.region_count = q.region_count;
+        p.occurrences = q.occurrences;
+        p.region_guards = q.region_guards;
+        p.seal = p.fingerprint();
+        assert_eq!(p.identity(), alt_id);
+        assert_eq!(p.control_witness, original_outer);
+        assert_ne!(Some(p.seal), original_outer);
+        for f in std::iter::once(&p.top).chain(p.frames.values()) {
+            for s in &f.steps {
+                if let Step::Region { plan, .. } = s {
+                    verify_compiler_witness(plan).unwrap();
+                }
+            }
+        }
+        let q = p.verify().unwrap();
+        let base = bind_guards(&p.guards, &v, None).unwrap();
+        job_quote(&p, &q, &base, &[], l).unwrap();
+        assert_eq!(
+            execute_functions(&p, &v, &[], l, &off).unwrap_err(),
+            reject("R_IR_CONTROL_WITNESS", ROOT)
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let e = execute_functions(
+            &p,
+            &v,
+            &[],
+            JobLimits {
+                resident_bytes: 0,
+                ..l
+            },
+            &off,
+        )
+        .unwrap_err();
+        assert_eq!((e.code, e.kernels_started), ("R_A03D_BACKING_LIMIT", 0));
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let Step::Call(c) = p.top.steps.last_mut().unwrap() else {
+            panic!("fixture call")
+        };
+        c.target = "Saved".into();
+        p.seal = p.fingerprint();
+        let old = p.verify().err().unwrap();
+        assert_eq!(old.code, "R_A03D_CAPABILITY");
+        assert_eq!(execute_functions(&p, &v, &[], l, &off).unwrap_err(), old);
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let good = FunctionPlan::compile(&alternate, &specs()).unwrap();
+        assert_compiler_issued(2);
+        assert_eq!(take_control_issues(), 1);
+        assert_eq!(good.identity(), alt_id);
+        let r = execute_functions(&good, &v, &[], l, &off).unwrap();
+        assert_eq!(
+            bits(r.get("Y").unwrap()),
+            [(-0.625f64).to_bits(), (-3.5f64).to_bits()]
+        );
+        assert_eq!((r.receipt.total_kernels, r.receipt.calls_completed), (4, 3));
+        assert_compiler_replay(3);
+        assert_eq!(take_control_issues(), 0);
+        assert!(v[1].1.same_handle(&held));
+        assert_eq!(bits(&v[1].1), original);
+    }
 
     #[test]
     fn runtime_a03e0b2a_nested_function_witness_before_top_numeric() {

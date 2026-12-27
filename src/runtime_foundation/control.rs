@@ -9,6 +9,7 @@ pub(super) struct BranchPlan {
     pub(super) source: Arc<str>,
     pub(super) source_digest: [u8; 32],
     pub(super) seal: [u8; 32],
+    pub(super) control_witness: Option<[u8; 32]>,
     pub(super) pre: Plan,
     pub(super) yes: Plan,
     pub(super) no: Plan,
@@ -364,6 +365,7 @@ pub(super) fn compile_branch_regions(
         source,
         source_digest,
         seal: [0; 32],
+        control_witness: None,
         pre,
         yes,
         no,
@@ -374,6 +376,7 @@ pub(super) fn compile_branch_regions(
         join,
     };
     p.seal = seal(&p);
+    issue_control_witness(&mut p.control_witness, p.seal);
     Ok(p)
 }
 #[cfg(test)]
@@ -489,6 +492,7 @@ fn execute_branch_with_probe(
     check(probe, Checkpoint::Entry, p.span, 0)?;
     let estimate = verify_branch(p, base, l)?;
     verify_branch_witness(p)?;
+    verify_control_witness(p.control_witness, p.seal)?;
     let mut r = BranchReceipt {
         estimate,
         kernels: 0,
@@ -571,6 +575,48 @@ fn execute_branch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_a03e0b2b1_legacy_v2_issued_arm_swap_unissued() {
+        let l = Limits::default();
+        let off = AtomicBool::new(false);
+        let mut base = Session::default();
+        base.bindings.insert("N".into(), input(1, 1, vec![-1.], l));
+        let prior = base.bindings.clone();
+        take_control_issues();
+        take_compiler_observations();
+        take_source_ownership_count();
+        let p = compile_branch("if lt(N,0);Y=3;else;Y=7;end;", &base, l).unwrap();
+        assert_compiler_issued(4);
+        assert_eq!(take_control_issues(), 1);
+        let mut bad = p.clone();
+        std::mem::swap(&mut bad.yes, &mut bad.no);
+        bad.seal = seal(&bad);
+        assert_ne!(bad.seal, p.seal);
+        assert_eq!(bad.control_witness, p.control_witness);
+        verify_branch(&bad, &base, l).unwrap();
+        verify_branch_witness(&bad).unwrap();
+        assert_eq!(
+            execute_branch(&bad, &mut base, l, &off).unwrap_err(),
+            err("R_IR_CONTROL_WITNESS", ROOT)
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        unchanged(&base, &prior);
+        let mut draft = p.clone();
+        draft.control_witness = None;
+        assert_eq!(
+            execute_branch(&draft, &mut base, l, &off).unwrap_err(),
+            err("R_IR_CONTROL_WITNESS", ROOT)
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        let r = execute_branch(&p, &mut base, l, &off).unwrap();
+        assert!(r.taken_then);
+        assert_eq!(scalar(&base.bindings["Y"], ROOT).unwrap(), 3.);
+        assert_compiler_replay(3);
+        assert_eq!(take_control_issues(), 0);
+    }
 
     #[test]
     fn runtime_a03e0b2a_legacy_v2_inactive_witness() {

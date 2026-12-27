@@ -136,14 +136,7 @@ pub(super) fn compile_pair(source: &str, t: Desc, l: ViewLimits) -> R<ViewPlan> 
     let x = dense_desc(t.dims().1, 1, l.legacy.value, ROOT)?;
     let guards = guard_pair(t, x);
     let linear = compile_signature_version(source, signatures(&guards), l.legacy, 6)?;
-    let mut p = ViewPlan {
-        version: 6,
-        linear,
-        guards,
-        seal: [0; 32],
-    };
-    p.seal = seal(&p);
-    Ok(p)
+    Ok(finish_view_plan(6, linear, guards))
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Event {
@@ -1243,6 +1236,79 @@ pub(crate) use api::run_sparse;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_a03e0b2b1_sparse_view_outer_and_prior_held() {
+        let l = ViewLimits::default();
+        let off = AtomicBool::new(false);
+        let mut base = seed();
+        let prior = base.bindings.clone();
+        let td = desc(&base.bindings["T"], ROOT).unwrap();
+        take_control_issues();
+        take_compiler_observations();
+        take_source_ownership_count();
+        let p = compile_pair("S=sparse_coo_f64(T);Alias=S;Y=spmv(Alias,X);", td, l).unwrap();
+        assert_compiler_issued(1);
+        assert_eq!(take_control_issues(), 1);
+        let q = compile_pair("S=sparse_coo_f64(T);Y=spmv(S,X);Alias=Y;", td, l).unwrap();
+        assert_compiler_issued(1);
+        assert_eq!(take_control_issues(), 1);
+        let mut bad = p.clone();
+        bad.linear = q.linear.clone();
+        bad.seal = seal(&bad);
+        assert_ne!(bad.seal, p.seal);
+        assert_eq!(bad.control_witness, p.control_witness);
+        verify_compiler_witness(&bad.linear).unwrap();
+        verify_views(&bad, &base, l).unwrap();
+        assert_eq!(
+            execute_views(&bad, &mut base, l, &off).unwrap_err(),
+            err("R_IR_CONTROL_WITNESS", ROOT)
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        assert!(prior.iter().all(|(n, v)| Arc::ptr_eq(v, &base.bindings[n])));
+        assert!(base.bindings.keys().eq(prior.keys()));
+        execute_views(&p, &mut base, l, &off).unwrap();
+        assert_compiler_replay(1);
+        assert_eq!(take_control_issues(), 0);
+        let saved = base.bindings.clone();
+        let retained = retained_prior_capacity(&base, l.legacy).unwrap();
+        let b = Budget::new(td, bad.linear.source.len(), l.legacy, CAP).unwrap();
+        let tight = ViewLimits {
+            resident: b.backing + retained - 1,
+            ..l
+        };
+        verify_views(&bad, &base, tight).unwrap();
+        assert_eq!(
+            execute_views(&bad, &mut base, tight, &off).unwrap_err(),
+            err("R_A02_BACKING_LIMIT", ROOT)
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        assert_eq!(
+            execute_views(&bad, &mut base, l, &off).unwrap_err(),
+            err("R_IR_CONTROL_WITNESS", ROOT)
+        );
+        assert_compiler_replay(0);
+        assert_eq!(take_control_issues(), 0);
+        assert!(saved.iter().all(|(n, v)| Arc::ptr_eq(v, &base.bindings[n])));
+        assert!(Arc::ptr_eq(&base.bindings["S"], &base.bindings["Alias"]));
+        let mut alternate = seed();
+        let r = execute_views(&q, &mut alternate, l, &off).unwrap();
+        assert_eq!(r.legacy.kernels, 2);
+        assert_compiler_replay(1);
+        assert_eq!(take_control_issues(), 0);
+        assert!(Arc::ptr_eq(
+            &alternate.bindings["Y"],
+            &alternate.bindings["Alias"]
+        ));
+        assert_eq!(
+            alternate.bindings["Y"]
+                .dense_canonical_f64(l.legacy.value, 24)
+                .unwrap(),
+            [3., 28., 0.]
+        );
+    }
 
     #[test]
     fn runtime_a03e0b2a_sparse_alias_and_prior_held_preflight() {

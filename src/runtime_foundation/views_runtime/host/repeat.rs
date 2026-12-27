@@ -160,6 +160,7 @@ pub struct RepeatPlan {
     entry_caps: Carry,
     closed_caps: Carry,
     seal: [u8; 32],
+    control_witness: Option<[u8; 32]>,
 }
 impl fmt::Debug for RepeatPlan {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -186,8 +187,10 @@ impl RepeatPlan {
             entry_caps: q.entry_caps,
             closed_caps: q.closed_caps,
             seal: [0; 32],
+            control_witness: None,
         };
         p.seal = p.fingerprint();
+        issue_control_witness(&mut p.control_witness, p.seal);
         Ok(p)
     }
     pub fn identity(&self) -> [u8; 32] {
@@ -581,6 +584,7 @@ fn repeat_probed(
     for region in [&p.regions.pre, &p.regions.body, &p.regions.post] {
         verify_compiler_witness(region).map_err(failed)?;
     }
+    verify_control_witness(p.control_witness, p.seal).map_err(failed)?;
     let mut runner = Runner {
         staged: base,
         fixed: &fixed,
@@ -650,6 +654,95 @@ pub fn execute_repeat(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_a03e0b2b1_repeat_coherent_alternate_regions_and_old_priority() {
+        let l = JobLimits::default();
+        let off = AtomicBool::new(false);
+        let v = input(0., vec![4., 8.]);
+        let held = v[2].1.clone();
+        let original = bits(&held);
+        for max in [0u64, 4] {
+            let source = format!("Initial=X;repeat(N,{max});X=cow_set_f64(X,1,1,-0);end;Y=X;");
+            let alternate = source.replace("-0", "-7");
+            take_control_issues();
+            take_compiler_observations();
+            take_source_ownership_count();
+            let mut p = plan(&source);
+            assert_compiler_issued(3);
+            assert_eq!(take_control_issues(), 1);
+            let q = plan(&alternate);
+            assert_compiler_issued(3);
+            assert_eq!(take_control_issues(), 1);
+            let original_outer = p.control_witness;
+            let alternate_id = q.identity();
+            p.regions = q.regions;
+            p.entry_caps = q.entry_caps;
+            p.closed_caps = q.closed_caps;
+            p.seal = p.fingerprint();
+            assert_eq!(p.identity(), alternate_id);
+            assert_eq!(p.control_witness, original_outer);
+            assert_ne!(Some(p.seal), original_outer);
+            for r in [&p.regions.pre, &p.regions.body, &p.regions.post] {
+                verify_compiler_witness(r).unwrap();
+            }
+            let q = p.verify().unwrap();
+            let base = bind_guards(&p.guards, &v, None).unwrap();
+            job_quote(&p, &q, &base, &[], l, 0).unwrap();
+            assert_eq!(
+                execute_repeat(&p, &v, &[], l, &off).unwrap_err(),
+                reject("R_IR_CONTROL_WITNESS", ROOT)
+            );
+            assert_compiler_replay(0);
+            assert_eq!(take_control_issues(), 0);
+            let e = execute_repeat(&p, &input((max + 1) as f64, vec![4., 8.]), &[], l, &off)
+                .unwrap_err();
+            assert_eq!((e.code, e.kernels_started), ("R_A03C_COUNT", 0));
+            assert_compiler_replay(0);
+            assert_eq!(take_control_issues(), 0);
+            let e = execute_repeat(
+                &p,
+                &v,
+                &[],
+                JobLimits {
+                    resident_bytes: 0,
+                    ..l
+                },
+                &off,
+            )
+            .unwrap_err();
+            assert_eq!((e.code, e.kernels_started), ("R_A03C_BACKING_LIMIT", 0));
+            assert_compiler_replay(0);
+            assert_eq!(take_control_issues(), 0);
+            p.regions.meta.max = max + 1;
+            p.seal = p.fingerprint();
+            let old = p.verify().err().unwrap();
+            assert_eq!(old.code, "R_A03C_CAPABILITY");
+            assert_eq!(execute_repeat(&p, &v, &[], l, &off).unwrap_err(), old);
+            assert_compiler_replay(0);
+            assert_eq!(take_control_issues(), 0);
+            let good = plan(&alternate);
+            assert_compiler_issued(3);
+            assert_eq!(take_control_issues(), 1);
+            assert_eq!(good.identity(), alternate_id);
+            let n = usize::from(max > 0);
+            let vals = input(n as f64, vec![4., 8.]);
+            let r = execute_repeat(&good, &vals, &[], l, &off).unwrap();
+            assert_eq!(
+                bits(r.get("Y").unwrap()),
+                if n == 0 {
+                    [4f64.to_bits(), 8f64.to_bits()]
+                } else {
+                    [(-7f64).to_bits(), 8f64.to_bits()]
+                }
+            );
+            assert_eq!(r.receipt.iterations_completed, n as u64);
+            assert_compiler_replay(n + 2);
+            assert_eq!(take_control_issues(), 0);
+            assert!(v[2].1.same_handle(&held));
+            assert_eq!(bits(&v[2].1), original);
+        }
+    }
 
     #[test]
     fn runtime_a03e0b2a_repeat_max_zero_stale_body_preflight() {
