@@ -76,9 +76,11 @@ src/matrix.rs
 src/matrix/contraction.rs
 src/matrix/f3_backend.rs
 src/matrix/f3_ordinary.rs
+src/matrix/factor_native.rs
 src/matrix/factor_v1.rs
 src/matrix/guarded.rs
 src/matrix/projection.rs
+src/matrix/qr_v1.rs
 src/model.rs
 src/model_exchange_cli.rs
 src/numeric.rs
@@ -129,6 +131,7 @@ src/runtime_foundation/views_runtime/csc_proof.rs
 src/runtime_foundation/views_runtime/host.rs
 src/runtime_foundation/views_runtime/host/array_value.rs
 src/runtime_foundation/views_runtime/host/canonical_csc.rs
+src/runtime_foundation/views_runtime/host/factor_native.rs
 src/runtime_foundation/views_runtime/host/factor_v1.rs
 src/runtime_foundation/views_runtime/host/factor_v1/public-table.inc.rs
 src/runtime_foundation/views_runtime/host/factor_v1/tests.rs
@@ -148,6 +151,9 @@ src/runtime_foundation/views_runtime/host/mixed/runtime/observation.rs
 src/runtime_foundation/views_runtime/host/mixed/runtime/observation_tests.rs
 src/runtime_foundation/views_runtime/host/mixed/sealed.rs
 src/runtime_foundation/views_runtime/host/mixed/sealed/tests.rs
+src/runtime_foundation/views_runtime/host/qr_v1.rs
+src/runtime_foundation/views_runtime/host/qr_v1/public_reference_table.inc.rs
+src/runtime_foundation/views_runtime/host/qr_v1/public_reference_tests.rs
 src/runtime_foundation/views_runtime/host/repeat.rs
 src/runtime_foundation/views_runtime/native_branch.rs
 src/runtime_foundation/views_runtime/region_execution.rs

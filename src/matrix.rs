@@ -452,3 +452,8 @@ impl Matrix {
 
 #[cfg(feature = "runtime-factor-experimental")]
 pub(crate) mod factor_v1;
+
+#[cfg(feature = "runtime-qr-experimental")]
+pub(crate) mod factor_native;
+#[cfg(feature = "runtime-qr-experimental")]
+pub(crate) mod qr_v1;

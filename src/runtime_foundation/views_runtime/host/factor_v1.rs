@@ -35,7 +35,7 @@ const _: () = assert!(std::mem::size_of::<DenseArrayDescriptorV1>() <= 256);
 /// Validate raw shape before affine layout, then borrow the full owner once.
 /// The existing array_backing gate proves exact initialized native F64 capacity,
 /// finite storage policy, affine origin/bounds, and injectivity without scanning.
-fn input<'a>(
+#[rustfmt::skip] #[cfg(not(feature = "runtime-qr-experimental"))] fn input<'a>(
     h: &'a Handle,
     expected: Option<u64>,
     square: bool,
@@ -347,3 +347,28 @@ impl DenseLuFactorV1 {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature = "runtime-qr-experimental")]
+fn input<'a>(
+    h: &'a Handle,
+    expected: Option<u64>,
+    square: bool,
+    c: &Context,
+) -> L<(Affine<'a>, DenseArrayDescriptorV1)> {
+    use super::factor_native::{BorrowReason, ShapeRule, borrow_native_matrix};
+    let rule = if square {
+        ShapeRule::Square
+    } else if let Some(k) = expected {
+        ShapeRule::RhsRows(k)
+    } else {
+        return Err(c.admission("R_A04_SHAPE"));
+    };
+    borrow_native_matrix(h, rule).map_err(|r| {
+        c.admission(match r {
+            BorrowReason::Type => "R_A04_TYPE",
+            BorrowReason::Shape => "R_A04_SHAPE",
+            BorrowReason::Layout => "R_A04_LAYOUT",
+            BorrowReason::ResourceOverflow => "R_A04_RESOURCE_OVERFLOW",
+        })
+    })
+}

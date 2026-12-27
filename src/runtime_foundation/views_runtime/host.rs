@@ -2663,3 +2663,8 @@ pub mod mixed_array_v1 {
 
 #[cfg(feature = "runtime-factor-experimental")]
 pub mod factor_v1;
+
+#[cfg(feature = "runtime-qr-experimental")]
+mod factor_native;
+#[cfg(feature = "runtime-qr-experimental")]
+pub mod qr_v1;

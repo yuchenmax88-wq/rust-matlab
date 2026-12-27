@@ -11,6 +11,7 @@ runtime-mixed-host-experimental = ["runtime-foundation-experimental"]
 runtime-mixed-csc-experimental = ["runtime-mixed-host-experimental"]
 runtime-mixed-array-experimental = ["runtime-mixed-csc-experimental"]
 runtime-factor-experimental = ["runtime-mixed-array-experimental"]
+runtime-qr-experimental = ["runtime-factor-experimental"]
 
 [dependencies]
 
@@ -66,3 +67,7 @@ required-features = ["runtime-mixed-array-experimental"]
 [[example]]
 name = "typed_lu_factor"
 required-features = ["runtime-factor-experimental"]
+
+[[example]]
+name = "typed_qr_factor"
+required-features = ["runtime-qr-experimental"]

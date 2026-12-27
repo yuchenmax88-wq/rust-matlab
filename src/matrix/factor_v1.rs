@@ -269,7 +269,7 @@ pub struct LuSolveReceiptV1 {
     pub output_bytes: u64,
     pub solve_numeric_resident_bytes: u64,
 }
-pub(crate) struct Affine<'a> {
+#[rustfmt::skip] #[cfg(not(feature = "runtime-qr-experimental"))] pub(crate) struct Affine<'a> {
     pub owner: &'a [f64],
     pub rows: usize,
     pub cols: usize,
@@ -523,7 +523,7 @@ pub(crate) fn solve_price(
         poll,
     })
 }
-impl Affine<'_> {
+#[rustfmt::skip] #[cfg(not(feature = "runtime-qr-experimental"))] impl Affine<'_> {
     fn get(&self, i: usize, j: usize, c: &Context, phase: LuPhaseV1, coords: Coords) -> L<f64> {
         let v = (i as i128)
             .checked_mul(i128::from(self.strides[0]))
@@ -539,7 +539,7 @@ impl Affine<'_> {
             .ok_or_else(|| c.error("R_A04_LAYOUT", phase, coords, None, None))
     }
 }
-fn reserve<T>(n: usize, c: &Context, phase: LuPhaseV1) -> L<Vec<T>> {
+#[rustfmt::skip] #[cfg(not(feature = "runtime-qr-experimental"))] fn reserve<T>(n: usize, c: &Context, phase: LuPhaseV1) -> L<Vec<T>> {
     let coords = Coords::default();
     let mut v = Vec::new();
     v.try_reserve_exact(n)
@@ -549,7 +549,7 @@ fn reserve<T>(n: usize, c: &Context, phase: LuPhaseV1) -> L<Vec<T>> {
     }
     Ok(v)
 }
-fn scan(
+#[rustfmt::skip] #[cfg(not(feature = "runtime-qr-experimental"))] fn scan(
     a: &Affine<'_>,
     c: &mut Context,
     poll: &mut impl FnMut(LuPhaseV1, Coords) -> bool,
@@ -585,7 +585,7 @@ fn scan(
     }
     Ok(())
 }
-fn normalized(
+#[rustfmt::skip] #[cfg(not(feature = "runtime-qr-experimental"))] fn normalized(
     v: f64,
     scale: f64,
     c: &Context,
@@ -1024,4 +1024,97 @@ pub(crate) fn solve_kernel(
         return Err(c.error("R_A04_CAPACITY", BeforeAdopt, Coords::default(), None, None));
     }
     Ok(x)
+}
+
+#[cfg(feature = "runtime-qr-experimental")]
+pub(crate) use super::factor_native::NativeAffine as Affine;
+#[cfg(feature = "runtime-qr-experimental")]
+impl Affine<'_> {
+    fn get(&self, i: usize, j: usize, c: &Context, phase: LuPhaseV1, coords: Coords) -> L<f64> {
+        self.read(i, j)
+            .ok_or_else(|| c.error("R_A04_LAYOUT", phase, coords, None, None))
+    }
+}
+#[cfg(feature = "runtime-qr-experimental")]
+fn reserve<T>(n: usize, c: &Context, phase: LuPhaseV1) -> L<Vec<T>> {
+    use super::factor_native::{ReserveError, exact_reserve};
+    exact_reserve(n).map_err(|e| {
+        c.error(
+            match e {
+                ReserveError::Alloc => "R_A04_ALLOC",
+                ReserveError::Capacity => "R_A04_CAPACITY",
+            },
+            phase,
+            Coords::default(),
+            Some("allocate"),
+            None,
+        )
+    })
+}
+#[cfg(feature = "runtime-qr-experimental")]
+fn scan(
+    a: &Affine<'_>,
+    c: &mut Context,
+    poll: &mut impl FnMut(LuPhaseV1, Coords) -> bool,
+) -> L<()> {
+    use super::factor_native::{ScanEvent, scan_owner};
+    scan_owner(a, c, |c, event| match event {
+        ScanEvent::Chunk(start) => c.poll(
+            LuPhaseV1::ScanChunk,
+            Coords {
+                physical_word: Some(start as u64),
+                ..Coords::default()
+            },
+            poll,
+        ),
+        ScanEvent::Word {
+            index,
+            bits,
+            finite,
+        } => {
+            let code = match &mut c.counts {
+                LuCountsPrefixV1::Factor(x) => {
+                    x.full_source_scan_words += 1;
+                    "R_A04_A_NONFINITE"
+                }
+                LuCountsPrefixV1::Solve(x) => {
+                    x.full_rhs_scan_words += 1;
+                    "R_A04_B_NONFINITE"
+                }
+            };
+            if finite {
+                Ok(())
+            } else {
+                Err(c.error(
+                    code,
+                    LuPhaseV1::ScanChunk,
+                    Coords {
+                        physical_word: Some(index as u64),
+                        ..Coords::default()
+                    },
+                    Some("scan"),
+                    Some(bits),
+                ))
+            }
+        }
+    })
+}
+#[cfg(feature = "runtime-qr-experimental")]
+fn normalized(
+    v: f64,
+    scale: f64,
+    c: &Context,
+    phase: LuPhaseV1,
+    coords: Coords,
+    nonfinite: &'static str,
+    erasure: &'static str,
+) -> L<f64> {
+    use super::factor_native::{NormError, normalize};
+    normalize(v, scale).map_err(|e| {
+        let (code, bits) = match e {
+            NormError::NonFinite(w) => (nonfinite, w),
+            NormError::Erasure(w) => (erasure, w),
+        };
+        c.error(code, phase, coords, Some("divide_scale"), Some(bits))
+    })
 }

@@ -30,10 +30,11 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 可下载版本 | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，预发行，不是正式版。 |
-| 最近完整 GitHub 验收点 | [`0fcffa6`](https://github.com/yuchenmax88-wq/rust-matlab/commit/0fcffa655b352d9d01f812c4ff46fed1a1aeb377)：A01-02 原生 N 维数组，Linux/Windows 14 项 CI 全通过。[默认 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52160590820) · [可选 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52160591159)。 |
+| 最近完整 GitHub 验收点 | [`7575410`](https://github.com/yuchenmax88-wq/rust-matlab/commit/7575410573cab33d6566aee95b4597aab02ff4cc)：原生 LU 分解复用证据及跨平台传输修复，Linux/Windows 16 项 CI 全通过。[默认 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52166995144) · [可选 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52166995082)。 |
+| **可复用原生最小二乘 QR** | A04-02 可选列主元 Householder QR：数值满列秩、原生 F64 数组、紧凑可复用分解、多右端与 X/残差原子输出。Linux 844/0/2；101 组独立数值、10 万行合成拟合及 NIST Longley 汇总对照；648 次取消、12 项旧制品精确回归。[范围和复跑](docs/NV-A04-02-QR.md#中文说明)。新增 Linux/Windows CI，非 MATLAB 性能对照。 |
 | **实测 LU 分解复用** | A04-01b：同一普通 F64 内核、单核、31 组配对。128 阶/8 右端 **7.56 倍**、256 阶/16 右端 **14.89 倍**中位配对加速，相对于重复分解，输出逐位一致。非 MATLAB 对比。[实际证据及复跑](docs/NV-A04-01b-LU-PERFORMANCE.md#中文说明)。 |
-| **最新可复用原生 LU 因子** | A04-01a 可选 Rust 接口：分解一次，使用不可变因子及已有原生数组 Handle 进行多个右端求解。受检仿射输入、资源准入、事务恢复。Linux 842 项通过、0 失败、2 忽略，独立原始数值及规模对照已完成。[实现、证据与复跑](docs/NV-A04-01-LU.md#中文说明)。[分解复用实测](docs/NV-A04-01b-LU-PERFORMANCE.md#中文说明)。Windows 原生 841/0/2；可移植校验修复待 CI。 |
-| **最新统一 N 维数组运行时** | A01-02 可选 Rust 宿主：1～8 维有限 F64 原生数组、有符号步幅借用切片与置换、严格重塑及显式物化，共用类型编译器、虚拟机、分支/循环/函数调度。Linux 838 项通过、0 失败、2 忽略，独立验证原始数值、布局、拥有者及回滚；发布后新增两平台 CI。[实现、证据与复跑](docs/NV-A01-02-ARRAY-MIXED.md#中文说明)。 |
+| **最新可复用原生 LU 因子** | A04-01a 可选 Rust 接口：分解一次，使用不可变因子及已有原生数组 Handle 进行多个右端求解。受检仿射输入、资源准入、事务恢复。Linux 842 项通过、0 失败、2 忽略，独立原始数值及规模对照已完成。[实现、证据与复跑](docs/NV-A04-01-LU.md#中文说明)。[分解复用实测](docs/NV-A04-01b-LU-PERFORMANCE.md#中文说明)。Windows 原生 841/0/2；可移植校验修复经 Linux/Windows CI 双平台验证。 |
+| **最新统一 N 维数组运行时** | A01-02 可选 Rust 宿主：1～8 维有限 F64 原生数组、有符号步幅借用切片与置换、严格重塑及显式物化，共用类型编译器、虚拟机、分支/循环/函数调度。Linux 838 项通过、0 失败、2 忽略，独立验证原始数值、布局、拥有者及回滚；Linux/Windows CI 已通过。[实现、证据与复跑](docs/NV-A01-02-ARRAY-MIXED.md#中文说明)。 |
 | **最新统一稀疏运行时** | A02-02 可选 Rust 宿主：规范 CSC 直接进入同一类型化分支、循环、函数及原生 SpMV，支持共享底层和连续右端列视图。Linux 827 项通过、零失败、两项忽略；独立原始数值位、所有权、拒绝和回滚验证通过。新增 Linux/Windows CI，未改变 RC 或宣称通用稀疏求解。[实现、证据与复跑](docs/NV-A02-02-MIXED-CSC.md#中文说明)。 |
 | 最新实验源码能力 | NV-A01-01 显式 `--plan cow-v1`：有限二维 F64 写时复制，整矩阵别名零载荷复制，独立列写入只复制该列；旧 `calc` 与 v4 保持。Linux 及 Windows 独立 CLI 对照与八项 CI 均通过。[实验契约](docs/NV-A01-COW.md) |
 | 新增原生稀疏实验 | NV-A02-01 显式 `--plan sparse-replay-v1`，COO→CSC 后进行稀疏乘向量、同一计划两次重绑。独立 Linux 合成对照已验证 100,000×100,000 逻辑稀疏对角矩阵（仅 10 万非零项）和逐位输出，未扩大原工作量预算；Linux 和 Windows CI 的原生发行构建逐位对照均通过；[适用范围与复跑](docs/NV-A02-SPARSE.md#中文说明)。 |
