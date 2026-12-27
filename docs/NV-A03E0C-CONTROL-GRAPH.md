@@ -1,5 +1,7 @@
 # Numveris / RUAT · E0c typed control graph and scheduler
 
+> **2026-12-27 gate update:** [C6a static mixed qualification](NV-A03E0C-C6A-STATIC-MIXED.md) has passed its bounded static tests and independently derived abstract resource checks. This does not change the shared C5 production driver or prove C6b mixed execution, actual runtime traces, or C6c cancellation/rollback. C7 remains closed.
+
 **Independent architecture review · 27 December 2026 UTC · proposed engineering design · no implementation or release decision**
 
 English primary edition · [简体中文全文](NV-A03E0C-CONTROL-GRAPH.zh-CN.md)

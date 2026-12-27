@@ -1,5 +1,7 @@
 # Numveris / RUAT · E0c 类型化控制图与调度器
 
+> **2026-12-27 门禁进展：** [C6a 混合控制静态资格验证](NV-A03E0C-C6A-STATIC-MIXED.md#中文说明) 已通过受限静态测试与独立抽象资源校核。未改变 C5 生产调度器，不代表 C6b 真实混合执行、实际轨迹或 C6c 取消回滚已验证，C7 仍关闭。
+
 **独立架构审计 · 2026 年 12 月 27 日 UTC · 拟议工程设计 · 未实施，未作发布决定**
 
 [English primary edition](NV-A03E0C-CONTROL-GRAPH.md) · 简体中文全文
