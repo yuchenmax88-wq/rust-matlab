@@ -582,12 +582,30 @@ struct Inst {
 #[derive(Clone, Debug)]
 struct Plan {
     version: u32,
-    source: String,
+    source: Arc<str>,
     source_digest: [u8; 32],
     seal: [u8; 32],
     inputs: Vec<(String, Desc)>,
     inst: Vec<Inst>,
     binds: Vec<(String, usize)>,
+}
+// Immutable raw source payload. Each independent compile root owns one copy;
+// static child Plans clone this Arc, but all verifiers still check raw bytes.
+fn own_source(source: &str) -> (Arc<str>, [u8; 32]) {
+    #[cfg(test)]
+    SOURCE_OWNERSHIP_COUNT.with(|n| n.set(n.get() + 1));
+    (
+        Arc::<str>::from(source),
+        crate::content_digest::sha256_direct(source.as_bytes()),
+    )
+}
+#[cfg(test)]
+thread_local! {
+    static SOURCE_OWNERSHIP_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+#[cfg(test)]
+fn take_source_ownership_count() -> usize {
+    SOURCE_OWNERSHIP_COUNT.with(|n| n.take())
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Cost {
@@ -1259,10 +1277,11 @@ fn compile_ast_version(
     l: Limits,
     version: u32,
 ) -> R<Plan> {
+    let (source, source_digest) = own_source(source);
     let plan = Plan {
         version,
-        source: source.to_owned(),
-        source_digest: crate::content_digest::sha256_direct(source.as_bytes()),
+        source,
+        source_digest,
         seal: [0; 32],
         inputs,
         inst: vec![],
@@ -2078,4 +2097,151 @@ fn runtime_r21_legacy_nnz_cap_is_static_even_under_wider_value_policy() {
     println!(
         "RUNTIME_R21 stores valid CSC nnz=300001 under explicit Value policy; legacy CSR request rejected during compilation, zero kernels"
     );
+}
+#[cfg(test)]
+mod source_ownership_tests {
+    use super::*;
+    use std::fmt::Write;
+    pub(super) const CAP_BYTES: usize = 128 * 1024;
+    pub(super) fn padded(body: &str, eol: &str) -> String {
+        let prefix = "% public synthetic comment ";
+        let body = body.replace('\n', eol);
+        let n = CAP_BYTES - prefix.len() - eol.len() - body.len();
+        let mut src = String::with_capacity(CAP_BYTES);
+        src.push_str(prefix);
+        src.extend(std::iter::repeat_n('q', n));
+        src.push_str(eol);
+        src.push_str(&body);
+        assert_eq!(src.len(), CAP_BYTES);
+        src
+    }
+    pub(super) fn hex(bytes: [u8; 32]) -> String {
+        let mut s = String::with_capacity(64);
+        for b in bytes {
+            write!(&mut s, "{b:02x}").unwrap();
+        }
+        s
+    }
+    pub(super) fn unit(root: &Arc<str>, plans: &[&Plan], expected: &str) {
+        assert_eq!(root.as_ref(), expected);
+        let digest = crate::content_digest::sha256_direct(expected.as_bytes());
+        // Count actual distinct live text pointers, not Arc reference count or RSS.
+        let mut pointers = BTreeMap::from([(root.as_ptr(), root.len())]);
+        for p in plans {
+            assert!(Arc::ptr_eq(root, &p.source));
+            assert_eq!(p.source.as_ptr(), root.as_ptr());
+            assert_eq!(p.source.as_ref(), expected);
+            assert_eq!(p.source_digest, digest);
+            for i in &p.inst {
+                assert_eq!(
+                    &p.source[i.span.start..i.span.end],
+                    &expected[i.span.start..i.span.end]
+                );
+            }
+            pointers.insert(p.source.as_ptr(), p.source.len());
+        }
+        assert_eq!(pointers.len(), 1);
+        assert_eq!(pointers.values().sum::<usize>(), expected.len());
+    }
+    #[test]
+    fn runtime_a03e0b1_linear_source_owner_clone_and_independent_compiles() {
+        let l = Limits::default();
+        let sparse_inputs = vec![
+            (
+                "T".into(),
+                Desc {
+                    kind: Kind::CooF64,
+                    shape: Shape::new(&[3, 3], l.value).unwrap(),
+                    nnz: 2,
+                },
+            ),
+            (
+                "X".into(),
+                Desc {
+                    kind: Kind::DenseF64,
+                    shape: Shape::new(&[3, 1], l.value).unwrap(),
+                    nnz: 0,
+                },
+            ),
+        ];
+        for (version, body, inputs) in [
+            (1, "A=[1,2;3,4];B=A;\n", vec![]),
+            (4, "A=[1,2;3,4];B=gemm_f64(A,[2;3]);\n", vec![]),
+            (5, "A=[1,2;3,4];B=cow_set_f64(A,1,2,-0);\n", vec![]),
+            (
+                6,
+                "S=sparse_coo_f64(T);Alias=S;Y=spmv(Alias,X);\n",
+                sparse_inputs,
+            ),
+            (7, "A=[1,2;3,4];B=gemm_f64(A,[2;3]);\n", vec![]),
+        ] {
+            let raw = padded(body, "\n");
+            let mut caller = raw.clone();
+            take_source_ownership_count();
+            let p = compile_signature_version(&caller, inputs.clone(), l, version).unwrap();
+            assert_eq!(take_source_ownership_count(), 1);
+            caller.clear();
+            caller.push_str("replaced caller");
+            drop(caller);
+            unit(&p.source, &[&p], &raw);
+            let q = compile_signature_version(&raw, inputs.clone(), l, version).unwrap();
+            assert_eq!(take_source_ownership_count(), 1);
+            assert!(!Arc::ptr_eq(&p.source, &q.source));
+            assert_ne!(p.source.as_ptr(), q.source.as_ptr());
+            assert_eq!((p.source_digest, p.seal), (q.source_digest, q.seal));
+            unit(&q.source, &[&q], &raw);
+            let mut alternate = p.clone();
+            alternate.source = Arc::clone(&q.source); // legitimate independent same-byte payload
+            verify_signature_version(&alternate, &inputs, l, version).unwrap();
+            assert_eq!(take_source_ownership_count(), 0);
+            let mut stale = p.clone();
+            let mut changed = raw.clone();
+            changed.replace_range(0..1, " ");
+            stale.source = Arc::<str>::from(changed.as_str());
+            assert_eq!(
+                verify_signature_version(&stale, &inputs, l, version)
+                    .unwrap_err()
+                    .kind,
+                "R_PLAN_IDENTITY"
+            );
+            let weak = Arc::downgrade(&p.source);
+            let cloned = p.clone();
+            drop(p);
+            assert!(weak.upgrade().is_some());
+            drop(cloned);
+            assert!(weak.upgrade().is_none());
+            assert_eq!(q.source.as_ref(), raw);
+            if version == 1 {
+                let mut base = Session::default();
+                execute(&q, &mut base, l).unwrap();
+                assert_eq!(
+                    base.bindings["B"].dense_f64_at(&[1, 1]).unwrap().to_bits(),
+                    4f64.to_bits()
+                );
+                assert_eq!(take_source_ownership_count(), 0);
+            }
+        }
+        let p = compile_ast_version("", vec![], vec![], l, 7).unwrap();
+        let q = compile_ast_version("", vec![], vec![], l, 7).unwrap();
+        assert_eq!(take_source_ownership_count(), 2);
+        unit(&p.source, &[&p], "");
+        assert!(!Arc::ptr_eq(&p.source, &q.source));
+        assert_eq!((p.source_digest, p.seal), (q.source_digest, q.seal));
+        let weak = Arc::downgrade(&p.source);
+        drop(p);
+        assert!(weak.upgrade().is_none());
+    }
+    #[test]
+    fn runtime_a03e0b1_linear_invalid_lex_never_owns_source() {
+        let l = Limits::default();
+        let large = format!("{}q", padded("A=1;\n", "\n"));
+        for bad in [large.as_str(), "A=1;% 非 ASCII\n"] {
+            take_source_ownership_count();
+            assert_eq!(
+                compile_signature_version(bad, vec![], l, 4).unwrap_err(),
+                err("R_SOURCE", ROOT)
+            );
+            assert_eq!(take_source_ownership_count(), 0);
+        }
+    }
 }

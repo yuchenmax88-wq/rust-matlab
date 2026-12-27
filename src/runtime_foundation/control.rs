@@ -6,7 +6,7 @@ pub(super) type Sig = BTreeMap<String, Desc>;
 #[derive(Clone, Debug)]
 pub(super) struct BranchPlan {
     pub(super) version: u32,
-    pub(super) source: String,
+    pub(super) source: Arc<str>,
     pub(super) source_digest: [u8; 32],
     pub(super) seal: [u8; 32],
     pub(super) pre: Plan,
@@ -125,7 +125,8 @@ fn session_sig(s: &Session) -> R<Sig> {
         .collect()
 }
 fn region(
-    source: &str,
+    source: &Arc<str>,
+    source_digest: [u8; 32],
     inputs: &Sig,
     body: Vec<Stmt>,
     pred: Option<(Expr, Expr)>,
@@ -140,8 +141,8 @@ fn region(
         env: BTreeMap::new(),
         plan: Plan {
             version,
-            source: source.to_owned(),
-            source_digest: crate::content_digest::sha256_direct(source.as_bytes()),
+            source: Arc::clone(source),
+            source_digest,
             seal: [0; 32],
             inputs: vector(inputs),
             inst: vec![],
@@ -309,8 +310,13 @@ pub(super) fn compile_branch_regions(
         }
     }
     let region_version = if version == 7 { 7 } else { 1 };
+    if inputs.len() > 128 {
+        return Err(err("R_BINDINGS", ROOT));
+    }
+    let (source, source_digest) = own_source(source);
     let (pre, pred) = region(
-        source,
+        &source,
+        source_digest,
         &inputs,
         a.pre,
         Some((a.left, a.right)),
@@ -319,14 +325,38 @@ pub(super) fn compile_branch_regions(
     )?;
     let (left, right) = pred.ok_or(err("R2_PREDICATE", a.span))?;
     let input = output(&pre)?;
-    let (yes, _) = region(source, &input, a.yes, None, l, region_version)?;
-    let (no, _) = region(source, &input, a.no, None, l, region_version)?;
+    let (yes, _) = region(
+        &source,
+        source_digest,
+        &input,
+        a.yes,
+        None,
+        l,
+        region_version,
+    )?;
+    let (no, _) = region(
+        &source,
+        source_digest,
+        &input,
+        a.no,
+        None,
+        l,
+        region_version,
+    )?;
     let join = joined(&output(&yes)?, &output(&no)?, l, a.span)?;
-    let (post, _) = region(source, &join, a.post, None, l, region_version)?;
+    let (post, _) = region(
+        &source,
+        source_digest,
+        &join,
+        a.post,
+        None,
+        l,
+        region_version,
+    )?;
     let mut p = BranchPlan {
         version,
-        source: source.to_owned(),
-        source_digest: crate::content_digest::sha256_direct(source.as_bytes()),
+        source,
+        source_digest,
         seal: [0; 32],
         pre,
         yes,
@@ -895,7 +925,7 @@ fn parse_repeat(source: &str) -> R<RepeatAst> {
 #[cfg(feature = "runtime-foundation-experimental")]
 #[derive(Clone, Debug)]
 pub(super) struct RepeatRegions {
-    pub(super) source: String,
+    pub(super) source: Arc<str>,
     pub(super) source_digest: [u8; 32],
     pub(super) meta: RepeatMeta,
     pub(super) pre: Plan,
@@ -908,14 +938,18 @@ pub(super) fn compile_repeat_regions(source: &str, inputs: &Sig, l: Limits) -> R
     if !inputs.get(&a.meta.count).copied().is_some_and(scalar_desc) {
         return Err(err("R_A03C_COUNT", a.meta.count_span));
     }
-    let (pre, _) = region(source, inputs, a.pre, None, l, 7)?;
+    if inputs.len() > 128 {
+        return Err(err("R_BINDINGS", ROOT));
+    }
+    let (source, source_digest) = own_source(source);
+    let (pre, _) = region(&source, source_digest, inputs, a.pre, None, l, 7)?;
     let entry = output(&pre)?;
-    let (body, _) = region(source, &entry, a.body, None, l, 7)?;
+    let (body, _) = region(&source, source_digest, &entry, a.body, None, l, 7)?;
     // Post uses loop-entry descriptors, including zero-trip. Verify each body bind separately below.
-    let (post, _) = region(source, &entry, a.post, None, l, 7)?;
+    let (post, _) = region(&source, source_digest, &entry, a.post, None, l, 7)?;
     let r = RepeatRegions {
-        source: source.to_owned(),
-        source_digest: crate::content_digest::sha256_direct(source.as_bytes()),
+        source,
+        source_digest,
         meta: a.meta,
         pre,
         body,
@@ -1247,12 +1281,264 @@ pub(super) fn function_graph(a: &FunctionAst) -> R<(usize, usize)> {
 }
 #[cfg(feature = "runtime-foundation-experimental")]
 pub(super) fn compile_function_region(
-    source: &str,
+    source: &Arc<str>,
+    source_digest: [u8; 32],
     sig: &Sig,
     stmts: Vec<Stmt>,
     l: Limits,
 ) -> R<Plan> {
-    let (p, _) = region(source, sig, stmts, None, l, 7)?;
+    let (p, _) = region(source, source_digest, sig, stmts, None, l, 7)?;
     verify_signature_version(&p, &vector(sig), l, 7)?;
     Ok(p)
+}
+#[cfg(test)]
+mod source_ownership_control_tests {
+    use super::*;
+    use crate::runtime_foundation::source_ownership_tests::{hex, padded, unit};
+    const PUBLIC_BODY: &str =
+        " \tA=[1,2;3,4];\nN=1;\nif lt(N,2);\nC=A(:,2);\nelse;\nC=A(:,1);\nend;\nY=C;\n";
+    fn regions(p: &BranchPlan) -> [&Plan; 4] {
+        [&p.pre, &p.yes, &p.no, &p.post]
+    }
+    #[test]
+    fn runtime_a03e0b1_branch_source_owners_frozen_lf_and_raw_crlf() {
+        let l = Limits::default();
+        let mut seals = Vec::new();
+        for (eol, digest) in [
+            (
+                "\n",
+                "89c3002892e527a6a50c28a7452d64b969b56dae192c3d9544c7f448cce1a7e6",
+            ),
+            (
+                "\r\n",
+                "fb763fb91e3a58b46d9c6393281abb853ca917ab2ef70f2fc79575bb78bef617",
+            ),
+        ] {
+            let raw = padded(PUBLIC_BODY, eol);
+            let mut caller = raw.clone();
+            take_source_ownership_count();
+            let p = compile_branch_regions(&caller, Sig::new(), l, 7).unwrap();
+            assert_eq!(take_source_ownership_count(), 1);
+            caller.clear();
+            caller.push_str("caller overwritten");
+            drop(caller);
+            unit(&p.source, &regions(&p), &raw);
+            assert_eq!(hex(p.source_digest), digest);
+            assert_eq!(&p.source[p.span.start..p.span.end], "lt(N,2)");
+            assert_eq!((p.left, p.right), (1, 2));
+            for part in regions(&p) {
+                verify_signature_version(part, &part.inputs, l, 7).unwrap();
+            }
+            if eol == "\n" {
+                assert_eq!(
+                    hex(p.seal),
+                    "c8313aced3120a98abf8d8b708eb84bc80d102eb36cc6c6098ac9f2023190bf6"
+                );
+                let old = [
+                    "c86858d06e09e7e706a41aa6477705072076626dc5d81912308cc354eab9f28b",
+                    "151b479e03c8dfa26d3bdff0376117609661f9dbb0c4080c14a7a9010ccd941b",
+                    "d70754eee42c681384d5816d39830d50a75f3c23329edf7d471d03da7a0b4d24",
+                    "41e01b7edb136ce2a5d950ee551c04a028215b74af99a6f1bce59111867beb4e",
+                ];
+                for (r, s) in regions(&p).into_iter().zip(old) {
+                    assert_eq!(hex(r.seal), s);
+                }
+                assert_eq!(
+                    p.span,
+                    Span {
+                        start: 131027,
+                        end: 131034
+                    }
+                );
+                assert_eq!(
+                    p.pre
+                        .inst
+                        .iter()
+                        .map(|i| (i.span.start, i.span.end))
+                        .collect::<Vec<_>>(),
+                    [(131008, 131017), (131021, 131022), (131032, 131033)]
+                );
+                assert_eq!(
+                    p.yes
+                        .inst
+                        .iter()
+                        .map(|i| (i.span.start, i.span.end))
+                        .collect::<Vec<_>>(),
+                    [(0, 0), (0, 0), (131038, 131044)]
+                );
+                assert_eq!(
+                    p.no.inst
+                        .iter()
+                        .map(|i| (i.span.start, i.span.end))
+                        .collect::<Vec<_>>(),
+                    [(0, 0), (0, 0), (131054, 131060)]
+                );
+                assert!(p.post.inst.iter().all(|i| i.span == ROOT));
+                assert_eq!(p.post.inst.len(), 3);
+            }
+            seals.push(p.seal);
+            let q = compile_branch_regions(&raw, Sig::new(), l, 7).unwrap();
+            assert_eq!(take_source_ownership_count(), 1);
+            assert!(!Arc::ptr_eq(&p.source, &q.source));
+            assert_ne!(p.source.as_ptr(), q.source.as_ptr());
+            assert_eq!((p.seal, p.source_digest), (q.seal, q.source_digest));
+            unit(&q.source, &regions(&q), &raw);
+            let weak = Arc::downgrade(&p.source);
+            let child = p.yes.clone();
+            let parent = p.clone();
+            drop(p);
+            drop(parent);
+            assert!(weak.upgrade().is_some());
+            drop(child);
+            assert!(weak.upgrade().is_none());
+            assert_eq!(take_source_ownership_count(), 0);
+        }
+        assert_ne!(seals[0], seals[1]);
+        for bad in [
+            format!("{}q", padded(PUBLIC_BODY, "\n")),
+            "if lt(0,1);Y=2;else;Y=4;end; % 非 ASCII".to_owned(),
+        ] {
+            take_source_ownership_count();
+            assert_eq!(
+                compile_branch_regions(&bad, Sig::new(), l, 7).unwrap_err(),
+                err("R_SOURCE", ROOT)
+            );
+            assert_eq!(take_source_ownership_count(), 0);
+        }
+    }
+    #[test]
+    fn runtime_a03e0b1_v2_content_equality_and_real_replay() {
+        let l = Limits::default();
+        let mk = |x: f64| Session {
+            bindings: BTreeMap::from([(
+                "N".into(),
+                Arc::new(
+                    Value::from_owned_dense_f64(
+                        Shape::new(&[1, 1], l.value).unwrap(),
+                        vec![x],
+                        l.value,
+                    )
+                    .unwrap(),
+                ),
+            )]),
+        };
+        let raw = padded(
+            "A=[1,2;3,4];\nif lt(N,2);\nC=A(:,2);\nelse;\nC=A(:,1);\nend;\nY=C;\n",
+            "\r\n",
+        );
+        take_source_ownership_count();
+        let p = compile_branch(&raw, &mk(1.), l).unwrap();
+        assert_eq!(take_source_ownership_count(), 1);
+        assert_eq!(p.version, 2);
+        unit(&p.source, &regions(&p), &raw);
+        let q = compile_branch(&raw, &mk(2.), l).unwrap();
+        assert_eq!(take_source_ownership_count(), 1);
+        assert_eq!(p.seal, q.seal);
+        assert!(!Arc::ptr_eq(&p.source, &q.source));
+        let mut split = p.clone();
+        split.yes.source = Arc::clone(&q.source); // same bytes, separately owned, no admission tightening
+        assert!(!Arc::ptr_eq(&split.source, &split.yes.source));
+        for (n, expected) in [(1., [2., 4.]), (2., [1., 3.])] {
+            let mut base = mk(n);
+            let r = execute_branch(&split, &mut base, l, &AtomicBool::new(false)).unwrap();
+            assert_eq!(r.taken_then, n < 2.);
+            assert_eq!(
+                base.bindings["Y"].dense_canonical_f64(l.value, 16).unwrap(),
+                expected
+            );
+            assert_eq!(take_source_ownership_count(), 0);
+        }
+        let weak = Arc::downgrade(&p.source);
+        drop(p);
+        assert!(weak.upgrade().is_some());
+        drop(split);
+        assert!(weak.upgrade().is_none());
+    }
+    #[cfg(feature = "runtime-foundation-experimental")]
+    #[test]
+    fn runtime_a03e0b1_repeat_source_owners_and_real_zero_nonzero_replay() {
+        use crate::runtime_foundation::host::{
+            Handle, InputSpec, JobLimits, RepeatPlan, execute_repeat,
+        };
+        let l = Limits::default();
+        let d = Desc {
+            kind: Kind::DenseF64,
+            shape: Shape::new(&[1, 1], l.value).unwrap(),
+            nnz: 0,
+        };
+        let sig = Sig::from([("M".into(), d), ("N".into(), d), ("X".into(), d)]);
+        let raw = padded(
+            "Saved=X;\nrepeat(N,4)\nX=gemm_f64(M,X);\nend\nY=X;\n",
+            "\r\n",
+        );
+        let mut caller = raw.clone();
+        take_source_ownership_count();
+        let p = compile_repeat_regions(&caller, &sig, l).unwrap();
+        assert_eq!(take_source_ownership_count(), 1);
+        caller.clear();
+        caller.push_str("changed caller");
+        drop(caller);
+        unit(&p.source, &[&p.pre, &p.body, &p.post], &raw);
+        assert_eq!(
+            &p.source[p.meta.count_span.start..p.meta.count_span.end],
+            "N"
+        );
+        assert_eq!(&p.source[p.meta.max_span.start..p.meta.max_span.end], "4");
+        let q = compile_repeat_regions(&raw, &sig, l).unwrap();
+        assert_eq!(take_source_ownership_count(), 1);
+        assert!(!Arc::ptr_eq(&p.source, &q.source));
+        assert_ne!(p.source.as_ptr(), q.source.as_ptr());
+        assert_eq!(
+            (p.source_digest, p.pre.seal, p.body.seal, p.post.seal),
+            (q.source_digest, q.pre.seal, q.body.seal, q.post.seal)
+        );
+        let mut split = p.clone();
+        split.body.source = Arc::clone(&q.source);
+        verify_repeat_source(&split, &sig).unwrap();
+        let weak = Arc::downgrade(&p.source);
+        let child = p.body.clone();
+        drop(p);
+        drop(split);
+        assert!(weak.upgrade().is_some());
+        drop(child);
+        assert!(weak.upgrade().is_none());
+        let specs = [
+            InputSpec::dense("M", [1, 1], 8, false),
+            InputSpec::dense("N", [1, 1], 8, false),
+            InputSpec::dense("X", [1, 1], 8, false),
+        ];
+        let hp = RepeatPlan::compile(&raw, &specs).unwrap();
+        assert_eq!(take_source_ownership_count(), 1);
+        let frozen = hp.identity();
+        assert_eq!(hp.source_sha256(), q.source_digest);
+        for (n, expected) in [(0., 3.), (3., 24.)] {
+            let input = vec![
+                ("M".into(), Handle::dense([1, 1], vec![2.]).unwrap()),
+                ("N".into(), Handle::dense([1, 1], vec![n]).unwrap()),
+                ("X".into(), Handle::dense([1, 1], vec![3.]).unwrap()),
+            ];
+            let r = execute_repeat(
+                &hp,
+                &input,
+                &[],
+                JobLimits::default(),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            assert_eq!(r.get("Y").unwrap().as_f64().unwrap(), [expected]);
+            assert_eq!(r.receipt.total_kernels, n as usize);
+            assert_eq!(hp.identity(), frozen);
+            assert_eq!(take_source_ownership_count(), 0);
+        }
+        for bad in [
+            format!("{raw}q"),
+            "repeat(N,1);X=M;end; % 非 ASCII".to_owned(),
+        ] {
+            assert_eq!(
+                compile_repeat_regions(&bad, &sig, l).unwrap_err(),
+                err("R_SOURCE", ROOT)
+            );
+            assert_eq!(take_source_ownership_count(), 0);
+        }
+    }
 }

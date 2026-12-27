@@ -172,7 +172,8 @@ fn call_output(
     check_sig(current)
 }
 fn compile_frame(
-    source: &str,
+    source: &Arc<str>,
+    digest: [u8; 32],
     ast: &FunctionAst,
     items: &[FunctionChunk],
     entry: Sig,
@@ -186,6 +187,7 @@ fn compile_frame(
             FunctionChunk::Region { span, stmts } => {
                 let p = control::compile_function_region(
                     source,
+                    digest,
                     &current,
                     stmts.clone(),
                     Limits::default(),
@@ -205,7 +207,7 @@ fn compile_frame(
                     .ok_or_else(|| reject("R_A03D_CALL", c.span))?;
                 let sig = formal_sig(header, c, &current)?;
                 if !done.contains_key(&c.callee) {
-                    let frame = compile_frame(source, ast, body, sig.clone(), done)?;
+                    let frame = compile_frame(source, digest, ast, body, sig.clone(), done)?;
                     done.insert(c.callee.clone(), frame);
                 }
                 let child = &done[&c.callee];
@@ -240,7 +242,7 @@ impl FrameVerifier<'_> {
         if p.inst.len() > 4096
             || p.binds.len() > 512
             || p.version != 7
-            || p.source != self.source
+            || p.source.as_ref() != self.source
             || p.source_digest != self.digest
             || p.seal != fingerprint(p)
             || p.inputs != control::vector(current)
@@ -570,7 +572,7 @@ fn frame_identity(f: &Frame) -> FrameIdentity<'_> {
 }
 pub struct FunctionPlan {
     version: u32,
-    source: String,
+    source: Arc<str>,
     digest: [u8; 32],
     specs: Vec<InputSpec>,
     guards: BTreeMap<String, Guard>,
@@ -601,10 +603,10 @@ impl FunctionPlan {
         }
         let ast = control::parse_functions(source).map_err(failed)?;
         let (call_count, max_depth) = control::function_graph(&ast).map_err(failed)?;
-        let digest = crate::content_digest::sha256_direct(source.as_bytes());
+        let (source, digest) = own_source(source);
         let mut frames = BTreeMap::new();
-        let top = compile_frame(source, &ast, &ast.top, sig(&guards), &mut frames)?;
-        let region_count = verify_frames(source, digest, &ast, &frames, &top, &sig(&guards))?;
+        let top = compile_frame(&source, digest, &ast, &ast.top, sig(&guards), &mut frames)?;
+        let region_count = verify_frames(&source, digest, &ast, &frames, &top, &sig(&guards))?;
         let headers = ast
             .defs
             .iter()
@@ -612,7 +614,7 @@ impl FunctionPlan {
             .collect();
         let mut p = Self {
             version: 1,
-            source: source.to_owned(),
+            source,
             digest,
             specs: specs.to_vec(),
             guards,
@@ -2093,5 +2095,216 @@ mod tests {
         plan.seal = fingerprint(plan);
         p.seal = p.fingerprint();
         check(&p);
+    }
+}
+#[cfg(test)]
+mod source_ownership_host_tests {
+    use super::*;
+    use crate::runtime_foundation::source_ownership_tests::{padded, unit};
+    fn static_plans(p: &FunctionPlan) -> Vec<&Plan> {
+        std::iter::once(&p.top)
+            .chain(p.frames.values())
+            .flat_map(|f| {
+                f.steps.iter().filter_map(|s| match s {
+                    Step::Region { plan, .. } => Some(plan.as_ref()),
+                    Step::Call(_) => None,
+                })
+            })
+            .collect()
+    }
+    #[test]
+    fn runtime_a03e0b1_functions_source_owner_top_split_and_call_only() {
+        let specs = [
+            InputSpec::dense("M", [1, 1], 8, false),
+            InputSpec::dense("X", [1, 1], 8, false),
+        ];
+        let off = AtomicBool::new(false);
+        let l = JobLimits::default();
+        for (outer, regions, calls) in [
+            ("T=call(leaf,M,S);\nR=gemm_f64(M,T);\n", 4, 2),
+            ("T=call(leaf,M,S);\nR=call(leaf,M,T);\n", 3, 3),
+        ] {
+            let body = format!(
+                "function R=leaf(M,S)\nR=gemm_f64(M,S);\nend\nfunction R=twice(M,S)\n{outer}end\nSaved=X;\nY=call(twice,M,X);\nOut=Y;\n"
+            );
+            let raw = padded(&body, "\r\n");
+            let mut caller = raw.clone();
+            take_source_ownership_count();
+            let mut p = FunctionPlan::compile(&caller, &specs).unwrap();
+            assert_eq!(take_source_ownership_count(), 1);
+            caller.clear();
+            caller.push_str("rewritten caller");
+            drop(caller);
+            let inner = static_plans(&p);
+            assert_eq!(
+                (
+                    inner.len(),
+                    p.compiled_region_count(),
+                    p.expanded_call_count()
+                ),
+                (regions, regions, calls)
+            );
+            unit(&p.source, &inner, &raw);
+            assert_eq!(
+                p.frames["twice"]
+                    .steps
+                    .iter()
+                    .filter(|s| matches!(s, Step::Region { .. }))
+                    .count(),
+                usize::from(regions == 4)
+            );
+            assert_eq!(
+                p.top
+                    .steps
+                    .iter()
+                    .filter(|s| matches!(s, Step::Region { .. }))
+                    .count(),
+                2
+            );
+            let q = FunctionPlan::compile(&raw, &specs).unwrap();
+            assert_eq!(take_source_ownership_count(), 1);
+            assert!(!Arc::ptr_eq(&p.source, &q.source));
+            assert_ne!(p.source.as_ptr(), q.source.as_ptr());
+            assert_eq!(
+                (p.identity(), p.source_sha256()),
+                (q.identity(), q.source_sha256())
+            );
+            assert_eq!(
+                inner.iter().map(|s| s.seal).collect::<Vec<_>>(),
+                static_plans(&q).iter().map(|s| s.seal).collect::<Vec<_>>()
+            );
+            unit(&q.source, &static_plans(&q), &raw);
+            let id = p.identity();
+            let weak = Arc::downgrade(&p.source);
+            let child = (*inner[0]).clone();
+            drop(inner);
+            let Step::Region { plan, .. } = &mut p.top.steps[0] else {
+                panic!("fixture top region")
+            };
+            plan.source = Arc::clone(&q.source);
+            assert!(!Arc::ptr_eq(&p.source, &plan.source));
+            p.verify().unwrap(); // owner identity is not an admission input
+            for (x, expected) in [(3., 12.), (5., 20.)] {
+                let input = vec![
+                    ("M".into(), Handle::dense([1, 1], vec![2.]).unwrap()),
+                    ("X".into(), Handle::dense([1, 1], vec![x]).unwrap()),
+                ];
+                let first = execute_functions(&p, &input, &[], l, &off).unwrap();
+                let second = execute_functions(&q, &input, &[], l, &off).unwrap();
+                assert_eq!(first.receipt, second.receipt);
+                assert_eq!(first.get("Out").unwrap().as_f64().unwrap(), [expected]);
+                assert_eq!(first.get("Y").unwrap().as_f64().unwrap(), [expected]);
+                assert!(first.get("Saved").unwrap().same_handle(&input[1].1));
+                assert_eq!(
+                    (first.receipt.total_kernels, first.receipt.calls_completed),
+                    (2, calls)
+                );
+                assert_eq!(p.identity(), id);
+                assert_eq!(take_source_ownership_count(), 0);
+            }
+            drop(p);
+            assert!(weak.upgrade().is_some());
+            drop(child);
+            assert!(weak.upgrade().is_none());
+        }
+        for bad in [
+            format!(
+                "{}q",
+                padded("function R=leaf(S);R=S;end;Y=call(leaf,X);\n", "\n")
+            ),
+            "function R=leaf(S);R=S;end;Y=call(leaf,X); % 非 ASCII".to_owned(),
+        ] {
+            take_source_ownership_count();
+            assert_eq!(
+                FunctionPlan::compile(&bad, &specs).unwrap_err().code,
+                "R_SOURCE"
+            );
+            assert_eq!(take_source_ownership_count(), 0);
+        }
+    }
+    #[test]
+    fn runtime_a03e0b1_actual_host_branch_sparse_source_owners_replay() {
+        let off = AtomicBool::new(false);
+        let l = JobLimits::default();
+        let branch_spec = [InputSpec::dense("N", [1, 1], 8, false)];
+        let raw = padded(
+            "A=[1,2;3,4];\nif lt(N,2);\nC=A(:,2);\nelse;\nC=A(:,1);\nend;\nY=C;\n",
+            "\n",
+        );
+        take_source_ownership_count();
+        let mut p = HostPlan::compile(PlanKind::Branch, &raw, &branch_spec).unwrap();
+        assert_eq!(take_source_ownership_count(), 1);
+        let q = HostPlan::compile(PlanKind::Branch, &raw, &branch_spec).unwrap();
+        assert_eq!(take_source_ownership_count(), 1);
+        assert_eq!(
+            (p.identity(), p.source_sha256()),
+            (q.identity(), q.source_sha256())
+        );
+        let Engine::Branch(b) = &mut p.body else {
+            panic!("fixture branch")
+        };
+        let Engine::Branch(c) = &q.body else {
+            panic!("fixture branch")
+        };
+        unit(&b.source, &[&b.pre, &b.yes, &b.no, &b.post], &raw);
+        unit(&c.source, &[&c.pre, &c.yes, &c.no, &c.post], &raw);
+        assert!(!Arc::ptr_eq(&b.source, &c.source));
+        b.yes.source = Arc::clone(&c.source);
+        p.verify().unwrap();
+        for (n, expected) in [(1., [2., 4.]), (2., [1., 3.])] {
+            let input = vec![("N".into(), Handle::dense([1, 1], vec![n]).unwrap())];
+            let r = execute_stage(&p, &input, l, &off).unwrap();
+            let s = execute_stage(&q, &input, l, &off).unwrap();
+            assert_eq!(r.receipt, s.receipt);
+            assert_eq!(r.receipt.taken_then, Some(n < 2.));
+            assert_eq!(r.get("Y").unwrap().as_f64().unwrap(), expected);
+            assert_eq!(take_source_ownership_count(), 0);
+        }
+        let specs = [
+            InputSpec::coo("T", [3, 3], 2),
+            InputSpec::dense("X", [3, 1], 24, false),
+        ];
+        let raw = padded("S=sparse_coo_f64(T);Alias=S;Y=spmv(Alias,X);\n", "\n");
+        let mut caller = raw.clone();
+        let p = HostPlan::compile(PlanKind::Sparse, &caller, &specs).unwrap();
+        assert_eq!(take_source_ownership_count(), 1);
+        caller.clear();
+        caller.push_str("caller overwritten");
+        drop(caller);
+        let q = HostPlan::compile(PlanKind::Sparse, &raw, &specs).unwrap();
+        assert_eq!(take_source_ownership_count(), 1);
+        let Engine::Sparse(b) = &p.body else {
+            panic!("fixture sparse")
+        };
+        let Engine::Sparse(c) = &q.body else {
+            panic!("fixture sparse")
+        };
+        unit(&b.linear.source, &[&b.linear], &raw);
+        unit(&c.linear.source, &[&c.linear], &raw);
+        assert!(!Arc::ptr_eq(&b.linear.source, &c.linear.source));
+        assert_eq!(
+            (p.identity(), p.source_sha256()),
+            (q.identity(), q.source_sha256())
+        );
+        let input = vec![
+            (
+                "T".into(),
+                Handle::coo([3, 3], vec![[1, 1, 1f64.to_bits()], [2, 3, 4f64.to_bits()]]).unwrap(),
+            ),
+            ("X".into(), Handle::dense([3, 1], vec![3., 0., 7.]).unwrap()),
+        ];
+        let r = execute_stage(&p, &input, l, &off).unwrap();
+        let s = execute_stage(&q, &input, l, &off).unwrap();
+        assert_eq!(r.receipt, s.receipt);
+        assert_eq!(r.receipt.kernels_started, 2);
+        assert_eq!(r.get("Y").unwrap().as_f64().unwrap(), [3., 28., 0.]);
+        assert!(r.get("S").unwrap().same_handle(r.get("Alias").unwrap()));
+        assert_eq!(take_source_ownership_count(), 0);
+        let weak = Arc::downgrade(&b.linear.source);
+        let child = b.linear.clone();
+        drop(p);
+        assert!(weak.upgrade().is_some());
+        drop(child);
+        assert!(weak.upgrade().is_none());
     }
 }

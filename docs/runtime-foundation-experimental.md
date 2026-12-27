@@ -176,3 +176,11 @@ old receipts. No new public route or grammar. See [NV-A03E0A](NV-A03E0A-REGION-E
 
 分支、循环、函数的数值区域共用一次 VM 调用与私有绑定，详见
 [架构记录](NV-A03E0A-REGION-EXECUTION.md#中文说明)。
+
+## Shared immutable source payload / 共享不可变源码
+
+Each compiled job uses one raw immutable source owner across static regions.
+Old plan identity, bytes, spans, receipts and admission stay unchanged.
+See [NV-A03E0B1](NV-A03E0B1-SOURCE-OWNERSHIP.md).
+
+每次编译共用一份原始源码，见 [架构记录](NV-A03E0B1-SOURCE-OWNERSHIP.md#中文说明)。
