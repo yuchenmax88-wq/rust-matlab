@@ -167,3 +167,12 @@ IR. See [NV-A03D-FUNCTIONS](NV-A03D-FUNCTIONS.md).
 
 原生函数使用同一编译器与 VM，形参作用域隔离，逐调用点容量准入、
 真实帧释放及整体事务，见 [实验契约](NV-A03D-FUNCTIONS.md#中文说明)。
+
+## Shared region execution / 共用数值区域执行
+
+Branch, repeat and function adapters share one private numeric region
+executor; explicit retained versus sliding register lifetimes preserve
+old receipts. No new public route or grammar. See [NV-A03E0A](NV-A03E0A-REGION-EXECUTION.md).
+
+分支、循环、函数的数值区域共用一次 VM 调用与私有绑定，详见
+[架构记录](NV-A03E0A-REGION-EXECUTION.md#中文说明)。

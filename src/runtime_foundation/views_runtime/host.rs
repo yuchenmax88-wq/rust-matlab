@@ -812,6 +812,39 @@ impl Ledger {
         Ok(())
     }
 }
+// Temporary live-set union only; never retain completed numeric generations.
+fn live_numeric_backing(fixed: &Ledger, active: &[Session], regs: &[Arc<Value>]) -> H<u64> {
+    let mut live = fixed.clone();
+    for v in active
+        .iter()
+        .flat_map(|f| f.bindings.values())
+        .chain(regs.iter())
+    {
+        live.add(&Handle(v.clone()))?;
+    }
+    Ok(live.bytes)
+}
+fn check_region_boundary(
+    base: &Session,
+    expected: &Sig,
+    caps: &BTreeMap<String, u64>,
+    mismatch_code: &'static str,
+) -> H<()> {
+    if !base.bindings.keys().eq(expected.keys()) || !caps.keys().eq(expected.keys()) {
+        return Err(bad(mismatch_code));
+    }
+    for (name, &d) in expected {
+        verify_handle(
+            &Handle(base.bindings[name].clone()),
+            Guard {
+                d,
+                cap: caps[name],
+                view: d.shape.axes()[1] == 1,
+            },
+        )?;
+    }
+    Ok(())
+}
 fn pin_check(h: &Handle) -> H<()> {
     let d = h.descriptor()?;
     if d.backing_bytes > CAP {

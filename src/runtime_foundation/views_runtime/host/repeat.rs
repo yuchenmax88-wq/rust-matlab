@@ -1,5 +1,6 @@
 //! Host-only bounded repeat over shared verified v7 numeric regions.
 use super::super::native_branch::{RepeatRegion, repeat_region, repeat_transfer_caps};
+use super::super::region_execution::{RegionRun, RegisterLifetime, execute_numeric_region};
 use super::*;
 use crate::runtime_foundation::control::RepeatRegions;
 use std::fmt;
@@ -426,33 +427,6 @@ fn job_quote(
     };
     Ok((fixed, receipt))
 }
-// Temporary live-set union only. Never retain completed generations in receipt or runner.
-fn live_bytes(fixed: &Ledger, base: &Session, regs: &[Arc<Value>]) -> RR<u64> {
-    let mut live = fixed.clone();
-    for v in base.bindings.values().chain(regs.iter()) {
-        live.add(&Handle(v.clone())).map_err(host_error)?;
-    }
-    Ok(live.bytes)
-}
-fn check_boundary(base: &Session, expected: &Sig, caps: &Carry) -> RR<()> {
-    if !base.bindings.keys().eq(expected.keys()) || !caps.keys().eq(expected.keys()) {
-        return Err(reject("R_A03C_CARRY", ROOT));
-    }
-    for (name, &d) in expected {
-        let h = Handle(base.bindings[name].clone());
-        let view = d.shape.axes()[1] == 1;
-        verify_handle(
-            &h,
-            Guard {
-                d,
-                cap: caps[name],
-                view,
-            },
-        )
-        .map_err(host_error)?;
-    }
-    Ok(())
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RepeatPhase {
     Entry,
@@ -499,68 +473,69 @@ impl<P: FnMut(ProbeArgs) -> bool> Runner<'_, P> {
             self.probe,
             (RepeatPhase::RegionEntry, stage, iteration, prior, completed),
         )?;
-        self.state.bounds = q.bounds.clone();
-        let (regs, actual) = eval_verified_mode(
-            p,
-            &self.staged,
-            Limits::default(),
-            q.estimate,
-            &mut |s, k| {
-                if (self.probe)((RepeatPhase::Kernel, stage, iteration, prior + k, completed)) {
-                    Err(Failure {
-                        kind: "R_CANCELLED",
-                        span: s,
-                        kernels_started: k,
-                    })
-                } else {
-                    Ok(())
-                }
+        let fixed = self.fixed;
+        let bound = self.r.combined_backing_bound;
+        let outcome = execute_numeric_region(
+            RegionRun {
+                plan: p,
+                limits: Limits::default(),
+                estimate: q.estimate,
+                bounds: &q.bounds,
+                prior,
+                lifetime: RegisterLifetime::Drop,
             },
-            Some(&mut self.state),
-        )
-        .map_err(|f| tag(failed(f), stage, iteration, prior, completed))?;
-        let total = prior + actual.kernels;
+            &mut self.state,
+            std::slice::from_mut(&mut self.staged),
+            |_, k| (self.probe)((RepeatPhase::Kernel, stage, iteration, k, completed)),
+            // Failure is ALREADY global from the common VM boundary.
+            |f| tag(failed(f), stage, iteration, 0, completed),
+            |active, regs, total| {
+                let peak = live_numeric_backing(fixed, active, regs)
+                    .map_err(|e| tag(host_error(e), stage, iteration, total, completed))?;
+                if peak > bound {
+                    return Err(tag(
+                        reject("R_A03C_BACKING_LIMIT", ROOT),
+                        stage,
+                        iteration,
+                        total,
+                        completed,
+                    ));
+                }
+                Ok(peak)
+            },
+            |active, peak, total| {
+                check_region_boundary(&active[0], expected, &q.outputs, "R_A03C_CARRY")
+                    .map_err(|e| tag(host_error(e), stage, iteration, total, completed))?;
+                let live = live_numeric_backing(fixed, active, &[])
+                    .map_err(|e| tag(host_error(e), stage, iteration, total, completed))?;
+                if live > peak || live > bound {
+                    return Err(tag(
+                        reject("R_A03C_BACKING_LIMIT", ROOT),
+                        stage,
+                        iteration,
+                        total,
+                        completed,
+                    ));
+                }
+                Ok((peak, live))
+            },
+        )?;
+        debug_assert!(outcome.registers.is_none());
+        let total = outcome.total_kernels;
         self.r.total_kernels = total;
-        let peak = live_bytes(self.fixed, &self.staged, &regs)
-            .map_err(|e| tag(e, stage, iteration, total, completed))?;
-        if peak > self.r.combined_backing_bound {
-            return Err(tag(
-                reject("R_A03C_BACKING_LIMIT", ROOT),
-                stage,
-                iteration,
-                total,
-                completed,
-            ));
-        }
-        for (name, i) in &p.binds {
-            self.staged.bindings.insert(name.clone(), regs[*i].clone());
-        }
-        drop(regs); // old map references replaced, no per-iteration retained Arc list
-        check_boundary(&self.staged, expected, &q.outputs)
-            .map_err(|e| tag(e, stage, iteration, total, completed))?;
-        let live = live_bytes(self.fixed, &self.staged, &[])
-            .map_err(|e| tag(e, stage, iteration, total, completed))?;
-        if live > peak || live > self.r.combined_backing_bound {
-            return Err(tag(
-                reject("R_A03C_BACKING_LIMIT", ROOT),
-                stage,
-                iteration,
-                total,
-                completed,
-            ));
-        }
+        let (peak, live) = outcome.witness;
         self.r.region_peak_numeric_backing_bytes.push(peak);
         self.r.after_region_numeric_backing_bytes.push(live);
         self.r.accounted_numeric_backing_peak_bytes =
             self.r.accounted_numeric_backing_peak_bytes.max(peak);
         self.r.final_live_numeric_backing_bytes = live;
         match stage {
-            "pre" => self.r.pre_kernels = actual.kernels,
+            "pre" => self.r.pre_kernels = outcome.kernels,
             "body" => {
-                self.r.body_kernels.push(actual.kernels);
+                self.r.body_kernels.push(outcome.kernels);
                 self.r.iterations_completed += 1;
             }
-            "post" => self.r.post_kernels = actual.kernels,
+            "post" => self.r.post_kernels = outcome.kernels,
             _ => {
                 return Err(tag(
                     reject("R_A03C_CAPABILITY", ROOT),

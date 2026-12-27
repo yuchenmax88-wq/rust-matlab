@@ -1,5 +1,6 @@
 //! Bounded native direct function/call frames over verified v7 numeric regions.
 use super::super::native_branch::{RepeatRegion, repeat_region};
+use super::super::region_execution::{RegionRun, RegisterLifetime, execute_numeric_region};
 use super::*;
 use crate::runtime_foundation::control::{CallSite, FunctionAst, FunctionChunk, FunctionHeader};
 use std::fmt;
@@ -926,15 +927,7 @@ fn job_quote(
     Ok((fixed, r))
 }
 fn live_bytes(fixed: &Ledger, active: &[Session], regs: &[Arc<Value>]) -> FResult<u64> {
-    let mut live = fixed.clone();
-    for v in active
-        .iter()
-        .flat_map(|f| f.bindings.values())
-        .chain(regs.iter())
-    {
-        live.add(&Handle(v.clone())).map_err(host_error)?;
-    }
-    Ok(live.bytes)
+    live_numeric_backing(fixed, active, regs).map_err(host_error)
 }
 fn check_value(v: &Arc<Value>, d: Desc, cap: u64) -> FResult<()> {
     verify_handle(
@@ -948,13 +941,7 @@ fn check_value(v: &Arc<Value>, d: Desc, cap: u64) -> FResult<()> {
     .map_err(host_error)
 }
 fn check_boundary(base: &Session, expected: &Sig, caps: &Carry) -> FResult<()> {
-    if !base.bindings.keys().eq(expected.keys()) || !caps.keys().eq(expected.keys()) {
-        return Err(reject("R_A03D_CAPABILITY", ROOT));
-    }
-    for (name, &d) in expected {
-        check_value(&base.bindings[name], d, caps[name])?;
-    }
-    Ok(())
+    check_region_boundary(base, expected, caps, "R_A03D_CAPABILITY").map_err(host_error)
 }
 // Zero charged bytes only after actual Arc, backing and visible borrowed span identity checks.
 fn copy_charge(a: &Arc<Value>, b: &Arc<Value>) -> FResult<u64> {
@@ -1109,73 +1096,83 @@ impl<P: FnMut(ProbeArgs) -> bool> Runner<'_, P> {
             (FunctionPhase::RegionEntry, "region", id, depth, prior, done),
             span,
         )?;
-        self.state.bounds = q.bounds.clone();
-        let (current, actual) = {
-            let frame = self.active.last().ok_or_else(|| {
-                tagged(
-                    reject("R_A03D_CAPABILITY", span),
-                    "region",
-                    id,
-                    depth,
-                    prior,
-                    done,
-                )
-            })?;
-            eval_verified_mode(
-                plan,
-                frame,
-                Limits::default(),
-                q.estimate,
-                &mut |s, k| {
-                    if (self.probe)((FunctionPhase::Kernel, "region", id, depth, prior + k, done)) {
-                        Err(Failure {
-                            kind: "R_CANCELLED",
-                            span: s,
-                            kernels_started: k,
-                        })
-                    } else {
-                        Ok(())
-                    }
-                },
-                Some(&mut self.state),
-            )
-            .map_err(|f| tagged(failed(f), "region", id, depth, prior, done))?
-        };
-        let total = prior + actual.kernels;
-        self.r.total_kernels = total;
-        let peak = live_bytes(self.fixed, &self.active, &current)
-            .map_err(|e| tagged(e, "region", id, depth, total, done))?;
-        self.observe_live(peak, "region", id, depth)?;
-        let frame = self.active.last_mut().ok_or_else(|| {
-            tagged(
-                reject("R_A03D_CAPABILITY", span),
-                "region",
-                id,
-                depth,
-                total,
-                done,
-            )
-        })?;
-        for (name, i) in &plan.binds {
-            frame.bindings.insert(name.clone(), current[*i].clone());
-        }
-        drop(current);
-        check_boundary(frame, expected, &q.outputs)
-            .map_err(|e| tagged(e, "region", id, depth, total, done))?;
-        let live = live_bytes(self.fixed, &self.active, &[])
-            .map_err(|e| tagged(e, "region", id, depth, total, done))?;
-        if live > peak {
+        if self.active.is_empty() {
             return Err(tagged(
                 reject("R_A03D_CAPABILITY", span),
                 "region",
                 id,
                 depth,
-                total,
+                prior,
                 done,
             ));
         }
+        let fixed = self.fixed;
+        let bound = self.r.combined_backing_bound;
+        let outcome = execute_numeric_region(
+            RegionRun {
+                plan,
+                limits: Limits::default(),
+                estimate: q.estimate,
+                bounds: &q.bounds,
+                prior,
+                lifetime: RegisterLifetime::Drop,
+            },
+            &mut self.state,
+            &mut self.active,
+            |_, k| (self.probe)((FunctionPhase::Kernel, "region", id, depth, k, done)),
+            // Already globally prefixed by the common numeric boundary.
+            |f| tagged(failed(f), "region", id, depth, 0, done),
+            |active, regs, total| {
+                let peak = live_bytes(fixed, active, regs)
+                    .map_err(|e| tagged(e, "region", id, depth, total, done))?;
+                if peak > bound {
+                    return Err(tagged(
+                        reject("R_A03D_BACKING_LIMIT", ROOT),
+                        "region",
+                        id,
+                        depth,
+                        total,
+                        done,
+                    ));
+                }
+                Ok(peak)
+            },
+            |active, peak, total| {
+                let frame = active.last().ok_or_else(|| {
+                    tagged(
+                        reject("R_A03D_CAPABILITY", span),
+                        "region",
+                        id,
+                        depth,
+                        total,
+                        done,
+                    )
+                })?;
+                check_boundary(frame, expected, &q.outputs)
+                    .map_err(|e| tagged(e, "region", id, depth, total, done))?;
+                let live = live_bytes(fixed, active, &[])
+                    .map_err(|e| tagged(e, "region", id, depth, total, done))?;
+                if live > peak {
+                    return Err(tagged(
+                        reject("R_A03D_CAPABILITY", span),
+                        "region",
+                        id,
+                        depth,
+                        total,
+                        done,
+                    ));
+                }
+                Ok((peak, live))
+            },
+        )?;
+        debug_assert!(outcome.registers.is_none());
+        let total = outcome.total_kernels;
+        self.r.total_kernels = total;
+        let (peak, live) = outcome.witness;
+        self.r.accounted_numeric_backing_peak_bytes =
+            self.r.accounted_numeric_backing_peak_bytes.max(peak);
         self.r.region_call_ids.push(id);
-        self.r.region_kernels.push(actual.kernels);
+        self.r.region_kernels.push(outcome.kernels);
         self.r.region_peak_numeric_backing_bytes.push(peak);
         self.r.after_region_numeric_backing_bytes.push(live);
         self.r.numeric_regions_executed += 1;

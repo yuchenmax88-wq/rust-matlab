@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "runtime-foundation-experimental")]
 pub mod host;
 mod native_branch;
+mod region_execution;
 #[derive(Clone, Copy, Debug)]
 struct ViewLimits {
     legacy: Limits,

@@ -1,5 +1,6 @@
 //! Opt-in v7 control envelope over the existing typed register VM.
 //! All-region static admission deliberately includes the untaken arm.
+use super::region_execution::{RegionRun, RegisterLifetime, execute_numeric_region};
 use super::*;
 use crate::runtime_foundation::control::{self, BranchPlan, Checkpoint, Sig};
 
@@ -363,40 +364,30 @@ struct Execution<'a, P> {
 }
 impl<P: FnMut(Checkpoint, usize) -> bool> Execution<'_, P> {
     fn region(&mut self, p: &Plan, r: &Region, at: usize) -> R<Vec<Arc<Value>>> {
-        let offset = self.count;
-        self.state.bounds = r.bounds.clone();
-        let (regs, receipt) = eval_verified_mode(
-            p,
-            &self.staged,
-            self.l,
-            r.estimate,
-            &mut |s, k| {
-                control::check(self.probe, Checkpoint::Kernel, s, k + offset).map_err(|mut f| {
-                    f.kernels_started = k;
-                    f
-                })
+        let l = self.l;
+        let outcome = execute_numeric_region(
+            RegionRun {
+                plan: p,
+                limits: l,
+                estimate: r.estimate,
+                bounds: &r.bounds,
+                prior: self.count,
+                lifetime: RegisterLifetime::Retain,
             },
-            Some(&mut self.state),
-        )
-        .map_err(|mut f| {
-            f.kernels_started += offset;
-            f
-        })?;
-        self.count += receipt.kernels;
-        self.stats[at] = receipt.kernels;
-        for (n, i) in &p.binds {
-            self.staged.bindings.insert(n.clone(), regs[*i].clone());
-        }
-        boundary(
-            &self.staged,
-            &control::output(p)?,
-            &r.outputs,
-            self.l,
-            ROOT,
-            self.count,
+            &mut self.state,
+            std::slice::from_mut(&mut self.staged),
+            |_, k| (self.probe)(Checkpoint::Kernel, k),
+            std::convert::identity,
+            |_, _, _| Ok(()),
+            |active, (), total| {
+                boundary(&active[0], &control::output(p)?, &r.outputs, l, ROOT, total)
+            },
         )?;
-        Ok(regs)
+        self.count = outcome.total_kernels;
+        self.stats[at] = outcome.kernels;
+        Ok(outcome.registers.expect("retaining branch region"))
     }
+
     fn check(&mut self, point: Checkpoint, s: Span) -> R<()> {
         control::check(self.probe, point, s, self.count)
     }
