@@ -446,3 +446,37 @@ jobs:
           python -I -B validation/runtime-lu-condition-v1-prepare-table.py validation > lu-condition-reference.inc.rs
           cmp lu-condition-reference.inc.rs tests/fixtures/runtime_lu_condition_v1_public_table.inc.rs
           cargo test --locked --offline --release --features runtime-lu-condition-experimental --test runtime_lu_condition_v1_public
+
+  sparse-symbolic-experimental:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            toolchain: stable-x86_64-unknown-linux-gnu
+          - os: windows-latest
+            toolchain: stable-x86_64-pc-windows-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+      CARGO_TARGET_DIR: target/sparse-symbolic-opt-in
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare Rust
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component rustfmt,clippy
+      - name: Native reusable CSC symbolic analysis and proof
+        shell: bash
+        run: |
+          rustc -Vv
+          rustc -Vv | tr -d '\r' | grep -Fx "host: ${RUSTUP_TOOLCHAIN#stable-}"
+          cargo clippy --locked --offline --features runtime-sparse-symbolic-experimental --all-targets -- -D warnings
+          cargo test --locked --offline --features runtime-sparse-symbolic-experimental
+          { printf '&[\n'; python -I -B validation/runtime-sparse-symbolic-v1-reference.py | python -I -B validation/runtime-sparse-symbolic-v1-prepare-table.py; printf ']\n'; } > sparse-symbolic-reference.rs
+          cmp sparse-symbolic-reference.rs src/runtime_foundation/views_runtime/host/sparse_symbolic_v1_public_table.rs
+          python -I -B validation/runtime-sparse-symbolic-v1-prepare-resource-table.py > sparse-resource-reference.rs
+          cmp sparse-resource-reference.rs src/runtime_foundation/views_runtime/host/sparse_symbolic_v1/resource_regression_data.rs
+          cargo test --locked --offline --release --features runtime-sparse-symbolic-experimental --lib public_tests::public_
+          cargo test --locked --offline --release --features runtime-sparse-symbolic-experimental --lib sparse_resource_regression

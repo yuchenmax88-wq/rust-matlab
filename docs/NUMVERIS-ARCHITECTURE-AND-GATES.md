@@ -675,3 +675,5 @@ External reference: [SciRS2 v0.6.7 architecture and proposed independent regress
 
 A04-04c2: [shared ordinary LU one-norm condition heuristic](NV-A04-04C2-LU-CONDITION.md), reusing the SPD flow and true transpose inverse, with one scratch and explicit bounded non-certified semantics.
 Next [canonical CSC / symbolic / numeric / multi-RHS / pivoted MNA research](REFERENCE-SPARSE-DIRECT.md) draws architecture lessons from faer, SciRS2/OxiBLAS and SuiteSparse without adopting dependencies.
+
+NV-A04-SPARSE-01a: [reusable canonical CSC symbolic plan](NV-A04-SPARSE-01A-SYMBOLIC.md) has independent optimized 100,000-order diagonal structural evidence. Numeric LLT remains a separate stage.

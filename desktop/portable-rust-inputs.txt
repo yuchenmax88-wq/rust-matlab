@@ -169,6 +169,11 @@ src/runtime_foundation/views_runtime/host/qr_v1.rs
 src/runtime_foundation/views_runtime/host/qr_v1/public_reference_table.inc.rs
 src/runtime_foundation/views_runtime/host/qr_v1/public_reference_tests.rs
 src/runtime_foundation/views_runtime/host/repeat.rs
+src/runtime_foundation/views_runtime/host/sparse_symbolic_v1.rs
+src/runtime_foundation/views_runtime/host/sparse_symbolic_v1/resource_regression_data.rs
+src/runtime_foundation/views_runtime/host/sparse_symbolic_v1/resource_regression_tests.rs
+src/runtime_foundation/views_runtime/host/sparse_symbolic_v1_public_table.rs
+src/runtime_foundation/views_runtime/host/sparse_symbolic_v1_public_tests.rs
 src/runtime_foundation/views_runtime/native_branch.rs
 src/runtime_foundation/views_runtime/region_execution.rs
 src/runtime_foundation/views_runtime/sparse_runtime.rs

@@ -30,8 +30,9 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 可下载版本 | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，预发行，不是正式版。 |
-| 最近完整验收的 GitHub 检查点 | [`fdbd84e`](https://github.com/yuchenmax88-wq/rust-matlab/commit/fdbd84e1f3b739b3ce3189e8b0a43ea1a0fc4805)：LU 逆与转置逆，24/24 Linux/Windows CI 全绿，RC 不变。 |
-| **通用 LU 一范数条件数估计** | A04-04c2 与 SPD 共用同一估计算法，独立正式优化验收 28 个成功估计、4 个明确拒绝、133 次逆作用与 2,619 次取消；资源 4/4。启发式非证书，当前提交跨平台 CI 待验证。[说明](docs/NV-A04-04C2-LU-CONDITION.md#中文说明) |
+| 最近完整验收的 GitHub 检查点 | [`ae4fa79`](https://github.com/yuchenmax88-wq/rust-matlab/commit/ae4fa79e5313cf02ae5986587310a70dcfde8982)：通用 LU 条件数启发式估计，26/26 Linux/Windows CI 全绿，RC 不变。 |
+| **可复用 CSC 稀疏符号计划** | NV-A04-SPARSE-01a 正式优化独立验证 91 组，真实两组 10 万阶稀疏对角矩阵符号分析，21,805,082 工作额度、自然顺序逻辑峰值 5.72 MiB；4/4 资源验证。仅结构，不是数值分解。[说明](docs/NV-A04-SPARSE-01A-SYMBOLIC.md#中文说明) |
+| **通用 LU 一范数条件数估计** | A04-04c2 与 SPD 共用同一估计算法，独立正式优化验收 28 个成功估计、4 个明确拒绝、133 次逆作用与 2,619 次取消；资源 4/4。启发式非证书，C2 已公开提交跨平台 CI 26/26。[说明](docs/NV-A04-04C2-LU-CONDITION.md#中文说明) |
 | **统一 LU 逆与转置逆作用** | A04-04c1 可选私有基础层：共用旧 LU 算术，正确逆序重放后缀主元历史实现转置逆。102 次独立操作、510 准入控制、859 次取消，旧多 RHS 与原始因子完全一致。[证据与范围](docs/NV-A04-04C1-LU-ACTIONS.md#中文说明)。不宣称已完成通用条件数。 |
 | **原生 SPD 一范数条件数启发式估计** | A04-04b 可选显式 Cholesky 复用、规格化大小及标量视图，不构造逆矩阵或回退。25 成功、3 数值拒绝、142 次内核探针、3693 次取消。[证据与范围](docs/NV-A04-04B-CONDITION.md#中文说明)。并非严格认证。 |
 | **共享归一化三角作用** | A04-04a 私有可选条件估计基础层：复用唯一 Cholesky 三角内核、调用者原地工作向量及显式有限性/资源准入。97 组探针、956 次取消、38 项边界，55 个旧原始文件及 286 条记录完全一致。[证据及复跑](docs/NV-A04-04A-NORMALIZED-CHOLESKY.md#中文说明)。 |

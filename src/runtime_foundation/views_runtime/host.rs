@@ -2676,3 +2676,6 @@ pub mod chol_v1;
 pub mod condition_v1;
 #[cfg(feature = "runtime-factor-dispatch-experimental")]
 pub mod decomposition_v1;
+
+#[cfg(feature = "runtime-sparse-symbolic-experimental")]
+pub mod sparse_symbolic_v1;

@@ -675,3 +675,5 @@ matlab -batch "addpath('validation'); matlab_reference"
 
 A04-04c2：[共用普通 LU 一范数条件估计算法](NV-A04-04C2-LU-CONDITION.md#中文说明)，与旧 SPD 共用估计流程、真实转置逆、单工作向量，明确启发式而非证书。
 后续 [规范 CSC/符号/数值/多 RHS/主元 MNA 研究](REFERENCE-SPARSE-DIRECT.md#中文说明)，参考 faer、SciRS2/OxiBLAS 和 SuiteSparse，不直接引入依赖。
+
+NV-A04-SPARSE-01a：[统一 CSC 稀疏符号分析](NV-A04-SPARSE-01A-SYMBOLIC.md#中文说明) 已在独立优化验证中完成 10 万阶对角结构，下一步数值 LLᵀ，不等于已完成数值分解。
