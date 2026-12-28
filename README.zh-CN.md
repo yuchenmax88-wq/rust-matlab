@@ -30,8 +30,9 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 可下载版本 | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，预发行，不是正式版。 |
-| 最近完整 GitHub 验收点 | [`05df5e9`](https://github.com/yuchenmax88-wq/rust-matlab/commit/05df5e92dd81c8c4a0976b61d00102cce1d608d3)：可复用原生 Cholesky，Linux/Windows 20 项 CI 全通过。[默认 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52176782492) · [可选 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52176782421)。 |
-| **统一显式分解调度** | A04-03b 可选强类型 Rust 主机接口：LU、CPQR、Cholesky 共用显式选择、资源准入、不可变因子及带类型输出，无自动回退或重复数值工作。Linux 851/0/2；45 组分解、79 次求解、408 条原始后端记录完全一致，151 次真实取消检查。[证据及复跑](docs/NV-A04-03B-DISPATCH.md#中文说明)。 |
+| 最近完整 GitHub 验收点 | [`f2cce3c`](https://github.com/yuchenmax88-wq/rust-matlab/commit/f2cce3c83df5146aaccd01bed13adffb4fd46ab9)：统一分解调度，Linux/Windows 22 项 CI 全通过。[默认 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52180948488) · [可选 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52180948452)。 |
+| **共享归一化三角作用** | A04-04a 私有可选条件估计基础层：复用唯一 Cholesky 三角内核、调用者原地工作向量及显式有限性/资源准入。97 组探针、956 次取消、38 项边界，55 个旧原始文件及 286 条记录完全一致。[证据及复跑](docs/NV-A04-04A-NORMALIZED-CHOLESKY.md#中文说明)。 |
+| **统一显式分解调度** | A04-03b 可选强类型 Rust 主机接口：LU、CPQR、Cholesky 共用显式选择、资源准入、不可变因子及带类型输出，无自动回退或重复数值工作。Linux 851/0/2；45 组分解、79 次求解、408 条原始后端记录完全一致，151 次真实取消检查；Windows 850/0/2，22 项 CI 全通过。[证据及复跑](docs/NV-A04-03B-DISPATCH.md#中文说明)。 |
 | **可复用原生 SPD Cholesky** | A04-03a：单份下三角打包、单一原地多右端输出、原始对称和正主元门禁。Linux 846/0/2；113 组独立数值、461 次真实取消、260 阶与 10 万 RHS 合成规模、六组 SciPy 对照最大缩放差异 6.66×10⁻¹⁶。[证据及复跑](docs/NV-A04-03A-CHOLESKY.md#中文说明)。Windows 845/0/2，双平台 CI 已通过。非计时或 MATLAB 对照。 |
 | **可复用原生最小二乘 QR** | A04-02 可选列主元 Householder QR：数值满列秩、原生 F64 数组、紧凑可复用分解、多右端与 X/残差原子输出。Linux 844/0/2；101 组独立数值、10 万行合成拟合及 NIST Longley 汇总对照；648 次取消、12 项旧制品精确回归。[范围和复跑](docs/NV-A04-02-QR.md#中文说明)。Windows 843/0/2，双平台 CI 已通过，非 MATLAB 性能对照。 |
 | **实测 LU 分解复用** | A04-01b：同一普通 F64 内核、单核、31 组配对。128 阶/8 右端 **7.56 倍**、256 阶/16 右端 **14.89 倍**中位配对加速，相对于重复分解，输出逐位一致。非 MATLAB 对比。[实际证据及复跑](docs/NV-A04-01b-LU-PERFORMANCE.md#中文说明)。 |
@@ -178,7 +179,7 @@ Windows 原生命令行为 `target\release\ruat.exe`。也可参照[公开 RLC �
 | --- | --- |
 | **公开 RC：Linux x86-64** | 默认 623 项通过、0 失败、2 忽略；49/49 独立数值验收。独立可选 MAT5 配置 627/0/2。原同机搬移调用通过，22 项固定 Node/WASM 检查通过。 |
 | **公开 RC：Windows x64** | 原 12 套原生便携测试通过；同一主机两次独立冷构建及 ZIP 组装逐字节一致。实际 5 V RC 工作流显示 501 个样点、5 ms 末值约 4.96631 V；工作台点值检查通过，固定参考未核验。 |
-| **RC 后最新已核验代码（2026-12-28）** | [`05df5e9`](https://github.com/yuchenmax88-wq/rust-matlab/commit/05df5e92dd81c8c4a0976b61d00102cce1d608d3)：原生 Cholesky，Linux/Windows 20 项 CI 全通过。[历史 C7c 实测](docs/NV-A03E0C-C7C-SCALE-AND-REUSE.md#中文说明)仍限定原始源码。 |
+| **RC 后最新已核验代码（2026-12-28）** | [`f2cce3c`](https://github.com/yuchenmax88-wq/rust-matlab/commit/f2cce3c83df5146aaccd01bed13adffb4fd46ab9)：统一分解调度，Linux/Windows 22 项 CI 全通过。[历史 C7c 实测](docs/NV-A03E0C-C7C-SCALE-AND-REUSE.md#中文说明)仍限定原始源码。 |
 
 [发行证据](docs/RELEASE-1.0.0-rc.1.md) · [验收准则](docs/ACCEPTANCE.md) · [研发进度](docs/PROGRESS.md) · [RC 后开发](docs/POST_RC_DEVELOPMENT.md)
 

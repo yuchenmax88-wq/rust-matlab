@@ -957,7 +957,7 @@ pub(crate) fn factor_kernel(
         words,
     })
 }
-pub(crate) fn solve_kernel(
+#[rustfmt::skip] pub(crate) fn solve_kernel(
     f: &Packed,
     b: &NativeAffine<'_>,
     q: &CholSolveQuoteV1,
@@ -987,92 +987,92 @@ pub(crate) fn solve_kernel(
         let col = x
             .get_mut(from..end)
             .ok_or_else(|| c.identity(ForwardRow, spos(0, j, None)))?;
-        // Ascending forward solve. Cursor starts at L[i,0]; after every
-        // completed term, advance by the difference of packed column bases,
-        // including the last term; then it points at the diagonal L[i,i].
-        for i in 0..n {
-            let pos = spos(i, j, None);
-            c.poll(ForwardRow, pos, poll)?;
-            let mut z = -0.0_f64;
-            let mut cursor = i;
-            for start in (0..i).step_by(256) {
-                c.poll(ForwardDotChunk, spos(i, j, Some(start)), poll)?;
-                for k in start..(start + 256).min(i) {
-                    let term = spos(i, j, Some(k));
-                    c.counts.forward_term_reads += 1;
-                    let l = get(&f.words, cursor, c, ForwardDotChunk, term)?;
-                    c.counts.forward_x_term_reads += 1;
-                    let v = get(col, k, c, ForwardDotChunk, term)?;
-                    let product = rn!(c, forward_product, l * v, ForwardDotChunk, term)?;
-                    z = rn!(c, forward_add, z + product, ForwardDotChunk, term)?;
-                    cursor = advance(n, k, cursor, c, ForwardDotChunk, term)?;
-                    c.counts.forward_cursor_advances += 1;
-                }
-            }
-            let orig = get(col, i, c, ForwardRow, pos)?;
-            let v = rn!(c, forward_numerator, orig - z, ForwardRow, pos)?;
-            c.counts.forward_diagonal_reads += 1;
-            let diag = get(&f.words, cursor, c, ForwardRow, pos)?;
-            let result = rn!(c, forward_divide, v / diag, ForwardRow, pos)?;
-            put(col, i, result, c, ForwardRow, pos)?;
-            c.counts.forward_rows_completed += 1;
-        }
-        // Reverse column base begins at final packed scalar and retreats
-        // by preceding column length. Dot terms within a column contiguous.
-        let mut base = f
-            .words
-            .len()
-            .checked_sub(1)
-            .ok_or_else(|| c.identity(BackwardRow, spos(n - 1, j, None)))?;
-        for i in (0..n).rev() {
-            let pos = spos(i, j, None);
-            c.poll(BackwardRow, pos, poll)?;
-            let mut z = -0.0_f64;
-            let mut cursor = base
-                .checked_add(1)
-                .ok_or_else(|| c.identity(BackwardRow, pos))?;
-            for start in (i + 1..n).step_by(256) {
-                c.poll(BackwardDotChunk, spos(i, j, Some(start)), poll)?;
-                for k in start..(start + 256).min(n) {
-                    let term = spos(i, j, Some(k));
-                    c.counts.backward_term_reads += 1;
-                    let l = get(&f.words, cursor, c, BackwardDotChunk, term)?;
-                    c.counts.backward_x_term_reads += 1;
-                    let v = get(col, k, c, BackwardDotChunk, term)?;
-                    let product = rn!(c, backward_product, l * v, BackwardDotChunk, term)?;
-                    z = rn!(c, backward_add, z + product, BackwardDotChunk, term)?;
-                    cursor = cursor
-                        .checked_add(1)
-                        .ok_or_else(|| c.identity(BackwardDotChunk, term))?;
-                    c.counts.backward_cursor_advances += 1;
-                }
-            }
-            let expected = n
-                .checked_sub(i)
-                .and_then(|x| base.checked_add(x))
-                .ok_or_else(|| c.identity(BackwardRow, pos))?;
-            if cursor != expected {
-                return Err(c.identity(BackwardRow, pos));
-            }
-            let orig = get(col, i, c, BackwardRow, pos)?;
-            let v = rn!(c, backward_numerator, orig - z, BackwardRow, pos)?;
-            c.counts.backward_diagonal_reads += 1;
-            let diag = get(&f.words, base, c, BackwardRow, pos)?;
-            let result = rn!(c, backward_divide, v / diag, BackwardRow, pos)?;
-            put(col, i, result, c, BackwardRow, pos)?;
-            c.counts.backward_rows_completed += 1;
-            if i > 0 {
-                base = n
-                    .checked_sub(i)
-                    .and_then(|x| x.checked_add(1))
-                    .and_then(|x| base.checked_sub(x))
-                    .ok_or_else(|| c.identity(BackwardRow, pos))?;
-                c.counts.backward_col_retreats += 1;
-            }
-        }
-        if base != 0 {
-            return Err(c.identity(BackwardRow, spos(0, j, None)));
-        }
+        self::apply_chol_column!(f, n, j, col, c, poll);
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
         c.counts.staged_columns += 1;
     }
     if x.len() as u64 != q.output_bytes / 8 || 8 * x.capacity() as u64 != q.output_bytes {
@@ -1086,3 +1086,411 @@ pub(crate) fn solve_kernel(
     }
     Ok(x)
 }
+
+// Shared normalized-column triangular body; one arithmetic source for both routes.
+macro_rules! apply_chol_column {
+    ($f:ident, $n:ident, $j:ident, $col:ident, $c:ident, $poll:ident) => {{
+        // Ascending forward solve. Cursor starts at L[i,0]; after every
+        // completed term, advance by the difference of packed column bases,
+        // including the last term; then it points at the diagonal L[i,i].
+        for i in 0..$n {
+            let pos = spos(i, $j, None);
+            $c.poll(ForwardRow, pos, $poll)?;
+            let mut z = -0.0_f64;
+            let mut cursor = i;
+            for start in (0..i).step_by(256) {
+                $c.poll(ForwardDotChunk, spos(i, $j, Some(start)), $poll)?;
+                for k in start..(start + 256).min(i) {
+                    let term = spos(i, $j, Some(k));
+                    $c.counts.forward_term_reads += 1;
+                    let l = get(&$f.words, cursor, $c, ForwardDotChunk, term)?;
+                    $c.counts.forward_x_term_reads += 1;
+                    let v = get($col, k, $c, ForwardDotChunk, term)?;
+                    let product = rn!($c, forward_product, l * v, ForwardDotChunk, term)?;
+                    z = rn!($c, forward_add, z + product, ForwardDotChunk, term)?;
+                    cursor = advance($n, k, cursor, $c, ForwardDotChunk, term)?;
+                    $c.counts.forward_cursor_advances += 1;
+                }
+            }
+            let orig = get($col, i, $c, ForwardRow, pos)?;
+            let v = rn!($c, forward_numerator, orig - z, ForwardRow, pos)?;
+            $c.counts.forward_diagonal_reads += 1;
+            let diag = get(&$f.words, cursor, $c, ForwardRow, pos)?;
+            let result = rn!($c, forward_divide, v / diag, ForwardRow, pos)?;
+            put($col, i, result, $c, ForwardRow, pos)?;
+            $c.counts.forward_rows_completed += 1;
+        }
+        // Reverse column base begins at final packed scalar and retreats
+        // by preceding column length. Dot terms within a column contiguous.
+        let mut base = $f
+            .words
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| $c.identity(BackwardRow, spos($n - 1, $j, None)))?;
+        for i in (0..$n).rev() {
+            let pos = spos(i, $j, None);
+            $c.poll(BackwardRow, pos, $poll)?;
+            let mut z = -0.0_f64;
+            let mut cursor = base
+                .checked_add(1)
+                .ok_or_else(|| $c.identity(BackwardRow, pos))?;
+            for start in (i + 1..$n).step_by(256) {
+                $c.poll(BackwardDotChunk, spos(i, $j, Some(start)), $poll)?;
+                for k in start..(start + 256).min($n) {
+                    let term = spos(i, $j, Some(k));
+                    $c.counts.backward_term_reads += 1;
+                    let l = get(&$f.words, cursor, $c, BackwardDotChunk, term)?;
+                    $c.counts.backward_x_term_reads += 1;
+                    let v = get($col, k, $c, BackwardDotChunk, term)?;
+                    let product = rn!($c, backward_product, l * v, BackwardDotChunk, term)?;
+                    z = rn!($c, backward_add, z + product, BackwardDotChunk, term)?;
+                    cursor = cursor
+                        .checked_add(1)
+                        .ok_or_else(|| $c.identity(BackwardDotChunk, term))?;
+                    $c.counts.backward_cursor_advances += 1;
+                }
+            }
+            let expected = $n
+                .checked_sub(i)
+                .and_then(|x| base.checked_add(x))
+                .ok_or_else(|| $c.identity(BackwardRow, pos))?;
+            if cursor != expected {
+                return Err($c.identity(BackwardRow, pos));
+            }
+            let orig = get($col, i, $c, BackwardRow, pos)?;
+            let v = rn!($c, backward_numerator, orig - z, BackwardRow, pos)?;
+            $c.counts.backward_diagonal_reads += 1;
+            let diag = get(&$f.words, base, $c, BackwardRow, pos)?;
+            let result = rn!($c, backward_divide, v / diag, BackwardRow, pos)?;
+            put($col, i, result, $c, BackwardRow, pos)?;
+            $c.counts.backward_rows_completed += 1;
+            if i > 0 {
+                base = $n
+                    .checked_sub(i)
+                    .and_then(|x| x.checked_add(1))
+                    .and_then(|x| base.checked_sub(x))
+                    .ok_or_else(|| $c.identity(BackwardRow, pos))?;
+                $c.counts.backward_col_retreats += 1;
+            }
+        }
+        if base != 0 {
+            return Err($c.identity(BackwardRow, spos(0, $j, None)));
+        }
+    }};
+}
+use apply_chol_column;
+
+#[cfg(feature = "runtime-condition-experimental")]
+#[allow(dead_code)] // private prerequisite; no estimator or public caller yet
+mod normalized_column {
+    use super::*;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum NormalizedColumnBoundaryPhaseV1 {
+        Entry,
+        Admission,
+        InputChunk,
+        BeforeBody,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum NormalizedColumnEventV1 {
+        Entry,
+        InputChunk { start: u64 },
+        BeforeBody,
+        Body { phase: CholPhaseV1, coords: Coords },
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub(crate) struct NormalizedColumnProgressV1 {
+        pub checked_words: u32,
+        pub boundary_polls: u32,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) struct NormalizedColumnBoundaryErrorV1 {
+        pub code: &'static str,
+        pub phase: NormalizedColumnBoundaryPhaseV1,
+        pub word: Option<u64>,
+        pub raw_word: Option<u64>,
+        pub need: Option<u64>,
+        pub cap: Option<u64>,
+        pub progress: NormalizedColumnProgressV1,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[allow(clippy::large_enum_variant)] // keep exact native diagnostic by value, without allocation
+    pub(crate) enum NormalizedColumnErrorV1 {
+        Boundary(NormalizedColumnBoundaryErrorV1),
+        Body {
+            error: CholErrorV1,
+            progress: NormalizedColumnProgressV1,
+        },
+    }
+
+    impl From<NormalizedColumnBoundaryErrorV1> for NormalizedColumnErrorV1 {
+        fn from(error: NormalizedColumnBoundaryErrorV1) -> Self {
+            Self::Boundary(error)
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) struct NormalizedColumnQuoteV1 {
+        pub n: u64,
+        pub dot_arithmetic: u64,
+        pub packed_term_cursor: u64,
+        pub x_term_address: u64,
+        pub packed_row_setup: u64,
+        pub row_arithmetic: u64,
+        pub x_row_address: u64,
+        pub body_poll: u64,
+        pub finite_check: u64,
+        pub boundary_poll: u64,
+        pub metadata: u64,
+        pub work: u64,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) struct NormalizedColumnReceiptV1 {
+        pub reserved_work: u64,
+        pub progress: NormalizedColumnProgressV1,
+        pub body_counts: CholCountsV1,
+    }
+
+    // Logical metadata roles, not a measurement of stack or process RSS.
+    const _: () = assert!(
+        std::mem::size_of::<NormalizedColumnQuoteV1>()
+            + std::mem::size_of::<NormalizedColumnReceiptV1>()
+            + std::mem::size_of::<NormalizedColumnErrorV1>()
+            + std::mem::size_of::<NormalizedColumnBoundaryErrorV1>()
+            + std::mem::size_of::<NormalizedColumnProgressV1>()
+            + std::mem::size_of::<NormalizedColumnEventV1>()
+            + std::mem::size_of::<Context>()
+            + std::mem::size_of::<Stats>()
+            + std::mem::size_of::<CholErrorV1>()
+            <= 2048
+    );
+
+    fn boundary(
+        code: &'static str,
+        phase: NormalizedColumnBoundaryPhaseV1,
+        progress: NormalizedColumnProgressV1,
+    ) -> NormalizedColumnBoundaryErrorV1 {
+        NormalizedColumnBoundaryErrorV1 {
+            code,
+            phase,
+            word: None,
+            raw_word: None,
+            need: None,
+            cap: None,
+            progress,
+        }
+    }
+
+    fn admission(
+        code: &'static str,
+        progress: NormalizedColumnProgressV1,
+    ) -> NormalizedColumnBoundaryErrorV1 {
+        boundary(code, NormalizedColumnBoundaryPhaseV1::Admission, progress)
+    }
+
+    fn resource_overflow(progress: NormalizedColumnProgressV1) -> NormalizedColumnBoundaryErrorV1 {
+        admission("R_A04_CHOL_NORMALIZED_RESOURCE_OVERFLOW", progress)
+    }
+
+    fn normalized_order(
+        f: &Packed,
+        progress: NormalizedColumnProgressV1,
+    ) -> Result<u64, NormalizedColumnBoundaryErrorV1> {
+        // Revalidate immutable factor metadata, not the retained source or words.
+        if !f.identity_ok() {
+            return Err(admission("R_A04_CHOL_NORMALIZED_IDENTITY", progress));
+        }
+        let n = u64::try_from(f.n).map_err(|_| resource_overflow(progress))?;
+        let square = n
+            .checked_mul(n)
+            .ok_or_else(|| resource_overflow(progress))?;
+        if n == 0 || square > 100_000 {
+            return Err(admission("R_A04_CHOL_NORMALIZED_SHAPE", progress));
+        }
+        Ok(n)
+    }
+
+    fn quote_for_n(
+        n: u64,
+        progress: NormalizedColumnProgressV1,
+    ) -> Result<NormalizedColumnQuoteV1, NormalizedColumnBoundaryErrorV1> {
+        // Use the same checked integer statistics and charge coefficients as
+        // physical solve; no fictitious physical carrier or full solve quote.
+        let c = Context::new(CholStageV1::Solve);
+        let calculate = || -> R<NormalizedColumnQuoteV1> {
+            let z = stats(&c, n)?;
+            let dot_arithmetic = mul(&c, 8, z.t)?;
+            let packed_term_cursor = mul(&c, 8, z.t)?;
+            let x_term_address = mul(&c, 4, z.t)?;
+            let packed_row_setup = mul(&c, 24, n)?;
+            let row_arithmetic = mul(&c, 12, n)?;
+            let x_row_address = mul(&c, 8, n)?;
+            let body_poll = sum(&c, &[mul(&c, 2, n)?, mul(&c, 2, z.row_dot_chunks)?])?;
+            let finite_check = n;
+            let boundary_poll = add(&c, chunks(n), 2)?;
+            let metadata = add(&c, 512, mul(&c, 64, n)?)?;
+            let work = sum(
+                &c,
+                &[
+                    dot_arithmetic,
+                    packed_term_cursor,
+                    x_term_address,
+                    packed_row_setup,
+                    row_arithmetic,
+                    x_row_address,
+                    body_poll,
+                    finite_check,
+                    boundary_poll,
+                    metadata,
+                ],
+            )?;
+            Ok(NormalizedColumnQuoteV1 {
+                n,
+                dot_arithmetic,
+                packed_term_cursor,
+                x_term_address,
+                packed_row_setup,
+                row_arithmetic,
+                x_row_address,
+                body_poll,
+                finite_check,
+                boundary_poll,
+                metadata,
+                work,
+            })
+        };
+        calculate().map_err(|_| resource_overflow(progress))
+    }
+
+    /// Private integer-only pricing of an existing normalized operator.
+    pub(crate) fn normalized_column_price(
+        f: &Packed,
+    ) -> Result<NormalizedColumnQuoteV1, NormalizedColumnBoundaryErrorV1> {
+        let progress = NormalizedColumnProgressV1::default();
+        let n = normalized_order(f, progress)?;
+        quote_for_n(n, progress)
+    }
+
+    fn poll_boundary(
+        event: NormalizedColumnEventV1,
+        phase: NormalizedColumnBoundaryPhaseV1,
+        word: Option<u64>,
+        progress: &mut NormalizedColumnProgressV1,
+        poll: &mut impl FnMut(NormalizedColumnEventV1) -> bool,
+    ) -> Result<(), NormalizedColumnBoundaryErrorV1> {
+        progress.boundary_polls += 1;
+        if poll(event) {
+            Err(NormalizedColumnBoundaryErrorV1 {
+                word,
+                ..boundary("R_CANCELLED", phase, *progress)
+            })
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Apply M^{-1} for M=A/s in the existing borrowed scratch. On any
+    /// error the caller must discard the scratch; no outer commit occurs here.
+    pub(crate) fn apply_normalized_column(
+        f: &Packed,
+        col: &mut [f64],
+        work_cap: u64,
+        poll: &mut impl FnMut(NormalizedColumnEventV1) -> bool,
+    ) -> Result<NormalizedColumnReceiptV1, NormalizedColumnErrorV1> {
+        let mut progress = NormalizedColumnProgressV1::default();
+        poll_boundary(
+            NormalizedColumnEventV1::Entry,
+            NormalizedColumnBoundaryPhaseV1::Entry,
+            None,
+            &mut progress,
+            poll,
+        )?;
+        let order = normalized_order(f, progress)?;
+        if col.len() != f.n {
+            return Err(admission("R_A04_CHOL_NORMALIZED_SHAPE", progress).into());
+        }
+        if work_cap > MAX_WORK {
+            return Err(NormalizedColumnBoundaryErrorV1 {
+                need: Some(work_cap),
+                cap: Some(MAX_WORK),
+                ..admission("R_A04_CHOL_NORMALIZED_WORK_CAPABILITY", progress)
+            }
+            .into());
+        }
+        let quote = quote_for_n(order, progress)?;
+        if quote.work > work_cap {
+            return Err(NormalizedColumnBoundaryErrorV1 {
+                need: Some(quote.work),
+                cap: Some(work_cap),
+                ..admission("R_A04_CHOL_NORMALIZED_WORK_LIMIT", progress)
+            }
+            .into());
+        }
+        // The validated n^2 shape cap makes chunk offsets/counters bounded.
+        // Visit all actual input words before any mutation.
+        for (chunk, words) in col.chunks(256).enumerate() {
+            let start = (chunk * 256) as u64;
+            poll_boundary(
+                NormalizedColumnEventV1::InputChunk { start },
+                NormalizedColumnBoundaryPhaseV1::InputChunk,
+                Some(start),
+                &mut progress,
+                poll,
+            )?;
+            for &word in words {
+                let index = u64::from(progress.checked_words);
+                progress.checked_words += 1;
+                if !word.is_finite() {
+                    return Err(NormalizedColumnBoundaryErrorV1 {
+                        word: Some(index),
+                        raw_word: Some(word.to_bits()),
+                        ..boundary(
+                            "R_A04_CHOL_NORMALIZED_INPUT_NONFINITE",
+                            NormalizedColumnBoundaryPhaseV1::InputChunk,
+                            progress,
+                        )
+                    }
+                    .into());
+                }
+            }
+        }
+        poll_boundary(
+            NormalizedColumnEventV1::BeforeBody,
+            NormalizedColumnBoundaryPhaseV1::BeforeBody,
+            None,
+            &mut progress,
+            poll,
+        )?;
+
+        let mut context = Context::new(CholStageV1::Solve);
+        let native = (|| -> R<()> {
+            use CholPhaseV1::*;
+            let n = f.n;
+            let j = 0usize;
+            let c = &mut context;
+            let body_poll =
+                &mut |phase, coords| poll(NormalizedColumnEventV1::Body { phase, coords });
+            super::apply_chol_column!(f, n, j, col, c, body_poll);
+            Ok(())
+        })();
+        native.map_err(|error| NormalizedColumnErrorV1::Body { error, progress })?;
+        Ok(NormalizedColumnReceiptV1 {
+            reserved_work: quote.work,
+            progress,
+            body_counts: context.counts,
+        })
+    }
+}
+
+#[cfg(feature = "runtime-condition-experimental")]
+#[allow(unused_imports)] // frozen private types for future condition consumers and tests
+pub(crate) use normalized_column::*;
+
+#[cfg(all(test, feature = "runtime-condition-experimental"))]
+mod normalized_column_tests;

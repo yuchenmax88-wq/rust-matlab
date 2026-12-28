@@ -74,6 +74,7 @@ src/mat4_cli.rs
 src/mat5_cli.rs
 src/matrix.rs
 src/matrix/chol_v1.rs
+src/matrix/chol_v1/normalized_column_tests.rs
 src/matrix/contraction.rs
 src/matrix/f3_backend.rs
 src/matrix/f3_ordinary.rs

@@ -14,6 +14,7 @@ runtime-factor-experimental = ["runtime-mixed-array-experimental"]
 runtime-qr-experimental = ["runtime-factor-experimental"]
 runtime-cholesky-experimental = ["runtime-qr-experimental"]
 runtime-factor-dispatch-experimental = ["runtime-cholesky-experimental"]
+runtime-condition-experimental = ["runtime-factor-dispatch-experimental"]
 
 [dependencies]
 

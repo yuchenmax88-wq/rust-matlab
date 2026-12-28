@@ -274,3 +274,22 @@ impl DenseCholeskyFactorV1 {
 
 #[cfg(test)]
 mod public_reference_tests;
+
+#[cfg(feature = "runtime-condition-experimental")]
+#[allow(dead_code)] // private prerequisite; no estimator or public caller yet
+impl DenseCholeskyFactorV1 {
+    pub(crate) fn normalized_column_price(
+        &self,
+    ) -> Result<backend::NormalizedColumnQuoteV1, backend::NormalizedColumnBoundaryErrorV1> {
+        backend::normalized_column_price(&self.0.packed)
+    }
+
+    pub(crate) fn apply_normalized_column(
+        &self,
+        scratch: &mut [f64],
+        work_cap: u64,
+        poll: &mut impl FnMut(backend::NormalizedColumnEventV1) -> bool,
+    ) -> Result<backend::NormalizedColumnReceiptV1, backend::NormalizedColumnErrorV1> {
+        backend::apply_normalized_column(&self.0.packed, scratch, work_cap, poll)
+    }
+}
