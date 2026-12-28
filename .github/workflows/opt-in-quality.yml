@@ -548,3 +548,34 @@ jobs:
           cmp sparse-solve-resource-reference.rs src/runtime_foundation/views_runtime/host/sparse_llt_v1/solve/resource_regression_data.rs
           cargo test --locked --offline --release --features runtime-sparse-llt-solve-experimental --lib public_tests::public_solve_numerical_reference_cases
           cargo test --locked --offline --release --features runtime-sparse-llt-solve-experimental --lib solve_resource_public
+
+  resource-policy-experimental:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            toolchain: stable-x86_64-unknown-linux-gnu
+          - os: windows-latest
+            toolchain: stable-x86_64-pc-windows-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+      CARGO_TARGET_DIR: target/resource-policy-opt-in
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare Rust
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component rustfmt,clippy
+      - name: Pure finite resource policy resolver and independent reference
+        shell: bash
+        run: |
+          rustc -Vv
+          rustc -Vv | tr -d '\r' | grep -Fx "host: ${RUSTUP_TOOLCHAIN#stable-}"
+          cargo clippy --locked --offline --features runtime-resource-context-experimental --all-targets -- -D warnings
+          cargo test --locked --offline --features runtime-resource-context-experimental
+          python -I -B validation/runtime-resource-policy-v1-reference.py > resource-policy-reference.rs
+          cmp resource-policy-reference.rs src/policy-reference-table.rs
+          cargo test --locked --offline --release --features runtime-resource-context-experimental --lib public_policy_independent_

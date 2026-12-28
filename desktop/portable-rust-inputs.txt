@@ -114,10 +114,13 @@ src/physics/unified/feedback.rs
 src/physics/unified/feedback/capture.rs
 src/physics/unified/historical_exp.rs
 src/physics_cli.rs
+src/policy-reference-table.rs
+src/policy-reference-tests.rs
 src/portable_float.rs
 src/prj_cli.rs
 src/project.rs
 src/report.rs
+src/resource_context_v1.rs
 src/runtime_experimental.rs
 src/runtime_experimental_cli.rs
 src/runtime_foundation.rs
