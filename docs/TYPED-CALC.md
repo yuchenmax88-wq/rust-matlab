@@ -432,3 +432,113 @@ passed. The broader optional all-features strict attempt stopped separately
 on two pre-existing MAT5 typed style lints (chunks_exact_to_as_chunks in
 src/exchange/mat5/typed.rs); that unrelated optional source was not altered,
 and no all-features green claim is made.
+
+## Tracked native persistent REPL
+
+The explicit native session mode reuses the primary native rank-N parser,
+verified IR/VM, actual tracked immutable owners and ordinary F64 kernels. It
+keeps one context and one binding map across requests; it does not replay a
+cumulative script or fall back to the historical Workspace evaluator.
+
+```text
+ruat repl --native-session --resident-bytes 8388608 --work-credits 1000000 --payload-bytes 1048576 --disk-bytes 1048576 --owner-slots 128 --metadata-bytes 1048576
+:load A data.nvarray
+Alias=A;
+V=nd_permute(A,2,1);
+:describe V
+Y=nd_materialize(V);
+:save Y nvarray1 result.nvarray
+:budget
+:quit
+```
+
+The six explicit resource limits are required. Startup can additionally take
+repeated `--native-input NAME=FILE` options; exact repeated file path spelling
+shares one imported immutable owner. `--response-bytes` defaults to 2 MiB
+(2048..2097152 inclusive). Owner slots 1..4224 bound current control metadata,
+not the logical array size. Native numeric resident, work, payload and disk
+limits may be zero. The engine does not claim these bounds cover total process
+RSS or automatically observe hardware capacity. It uses one actual context
+for the whole session; each numeric request opens a genuine short-lived job.
+Work and payload expenditures accumulate even after failure or `:clear`.
+
+Each successful program returns the last assignment descriptor (no numerical
+read); all current bindings are returned by `:vars`, one by `:describe NAME`.
+`kind` distinguishes dense values and views (including canonical reshapes);
+`logical_elements`, `backing_elements`, actual `backing_bytes`, offset,
+signed strides, canonical-owner proof and session-local owner slot/generation
+are exposed. An alias or view retains its existing backing, rather than
+allocating a second numerical array. `:get NAME` requests bounded full data
+only for a canonical full owner. `:load NAME PATH` imports a new actual owner
+and can replace a binding; older aliases retain their prior owner. `:save NAME
+nvdense1|nvarray1 PATH` streams a canonical value to a new destination with
+an atomic no-replace hard link; existing files are not overwritten. File paths
+are literal UTF-8 remainders, allowing spaces and Unicode without shell
+expansion. Noncanonical/partial views require explicit materialization before
+selected numeric read or file export.
+
+Each request stages only immutable binding handles. A compiler, resource,
+arithmetic, cancellation or bounded response failure leaves the old binding
+map unchanged. After numerical execution, dead registers are released, and
+`committed_bytes_precommit` / `live_owners_precommit` are the actual counters
+while both old and staged maps exist. `resident_peak_bytes` is the measured
+cumulative ledger peak including temporary generations. Actual cumulative and
+operation-delta work/payload/accepted-allocation counters are separate. The
+`:budget` control shows measured actual context counters and configured limits
+between requests. `:clear` frees the session's bindings but does not reset
+spent credits. On save, successful external file publication is irrevocable;
+late cancellation is not reported as a false rollback of a committed file.
+
+The line framing and schema 3 structured diagnostics are the same primary REPL
+interface. A recoverable request error emits one record and permits later
+requests. Invalid invocation or startup input fails before any session is
+published. This scope includes only the current native v10 array operations;
+no general workspace-file persistence/resume, unrestricted MATLAB language,
+automatic resource observation or Windows local GUI validation is claimed.
+
+### Independent native session evidence
+
+The optimized current executable (Linux) passed 22 primary independent sessions,
+102 records, plus one supplemental session/seven records for the dead-register
+rule. The prior 183 primary calc, bounded REPL, native stream/GEMM and N-D
+CLI projections also pass on that exact executable. Separately, the optimized
+resource adapter passed eight frozen groups: two real owner trajectories,
+exact resource boundaries, empty/view/response handling, cumulative file and
+lease accounting, real allocator extra capacity, 12 state cancellation cuts,
+two paid read cuts and four stream publication controls. Three post-state-swap
+controls and one post-file-publication control preserve the already committed
+success; no false rollback is claimed. The program
+fixed simultaneous metadata role is 8,112 bytes within the existing 8,192-byte
+shell bound; initial 8,344-byte scope failed and was repaired by actual lexical
+lifetimes, not by increasing the tariff. This is a logical role bound, not RSS. The integrated current Linux full
+default suite passed 1,124 tests (0 failed, 25 explicitly ignored); the
+LU-condition/Linux-observation broader feature union passed 1,158
+(0 failed, 25 ignored). The integrated optimized broader-union library
+passed 521 tests (0 failed, 6 ignored), including all eight native session
+resource groups. Strict Clippy passed for default, no-default and
+the broader union.
+
+Reproduce independent current CLI and resource groups with:
+
+```sh
+cargo build --locked --offline --release --bin ruat
+python -B validation/native-session/run.py target/release/ruat
+python -B validation/native-session/dead-ssa/run.py target/release/ruat
+cargo test --locked --offline --release --lib session_resource_public -- --test-threads=1
+```
+
+The reference generators and expected records are checked in for independent
+reconstruction; use the `.exe` binary on Windows. This Linux acceptance does
+not by itself qualify the current Windows executable.
+
+### 中文说明：原生持久会话
+
+`ruat repl --native-session` 使用现有原生 N-D 类型化编译器、IR、VM 和真实资源账本。
+整个会话只建立一个资源上下文，后续行保留同一实际数组所有者，不重复执行历史脚本。
+声明全部六项有限预算；数值计算、导入、导出、读取使用实际短生命周期任务，工作量和
+载荷支出累计，失败或 `:clear` 不会重置。默认成功结果为零数值读取的数组描述符，
+支持 `:vars`、`:describe`、`:get`、`:load`、`:save`、`:budget`、`:clear` 和 `:quit`。
+非标准布局显式 `nd_materialize` 后才可读取完整数值或写文件，禁止隐式拷贝和旧解释器回退。
+`:save` 仍为已验证的同目录原子不覆盖发布。错误不会提交暂存变量，已经实际支出的预算
+不回退；峰值包含执行期间临时所有者，提交前计数则为已清理失效寄存器后的真实账本。
+这不是完整 MATLAB 语言、完整工程持久化或全硬件自动资源管理的完成声明。

@@ -267,6 +267,8 @@ src/runtime_foundation/views_runtime/host/sparse_symbolic_v1_public_tests.rs
 src/runtime_foundation/views_runtime/native_branch.rs
 src/runtime_foundation/views_runtime/native_calc.rs
 src/runtime_foundation/views_runtime/native_calc/carrier.rs
+src/runtime_foundation/views_runtime/native_calc/session.rs
+src/runtime_foundation/views_runtime/native_calc/session_resource_r.rs
 src/runtime_foundation/views_runtime/native_calc/stream_output.rs
 src/runtime_foundation/views_runtime/native_calc/stream_resource_r.rs
 src/runtime_foundation/views_runtime/primary_calc.rs

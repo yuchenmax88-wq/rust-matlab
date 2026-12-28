@@ -440,18 +440,45 @@ fn write_repl_record(out: &mut impl Write, record: &str) -> io::Result<()> {
     out.flush()
 }
 pub(super) fn repl_execute(args: &[OsString]) -> u8 {
-    use ruat::runtime_experimental::{CalcDiagnostic, TypedReplReply, TypedReplSession};
+    #[cfg(not(feature = "runtime-scalable-value-experimental"))]
+    use ruat::runtime_experimental::CalcDiagnostic;
+    use ruat::runtime_experimental::TypedReplSession;
+    let cancel = AtomicBool::new(false);
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    if args.first().is_some_and(|flag| flag == "--native-session") {
+        let mut session = match native_repl_session(&args[1..], &cancel) {
+            Ok(s) => s,
+            Err(e) => return emit_calc(Err(e)),
+        };
+        return repl_loop(|source, cancel| session.submit(source, cancel), &cancel);
+    }
+    #[cfg(not(feature = "runtime-scalable-value-experimental"))]
+    if args.first().is_some_and(|flag| flag == "--native-session") {
+        return emit_calc(Err(CalcDiagnostic::new("R_NATIVE_DISABLED", "cli")));
+    }
     let mut session = match repl_limits(args)
         .and_then(|(resident, response)| TypedReplSession::new(resident, response))
     {
         Ok(session) => session,
         Err(e) => return emit_calc(Err(e)),
     };
+    repl_loop(|source, cancel| session.submit(source, cancel), &cancel)
+}
+fn repl_loop(
+    mut submit: impl FnMut(
+        &str,
+        &AtomicBool,
+    ) -> Result<
+        ruat::runtime_experimental::TypedReplReply,
+        ruat::runtime_experimental::CalcDiagnostic,
+    >,
+    cancel: &AtomicBool,
+) -> u8 {
+    use ruat::runtime_experimental::{CalcDiagnostic, TypedReplReply};
     let mut line = Vec::new();
     if line.try_reserve_exact(MAX_SOURCE + 1).is_err() {
         return emit_calc(Err(CalcDiagnostic::new("R_REPL_IO", "repl")));
     }
-    let cancel = AtomicBool::new(false);
     let mut input = io::stdin().lock();
     let mut out = io::stdout().lock();
     loop {
@@ -459,7 +486,7 @@ pub(super) fn repl_execute(args: &[OsString]) -> u8 {
             Ok(ReplFrame::Eof) => return 0,
             Ok(ReplFrame::Oversized) => Err(CalcDiagnostic::new("R_SOURCE", "compile")),
             Ok(ReplFrame::Line) => match std::str::from_utf8(&line) {
-                Ok(source) => session.submit(source, &cancel),
+                Ok(source) => submit(source, cancel),
                 Err(_) => Err(CalcDiagnostic::new("R_SOURCE", "compile")),
             },
             Err(_) => {
@@ -478,4 +505,78 @@ pub(super) fn repl_execute(args: &[OsString]) -> u8 {
             return 2;
         }
     }
+}
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+fn native_repl_session(
+    args: &[OsString],
+    cancel: &AtomicBool,
+) -> Result<ruat::runtime_experimental::NativeReplSession, ruat::runtime_experimental::CalcDiagnostic>
+{
+    use ruat::resource_context_v1::ResourceLimitsV1;
+    use ruat::runtime_experimental::{CalcDiagnostic, NativeReplSession};
+    let usage = || CalcDiagnostic::new("R_CLI_USAGE", "cli");
+    let mut b = None;
+    let mut w = None;
+    let mut p = None;
+    let mut d = None;
+    let mut slots = None;
+    let mut m = None;
+    let mut response = None;
+    let mut inputs = Vec::new();
+    for pair in args.chunks(2) {
+        let [flag, value] = pair else {
+            return Err(usage());
+        };
+        if flag == "--native-input" {
+            let (name, path) = value
+                .to_str()
+                .and_then(|v| v.split_once('='))
+                .ok_or_else(usage)?;
+            if path.is_empty() {
+                return Err(usage());
+            }
+            inputs.push((name, Path::new(path)));
+            continue;
+        }
+        let s = value.to_str().ok_or_else(usage)?;
+        if s.is_empty()
+            || !s.bytes().all(|b| b.is_ascii_digit())
+            || s.len() > 1 && s.starts_with('0')
+        {
+            return Err(usage());
+        }
+        let n = s.parse::<u128>().map_err(|_| usage())?;
+        if flag == "--resident-bytes" && b.is_none() {
+            b = Some(u64::try_from(n).map_err(|_| usage())?);
+        } else if flag == "--work-credits" && w.is_none() {
+            w = Some(n);
+        } else if flag == "--payload-bytes" && p.is_none() {
+            p = Some(u64::try_from(n).map_err(|_| usage())?);
+        } else if flag == "--disk-bytes" && d.is_none() {
+            d = Some(u64::try_from(n).map_err(|_| usage())?);
+        } else if flag == "--owner-slots" && slots.is_none() {
+            slots = Some(u32::try_from(n).map_err(|_| usage())?);
+        } else if flag == "--metadata-bytes" && m.is_none() {
+            m = Some(u64::try_from(n).map_err(|_| usage())?);
+        } else if flag == "--response-bytes" && response.is_none() {
+            response = Some(usize::try_from(n).map_err(|_| usage())?);
+        } else {
+            return Err(usage());
+        }
+    }
+    NativeReplSession::new(
+        ResourceLimitsV1 {
+            resident_bytes: b.ok_or_else(usage)?,
+            work_credits: w.ok_or_else(usage)?,
+            payload_bytes: p.ok_or_else(usage)?,
+            disk_bytes: d.ok_or_else(usage)?,
+            workers: 1,
+        },
+        slots.ok_or_else(usage)?,
+        m.ok_or_else(usage)?,
+        response.unwrap_or(2097152),
+        &inputs,
+        cancel,
+    )
 }

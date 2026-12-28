@@ -3897,3 +3897,8 @@ pub use group_native::{
     MNA_SOLVE_METADATA_ROLES_V2, NativeDcSolveErrorV2, NativeDcSolveInputCodeV2,
     NativeDcSolveOperandV2, NativeDcSolveReceiptV2, NativeDcSolveRoleV2, NativeDcSolveStageV2,
 };
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+pub(crate) fn session_test_reserve_extra(n: usize) {
+    TEST_RESERVE_EXTRA.with(|x| x.set(n));
+}

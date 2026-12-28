@@ -3,7 +3,9 @@
 #![allow(clippy::result_large_err)]
 use super::*;
 use crate::content_digest::StreamSha;
-use crate::resource_context_v1::ledger_v1::{DiskLeaseV1, ResourceContextV1};
+use crate::resource_context_v1::ledger_v1::{
+    DiskLeaseV1, ResourceContextSnapshotV1, ResourceContextV1,
+};
 use std::{
     fs::{self, OpenOptions},
     io::{ErrorKind, Write as IoWrite},
@@ -355,45 +357,73 @@ pub(super) fn complete(
     k: usize,
     cancel: &AtomicBool,
 ) -> O<String> {
+    complete_with_records(
+        value,
+        path,
+        bytes,
+        format,
+        context,
+        job,
+        k,
+        cancel,
+        |bytes, digest, actual| {
+            let shape = value.shape();
+            let refusal = || diag("R5_RESPONSE_RESOURCE", "serialize", k);
+            let writer = |_: std::fmt::Error| refusal();
+            let mut out = public_api::BoundedJson::new(RESPONSE_BOUND, k).map_err(|_| refusal())?;
+            write!(&mut out,r#"{{"schema":3,"status":"computed","scope":"typed-calc-v1","profile":"ordinary-f64-v1","plan":"{plan_name}","layout":"column-major","source_sha256":""#).map_err(writer)?;
+            for b in source_digest {
+                write!(&mut out, "{b:02x}").map_err(writer)?;
+            }
+            write!(
+                &mut out,
+                r#"","variables":{{"{name}":{{"kind":"dense","dtype":"f64","shape":"#
+            )
+            .map_err(writer)?;
+            write_shape(&mut out, shape).map_err(writer)?;
+            write!(
+                &mut out,
+                r#","encoding":"{}","bytes":{},"sha256":""#,
+                format.encoding(),
+                bytes
+            )
+            .map_err(writer)?;
+            for b in digest {
+                write!(&mut out, "{b:02x}").map_err(writer)?;
+            }
+            write!(&mut out,r#""}}}},"receipt":{{"kernels_started":{k},"scale_calls":{},"gemm_calls":{},"view_calls":{},"materialize_calls":{},"input_owners":{input_owners},"accepted_allocations":{},"resident_peak_bytes":{},"work_spent":{},"payload_spent":{},"response_bound_bytes":{RESPONSE_BOUND},"metadata_bytes":{},"output_bytes":{},"disk_reserved_bytes":{},"temporary_cleanup_pending":"#,ops.scale_calls,ops.gemm_calls,ops.view_calls,ops.materialize_calls,actual.accepted_allocations,actual.peak_resident_bytes,actual.work_spent,actual.payload_spent,actual.metadata_bytes,bytes,actual.disk_reserved).map_err(writer)?;
+            // Both bounded records allocated/formatted before commit; only choose
+            // which one to return after cleanup status is actually known.
+            let mut pending =
+                public_api::BoundedJson::new(RESPONSE_BOUND, k).map_err(|_| refusal())?;
+            pending.write_str(&out.text).map_err(writer)?;
+            pending.write_str("true}}").map_err(writer)?;
+            out.write_str("false}}").map_err(writer)?;
+            Ok((out.text, pending.text))
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn complete_with_records(
+    value: &Value,
+    path: &Path,
+    bytes: u64,
+    format: NativeOutputFormatV1,
+    context: &ResourceContextV1,
+    job: &JobBudgetV1,
+    k: usize,
+    cancel: &AtomicBool,
+    records: impl FnOnce(u64, [u8; 32], &ResourceContextSnapshotV1) -> O<(String, String)>,
+) -> O<String> {
     let prepared = prepare(value, path, bytes, format, job, k, cancel)?;
     let records = (|| {
         let actual = context.snapshot().map_err(|e| ledger(e, "output", k))?;
-        let shape = value.shape();
         if actual.disk_reserved != prepared.lease.bytes() || actual.disk_reserved != prepared.bytes
         {
             return Err(diag("R_NATIVE_RESOURCE", "output", k));
         }
-        let refusal = || diag("R5_RESPONSE_RESOURCE", "serialize", k);
-        let writer = |_: std::fmt::Error| refusal();
-        let mut out = public_api::BoundedJson::new(RESPONSE_BOUND, k).map_err(|_| refusal())?;
-        write!(&mut out,r#"{{"schema":3,"status":"computed","scope":"typed-calc-v1","profile":"ordinary-f64-v1","plan":"{plan_name}","layout":"column-major","source_sha256":""#).map_err(writer)?;
-        for b in source_digest {
-            write!(&mut out, "{b:02x}").map_err(writer)?;
-        }
-        write!(
-            &mut out,
-            r#"","variables":{{"{name}":{{"kind":"dense","dtype":"f64","shape":"#
-        )
-        .map_err(writer)?;
-        write_shape(&mut out, shape).map_err(writer)?;
-        write!(
-            &mut out,
-            r#","encoding":"{}","bytes":{},"sha256":""#,
-            format.encoding(),
-            prepared.bytes
-        )
-        .map_err(writer)?;
-        for b in prepared.digest {
-            write!(&mut out, "{b:02x}").map_err(writer)?;
-        }
-        write!(&mut out,r#""}}}},"receipt":{{"kernels_started":{k},"scale_calls":{},"gemm_calls":{},"view_calls":{},"materialize_calls":{},"input_owners":{input_owners},"accepted_allocations":{},"resident_peak_bytes":{},"work_spent":{},"payload_spent":{},"response_bound_bytes":{RESPONSE_BOUND},"metadata_bytes":{},"output_bytes":{},"disk_reserved_bytes":{},"temporary_cleanup_pending":"#,ops.scale_calls,ops.gemm_calls,ops.view_calls,ops.materialize_calls,actual.accepted_allocations,actual.peak_resident_bytes,actual.work_spent,actual.payload_spent,actual.metadata_bytes,prepared.bytes,actual.disk_reserved).map_err(writer)?;
-        // Both bounded records allocated/formatted before commit; only choose
-        // which one to return after cleanup status is actually known.
-        let mut pending = public_api::BoundedJson::new(RESPONSE_BOUND, k).map_err(|_| refusal())?;
-        pending.write_str(&out.text).map_err(writer)?;
-        pending.write_str("true}}").map_err(writer)?;
-        out.write_str("false}}").map_err(writer)?;
-        Ok((out.text, pending.text))
+        records(prepared.bytes, prepared.digest, &actual)
     })();
     let (clean, pending) = match records {
         Ok(r) => r,
@@ -403,7 +433,7 @@ pub(super) fn complete(
     Ok(if pending_cleanup { pending } else { clean })
 }
 
-const EXPORT_ROLE_BYTES: usize =
+pub(super) const EXPORT_ROLE_BYTES: usize =
     crate::resource_context_v1::ledger_v1::F64_EXPORT_PIN_LEDGER_ROLE_BYTES_V1
         + std::mem::size_of::<[u8; WORDS * 8]>()
         + std::mem::size_of::<StreamSha>()
@@ -414,7 +444,8 @@ const EXPORT_ROLE_BYTES: usize =
         + std::mem::size_of::<carrier::NativeHeader>()
         + std::mem::size_of::<NativeOperationQuote>()
         + std::mem::size_of::<CalcDiagnostic>() * 2
-        + std::mem::size_of::<[u64; 16]>();
+        + std::mem::size_of::<[u64; 16]>()
+        + std::mem::size_of::<ResourceContextSnapshotV1>();
 const _: () = assert!(
     EXPORT_ROLE_BYTES + super::NATIVE_CALC_CALLER_ROLE
         <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2 as usize

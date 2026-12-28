@@ -97,3 +97,9 @@ With expanded real dimensions m×n and p right-hand sides, let H=Σₖ(m−k)(n�
 原生脚本 `fft(A)` 和 `ifft(A)` 仅接受长度 1–1024 的二次幂实数或复数行/列向量，形状保持不变，结果总为复数。正变换采用负指数、无归一化；逆变换采用正指数并除以 N。精确零统一输出 +0（不承诺 MATLAB 符号零兼容）。不接受矩阵、额外参数或自动补点；不推断采样频率、单位或非均匀时间轴。采用固定精确二进制区间、经认证的旋转因子和精确代数零点证明；只有整个频谱的每个分量均获证明时才输出，否则拒绝整次操作、无回退。严格有限范围和非零下溢拒绝仍有效。N=1024 的逻辑预收费 151,794,688，受原脚本累计 200,000,000 工作量限制；临时内存模型有 4 MiB 上限。不是所有有限输入均获证明，也并非性能优势、MATLAB 兼容或频率标签的承诺。
 
 Native `fft(A)` / `ifft(A)` accepts only a real or complex row/column vector of power-of-two length 1–1024. Output keeps shape and is complex; forward uses negative exponent without normalization, inverse positive exponent divided by N. Exact zeros are canonical +0, not a MATLAB signed-zero compatibility promise. No matrix, padding, extra arguments, inferred sample frequency or units. Every component must pass certified dyadic interval rounding or exact algebraic zero proof; uncertainty, strict mathematical range or nonzero underflow refuses the whole transform without fallback. Existing cumulative script work policy applies (N=1024 charge 151,794,688), with a 4 MiB temporary memory model cap. No general compatibility, guaranteed admitted-input coverage or speed claim.
+
+For the current tracked rank-N native in-memory session, see
+[explicit native persistent REPL](TYPED-CALC.md#tracked-native-persistent-repl).
+This uses the primary native compiler/VM and same actual context across input
+lines; `:load`/`:save` exchange individual canonical array files, not the
+historical `.ruws` whole-workspace format or a legacy execution fallback.

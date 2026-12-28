@@ -2581,3 +2581,6 @@ pub use views_runtime::{TypedReplReply, TypedReplSession};
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 mod native_layout;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use views_runtime::native_calc::NativeReplSession;

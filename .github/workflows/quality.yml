@@ -63,3 +63,14 @@ jobs:
           python -I -B native-array-cli-reference-check/reference.py
           cmp native-array-cli-reference-check/reference.json validation/native-array-cli/reference.json
           python -I -B validation/native-array-cli/run.py "$binary"
+          mkdir -p native-session-reference-check/dead-ssa
+          cp validation/native-session/reference.py native-session-reference-check/
+          cp validation/native-session/dead-ssa/reference.py native-session-reference-check/dead-ssa/
+          python -I -B native-session-reference-check/reference.py
+          python -I -B native-session-reference-check/dead-ssa/reference.py
+          cmp native-session-reference-check/reference.json validation/native-session/reference.json
+          cmp native-session-reference-check/dead-ssa/reference.json validation/native-session/dead-ssa/reference.json
+          python -I -B validation/native-session/run.py "$binary"
+          python -I -B validation/native-session/dead-ssa/run.py "$binary"
+      - name: Verify native session actual resource and cancellation contracts
+        run: cargo test --locked --offline --release --lib session_resource_public -- --test-threads=1
