@@ -542,3 +542,11 @@ not by itself qualify the current Windows executable.
 `:save` 仍为已验证的同目录原子不覆盖发布。错误不会提交暂存变量，已经实际支出的预算
 不回退；峰值包含执行期间临时所有者，提交前计数则为已清理失效寄存器后的真实账本。
 这不是完整 MATLAB 语言、完整工程持久化或全硬件自动资源管理的完成声明。
+
+## Unified native program boundary
+
+Fresh native `calc` and tracked `repl --native-session` now construct the same private verified native program. A compiler witness and typed signature estimate are verified during compilation; execution rechecks the actual input signature and evaluates the existing numeric register VM. Binding publication uses the shared staging operation; the wrapper is not another interpreter. The additional staged binding map is covered by the existing metadata policy. This change prepares a structured program without claiming support for native structured `if`, loops, functions or MATLAB source compatibility.
+
+单次原生计算和真实持久会话统一进入受检原生程序，编译时校验编译器见证及类型签名估计、运行时复核真实输入签名，复用原数值寄存器 VM 和暂存绑定。新增暂存映射纳入同一元数据预算；不是另一解释器，也不宣称已经支持结构化分支、循环、函数或 MATLAB 语言兼容。
+
+Linux actual C0 acceptance: all-target check and strict default/no-default Clippy, format check, default 1,124 passed / 0 failed / 25 ignored; optimized default CLI 150 case/session groups passed (38 calculation, 23 stream, 19 multi-GEMM, 12 earlier REPL sessions/49 records, 35 N-D array, 23 persistent sessions/109 records). Full default initially identified the new source missing from the Windows portable source manifest; the manifest was corrected, and the full suite rerun. No numerical contract or assertion weakened. Remote cross-platform C0 qualification pending.

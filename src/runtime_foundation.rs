@@ -232,18 +232,22 @@ impl Parser {
         self.eat(k)
             .ok_or(err("R_PARSE", self.peek().map_or(ROOT, |t| t.span)))
     }
+    fn assignment(&mut self) -> R<(Stmt, Span)> {
+        let id = self.next()?;
+        let Tok::Name(name) = id.kind else {
+            return Err(err("R_EXPECT_ASSIGNMENT", id.span));
+        };
+        self.expect(&Tok::Eq)?;
+        let expr = self.expr(0)?;
+        Ok((Stmt { name, expr }, id.span))
+    }
     fn parse(mut self) -> R<Vec<Stmt>> {
         let mut out = Vec::new();
         while self.peek().is_some() {
             if self.eat(&Tok::Semi).is_some() || self.eat(&Tok::Nl).is_some() {
                 continue;
             }
-            let id = self.next()?;
-            let Tok::Name(name) = id.kind else {
-                return Err(err("R_EXPECT_ASSIGNMENT", id.span));
-            };
-            self.expect(&Tok::Eq)?;
-            let expr = self.expr(0)?;
+            let (stmt, _) = self.assignment()?;
             if self
                 .peek()
                 .is_some_and(|t| !matches!(t.kind, Tok::Semi | Tok::Nl))
@@ -251,9 +255,9 @@ impl Parser {
                 return Err(err("R_STATEMENT_END", self.peek().unwrap().span));
             }
             if out.len() >= 512 {
-                return Err(err("R_STATEMENT_LIMIT", expr.span));
+                return Err(err("R_STATEMENT_LIMIT", stmt.expr.span));
             }
-            out.push(Stmt { name, expr });
+            out.push(stmt);
         }
         Ok(out)
     }
@@ -1394,6 +1398,18 @@ fn compile_native_plan(
     binding: native_layout::NativeBindingPolicy,
 ) -> R<Plan> {
     let ast = parse_plan_source(source, 10)?;
+    let (source, digest) = own_source(source);
+    compile_native_region(source, digest, ast, inputs, l, binding)
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+fn compile_native_region(
+    source: Arc<str>,
+    digest: [u8; 32],
+    ast: Vec<Stmt>,
+    inputs: Vec<(String, native_layout::NativeInputSpec)>,
+    l: Limits,
+    binding: native_layout::NativeBindingPolicy,
+) -> R<Plan> {
     if inputs.len() > 128 {
         return Err(err("R_BINDINGS", ROOT));
     }
@@ -1401,8 +1417,9 @@ fn compile_native_plan(
         .into_iter()
         .map(|(name, spec)| ((name, spec.desc), spec))
         .unzip();
-    compile_ast_signature(
+    compile_owned_ast_signature(
         source,
+        digest,
         ast,
         names,
         l,
@@ -1411,7 +1428,7 @@ fn compile_native_plan(
     )
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
-fn verify_native_inputs(plan: &Plan, base: &Session, l: Limits) -> R<Estimate> {
+fn verify_native_input_specs(plan: &Plan, base: &Session) -> R<()> {
     if base.bindings.len() != plan.inputs.len() {
         return Err(err("R_INPUT_SIGNATURE", ROOT));
     }
@@ -1419,23 +1436,17 @@ fn verify_native_inputs(plan: &Plan, base: &Session, l: Limits) -> R<Estimate> {
         .native_signature
         .as_ref()
         .ok_or(err("R_PLAN_PROFILE", ROOT))?;
-    let actual = plan
-        .inputs
-        .iter()
-        .enumerate()
-        .map(|(i, (name, _))| {
-            let value = base
-                .bindings
-                .get(name)
-                .ok_or(err("R_INPUT_SIGNATURE", ROOT))?;
-            let spec = native_layout::actual(value, ROOT)?;
-            if sig.specs.get(i) != Some(&spec) {
-                return Err(err("R_INPUT_SIGNATURE", ROOT));
-            }
-            Ok((name.clone(), spec.desc))
-        })
-        .collect::<R<Vec<_>>>()?;
-    verify_signature_version(plan, &actual, l, 10)
+    for (i, (name, _)) in plan.inputs.iter().enumerate() {
+        let value = base
+            .bindings
+            .get(name)
+            .ok_or(err("R_INPUT_SIGNATURE", ROOT))?;
+        let spec = native_layout::actual(value, ROOT)?;
+        if sig.specs.get(i) != Some(&spec) {
+            return Err(err("R_INPUT_SIGNATURE", ROOT));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1470,6 +1481,28 @@ fn compile_ast_signature(
     >,
 ) -> R<Plan> {
     let (source, source_digest) = own_source(source);
+    compile_owned_ast_signature(
+        source,
+        source_digest,
+        ast,
+        inputs,
+        l,
+        version,
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        native_signature,
+    )
+}
+fn compile_owned_ast_signature(
+    source: Arc<str>,
+    source_digest: [u8; 32],
+    ast: Vec<Stmt>,
+    inputs: Vec<(String, Desc)>,
+    l: Limits,
+    version: u32,
+    #[cfg(feature = "runtime-scalable-value-experimental")] native_signature: Option<
+        native_layout::NativeSignature,
+    >,
+) -> R<Plan> {
     let plan = Plan {
         version,
         source,

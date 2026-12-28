@@ -72,13 +72,7 @@ pub(super) struct RegionOutcome<C> {
     let frame = active
         .last_mut()
         .expect("admitted region has a staged frame");
-    #[cfg(test)]
-    observer::binding();
-    for (n, i) in &plan.binds {
-        frame.bindings.insert(n.clone(), regs[*i].clone());
-        #[cfg(test)]
-        observer::insert();
-    }
+    bind_numeric_registers(plan, frame, &regs);
     let registers = match lifetime {
         RegisterLifetime::Retain => Some(regs),
         RegisterLifetime::Drop => {
@@ -93,6 +87,16 @@ pub(super) struct RegionOutcome<C> {
         registers,
         witness,
     })
+}
+
+pub(super) fn bind_numeric_registers(plan: &Plan, frame: &mut Session, regs: &[Arc<Value>]) {
+    #[cfg(test)]
+    observer::binding();
+    for (n, i) in &plan.binds {
+        frame.bindings.insert(n.clone(), regs[*i].clone());
+        #[cfg(test)]
+        observer::insert();
+    }
 }
 
 #[cfg(test)]

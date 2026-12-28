@@ -52,26 +52,21 @@ fn assignments(p: &mut Parser, stop: Option<&str>, count: &mut usize) -> R<Vec<S
     let mut out = vec![];
     skip(p);
     while p.peek().is_some() && !stop.is_some_and(|k| keyword(p, k)) {
-        let t = p.next()?;
-        let Tok::Name(name) = t.kind else {
-            return Err(err("R_EXPECT_ASSIGNMENT", t.span));
-        };
-        if matches!(
-            name.as_str(),
-            "if" | "else" | "end" | "for" | "while" | "function" | "return" | "break" | "continue"
-        ) {
+        if let Some(t) = p.peek()
+            && matches!(&t.kind, Tok::Name(name) if matches!(name.as_str(),
+                "if" | "else" | "end" | "for" | "while" | "function" | "return" | "break" | "continue"))
+        {
             return Err(err("R2_CONTROL", t.span));
         }
-        p.expect(&Tok::Eq)?;
-        let expr = p.expr(0)?;
+        let (stmt, _) = p.assignment()?;
         if p.peek().is_some() {
-            separator(p, expr.span)?;
+            separator(p, stmt.expr.span)?;
         }
         if *count >= 512 {
-            return Err(err("R_STATEMENT_LIMIT", expr.span));
+            return Err(err("R_STATEMENT_LIMIT", stmt.expr.span));
         }
         *count += 1;
-        out.push(Stmt { name, expr });
+        out.push(stmt);
     }
     if stop.is_some() && p.peek().is_none() {
         return Err(err("R2_CONTROL", ROOT));

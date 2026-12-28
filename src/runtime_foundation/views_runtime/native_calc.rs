@@ -65,6 +65,7 @@ fn ledger(e: ResourceLedgerErrorV1, stage: &'static str, k: usize) -> CalcDiagno
     diag(code, stage, k)
 }
 mod carrier;
+mod native_program;
 pub(in crate::runtime_foundation) struct NativeExecution<'a> {
     job: &'a JobBudgetV1,
     cancel: &'a AtomicBool,
@@ -389,54 +390,6 @@ fn build_inputs(
             .collect(),
     })
 }
-fn execute_native_registers(
-    plan: &Plan,
-    base: &Session,
-    l: Limits,
-    job: &JobBudgetV1,
-    cancel: &AtomicBool,
-) -> O<(Vec<Arc<Value>>, Receipt)> {
-    let estimate = verify_native_inputs(plan, base, l).map_err(|f| from_failure(f, "compile"))?;
-    let mut native = NativeExecution {
-        job,
-        cancel,
-        failure: None,
-    };
-    let (regs, receipt) = eval_verified_mode(
-        plan,
-        base,
-        l,
-        estimate,
-        &mut |s, k| {
-            if cancel.load(Ordering::Acquire) {
-                Err(Failure {
-                    kind: "R_CANCELLED",
-                    span: s,
-                    kernels_started: k,
-                })
-            } else {
-                Ok(())
-            }
-        },
-        None,
-        #[cfg(feature = "runtime-mixed-csc-experimental")]
-        None,
-        #[cfg(feature = "runtime-mixed-array-experimental")]
-        None,
-        Some(&mut native),
-    )
-    .map_err(|f| {
-        native.failure.take().unwrap_or_else(|| {
-            let stage = if f.kind == "R_CANCELLED" {
-                "cancel"
-            } else {
-                "execute"
-            };
-            from_failure(f, stage)
-        })
-    })?;
-    Ok((regs, receipt))
-}
 fn write_canonical_selected(
     out: &mut public_api::BoundedJson,
     name: &str,
@@ -497,9 +450,13 @@ pub(crate) fn run_named(
         signature,
         source_slots,
     } = open_inputs(checked_input_names(inputs, false)?, cancel)?;
-    let plan = compile_native_plan(source, signature, l, NativeBindingPolicy::FreshInputsFrozen)
-        .map_err(|f| from_failure(f, "compile"))?;
-    verify_compiler_witness(&plan).map_err(|f| from_failure(f, "compile"))?;
+    let program = native_program::NativeProgram::compile(
+        source,
+        signature,
+        l,
+        NativeBindingPolicy::FreshInputsFrozen,
+    )?;
+    let plan = program.plan();
     let mut names = BTreeMap::new();
     for (i, (name, _)) in plan.inputs.iter().enumerate() {
         names.insert(name.clone(), i);
@@ -558,7 +515,6 @@ pub(crate) fn run_named(
             return Err(diag("R5_RESPONSE_RESOURCE", "compile", 0));
         }
     }
-    verify_signature_version(&plan, &plan.inputs, l, 10).map_err(|f| from_failure(f, "compile"))?;
     let mut source_words = 0u128;
     for (f, _) in &files {
         source_words = add(source_words, u128::from(f.shape.logical()))?;
@@ -566,7 +522,7 @@ pub(crate) fn run_named(
     let input_owners = files.len();
     let mut resident = source_words.checked_mul(8).ok_or_else(overflow)?;
     let mut work = source_words.checked_mul(3).ok_or_else(overflow)?;
-    let ops = quote_native_plan_ops(&plan)?;
+    let ops = quote_native_plan_ops(plan)?;
     resident = add(resident, ops.new_words.checked_mul(8).ok_or_else(overflow)?)?;
     work = add(work, ops.work)?;
     let export_work = if file_bytes.is_some() {
@@ -630,12 +586,12 @@ pub(crate) fn run_named(
         &job,
         cancel,
     )?;
-    let (regs, receipt) = execute_native_registers(&plan, &base, l, &job, cancel)?;
+    let (stage, receipt) = program.execute(&base, l, &job, cancel)?;
     let k = receipt.kernels;
     if let (Some(path), Some(bytes)) = (output, file_bytes) {
-        let (name, r) = names.iter().next().expect("selected binding proved");
+        let (name, _) = names.iter().next().expect("selected binding proved");
         return stream_output::complete(
-            &regs[*r],
+            &stage.bindings[name],
             name,
             path,
             bytes,
@@ -659,12 +615,20 @@ pub(crate) fn run_named(
         write!(&mut out, "{b:02x}").map_err(writer)?;
     }
     out.write_str(r#"","variables":{"#).map_err(writer)?;
-    for (i, (name, r)) in names.iter().enumerate() {
+    for (i, name) in names.keys().enumerate() {
         cancel_check(cancel, k)?;
         if i > 0 {
             out.write_char(',').map_err(writer)?;
         }
-        write_canonical_selected(&mut out, name, &regs[*r], &job, k, cancel, |_, _, _| {})?;
+        write_canonical_selected(
+            &mut out,
+            name,
+            &stage.bindings[name],
+            &job,
+            k,
+            cancel,
+            |_, _, _| {},
+        )?;
     }
     cancel_check(cancel, k)?;
     let actual = context.snapshot().map_err(|e| ledger(e, "serialize", k))?;
@@ -740,7 +704,7 @@ pub use session::NativeReplSession;
 // and verifier limits (source128KiB, inputs/names128, registers4096, binds512).
 // No claim these byte prices bound physical RSS or OS file handles.
 const NATIVE_CALC_CALLER_ROLE: usize = std::mem::size_of::<Plan>()
-    + std::mem::size_of::<Session>()
+    + 2 * std::mem::size_of::<Session>()
     + std::mem::size_of::<Receipt>()
     + std::mem::size_of::<NativeExecution<'static>>()
     + std::mem::size_of::<Estimate>()

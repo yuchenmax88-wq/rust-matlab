@@ -444,7 +444,7 @@ impl NativeReplSession {
         let l = native_limits();
         // Preflight-only actual snapshot and signature/owner tables end before
         // opening the numeric job. Retain only the narrow paid-counter receipt.
-        let (plan, bound, r) = {
+        let (program, bound, r) = {
             let before = self.before()?;
             let mut sig = Vec::with_capacity(self.session.bindings.len());
             let mut owners = BTreeSet::new();
@@ -460,9 +460,13 @@ impl NativeReplSession {
             }
             let input_owners = owners.len();
             drop(owners);
-            let plan = compile_native_plan(source, sig, l, NativeBindingPolicy::SessionMutable)
-                .map_err(|f| from_failure(f, "compile"))?;
-            verify_compiler_witness(&plan).map_err(|f| from_failure(f, "compile"))?;
+            let program = native_program::NativeProgram::compile(
+                source,
+                sig,
+                l,
+                NativeBindingPolicy::SessionMutable,
+            )?;
+            let plan = program.plan();
             let last = &plan
                 .binds
                 .last()
@@ -473,24 +477,18 @@ impl NativeReplSession {
                 self.response_limit_bytes,
                 "compile",
             )?;
-            let ops = quote_native_plan_ops(&plan)?;
+            let ops = quote_native_plan_ops(plan)?;
             self.admit(Need::operations(ops)?, &before)?;
             let r = LineReceipt {
                 ops,
                 ..LineReceipt::new(&before, input_owners)
             };
-            (plan, bound, r)
+            (program, bound, r)
         };
         let job = self.job(cancel)?;
-        let (regs, receipt) = execute_native_registers(&plan, &self.session, l, &job, cancel)?;
+        let (stage, receipt) = program.execute(&self.session, l, &job, cancel)?;
+        let plan = program.plan();
         let last = &plan.binds.last().expect("verified nonempty bind").0;
-        let mut stage = Session {
-            bindings: self.session.bindings.clone(),
-        };
-        for (n, i) in &plan.binds {
-            stage.bindings.insert(n.clone(), regs[*i].clone());
-        }
-        drop(regs);
         let k = receipt.kernels;
         self.obs(SessionEvent::AfterNumericStage, cancel);
         cancel_check(cancel, k)?;
