@@ -5,6 +5,8 @@ forge malformed source authority in release tests. Two legacy-wire zero
 controls are maintained separately in the test module.
 """
 import contextlib,json,sys,pathlib
+# Explicit LF: Windows text stdout otherwise translates each print newline to CRLF.
+sys.stdout.reconfigure(newline="\n")
 d=json.load(sys.stdin)
 def sl(x):return '&['+','.join(map(str,x))+']'
 def opt(x):return 'None' if x is None else f'Some({x})'
