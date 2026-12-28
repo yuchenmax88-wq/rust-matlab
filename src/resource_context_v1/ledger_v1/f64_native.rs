@@ -595,6 +595,30 @@ pub(crate) const F64_NATIVE_ROLE_BYTES_V1: usize = size_of::<ContextInner>()
     + size_of::<[usize; 24]>();
 const _: () = assert!(F64_NATIVE_ROLE_BYTES_V1 <= SHELL_BYTES as usize);
 
+// The exporter only acquires an existing immutable pin, a disk-reservation
+// lease, and cumulative transfer debits. Those methods never reserve/return a
+// host native allocation, initialize a Vec, or prepare/commit a new owner.
+// Include the actual shared context/table/owner roles, transfer guard/error
+// and snapshot, with two pin/lease records and fixed scalar slack. This is
+// a separate conservative simultaneous logical role, not allocator/RSS.
+pub(crate) const F64_EXPORT_PIN_LEDGER_ROLE_BYTES_V1: usize = size_of::<ContextInner>()
+    + 2 * size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + 2 * size_of::<ReservationEntry>()
+    + 2 * size_of::<PinEntry>()
+    + 2 * size_of::<OwnerEntry>()
+    + size_of::<OwnerInner<f64>>()
+    + size_of::<ResourceContextV1>()
+    + size_of::<JobBudgetV1>()
+    + 2 * size_of::<DiskLeaseV1<'static>>()
+    + 2 * size_of::<PinnedF64V1<'static>>()
+    + 2 * size_of::<MutexGuard<'static, LedgerState>>()
+    + 3 * size_of::<E>()
+    + size_of::<ResourceContextSnapshotV1>()
+    + size_of::<[u128; 8]>()
+    + size_of::<[usize; 24]>();
+const _: () = assert!(F64_EXPORT_PIN_LEDGER_ROLE_BYTES_V1 <= SHELL_BYTES as usize);
+
 #[cfg(test)]
 pub(super) fn resource_actual_typed_roles() -> (usize, usize) {
     (

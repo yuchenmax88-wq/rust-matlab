@@ -1,0 +1,289 @@
+//! Native v10 checked static layouts. Runtime uses the same actual StridedLayout.
+use super::*;
+use crate::value_foundation::views::{StridedLayout, ViewReject};
+use array_static::ArrayTransform;
+pub(super) const POLICY: Policy = Policy {
+    max_axis: u64::MAX,
+    max_logical: u64::MAX,
+    max_dense: u64::MAX,
+    max_nnz: u64::MAX,
+    max_payload: u64::MAX,
+    max_validation: u64::MAX,
+};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct NativeLayout {
+    pub layout: StridedLayout,
+    pub backing_len: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct NativeInputSpec {
+    pub desc: Desc,
+    pub layout: NativeLayout,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NativeBindingPolicy {
+    FreshInputsFrozen,
+    #[allow(dead_code)]
+    SessionMutable,
+}
+#[derive(Clone, Debug)]
+pub(super) struct NativeSignature {
+    pub specs: Vec<NativeInputSpec>,
+    pub binding: NativeBindingPolicy,
+}
+fn addressable(n: u64) -> bool {
+    u128::from(n) * 8
+        <= (isize::MAX as u128)
+            .min(usize::MAX as u128)
+            .min(u64::MAX as u128)
+}
+pub(super) fn from_shape(shape: Shape, s: Span) -> R<NativeLayout> {
+    let n = shape.logical();
+    if !addressable(n) {
+        return Err(err("R_ND_SHAPE", s));
+    }
+    let layout = StridedLayout::canonical(shape, n).map_err(|e| map_layout(e, s))?;
+    Ok(NativeLayout {
+        layout,
+        backing_len: n,
+    })
+}
+fn descriptor(layout: NativeLayout) -> Desc {
+    Desc {
+        kind: Kind::DenseF64,
+        shape: layout.layout.shape,
+        nnz: 0,
+    }
+}
+pub(super) fn canonical(layout: NativeLayout) -> bool {
+    layout.backing_len == layout.layout.shape.logical()
+        && StridedLayout::canonical(layout.layout.shape, layout.backing_len)
+            .is_ok_and(|l| l == layout.layout)
+}
+pub(super) fn require_canonical(layout: NativeLayout, s: Span) -> R<()> {
+    if !canonical(layout) {
+        return Err(err("R_ND_MATERIALIZE_REQUIRED", s));
+    }
+    Ok(())
+}
+pub(super) fn actual(value: &Value, s: Span) -> R<NativeInputSpec> {
+    let (d, layout) = value.native_parts().ok_or(err("R_ND_LAYOUT", s))?;
+    let owner = d.tracked_f64_owner().ok_or(err("R_ND_LAYOUT", s))?;
+    let layout = NativeLayout {
+        layout,
+        backing_len: owner.len(),
+    };
+    Ok(NativeInputSpec {
+        desc: descriptor(layout),
+        layout,
+    })
+}
+fn map_layout(e: ViewReject, s: Span) -> Failure {
+    use crate::value_foundation::Reject;
+    err(
+        match e {
+            ViewReject::Value(Reject::Rank) => "R_ND_RANK",
+            ViewReject::Value(Reject::ShapeOverflow | Reject::Length) => "R_ND_SHAPE",
+            ViewReject::Value(Reject::Index) | ViewReject::Slice => "R_ND_INDEX",
+            ViewReject::Permutation => "R_ND_PERMUTE",
+            ViewReject::Broadcast => "R_ND_BROADCAST",
+            ViewReject::Reshape => "R_ND_RESHAPE_SHAPE",
+            ViewReject::Overflow => "R_ND_LAYOUT_OVERFLOW",
+            _ => "R_ND_LAYOUT",
+        },
+        s,
+    )
+}
+pub(super) fn transform(l: NativeLayout, t: ArrayTransform, s: Span) -> R<NativeLayout> {
+    let backing = l.backing_len;
+    let old = l.layout;
+    if matches!(t, ArrayTransform::Materialize) {
+        return from_shape(old.shape, s);
+    }
+    let next = match t {
+        ArrayTransform::Slice {
+            axis,
+            start,
+            len,
+            step,
+        } => old.slice(usize::from(axis), start, len, step, POLICY, backing),
+        ArrayTransform::Permute { rank, order } => {
+            let rank = usize::from(rank);
+            if rank > 8 || order[rank..].iter().any(|&x| x != 0) {
+                return Err(err("R_ND_PERMUTE", s));
+            }
+            let mut expanded = [0usize; 8];
+            for (a, &b) in expanded.iter_mut().zip(&order) {
+                *a = usize::from(b);
+            }
+            old.permute(&expanded[..rank], POLICY, backing)
+        }
+        ArrayTransform::Reshape { shape } => old.reshape(shape.axes(), POLICY, backing),
+        ArrayTransform::Broadcast { shape } => old.broadcast_to(shape.axes(), POLICY, backing),
+        ArrayTransform::Materialize => unreachable!(),
+    }
+    .map_err(|e| map_layout(e, s))?;
+    Ok(NativeLayout {
+        layout: next,
+        backing_len: backing,
+    })
+}
+pub(super) fn infer(
+    op: &Op,
+    prior: &[Inst],
+    sig: &NativeSignature,
+    s: Span,
+) -> R<(Desc, NativeLayout)> {
+    let get = |i: usize| reg(prior, i, s)?.native_layout.ok_or(err("R_IR_TYPE", s));
+    let layout = match op {
+        Op::Input(i) => {
+            let sp = sig.specs.get(*i).ok_or(err("R_IR_INPUT", s))?;
+            if descriptor(sp.layout) != sp.desc || !addressable(sp.layout.backing_len) {
+                return Err(err("R_IR_TYPE", s));
+            }
+            sp.layout
+                .layout
+                .validate(sp.layout.backing_len)
+                .map_err(|e| map_layout(e, s))?;
+            sp.layout
+        }
+        Op::ArrayTransform {
+            source,
+            transform: t,
+        } => transform(get(*source)?, *t, s)?,
+        Op::ScaleF64(source, bits) => {
+            if !f64::from_bits(*bits).is_finite() {
+                return Err(err("R_PLAN_PROFILE", s));
+            }
+            let l = get(*source)?;
+            require_canonical(l, s)?;
+            from_shape(l.layout.shape, s)?
+        }
+        Op::GemmF64 {
+            left,
+            right,
+            profile: GemmProfile::OrdinaryF64V1,
+        } => {
+            let a = get(*left)?;
+            let b = get(*right)?;
+            require_canonical(a, s)?;
+            require_canonical(b, s)?;
+            if a.layout.shape.axes().len() != 2
+                || b.layout.shape.axes().len() != 2
+                || a.layout.shape.logical() == 0
+                || b.layout.shape.logical() == 0
+            {
+                return Err(err("R4_GEMM_SHAPE", s));
+            }
+            let a = ordinary_dims(descriptor(a), s)?;
+            let b = ordinary_dims(descriptor(b), s)?;
+            if a.1 != b.0 {
+                return Err(err("R4_GEMM_SHAPE", s));
+            }
+            let q = ordinary::core::GemmCorePlanV1::new(a.0, a.1, b.1)
+                .ok_or(err("R4_GEMM_RESOURCE", s))?;
+            from_shape(
+                Shape::new(&[q.m as u64, q.n as u64], POLICY)
+                    .map_err(|_| err("R4_GEMM_RESOURCE", s))?,
+                s,
+            )?
+        }
+        _ => return Err(err("R_PLAN_PROFILE", s)),
+    };
+    Ok((descriptor(layout), layout))
+}
+fn expr(a: Arg, code: &'static str) -> R<Expr> {
+    match a {
+        Arg::Expr(e) => Ok(e),
+        Arg::All(s) | Arg::End(s) => Err(err(code, s)),
+    }
+}
+fn exact<T: std::str::FromStr>(c: &Compiler, a: Arg, code: &'static str) -> R<T> {
+    let e = expr(a, code)?;
+    if !matches!(e.kind, ExprKind::Number(_)) {
+        return Err(err(code, e.span));
+    }
+    c.plan
+        .source
+        .get(e.span.start..e.span.end)
+        .and_then(|s| s.parse::<T>().ok())
+        .ok_or(err(code, e.span))
+}
+pub(super) fn lower(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<usize> {
+    let (code, min, max) = match name {
+        "nd_slice" => ("R_ND_INDEX", 5, 5),
+        "nd_permute" => ("R_ND_PERMUTE", 1, 9),
+        "nd_reshape" => ("R_ND_RESHAPE_SHAPE", 1, 9),
+        "nd_broadcast" => ("R_ND_BROADCAST", 1, 9),
+        "nd_materialize" => ("R_PLAN_PROFILE", 1, 1),
+        _ => return Err(err("R_PLAN_PROFILE", s)),
+    };
+    let len = args.len();
+    if len < min || len > max {
+        return Err(err(code, s));
+    }
+    let mut args = args.into_iter();
+    let source = c.lower(expr(args.next().unwrap(), code)?)?;
+    let t = match name {
+        "nd_slice" => {
+            let axis = exact::<u8>(c, args.next().unwrap(), code)?
+                .checked_sub(1)
+                .filter(|x| *x < 8)
+                .ok_or(err(code, s))?;
+            let start = exact::<u64>(c, args.next().unwrap(), code)?
+                .checked_sub(1)
+                .ok_or(err(code, s))?;
+            let len = exact::<u64>(c, args.next().unwrap(), code)?;
+            let step = exact::<i64>(c, args.next().unwrap(), code)?;
+            ArrayTransform::Slice {
+                axis,
+                start,
+                len,
+                step,
+            }
+        }
+        "nd_permute" => {
+            let mut order = [0; 8];
+            for (i, a) in args.enumerate() {
+                order[i] = exact::<u8>(c, a, code)?
+                    .checked_sub(1)
+                    .filter(|x| *x < 8)
+                    .ok_or(err(code, s))?;
+            }
+            ArrayTransform::Permute {
+                rank: (len - 1) as u8,
+                order,
+            }
+        }
+        "nd_reshape" | "nd_broadcast" => {
+            let mut axes = [0u64; 8];
+            for (i, a) in args.enumerate() {
+                axes[i] = exact::<u64>(c, a, code)?;
+            }
+            let shape =
+                Shape::new(&axes[..len - 1], POLICY).map_err(|e| map_layout(e.into(), s))?;
+            if name == "nd_reshape" {
+                ArrayTransform::Reshape { shape }
+            } else {
+                ArrayTransform::Broadcast { shape }
+            }
+        }
+        "nd_materialize" => ArrayTransform::Materialize,
+        _ => unreachable!(),
+    };
+    c.emit(
+        Op::ArrayTransform {
+            source,
+            transform: t,
+        },
+        s,
+    )
+}
+pub(super) fn seal(r: &mut SealRecord, l: NativeLayout) {
+    r.shape(l.layout.shape);
+    r.uint(l.backing_len);
+    r.uint(l.layout.offset);
+    for stride in l.layout.strides {
+        r.push(&stride.to_le_bytes());
+    }
+}

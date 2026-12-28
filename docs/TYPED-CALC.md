@@ -26,9 +26,10 @@ one-based indexing including `A(:)`, `A(:,j)`, `A(i,j)` and linear indexing,
 explicit `cow_set_f64(A,i,j,value)`, and `gemm_f64(A,B)`. Aliases remain
 immutable when COW writes a new value. GEMM and COW can execute in one script.
 This is a subset of a native language; general operators/function syntax,
-strings, arbitrary MATLAB .m scripts, general control flow, arbitrary rank,
-and toolboxes are not accepted by this primary source profile. The existing
-branch, repeat, mixed-host and numerical-factor APIs are not implicitly invoked.
+strings, arbitrary MATLAB .m scripts, general control flow, non-rank-two
+arrays and toolboxes are not accepted by this bounded non-file dense profile.
+The native file-backed profile below supports rank 0–8. The existing branch,
+repeat, mixed-host and numerical-factor APIs are not implicitly invoked.
 
 ## Native sparse source
 
@@ -140,7 +141,7 @@ no native numeric bodies are read before the verified resource quote.
 
 Example source: `C=gemm_f64(A,B); Y=scale_f64(C,-2);`. The native profile
 supports names, aliases, scale calls with literal finite F64 scalar arguments
-and ordinary two-input GEMM calls, including nested calls. Input names cannot
+and ordinary two-input GEMM calls, including nested calls. The same verified native profile now supports N-D metadata views and explicit materialization described below. Input names cannot
 be rebound; other names can. GEMM requires matching inner extents, uses
 ascending-inner separate binary64 multiplication/addition, no FMA or
 reassociation, and canonical positive zero output. No automatic fallback or
@@ -149,8 +150,8 @@ addressability and actual resource budgets, not the historical 100k cap.
 
 All three numeric budget flags are required; the selected result is optional
 (all bindings including input aliases are returned if omitted). Nominal
-resident preflight is 8 × (unique input words + each producing scale/GEMM
-register's output words); registers remain live in the current VM. For a
+resident preflight is 8 × (unique input words + each explicitly allocating scale/GEMM/materialize
+register's output words); metadata-only views add no numeric resident bytes; registers remain live in the current VM. For a
 GEMM of m×k and k×n, exact work is `mk+kn+2mn+2mkn` (two finite input scans,
 output initialization and final scan, and separate multiply/add). Input work
 is 3N per unique import, scale 4N per output, JSON N per emitted binding.
@@ -168,8 +169,8 @@ nonfinite arithmetic reject without delivering partial results. The file is
 checked for regular type and exact length; concurrent hostile replacement is
 not a supported snapshot/authentication guarantee.
 
-JSON uses the existing schema 3 and plan native-dense-v1, with actual
-scale_calls, gemm_calls, input_owners, accepted_allocations, resident_peak_bytes, work_spent,
+JSON uses the existing schema 3 and plan native-dense-v1 (or native-array-v1 when using N-D operations/carriers), with actual
+scale_calls, gemm_calls, view_calls, materialize_calls, input_owners, accepted_allocations, resident_peak_bytes, work_spent,
 payload_spent, response_bound_bytes, and metadata_bytes receipt. A finite
 2 MiB presentation cap is checked before numerical input; it is not an array
 engine size cap. For larger numerical results, the streamed selected result file route below
@@ -190,8 +191,8 @@ F64 运算，不使用融合乘加或隐式回退。三项资源预算必须显�
 ## Native selected result file output (streamed)
 
 For larger results, the same default native calculation accepts a selected
-result and a new output path. Input and output use the same canonical NVDENSE1
-carrier, enabling an actual file round trip without a JSON array or an extra
+result and a new output path. Existing nonempty rank-two output defaults to the canonical NVDENSE1
+carrier; explicit NVARRAY1 below supports other shapes, enabling an actual file round trip without a JSON array or an extra
 full numeric buffer. All four finite budget flags are required:
 
     ruat calc script.rscript --native-input in.nvdense --result Y --output out.nvdense --resident-bytes 16000000 --work-credits 10000003 --payload-bytes 16000024 --disk-bytes 8000024
@@ -199,8 +200,9 @@ full numeric buffer. All four finite budget flags are required:
 With multiple inputs and GEMM, resident and numeric work follow the exact
 verified-plan formulas above. For N selected output words, add 3N+3 export
 work (logical word read/encode/write-digest and 3 fixed header credits).
-Payload adds exact complete output 24+8N bytes to unique numeric ingress.
-Disk lease is 24+8N logical output bytes; it is actually reserved
+For explicit NVARRAY1 with header h=16+8r, substitute h/8 for the three header credits.
+Payload adds exact complete output h+8N bytes to unique numeric ingress (h=24 for NVDENSE1).
+Disk lease is h+8N logical output bytes; it is actually reserved
 through creation, writing, final publication and temporary cleanup. The lease
 is released at completion, while the committed external result remains on
 disk. This is not a long-lived filesystem quota, total process RSS, free-space
@@ -209,7 +211,7 @@ guarantee, or wall-clock estimate. Metadata capacity is separately quoted.
 The writer reads the actual immutable native owner with a live job pin,
 prepaying work and payload for bounded chunks of at most 256 words / 2048
 bytes. SHA-256 is incremental over the written canonical header and words.
-A small schema 3 descriptor with encoding nvdense1-le-f64, exact byte length,
+A small schema 3 descriptor with explicit encoding nvdense1-le-f64 or nvarray1-le-f64, exact byte length,
 whole-file SHA and actual receipts is prepared before publication. No output
 path, full JSON bits or numeric staging Vec is returned. The former 2 MiB
 JSON-array cap still applies when --output is not supplied.
@@ -294,3 +296,139 @@ separate migration, not a compatibility fallback.
 旧变量与别名继续可用；不会重跑历史脚本或回退旧 Workspace。
 当前为有限稠密交互范围，原生文件输入/流式结果和通用持久化工作区
 仍分别通过 calc 或后续迁移，不声称完整 MATLAB 语言。
+
+## Native N-D arrays: zero-copy views and explicit materialization
+
+The same default verified native compiler and VM accept canonical finite F64
+arrays of rank 0 through 8. This is the current fixed metadata representation
+bound, not an element-count cap. Physical allocations use checked contiguous
+addressability and explicit ledger budgets. Rank zero is one scalar; any zero
+extent makes an empty array. Native data remain immutable.
+
+NVARRAY1 canonical file layout (all multibyte words little endian):
+
+| Bytes | Meaning |
+|---|---|
+| 0–7 | ASCII `NVARRAY1` |
+| 8 | rank r, 0..8 |
+| 9–15 | seven zero reserved bytes |
+| 16..16+8r-1 | r unsigned 64-bit extents |
+| remaining | exactly product(extents) finite binary64 words, column-major |
+
+For rank zero the body has one word. For any zero extent it has no words.
+There is no stride, offset, trailing padding or metadata sidecar in the
+carrier. Named inputs auto-detect NVDENSE1 or NVARRAY1 by magic, and can mix
+both. For file output choose `--native-output-format nvarray1` explicitly
+with `--output` and `--result`; without that flag the existing NVDENSE1
+rank-two nonempty contract is unchanged. Output format is not inferred from
+filename extension. Native JSON lists the actual shape axes, including `[]`.
+
+Example source (script parameters are one-based for axis, start, and
+permutation; the host API remains zero-based):
+
+    R=nd_slice(A,1,41,41,-1);
+    P=nd_permute(R,3,1,4,2);
+    B=nd_broadcast(P,79,41,2,37);
+    Y=nd_materialize(B);
+
+`nd_slice(A,axis,start,len,step)` accepts a nonzero signed stride and a
+nonnegative length. `nd_permute(A,a1,...,ar)` requires a complete permutation.
+`nd_broadcast(A,d1,...,dr)` permits same-rank singleton expansion and
+zero strides. `nd_reshape(A,d1,...,dr)` aliases an equal-count canonical
+layout; noncanonical reshape refuses. A rank-zero scalar can be shaped with
+`nd_reshape(A)` (no extents). All metadata dimensions and strides are exact
+decimal integer literals in checked wide integer representation, not
+floating-point-rounded axis values.
+
+View transformations share the same actual immutable Dense owner and do not
+allocate or copy numeric data. The shared verified layout tracks extents,
+offset, signed strides and physical backing length. `nd_materialize(A)`
+explicitly creates one actual canonical F64 owner and preserves original
+finite word bits including negative zero; even empty materialization has an
+actual owner slot. No implicit materialization is performed. Scale, GEMM,
+selected file output and raw JSON output require a full canonical owner;
+GEMM additionally requires matching nonempty rank-two operands. Noncanonical
+or partial selected bindings return R_ND_MATERIALIZE_REQUIRED before numeric
+input. Select a canonical result or materialize explicitly.
+
+Materialization work is (r+2)N for N output elements and rank r; the view
+metadata itself adds zero numeric allocation/work. Native scale remains 4N,
+input 3N per unique physical source and GEMM uses the formula above.
+For NVARRAY1 file output, h=16+8r, export work 3N+h/8, disk and transfer
+h+8N. JSON bound is 512 + sum(384 + name bytes + 19N), capped 2 MiB.
+Actual native capacity and cancellation are checked by the same ledger;
+no whole-array staging buffer is introduced. Header lengths and raw body
+offsets are exact in file diagnostics. Compiler metadata retains explicit
+bounded tables (including one fixed layout proof per register), not an
+unlimited-memory or total-RSS guarantee.
+
+### 中文：原生多维数组
+
+同一个默认 calc/IR/VM 及资源账本支持 0–8 维有限 F64 数组。8 维是当前
+内联元数据的表示上限，不是数值元素数量限制。NVARRAY1 文件按上述明确
+格式存储列主序原始字，允许空轴和零维标量，自动识别混合 NVDENSE1
+输入。使用 `--native-output-format nvarray1` 显式选择新文件格式，
+不按扩展名猜测。切片、置换、广播及合法 reshape 共享同一真实所有者；
+`nd_materialize` 才创建一个真实的独立数值所有者，保留原始有限位模式。
+非规范或部分视图必须显式物化才能进行当前 scale/GEMM 或输出，不隐式
+复制、不回退旧解释器。计算资源按实际容量与逐段工作成本审计，不宣称
+超越 MATLAB 的实测性能或全部工具箱等价。
+
+### Actual current independent N-D CLI evidence
+
+The integrated official Linux default release executable (fat LTO, SHA256
+8190ebdfd8388b03a7b97f68763140d30fd713cd62743e12955a19fa82de641b)
+passed the independently frozen 35 N-D CLI controls plus 148 preceding
+native/stream/GEMM/typed/REPL projections (183 total). The independent
+rank-four output [2,100003,2,1] has all 400,012 actual binary64 words
+checked against its independent affine reference. The emitted NVARRAY1 file
+is 3,200,144 bytes; actual logical numeric resident peak 8,000,240 bytes,
+work 5,800,180 and transfer 4,800,192 bytes. Three view operations, one
+explicit materialization and one scale used no implicit gather. A separate
+metadata-only broadcast of logical u64::MAX elements retained its original
+eight-byte owner without a numeric copy; selected canonical scalar output
+worked under the exact budget. Empty rank-three output uses a real
+zero-byte owner and a 40-byte canonical header.
+
+The E implementation smoke separately checked every raw word of 239,686
+nonconstant rank-four output, exact one-short resident/work/transfer/disk
+refusals, scalar/empty carriers, mixed NVDENSE1/NVARRAY1 reshape and GEMM,
+and invalid layout refusal before poisoned numeric bodies. Current Linux
+evidence is not a MATLAB speed comparison or Windows CI confirmation.
+
+### 中文：本次实际验证
+
+当前 Linux 官方默认优化程序独立多维 CLI35/35及先前原生/矩阵乘法/
+流式输出/类型脚本/REPL148/148，共183项外部验证通过。独立真实秩4输出
+[2,100003,2,1] 共400,012个原始字逐项准确，文件3,200,144字节，数值
+逻辑峰8,000,240字节。三个零复制视图、一次显式物化以及一次缩放共享
+现有运行时，另有逻辑u64最大值的广播元数据保留原8字节所有者而无数值
+复制的实际测试。空秩3输出使用真实零字节所有者和40字节文件头。
+未据此声称 MATLAB 性能优势或 Windows CI 已通过。
+
+Current static role check on the Linux target: actual export-only ledger pin,
+disk-lease and work-transfer role is 3,008 logical bytes; the complete
+export frame including its 2 KiB bounded packet/header, SHA and genuine
+native handle is 6,356, with 1,400 simultaneous caller bytes = 7,756 ≤ 8,192.
+The separate materialization-host role plus caller is 6,472 + 1,400 = 7,872.
+A whole F64 native-allocation role counted simultaneously with export was
+first measured at 8,588 and rejected by the assertion. The corrected export
+proof excludes only frames that cannot be live: host numeric reservation,
+native Vec allocation/initialization, copy-patch preparation and owner-shell
+commit receipts. An export borrows a committed owner, holds an actual disk
+lease, and atomically debits transfer work/payload; it never invokes those
+allocation frames. The common context/table/owner/pin/error/snapshot roles
+remain counted. No resource price changed. The actual native proof-bearing
+instruction record is 408 bytes (≤4096 records, 1,671,168 logical record
+bytes), and input signature record 256 bytes (≤128, 32,768 logical record
+bytes). These fixed representation bounds do not claim physical RSS or
+allocator capacity guarantees.
+
+Current integrated Linux full tests passed 1,075/0/22 (default) and
+1,084/0/22 (the preceding combined scope: default plus
+runtime-linux-resource-observation-experimental), each of 144 test groups.
+Strict Clippy all-targets passed for those two scopes and no-default; fmt
+passed. The broader optional all-features strict attempt stopped separately
+on two pre-existing MAT5 typed style lints (chunks_exact_to_as_chunks in
+src/exchange/mat5/typed.rs); that unrelated optional source was not altered,
+and no all-features green claim is made.

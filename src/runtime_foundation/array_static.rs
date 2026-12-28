@@ -16,6 +16,10 @@ pub(super) enum ArrayTransform {
     Reshape {
         shape: Shape,
     },
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    Broadcast {
+        shape: Shape,
+    },
     Materialize,
 }
 pub(super) fn array_desc(d: Desc, p: Policy, s: Span) -> R<()> {
@@ -60,6 +64,8 @@ fn safe_transform(t: &ArrayTransform, p: Policy, s: Span) -> R<()> {
         ArrayTransform::Reshape { shape } => shape
             .checked_array(p)
             .map_err(|_| err("R_ND_RESHAPE_SHAPE", s))?,
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        ArrayTransform::Broadcast { .. } => return Err(err("C7_PROFILE", s)),
         ArrayTransform::Materialize => {}
     }
     Ok(())
@@ -178,6 +184,8 @@ pub(super) fn infer_array(
             }
             *shape
         }
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        ArrayTransform::Broadcast { .. } => return Err(err("C7_PROFILE", s)),
         ArrayTransform::Materialize => d.shape,
     };
     let out = Desc { shape, ..d };
@@ -324,6 +332,11 @@ pub(super) fn seal_transform(r: &mut SealRecord, source: usize, t: &ArrayTransfo
             r.shape(*shape);
         }
         ArrayTransform::Materialize => r.tag(4),
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        ArrayTransform::Broadcast { shape } => {
+            r.tag(5);
+            r.shape(*shape);
+        }
     }
 }
 /// Count records before issuance, only source argument expressions can emit.

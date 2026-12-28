@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Independent bounded cancellation prefix from prereg contract, not actual source."""
-import json
+import json,sys
 rows=[]
 for n in (1,513):
     w=4*n
@@ -16,4 +16,4 @@ for n in (1,513):
     seq.extend((stage,w,w,n,n)for stage in (7,8,9))
     rows.extend(dict(n=n,cut=i,stage=stage,prepaid=paid,authorized=auth,completed_min=lo,completed_max=hi,success=(stage==9))for i,(stage,paid,auth,lo,hi)in enumerate(seq))
 assert len(rows)==26
-print(json.dumps(rows,sort_keys=True,separators=(',',':')))
+sys.stdout.buffer.write((json.dumps(rows,sort_keys=True,separators=(',',':')) + '\n').encode('utf-8'))

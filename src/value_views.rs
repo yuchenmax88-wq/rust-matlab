@@ -586,6 +586,28 @@ impl ViewReject {
     }
 }
 impl View {
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub(crate) fn tracked_parts(&self) -> Option<(&Arc<Dense>, StridedLayout)> {
+        let owner = self.backing.tracked_f64_owner()?;
+        let layout = self.layout();
+        layout.validate(owner.len()).ok()?;
+        Some((&self.backing, layout))
+    }
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub(crate) fn from_tracked_parts(backing: Arc<Dense>, layout: StridedLayout) -> VResult<Self> {
+        let owner = backing.tracked_f64_owner().ok_or(Reject::LegacyType)?;
+        layout.validate(owner.len())?;
+        // Native views retain the original physical payload quote. Logical
+        // materialization/export bytes are separately checked by the native job.
+        let quote = backing.quote;
+        Ok(Self {
+            backing,
+            shape: layout.shape,
+            offset: layout.offset,
+            strides: layout.strides,
+            quote,
+        })
+    }
     pub(crate) fn from_shared(backing: Arc<Dense>, b: ViewBudget) -> VResult<Self> {
         #[cfg(all(
             feature = "runtime-scalable-value-experimental",

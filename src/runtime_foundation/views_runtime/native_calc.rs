@@ -4,11 +4,16 @@
 use super::*;
 use crate::resource_context_v1::ledger_v1::{
     F64ErrorV1, FileF64Error, GemmCorePhaseV1, GemmCoreRejectV1, JobBudgetV1, LedgerSlotsV1,
-    NativeGemmErrorKindV1, ResourceLedgerCodeV1, ResourceLedgerErrorV1, create_resource_context_v1,
-    quote_resource_context_v1,
+    NativeArrayMaterializeKindV1, NativeGemmErrorKindV1, ResourceLedgerCodeV1,
+    ResourceLedgerErrorV1, create_resource_context_v1, quote_resource_context_v1,
 };
 use crate::resource_context_v1::{ResourceLimitsV1, ResourceRequestV1};
-use crate::runtime_experimental::CalcDiagnostic;
+use crate::runtime_experimental::{CalcDiagnostic, NativeOutputFormatV1};
+use crate::runtime_foundation::{
+    array_static::ArrayTransform,
+    native_layout::{self, NativeBindingPolicy, NativeInputSpec},
+};
+use host::native_array_v1::{NativeArrayErrorV1, NativeArrayHandleV1};
 use host::native_dense_v1::{NativeDenseErrorV1, NativeDenseGemmErrorV1, NativeDenseHandleV1};
 use std::{fmt::Write, fs::File, io::Read, path::Path};
 type O<T> = Result<T, CalcDiagnostic>;
@@ -52,58 +57,7 @@ fn ledger(e: ResourceLedgerErrorV1, stage: &'static str, k: usize) -> CalcDiagno
     };
     diag(code, stage, k)
 }
-fn input_file(path: &Path, cancel: &AtomicBool) -> O<(File, [u64; 2], u64)> {
-    cancel_check(cancel, 0)?;
-    // Inspect path type before open: no blocking device, directory or FIFO.
-    let meta = std::fs::metadata(path).map_err(|_| file_diag("R_NATIVE_FILE_IO", None))?;
-    if !meta.is_file() {
-        return Err(file_diag("R_NATIVE_FILE_IO", None));
-    }
-    let mut f = File::open(path).map_err(|_| file_diag("R_NATIVE_FILE_IO", None))?;
-    let info = f
-        .metadata()
-        .map_err(|_| file_diag("R_NATIVE_FILE_IO", None))?;
-    if !info.is_file() {
-        return Err(file_diag("R_NATIVE_FILE_IO", None));
-    }
-    let mut bytes = [0u8; 24];
-    let mut offset = 0;
-    while offset < bytes.len() {
-        cancel_check(cancel, 0)?;
-        let read = f
-            .read(&mut bytes[offset..])
-            .map_err(|_| file_diag("R_NATIVE_FILE_IO", Some(offset as u64)))?;
-        if read == 0 {
-            return Err(format_at(offset as u64));
-        }
-        offset += read;
-        cancel_check(cancel, 0)?;
-    }
-    if &bytes[..8] != b"NVDENSE1" {
-        return Err(format_at(0));
-    }
-    let rows = u64::from_le_bytes(bytes[8..16].try_into().expect("header span"));
-    let cols = u64::from_le_bytes(bytes[16..24].try_into().expect("header span"));
-    if rows == 0 {
-        return Err(format_at(8));
-    }
-    if cols == 0 {
-        return Err(format_at(16));
-    }
-    let n128 = u128::from(rows) * u128::from(cols);
-    let n = u64::try_from(n128)
-        .ok()
-        .filter(|n| *n <= (isize::MAX as u64) / 8)
-        .ok_or_else(|| format_at(8))?;
-    let expected = n
-        .checked_mul(8)
-        .and_then(|n| n.checked_add(24))
-        .ok_or_else(|| format_at(8))?;
-    if info.len() != expected {
-        return Err(format_at(info.len().min(expected)));
-    }
-    Ok((f, [rows, cols], n))
-}
+mod carrier;
 pub(in crate::runtime_foundation) struct NativeExecution<'a> {
     job: &'a JobBudgetV1,
     cancel: &'a AtomicBool,
@@ -117,10 +71,26 @@ impl NativeExecution<'_> {
         s: Span,
         k: usize,
     ) -> R<Value> {
-        let result = NativeDenseHandleV1::from_value(value)
-            .and_then(|v| v.scale(self.job, alpha, self.cancel));
+        let result = (|| {
+            let h = NativeArrayHandleV1::from_value(value)
+                .map_err(|_| NativeDenseErrorV1::Invariant)?;
+            let pin = h
+                .canonical_pin(self.job, self.cancel)
+                .map_err(|e| match e {
+                    NativeArrayErrorV1::Ledger(e) => NativeDenseErrorV1::Ledger(e),
+                    _ => NativeDenseErrorV1::Invariant,
+                })?;
+            let (out, _) = self
+                .job
+                .scale_f64(&pin, alpha, self.cancel)
+                .map_err(NativeDenseErrorV1::Arithmetic)?;
+            Ok(Value::dense(Dense::from_proven_tracked_f64(
+                value.shape(),
+                out.share(),
+            )))
+        })();
         match result {
-            Ok((v, _)) => Ok(v.into_value()),
+            Ok(v) => Ok(v),
             Err(e) => {
                 let mut d = match e {
                     NativeDenseErrorV1::Ledger(e)
@@ -145,6 +115,57 @@ impl NativeExecution<'_> {
                 Err(f)
             }
         }
+    }
+    pub(in crate::runtime_foundation) fn transform(
+        &mut self,
+        value: &Value,
+        t: ArrayTransform,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        let result = (|| {
+            if matches!(t, ArrayTransform::Materialize) {
+                let h = NativeArrayHandleV1::from_value(value)
+                    .map_err(|_| diag("R_ND_LAYOUT", "execute", k))?;
+                let (out, _) = h.materialize(self.job, self.cancel).map_err(|e| match e {
+                    NativeArrayErrorV1::Ledger(e) => ledger(e, "execute", k),
+                    NativeArrayErrorV1::Materialize(e) => match e.kind {
+                        NativeArrayMaterializeKindV1::Ledger(e) => ledger(e, "execute", k),
+                        _ => diag("R_ND_LAYOUT", "execute", k),
+                    },
+                    _ => diag("R_ND_LAYOUT", "execute", k),
+                })?;
+                if h.same_backing(&out) {
+                    return Err(diag("R_NATIVE_RESOURCE", "execute", k));
+                }
+                out.into_canonical_value()
+                    .map_err(|_| diag("R_ND_LAYOUT", "execute", k))
+            } else {
+                let input =
+                    native_layout::actual(value, s).map_err(|f| from_failure(f, "execute"))?;
+                let layout = native_layout::transform(input.layout, t, s)
+                    .map_err(|f| from_failure(f, "execute"))?;
+                let next = value
+                    .native_view(layout.layout)
+                    .map_err(|_| diag("R_ND_LAYOUT", "execute", k))?;
+                if !value.shares_dense_backing(&next) {
+                    return Err(diag("R_NATIVE_RESOURCE", "execute", k));
+                }
+                Ok(next)
+            }
+        })();
+        result.map_err(|mut d| {
+            d.start = s.start;
+            d.end = s.end;
+            d.kernels_started = k;
+            let f = Failure {
+                kind: d.code,
+                span: s,
+                kernels_started: k,
+            };
+            self.failure = Some(d);
+            f
+        })
     }
     pub(in crate::runtime_foundation) fn gemm(
         &mut self,
@@ -211,7 +232,15 @@ pub(crate) fn run(
     limits: ResourceLimitsV1,
     cancel: &AtomicBool,
 ) -> O<String> {
-    run_named(source, result, &[("A", path)], None, limits, cancel)
+    run_named(
+        source,
+        result,
+        &[("A", path)],
+        None,
+        NativeOutputFormatV1::NvDense1,
+        limits,
+        cancel,
+    )
 }
 pub(crate) fn run_file(
     source: &str,
@@ -226,6 +255,7 @@ pub(crate) fn run_file(
         Some(result),
         &[("A", path)],
         Some(output),
+        NativeOutputFormatV1::NvDense1,
         limits,
         cancel,
     )
@@ -235,12 +265,13 @@ pub(crate) fn run_named(
     result: Option<&str>,
     inputs: &[(&str, &Path)],
     output: Option<&Path>,
+    format: NativeOutputFormatV1,
     limits: ResourceLimitsV1,
     cancel: &AtomicBool,
 ) -> O<String> {
     cancel_check(cancel, 0)?;
     if limits.workers != 1
-        || output.is_none() && limits.disk_bytes != 0
+        || output.is_none() && (limits.disk_bytes != 0 || format == NativeOutputFormatV1::NvArray1)
         || output.is_some() && result.is_none()
     {
         return Err(diag("R_CLI_USAGE", "cli", 0));
@@ -282,22 +313,32 @@ pub(crate) fn run_named(
         let slot = if let Some(&slot) = by_path.get(path.as_os_str()) {
             slot
         } else {
-            let (f, axes, n) = input_file(path, cancel).map_err(|mut e| {
+            let f = carrier::open(path, cancel).map_err(|mut e| {
                 e.case = case;
                 e
             })?;
             let slot = files.len();
-            files.push((f, axes, n, case));
+            files.push((f, case));
             by_path.insert(path.as_os_str(), slot);
             slot
         };
-        let (_, axes, _, _) = &files[slot];
-        let shape =
-            dense_desc(axes[0], axes[1], l.value, ROOT).map_err(|f| from_failure(f, "compile"))?;
-        signature.push((name.to_string(), shape));
+        let shape = files[slot].0.shape;
+        let layout =
+            native_layout::from_shape(shape, ROOT).map_err(|f| from_failure(f, "compile"))?;
+        signature.push((
+            name.to_string(),
+            NativeInputSpec {
+                desc: Desc {
+                    kind: Kind::DenseF64,
+                    shape,
+                    nnz: 0,
+                },
+                layout,
+            },
+        ));
         source_slots.push(slot);
     }
-    let plan = compile_signature_version(source, signature, l, 10)
+    let plan = compile_native_plan(source, signature, l, NativeBindingPolicy::FreshInputsFrozen)
         .map_err(|f| from_failure(f, "compile"))?;
     verify_compiler_witness(&plan).map_err(|f| from_failure(f, "compile"))?;
     let mut names = BTreeMap::new();
@@ -314,9 +355,35 @@ pub(crate) fn run_named(
         names.retain(|key, _| key == name);
     }
     let logical = |r: usize| plan.inst[r].desc.shape.logical();
-    let selected_n = names.values().next().map(|&r| logical(r)).unwrap_or(0);
+    for &r in names.values() {
+        let ins = &plan.inst[r];
+        native_layout::require_canonical(
+            ins.native_layout.expect("verified native proof"),
+            ins.span,
+        )
+        .map_err(|f| from_failure(f, "compile"))?;
+    }
+    let selected_shape = names
+        .values()
+        .next()
+        .map(|&r| plan.inst[r].desc.shape)
+        .ok_or(diag("R5_RESULT_NAME", "compile", 0))?;
+    let selected_n = selected_shape.logical();
+    let array_plan = files
+        .iter()
+        .any(|(f, _)| f.format == NativeOutputFormatV1::NvArray1)
+        || plan
+            .inst
+            .iter()
+            .any(|i| matches!(i.op, Op::ArrayTransform { .. }))
+        || output.is_some() && format == NativeOutputFormatV1::NvArray1;
+    let plan_name = if array_plan {
+        "native-array-v1"
+    } else {
+        "native-dense-v1"
+    };
     let file_bytes = output
-        .map(|path| stream_output::preflight(path, selected_n, cancel))
+        .map(|path| stream_output::preflight(path, selected_shape, format, cancel))
         .transpose()?;
     let overflow = || diag("R_NATIVE_RESOURCE", "admission", 0);
     let add = |a: u128, b: u128| a.checked_add(b).ok_or_else(overflow);
@@ -326,7 +393,7 @@ pub(crate) fn run_named(
         for (name, &r) in &names {
             let n = u128::from(logical(r));
             presented = add(presented, n)?;
-            bound = add(bound, 160 + name.len() as u128 + 19 * n)?;
+            bound = add(bound, 384 + name.len() as u128 + 19 * n)?;
         }
         if bound > 2 * 1024 * 1024 {
             return Err(diag("R5_RESPONSE_RESOURCE", "compile", 0));
@@ -335,38 +402,18 @@ pub(crate) fn run_named(
     let estimate = verify_signature_version(&plan, &plan.inputs, l, 10)
         .map_err(|f| from_failure(f, "compile"))?;
     let mut source_words = 0u128;
-    for (_, _, n, _) in &files {
-        source_words = add(source_words, u128::from(*n))?;
+    for (f, _) in &files {
+        source_words = add(source_words, u128::from(f.shape.logical()))?;
     }
     let input_owners = files.len();
     let mut resident = source_words.checked_mul(8).ok_or_else(overflow)?;
     let mut work = source_words.checked_mul(3).ok_or_else(overflow)?;
-    let mut scales = 0usize;
-    let mut gemms = 0usize;
-    for ins in &plan.inst {
-        match ins.op {
-            Op::Input(_) => {}
-            Op::ScaleF64(..) => {
-                let n = u128::from(ins.desc.shape.logical());
-                resident = add(resident, 8 * n)?;
-                work = add(work, 4 * n)?;
-                scales += 1;
-            }
-            Op::GemmF64 { left, right, .. } => {
-                let (m, k) = ordinary_dims(plan.inst[left].desc, ins.span)
-                    .map_err(|f| from_failure(f, "compile"))?;
-                let (_, n) = ordinary_dims(plan.inst[right].desc, ins.span)
-                    .map_err(|f| from_failure(f, "compile"))?;
-                let q = ordinary::core::GemmCorePlanV1::new(m, k, n).ok_or_else(overflow)?;
-                resident = add(resident, 8 * q.c as u128)?;
-                work = add(work, q.work().ok_or_else(overflow)?)?;
-                gemms += 1;
-            }
-            _ => return Err(diag("R_PLAN_PROFILE", "compile", 0)),
-        }
-    }
+    let ops = quote_native_plan_ops(&plan)?;
+    resident = add(resident, ops.new_words.checked_mul(8).ok_or_else(overflow)?)?;
+    work = add(work, ops.work)?;
     let export_work = if file_bytes.is_some() {
-        3 * u128::from(selected_n) + 3
+        3 * u128::from(selected_n)
+            + u128::from(format.header(selected_shape).expect("preflight").words())
     } else {
         presented
     };
@@ -399,9 +446,9 @@ pub(crate) fn run_named(
     }
     let slots = LedgerSlotsV1 {
         jobs: 1,
-        owners: u32::try_from(input_owners + scales + gemms).map_err(|_| overflow())?,
+        owners: u32::try_from(input_owners + ops.new_owners).map_err(|_| overflow())?,
         reservations: 1,
-        pins: if gemms == 0 { 2 } else { 3 },
+        pins: if ops.gemm_calls == 0 { 2 } else { 3 },
         metadata_bytes: u64::MAX,
     };
     let request = ResourceRequestV1::ExplicitV1(limits);
@@ -419,25 +466,28 @@ pub(crate) fn run_named(
         .open_job(limits, cancel)
         .map_err(|e| ledger(e, "admission", 0))?;
     let mut values = Vec::with_capacity(files.len());
-    for (mut file, axes, n, case) in files {
-        let input = job.import_f64_file(&mut file, n, cancel).map_err(|f| {
-            let mut d = match f {
-                FileF64Error::Ledger(e) => ledger(e, "input", 0),
-                FileF64Error::Format(off) => format_at(off),
-                FileF64Error::Io(off) => file_diag("R_NATIVE_FILE_IO", Some(off)),
-                FileF64Error::Nonfinite { index, bits } => CalcDiagnostic {
-                    element_index: Some(index),
-                    raw_bits: Some(bits),
-                    ..file_diag("R_NATIVE_NONFINITE", Some(24 + index * 8))
-                },
-            };
-            d.case = case;
-            d
-        })?;
-        let handle = NativeDenseHandleV1::from_pinned(axes, &input)
-            .map_err(|_| diag("R_NATIVE_RESOURCE", "input", 0))?;
+    for (mut src, case) in files {
+        let n = src.shape.logical();
+        let h = src.header_len;
+        let input = job
+            .import_f64_file_with_header(&mut src.file, n, h, cancel)
+            .map_err(|f| {
+                let mut d = match f {
+                    FileF64Error::Ledger(e) => ledger(e, "input", 0),
+                    FileF64Error::Format(off) => format_at(off),
+                    FileF64Error::Io(off) => file_diag("R_NATIVE_FILE_IO", Some(off)),
+                    FileF64Error::Nonfinite { index, bits } => CalcDiagnostic {
+                        element_index: Some(index),
+                        raw_bits: Some(bits),
+                        ..file_diag("R_NATIVE_NONFINITE", Some(h + index * 8))
+                    },
+                };
+                d.case = case;
+                d
+            })?;
+        let value = Value::dense(Dense::from_proven_tracked_f64(src.shape, input.share()));
         drop(input);
-        values.push(Arc::new(handle.into_value()));
+        values.push(Arc::new(value));
     }
     let base = Session {
         bindings: plan
@@ -448,16 +498,7 @@ pub(crate) fn run_named(
             .collect(),
     };
     drop(values);
-    let actual = plan
-        .inputs
-        .iter()
-        .map(|(name, _)| {
-            desc(&base.bindings[name], ROOT)
-                .map(|d| (name.clone(), d))
-                .map_err(|f| from_failure(f, "input"))
-        })
-        .collect::<O<Vec<_>>>()?;
-    verify_signature_version(&plan, &actual, l, 10).map_err(|f| from_failure(f, "compile"))?;
+    verify_native_inputs(&plan, &base, l).map_err(|f| from_failure(f, "compile"))?;
     let mut native = NativeExecution {
         job: &job,
         cancel,
@@ -504,11 +545,12 @@ pub(crate) fn run_named(
             name,
             path,
             bytes,
+            format,
+            plan_name,
             &context,
             &job,
             plan.source_digest,
-            scales,
-            gemms,
+            ops,
             input_owners,
             k,
             cancel,
@@ -518,25 +560,32 @@ pub(crate) fn run_named(
     cancel_check(cancel, k)?;
     let mut out = public_api::BoundedJson::new(bound as usize, k).map_err(|_| refusal())?;
     let writer = |_: std::fmt::Error| refusal();
-    write!(&mut out,r#"{{"schema":3,"status":"computed","scope":"typed-calc-v1","profile":"ordinary-f64-v1","plan":"native-dense-v1","layout":"column-major","source_sha256":""#).map_err(writer)?;
+    write!(&mut out,r#"{{"schema":3,"status":"computed","scope":"typed-calc-v1","profile":"ordinary-f64-v1","plan":"{plan_name}","layout":"column-major","source_sha256":""#).map_err(writer)?;
     for b in plan.source_digest {
         write!(&mut out, "{b:02x}").map_err(writer)?;
     }
     out.write_str(r#"","variables":{"#).map_err(writer)?;
     for (i, (name, r)) in names.iter().enumerate() {
         cancel_check(cancel, k)?;
-        let h = NativeDenseHandleV1::from_value(&regs[*r])
+        let value = &regs[*r];
+        let h = NativeArrayHandleV1::from_value(value)
             .map_err(|_| diag("R_NATIVE_RESOURCE", "serialize", k))?;
-        let pin = h.pin(&job, cancel).map_err(|e| match e {
-            NativeDenseErrorV1::Ledger(e) => ledger(e, "serialize", k),
+        let pin = h.canonical_pin(&job, cancel).map_err(|e| match e {
+            NativeArrayErrorV1::Ledger(e) => ledger(e, "serialize", k),
             _ => diag("R_NATIVE_RESOURCE", "serialize", k),
         })?;
         if i > 0 {
             out.write_char(',').map_err(writer)?;
         }
-        let shape = pin.descriptor().shape;
-        write!(&mut out,r#""{name}":{{"kind":"dense","dtype":"f64","shape":[{},{}],"encoding":"ieee754-binary64-hex-word","bits":["#,shape[0],shape[1]).map_err(writer)?;
-        for (at, chunk) in pin.as_f64().chunks(256).enumerate() {
+        write!(
+            &mut out,
+            r#""{name}":{{"kind":"dense","dtype":"f64","shape":"#
+        )
+        .map_err(writer)?;
+        write_shape(&mut out, value.shape()).map_err(writer)?;
+        out.write_str(r#","encoding":"ieee754-binary64-hex-word","bits":["#)
+            .map_err(writer)?;
+        for (at, chunk) in pin.as_slice().chunks(256).enumerate() {
             job.debit_work(chunk.len() as u128, cancel)
                 .map_err(|e| ledger(e, "serialize", k))?;
             for (off, v) in chunk.iter().enumerate() {
@@ -550,11 +599,68 @@ pub(crate) fn run_named(
     }
     cancel_check(cancel, k)?;
     let actual = context.snapshot().map_err(|e| ledger(e, "serialize", k))?;
-    write!(&mut out,r#"}},"receipt":{{"kernels_started":{},"scale_calls":{},"gemm_calls":{},"input_owners":{},"accepted_allocations":{},"resident_peak_bytes":{},"work_spent":{},"payload_spent":{},"response_bound_bytes":{},"metadata_bytes":{}}}}}"#,k,scales,gemms,input_owners,actual.accepted_allocations,actual.peak_resident_bytes,actual.work_spent,actual.payload_spent,bound,actual.metadata_bytes).map_err(writer)?;
+    write!(&mut out,r#"}},"receipt":{{"kernels_started":{},"scale_calls":{},"gemm_calls":{},"view_calls":{},"materialize_calls":{},"input_owners":{},"accepted_allocations":{},"resident_peak_bytes":{},"work_spent":{},"payload_spent":{},"response_bound_bytes":{},"metadata_bytes":{}}}}}"#,k,ops.scale_calls,ops.gemm_calls,ops.view_calls,ops.materialize_calls,input_owners,actual.accepted_allocations,actual.peak_resident_bytes,actual.work_spent,actual.payload_spent,bound,actual.metadata_bytes).map_err(writer)?;
     cancel_check(cancel, k)?;
     Ok(out.text)
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::runtime_foundation) struct NativeOperationQuote {
+    pub new_words: u128,
+    pub work: u128,
+    pub scale_calls: usize,
+    pub gemm_calls: usize,
+    pub view_calls: usize,
+    pub materialize_calls: usize,
+    pub new_owners: usize,
+}
+pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<NativeOperationQuote> {
+    let overflow = || diag("R_NATIVE_RESOURCE", "admission", 0);
+    let mut q = NativeOperationQuote::default();
+    for ins in &plan.inst {
+        let n = u128::from(ins.desc.shape.logical());
+        let (words, work) = match ins.op {
+            Op::Input(_) => continue,
+            Op::ScaleF64(..) => {
+                q.scale_calls += 1;
+                (n, 4 * n)
+            }
+            Op::GemmF64 { left, right, .. } => {
+                let (m, k) = ordinary_dims(plan.inst[left].desc, ins.span)
+                    .map_err(|f| from_failure(f, "compile"))?;
+                let (_, n) = ordinary_dims(plan.inst[right].desc, ins.span)
+                    .map_err(|f| from_failure(f, "compile"))?;
+                let p = ordinary::core::GemmCorePlanV1::new(m, k, n).ok_or_else(overflow)?;
+                q.gemm_calls += 1;
+                (p.c as u128, p.work().ok_or_else(overflow)?)
+            }
+            Op::ArrayTransform { transform, .. } => {
+                if matches!(transform, ArrayTransform::Materialize) {
+                    q.materialize_calls += 1;
+                    (n, n * (ins.desc.shape.axes().len() as u128 + 2))
+                } else {
+                    q.view_calls += 1;
+                    continue;
+                }
+            }
+            _ => return Err(diag("R_PLAN_PROFILE", "compile", 0)),
+        };
+        q.new_words = q.new_words.checked_add(words).ok_or_else(overflow)?;
+        q.work = q.work.checked_add(work).ok_or_else(overflow)?;
+        q.new_owners += 1;
+    }
+    Ok(q)
+}
+fn write_shape(out: &mut impl std::fmt::Write, shape: Shape) -> std::fmt::Result {
+    out.write_char('[')?;
+    for (i, a) in shape.axes().iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        write!(out, "{a}")?;
+    }
+    out.write_char(']')
+}
 mod stream_output;
 
 // The CLI keeps bounded compiler/name/file metadata outside the numeric
@@ -567,6 +673,8 @@ const NATIVE_CALC_CALLER_ROLE: usize = std::mem::size_of::<Plan>()
     + std::mem::size_of::<Receipt>()
     + std::mem::size_of::<NativeExecution<'static>>()
     + std::mem::size_of::<Estimate>()
+    + std::mem::size_of::<NativeOperationQuote>()
+    + std::mem::size_of::<Value>()
     + std::mem::size_of::<JobBudgetV1>()
     + std::mem::size_of::<ResourceLimitsV1>()
     + std::mem::size_of::<LedgerSlotsV1>()
@@ -574,6 +682,16 @@ const NATIVE_CALC_CALLER_ROLE: usize = std::mem::size_of::<Plan>()
     + std::mem::size_of::<Vec<Arc<Value>>>() * 2
     + std::mem::size_of::<BTreeMap<String, usize>>() * 2
     + std::mem::size_of::<[usize; 32]>();
+const _: () = assert!(
+    NATIVE_CALC_CALLER_ROLE
+        + 2 * std::mem::size_of::<NativeInputSpec>()
+        + 2 * std::mem::size_of::<native_layout::NativeLayout>()
+        <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2 as usize
+);
+const _: () = assert!(
+    NATIVE_CALC_CALLER_ROLE + host::native_array_v1::NATIVE_ARRAY_HOST_METADATA_ROLE_BYTES_V1
+        <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2 as usize
+);
 const _: () = assert!(
     NATIVE_CALC_CALLER_ROLE + host::native_dense_v1::NATIVE_DENSE_GEMM_METADATA_ROLE_BYTES_V1
         <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2 as usize

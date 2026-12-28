@@ -105,11 +105,12 @@ fn execute(
         "Out",
         &d.out(),
         24 + 8 * rows * cols,
+        NativeOutputFormatV1::NvDense1,
+        "native-dense-v1",
         c,
         j,
         [0; 32],
-        0,
-        0,
+        NativeOperationQuote::default(),
         1,
         0,
         flag,
@@ -146,7 +147,16 @@ fn stream_resource_public_actual_files_hash_lease_and_prefix() {
         let j = c.open_job(limits(100000, 100000, cap), &z()).unwrap();
         let v = value(&j, rows, cols);
         let d = Dir::new();
-        assert_eq!(preflight(&d.out(), n, &z()).unwrap(), cap);
+        assert_eq!(
+            preflight(
+                &d.out(),
+                Shape::new(&[rows, cols], native_layout::POLICY).unwrap(),
+                NativeOutputFormatV1::NvDense1,
+                &z()
+            )
+            .unwrap(),
+            cap
+        );
         let old = c.snapshot().unwrap();
         let job_old = j.snapshot().unwrap();
         let events = Arc::new(Mutex::new(Vec::new()));
@@ -339,19 +349,38 @@ fn stream_resource_public_cap_atomic_debit_and_path_race() {
     let d = Dir::new();
     fs::write(d.out(), b"original").unwrap();
     assert_eq!(
-        preflight(&d.out(), rows, &z()).unwrap_err().code,
+        preflight(
+            &d.out(),
+            Shape::new(&[rows, 1], native_layout::POLICY).unwrap(),
+            NativeOutputFormatV1::NvDense1,
+            &z()
+        )
+        .unwrap_err()
+        .code,
         "R_NATIVE_OUTPUT_EXISTS"
     );
     assert_eq!(fs::read(d.out()).unwrap(), b"original");
     fs::remove_file(d.out()).unwrap();
     assert_eq!(
-        preflight(&d.0.join("missing").join("x.bin"), rows, &z())
-            .unwrap_err()
-            .code,
+        preflight(
+            &d.0.join("missing").join("x.bin"),
+            Shape::new(&[rows, 1], native_layout::POLICY).unwrap(),
+            NativeOutputFormatV1::NvDense1,
+            &z()
+        )
+        .unwrap_err()
+        .code,
         "R_NATIVE_OUTPUT_IO"
     );
     assert_eq!(
-        preflight(&d.out(), u64::MAX, &z()).unwrap_err().code,
+        preflight(
+            &d.out(),
+            Shape::new(&[u64::MAX, 1], native_layout::POLICY).unwrap(),
+            NativeOutputFormatV1::NvDense1,
+            &z()
+        )
+        .unwrap_err()
+        .code,
         "R_NATIVE_OUTPUT_FORMAT"
     );
     let out = d.out();

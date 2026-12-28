@@ -206,6 +206,13 @@ pub fn calc_native_json(
 ) -> Result<String, CalcDiagnostic> {
     crate::runtime_foundation::run_native_calc(source, result, input, limits, cancel)
 }
+/// Canonical native output carrier; input format is recognized by magic.
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeOutputFormatV1 {
+    NvDense1,
+    NvArray1,
+}
 /// Verified native dense calculation with named genuine NVDENSE1 inputs and
 /// optional atomic selected binary output. Identical path spellings share one
 /// actual immutable imported owner. No untracked fallback.
@@ -218,7 +225,29 @@ pub fn calc_native_inputs_json(
     limits: crate::resource_context_v1::ResourceLimitsV1,
     cancel: &AtomicBool,
 ) -> Result<String, CalcDiagnostic> {
-    crate::runtime_foundation::run_native_named_calc(source, result, inputs, output, limits, cancel)
+    calc_native_inputs_with_format_json(
+        source,
+        result,
+        inputs,
+        output,
+        NativeOutputFormatV1::NvDense1,
+        limits,
+        cancel,
+    )
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub fn calc_native_inputs_with_format_json(
+    source: &str,
+    result: Option<&str>,
+    inputs: &[(&str, &std::path::Path)],
+    output: Option<&std::path::Path>,
+    format: NativeOutputFormatV1,
+    limits: crate::resource_context_v1::ResourceLimitsV1,
+    cancel: &AtomicBool,
+) -> Result<String, CalcDiagnostic> {
+    crate::runtime_foundation::run_native_named_calc(
+        source, result, inputs, output, format, limits, cancel,
+    )
 }
 /// Run a fresh ordinary-F64 typed calculation through the shared verified VM.
 /// With an NVCOO input the one actual native sparse plan receives T and X.

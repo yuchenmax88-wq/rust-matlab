@@ -228,6 +228,7 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
         let mut payload = None;
         let mut output = None;
         let mut disk = None;
+        let mut native_format = None;
         for pair in tail.chunks(2) {
             let [flag, value] = pair else {
                 return Err(usage());
@@ -249,6 +250,12 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
                 }
             } else if flag == "--output" && output.is_none() {
                 output = Some(Path::new(value));
+            } else if flag == "--native-output-format" && native_format.is_none() {
+                let fmt = value.to_str().ok_or_else(usage)?;
+                if !matches!(fmt, "nvdense1" | "nvarray1") {
+                    return Err(usage());
+                }
+                native_format = Some(fmt);
             } else if flag == "--disk-bytes" && disk.is_none() {
                 disk = Some(u64::try_from(number(value)?).map_err(|_| usage())?);
             } else if flag == "--work-credits" && work.is_none() {
@@ -266,6 +273,7 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
                 || payload.is_none()
                 || output.is_some() != disk.is_some()
                 || output.is_some() && result.is_none()
+                || native_format.is_some() && output.is_none()
             {
                 return Err(usage());
             }
@@ -285,8 +293,18 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
                     .iter()
                     .map(|(name, path)| (name.as_str(), path.as_path()))
                     .collect::<Vec<_>>();
-                return ruat::runtime_experimental::calc_native_inputs_json(
-                    &text, result, &named, output, limits, &cancel,
+                return ruat::runtime_experimental::calc_native_inputs_with_format_json(
+                    &text,
+                    result,
+                    &named,
+                    output,
+                    if native_format == Some("nvarray1") {
+                        ruat::runtime_experimental::NativeOutputFormatV1::NvArray1
+                    } else {
+                        ruat::runtime_experimental::NativeOutputFormatV1::NvDense1
+                    },
+                    limits,
+                    &cancel,
                 );
             }
             #[cfg(not(feature = "runtime-scalable-value-experimental"))]
@@ -298,6 +316,7 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
         if work.is_some()
             || payload.is_some()
             || disk.is_some()
+            || native_format.is_some()
             || output.is_some()
             || resident.is_some_and(|v| v > 8388608)
         {

@@ -11,7 +11,7 @@ pub(crate) enum FileF64Error {
     Io(u64),
     Nonfinite { index: u64, bits: u64 },
 }
-struct FileF64Initializer<'a>(&'a mut File);
+struct FileF64Initializer<'a>(&'a mut File, u64);
 impl NativeInitializer for FileF64Initializer<'_> {
     type Element = f64;
     type Failure = FileF64Error;
@@ -40,7 +40,7 @@ impl NativeInitializer for FileF64Initializer<'_> {
             let mut decoded = 0usize;
             while at < limit {
                 check_cancel(cancel).map_err(Self::ledger)?;
-                let off = 24 + i * 8 + at as u64;
+                let off = self.1 + i * 8 + at as u64;
                 let got = self
                     .0
                     .read(&mut raw[at..limit])
@@ -73,7 +73,7 @@ impl NativeInitializer for FileF64Initializer<'_> {
         // One metadata EOF sentinel, not a numerical payload word. Reject any
         // observed trailing data before the common owner transaction commits.
         check_cancel(cancel).map_err(Self::ledger)?;
-        let offset = 24 + n * 8;
+        let offset = self.1 + n * 8;
         let got = self
             .0
             .read(&mut [0u8; 1])
@@ -86,22 +86,35 @@ impl NativeInitializer for FileF64Initializer<'_> {
     }
 }
 impl JobBudgetV1 {
+    #[cfg(test)]
     pub(crate) fn import_f64_file<'j>(
         &'j self,
         file: &mut File,
         n: u64,
         cancel: &AtomicBool,
     ) -> Result<PinnedF64V1<'j>, FileF64Error> {
+        self.import_f64_file_with_header(file, n, 24, cancel)
+    }
+    pub(crate) fn import_f64_file_with_header<'j>(
+        &'j self,
+        file: &mut File,
+        n: u64,
+        header_len: u64,
+        cancel: &AtomicBool,
+    ) -> Result<PinnedF64V1<'j>, FileF64Error> {
+        if !(16..=80).contains(&header_len) || !header_len.is_multiple_of(8) {
+            return Err(FileF64Error::Format(8));
+        }
         let bytes = n
             .checked_mul(8)
-            .filter(|b| *b <= isize::MAX as u64 && b.checked_add(24).is_some())
+            .filter(|b| *b <= isize::MAX as u64 && b.checked_add(header_len).is_some())
             .ok_or(FileF64Error::Format(8))?;
         let mut actual = None;
         let out = self.allocate_transaction(
             n,
             bytes,
             u128::from(n) * 3,
-            FileF64Initializer(file),
+            FileF64Initializer(file, header_len),
             cancel,
             &mut actual,
         )?;

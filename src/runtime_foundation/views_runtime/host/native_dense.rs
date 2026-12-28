@@ -157,16 +157,9 @@ impl NativeDenseHandleV1 {
         super::native_array_v1::NativeArrayHandleV1::from_dense(&self.0)
     }
     pub(in crate::runtime_foundation) fn from_value(value: &Value) -> R<Self> {
-        match value {
-            Value::Dense(d)
-                if d.shape().axes().len() == 2
-                    && d.shape().logical() != 0
-                    && d.tracked_f64_owner().is_some() =>
-            {
-                Ok(Self((**d).clone()))
-            }
-            _ => Err(NativeDenseErrorV1::Invariant),
-        }
+        super::native_array_v1::NativeArrayHandleV1::from_value(value)
+            .and_then(|v| v.as_dense())
+            .map_err(|_| NativeDenseErrorV1::Invariant)
     }
     pub(in crate::runtime_foundation) fn into_value(self) -> Value {
         Value::dense(self.0)

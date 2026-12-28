@@ -35,7 +35,7 @@ def result(case,values):
             assert all(math.isfinite(x)for x in v)
         env[name]=v
     names=sorted(env)if case['selected']is None else [case['selected']]
-    n=len(values);bound=512+sum(160+len(name)+19*n for name in names)
+    n=len(values);bound=512+sum(384+len(name)+19*n for name in names)
     expected={}
     for name in names:
         v=env[name]
@@ -56,7 +56,7 @@ def identity_gemm_case():
     # work, mk+kn+2mn+2mkn kernel (6), one selected output word (1).
     x=float(Fraction(1,1)*Fraction(1,1))
     v=dict(shape=[1,1],length=1,sha256=sha256(struct.pack('<d',x)).hexdigest(),samples={'0':bits(x)},bits=[bits(x)])
-    return dict(label='native_identity_gemm',source='Y=gemm_f64(A,A);\n',operations=[],selected='Y',rows=1,cols=1,words=[bits(1.)],caps=[16,3+1+1+2+2+1,8],expected=dict(variables={'Y':v},kernels_started=1,scale_calls=0,gemm_calls=1,accepted_allocations=2,work_spent=3+1+1+2+2+1,payload_spent=8,response_bound_bytes=512+160+len('Y')+19,resident_upper=16))
+    return dict(label='native_identity_gemm',source='Y=gemm_f64(A,A);\n',operations=[],selected='Y',rows=1,cols=1,words=[bits(1.)],caps=[16,3+1+1+2+2+1,8],expected=dict(variables={'Y':v},kernels_started=1,scale_calls=0,gemm_calls=1,accepted_allocations=2,work_spent=3+1+1+2+2+1,payload_spent=8,response_bound_bytes=512+384+len('Y')+19,resident_upper=16))
 def bad(label,s,code,stage,shape=(1,1),vals=(1.,),selected='Y',mutation=None,caps=(1048576,10000000,1048576),span=None,index=None,raw=None,offset=None,k=0,flags=None):
     c=dict(label=label,source=s,selected=selected,rows=shape[0],cols=shape[1],caps=list(caps),code=code,stage=stage,kernels_started=k,input_offset=offset)
     if vals is not None:c['words']=[bits(x) for x in vals]

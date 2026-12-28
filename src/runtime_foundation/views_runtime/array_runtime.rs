@@ -47,6 +47,8 @@ impl EvalState {
             ArrayTransform::Reshape { shape } => input
                 .view_reshape_nd(shape.axes(), l.value, self.resident())
                 .map_err(|_| err("R_ND_RESHAPE_LAYOUT", s))?,
+            #[cfg(feature = "runtime-scalable-value-experimental")]
+            ArrayTransform::Broadcast { .. } => return Err(err("C7_PROFILE", s)),
             ArrayTransform::Materialize => {
                 #[cfg(test)]
                 array_proof::observer::update(|o| o.materialize_attempts += 1);

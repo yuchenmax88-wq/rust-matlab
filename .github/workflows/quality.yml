@@ -58,3 +58,8 @@ jobs:
           python -I -B native-repl-reference-check/reference.py
           cmp native-repl-reference-check/reference.json validation/native-repl/reference.json
           python -I -B validation/native-repl/run.py "$binary"
+          mkdir -p native-array-cli-reference-check
+          cp validation/native-array-cli/reference.py native-array-cli-reference-check/
+          python -I -B native-array-cli-reference-check/reference.py
+          cmp native-array-cli-reference-check/reference.json validation/native-array-cli/reference.json
+          python -I -B validation/native-array-cli/run.py "$binary"

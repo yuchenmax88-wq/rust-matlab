@@ -11,6 +11,7 @@ use std::{
     sync::atomic::AtomicU64,
 };
 
+#[cfg(test)]
 const MAGIC: &[u8; 8] = b"NVDENSE1";
 pub(super) const RESPONSE_BOUND: usize = 2048;
 const WORDS: usize = 256;
@@ -67,8 +68,16 @@ fn parent(path: &Path) -> O<&Path> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new(".")))
 }
-pub(super) fn preflight(path: &Path, n: u64, cancel: &AtomicBool) -> O<u64> {
+pub(super) fn preflight(
+    path: &Path,
+    shape: Shape,
+    format: NativeOutputFormatV1,
+    cancel: &AtomicBool,
+) -> O<u64> {
     cancel_check(cancel, 0)?;
+    let header = format
+        .header(shape)
+        .ok_or_else(|| diag("R_NATIVE_OUTPUT_FORMAT", "admission", 0))?;
     match fs::symlink_metadata(path) {
         Ok(_) => return Err(output_error("R_NATIVE_OUTPUT_EXISTS", 0)),
         Err(e) if e.kind() == ErrorKind::NotFound => {}
@@ -79,8 +88,10 @@ pub(super) fn preflight(path: &Path, n: u64, cancel: &AtomicBool) -> O<u64> {
         return Err(output_error("R_NATIVE_OUTPUT_IO", 0));
     }
     cancel_check(cancel, 0)?;
-    n.checked_mul(8)
-        .and_then(|n| n.checked_add(24))
+    shape
+        .logical()
+        .checked_mul(8)
+        .and_then(|n| n.checked_add(header.as_bytes().len() as u64))
         .filter(|b| b.checked_mul(8).is_some())
         .ok_or_else(|| diag("R_NATIVE_OUTPUT_FORMAT", "admission", 0))
 }
@@ -220,6 +231,7 @@ fn prepare<'j>(
     value: &Value,
     path: &Path,
     bytes: u64,
+    format: NativeOutputFormatV1,
     job: &'j JobBudgetV1,
     k: usize,
     cancel: &AtomicBool,
@@ -228,32 +240,41 @@ fn prepare<'j>(
     let lease = job
         .reserve_disk(bytes, cancel)
         .map_err(|e| ledger(e, "output", k))?;
-    let handle = NativeDenseHandleV1::from_value(value)
+    let handle = NativeArrayHandleV1::from_value(value)
         .map_err(|_| diag("R_NATIVE_RESOURCE", "output", k))?;
-    let pin = handle.pin(job, cancel).map_err(|e| match e {
-        NativeDenseErrorV1::Ledger(e) => ledger(e, "output", k),
+    let pin = handle.canonical_pin(job, cancel).map_err(|e| match e {
+        NativeArrayErrorV1::Ledger(e) => ledger(e, "output", k),
         _ => diag("R_NATIVE_RESOURCE", "output", k),
     })?;
-    let shape = pin.descriptor().shape;
+    let header = format
+        .header(value.shape())
+        .ok_or_else(|| diag("R_NATIVE_OUTPUT_FORMAT", "output", k))?;
     observe(OutputEvent::BeforeCreate, job);
     let (temp, mut file) = create(path, k, cancel)?;
     let result = (|| {
         observe(OutputEvent::AfterCreate, job);
         cancel_check(cancel, k)?;
-        let mut header = [0u8; 24];
         let mut hasher = StreamSha::new();
         let mut offset = 0u64;
         observe(OutputEvent::BeforeHeader, job);
-        job.debit_export(3, 24, cancel)
-            .map_err(|e| ledger(e, "output", k))?;
-        header[..8].copy_from_slice(MAGIC);
-        header[8..16].copy_from_slice(&shape[0].to_le_bytes());
-        header[16..].copy_from_slice(&shape[1].to_le_bytes());
-        write_paid(&mut file, &header, &mut offset, &mut hasher, k, cancel)?;
+        job.debit_export(
+            u128::from(header.words()),
+            header.as_bytes().len() as u64,
+            cancel,
+        )
+        .map_err(|e| ledger(e, "output", k))?;
+        write_paid(
+            &mut file,
+            header.as_bytes(),
+            &mut offset,
+            &mut hasher,
+            k,
+            cancel,
+        )?;
         observe(OutputEvent::AfterHeader, job);
         cancel_check(cancel, k)?;
         let mut packed = [0u8; WORDS * 8];
-        for chunk in pin.as_f64().chunks(WORDS) {
+        for chunk in pin.as_slice().chunks(WORDS) {
             let at = offset;
             observe(
                 OutputEvent::BeforeChunk {
@@ -324,22 +345,20 @@ pub(super) fn complete(
     name: &str,
     path: &Path,
     bytes: u64,
+    format: NativeOutputFormatV1,
+    plan_name: &str,
     context: &ResourceContextV1,
     job: &JobBudgetV1,
     source_digest: [u8; 32],
-    scales: usize,
-    gemms: usize,
+    ops: NativeOperationQuote,
     input_owners: usize,
     k: usize,
     cancel: &AtomicBool,
 ) -> O<String> {
-    let prepared = prepare(value, path, bytes, job, k, cancel)?;
+    let prepared = prepare(value, path, bytes, format, job, k, cancel)?;
     let records = (|| {
         let actual = context.snapshot().map_err(|e| ledger(e, "output", k))?;
         let shape = value.shape();
-        let [rows, cols] = shape.axes() else {
-            return Err(diag("R_NATIVE_RESOURCE", "output", k));
-        };
         if actual.disk_reserved != prepared.lease.bytes() || actual.disk_reserved != prepared.bytes
         {
             return Err(diag("R_NATIVE_RESOURCE", "output", k));
@@ -347,15 +366,27 @@ pub(super) fn complete(
         let refusal = || diag("R5_RESPONSE_RESOURCE", "serialize", k);
         let writer = |_: std::fmt::Error| refusal();
         let mut out = public_api::BoundedJson::new(RESPONSE_BOUND, k).map_err(|_| refusal())?;
-        write!(&mut out,r#"{{"schema":3,"status":"computed","scope":"typed-calc-v1","profile":"ordinary-f64-v1","plan":"native-dense-v1","layout":"column-major","source_sha256":""#).map_err(writer)?;
+        write!(&mut out,r#"{{"schema":3,"status":"computed","scope":"typed-calc-v1","profile":"ordinary-f64-v1","plan":"{plan_name}","layout":"column-major","source_sha256":""#).map_err(writer)?;
         for b in source_digest {
             write!(&mut out, "{b:02x}").map_err(writer)?;
         }
-        write!(&mut out,r#"","variables":{{"{name}":{{"kind":"dense","dtype":"f64","shape":[{rows},{cols}],"encoding":"nvdense1-le-f64","bytes":{},"sha256":""#,prepared.bytes).map_err(writer)?;
+        write!(
+            &mut out,
+            r#"","variables":{{"{name}":{{"kind":"dense","dtype":"f64","shape":"#
+        )
+        .map_err(writer)?;
+        write_shape(&mut out, shape).map_err(writer)?;
+        write!(
+            &mut out,
+            r#","encoding":"{}","bytes":{},"sha256":""#,
+            format.encoding(),
+            prepared.bytes
+        )
+        .map_err(writer)?;
         for b in prepared.digest {
             write!(&mut out, "{b:02x}").map_err(writer)?;
         }
-        write!(&mut out,r#""}}}},"receipt":{{"kernels_started":{k},"scale_calls":{scales},"gemm_calls":{gemms},"input_owners":{input_owners},"accepted_allocations":{},"resident_peak_bytes":{},"work_spent":{},"payload_spent":{},"response_bound_bytes":{RESPONSE_BOUND},"metadata_bytes":{},"output_bytes":{},"disk_reserved_bytes":{},"temporary_cleanup_pending":"#,actual.accepted_allocations,actual.peak_resident_bytes,actual.work_spent,actual.payload_spent,actual.metadata_bytes,prepared.bytes,actual.disk_reserved).map_err(writer)?;
+        write!(&mut out,r#""}}}},"receipt":{{"kernels_started":{k},"scale_calls":{},"gemm_calls":{},"view_calls":{},"materialize_calls":{},"input_owners":{input_owners},"accepted_allocations":{},"resident_peak_bytes":{},"work_spent":{},"payload_spent":{},"response_bound_bytes":{RESPONSE_BOUND},"metadata_bytes":{},"output_bytes":{},"disk_reserved_bytes":{},"temporary_cleanup_pending":"#,ops.scale_calls,ops.gemm_calls,ops.view_calls,ops.materialize_calls,actual.accepted_allocations,actual.peak_resident_bytes,actual.work_spent,actual.payload_spent,actual.metadata_bytes,prepared.bytes,actual.disk_reserved).map_err(writer)?;
         // Both bounded records allocated/formatted before commit; only choose
         // which one to return after cleanup status is actually known.
         let mut pending = public_api::BoundedJson::new(RESPONSE_BOUND, k).map_err(|_| refusal())?;
@@ -372,16 +403,20 @@ pub(super) fn complete(
     Ok(if pending_cleanup { pending } else { clean })
 }
 
-const EXPORT_ROLE_BYTES: usize = crate::resource_context_v1::ledger_v1::F64_NATIVE_ROLE_BYTES_V1
-    + std::mem::size_of::<[u8; WORDS * 8]>()
-    + std::mem::size_of::<StreamSha>()
-    + std::mem::size_of::<[u32; 64]>()
-    + std::mem::size_of::<File>()
-    + std::mem::size_of::<Prepared<'static>>()
-    + std::mem::size_of::<CalcDiagnostic>() * 2
-    + std::mem::size_of::<[u64; 16]>();
+const EXPORT_ROLE_BYTES: usize =
+    crate::resource_context_v1::ledger_v1::F64_EXPORT_PIN_LEDGER_ROLE_BYTES_V1
+        + std::mem::size_of::<[u8; WORDS * 8]>()
+        + std::mem::size_of::<StreamSha>()
+        + std::mem::size_of::<[u32; 64]>()
+        + std::mem::size_of::<File>()
+        + std::mem::size_of::<Prepared<'static>>()
+        + std::mem::size_of::<NativeArrayHandleV1>()
+        + std::mem::size_of::<carrier::NativeHeader>()
+        + std::mem::size_of::<NativeOperationQuote>()
+        + std::mem::size_of::<CalcDiagnostic>() * 2
+        + std::mem::size_of::<[u64; 16]>();
 const _: () = assert!(
-    EXPORT_ROLE_BYTES
+    EXPORT_ROLE_BYTES + super::NATIVE_CALC_CALLER_ROLE
         <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2 as usize
 );
 
@@ -511,7 +546,14 @@ mod tests {
         }
         assert_eq!(seen.borrow().len(), 15);
         assert_eq!((work, payload), (LIMITS.work_credits, LIMITS.payload_bytes));
-        println!("stream_output_static_logical_role={EXPORT_ROLE_BYTES}");
+        println!(
+            "stream_output_static_logical_role={EXPORT_ROLE_BYTES} caller={} simultaneous={} pin_disk={} inst={} signature={}",
+            super::super::NATIVE_CALC_CALLER_ROLE,
+            EXPORT_ROLE_BYTES + super::super::NATIVE_CALC_CALLER_ROLE,
+            crate::resource_context_v1::ledger_v1::F64_EXPORT_PIN_LEDGER_ROLE_BYTES_V1,
+            std::mem::size_of::<Inst>(),
+            std::mem::size_of::<NativeInputSpec>()
+        );
     }
     #[test]
     fn actual_cancel_cuts_and_atomic_no_replace_race() {

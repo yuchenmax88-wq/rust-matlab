@@ -1143,6 +1143,26 @@ pub(super) enum Value {
     SparseCoo(Coo),
 }
 impl Value {
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub(crate) fn native_parts(&self) -> Option<(&Arc<Dense>, views::StridedLayout)> {
+        match self {
+            Self::Dense(d) => {
+                let owner = d.tracked_f64_owner()?;
+                let layout = views::StridedLayout::canonical(d.shape(), owner.len()).ok()?;
+                Some((d, layout))
+            }
+            Self::DenseView(v) => v.tracked_parts(),
+            _ => None,
+        }
+    }
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub(crate) fn native_view(&self, layout: views::StridedLayout) -> views::VResult<Self> {
+        let (backing, _) = self.native_parts().ok_or(Reject::LegacyType)?;
+        Ok(Self::DenseView(views::View::from_tracked_parts(
+            Arc::clone(backing),
+            layout,
+        )?))
+    }
     /// Borrow canonical finite real rank-2 F64 bytes from live owned storage
     /// or a contiguous view. No temporary Arc/view or materialization.
     pub fn dense_canonical_f64(&self, p: Policy, capacity_bound: u64) -> views::VResult<&[f64]> {

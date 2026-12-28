@@ -700,7 +700,8 @@ jobs:
           python -I -B validation/native-array-resource-v1/cancel-prefix-table.py > array-cancel-prefix.check.json
           cmp array-cancel-prefix.check.json validation/native-array-resource-v1/cancel-prefix-table.json
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test native_array_independent_v
-          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib array_resource_public -- --nocapture --test-threads=1 > array-resource-actual.log
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib array_resource_public -- --nocapture --test-threads=1 --format terse > array-resource-actual.log 2>&1 || { cat array-resource-actual.log; exit 1; }
+          cat array-resource-actual.log
           python -I -B validation/native-array-resource-v1/score-cancel.py array-resource-actual.log
           mkdir -p gmres-reference-check
           cp validation/native-gmres-v1/math-reference.py validation/native-gmres-v1/render.py gmres-reference-check/

@@ -155,6 +155,8 @@ fn region(
             inputs: vector(inputs),
             inst: vec![],
             binds: vec![],
+            #[cfg(feature = "runtime-scalable-value-experimental")]
+            native_signature: None,
         },
     };
     for i in 0..c.plan.inputs.len() {

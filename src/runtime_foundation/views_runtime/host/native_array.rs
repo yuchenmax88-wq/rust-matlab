@@ -135,6 +135,43 @@ impl NativeArrayHandleV1 {
             layout,
         })
     }
+    pub(in crate::runtime_foundation) fn from_value(value: &Value) -> AResult<Self> {
+        let (backing, layout) = value
+            .native_parts()
+            .ok_or_else(|| layout_error(C::Layout))?;
+        Ok(Self {
+            backing: (**backing).clone(),
+            layout,
+        })
+    }
+    pub(in crate::runtime_foundation) fn canonical_pin<'j>(
+        &self,
+        job: &'j JobBudgetV1,
+        cancel: &AtomicBool,
+    ) -> AResult<PinnedF64V1<'j>> {
+        let shape = self.layout.shape;
+        if shape.logical() != self.owner().len()
+            || self.layout
+                != StridedLayout::canonical(shape, self.owner().len()).map_err(view_error)?
+        {
+            return Err(layout_error(C::Layout));
+        }
+        job.pin_f64(self.owner(), cancel)
+            .map_err(NativeArrayErrorV1::Ledger)
+    }
+    pub(in crate::runtime_foundation) fn into_canonical_value(self) -> AResult<Value> {
+        let shape = self.layout.shape;
+        if shape.logical() != self.owner().len()
+            || self.layout
+                != StridedLayout::canonical(shape, self.owner().len()).map_err(view_error)?
+        {
+            return Err(layout_error(C::Layout));
+        }
+        Ok(Value::dense(Dense::from_proven_tracked_f64(
+            shape,
+            self.owner().clone(),
+        )))
+    }
     pub(super) fn from_dense(backing: &Dense) -> Self {
         let owner = backing
             .tracked_f64_owner()

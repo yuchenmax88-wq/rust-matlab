@@ -42,7 +42,7 @@ def verify_ok(c,r,out):
   for expected in ref.chunks(c,c['alphas'] if c.get('input_from')is None else [2,.5]):
    check(f.read(len(expected))==expected,'raw streaming mismatch')
   check(not f.read(1),'trailing byte')
- want=dict(kernels_started=k,scale_calls=k,accepted_allocations=k+1,resident_peak_bytes=8*n*(1+k),work_spent=3*n+4*n*k+3*n+3,payload_spent=16*n+24,response_bound_bytes=2048,output_bytes=B,disk_reserved_bytes=B,temporary_cleanup_pending=False)
+ want=dict(kernels_started=k,scale_calls=k,gemm_calls=0,input_owners=1,view_calls=0,materialize_calls=0,accepted_allocations=k+1,resident_peak_bytes=8*n*(1+k),work_spent=3*n+4*n*k+3*n+3,payload_spent=16*n+24,response_bound_bytes=2048,output_bytes=B,disk_reserved_bytes=B,temporary_cleanup_pending=False)
  rr=d.get('receipt');check(type(rr)is dict,'receipt')
  for key,x in want.items():check(type(rr.get(key))is type(x)and rr[key]==x,('receipt',key,rr.get(key),x))
  check(type(rr.get('metadata_bytes'))is int and rr['metadata_bytes']>=8192,'separate metadata')

@@ -46,12 +46,12 @@ def build(label,source,inputs,ops,result='Y',stream=False,error=None):
  v=sum(len(a[1])for a in selected.values());disk=0
  if stream:
   y=env[result];disk=24+8*len(y[1]);payload+=disk;work+=3*v+3;response=2048
- else:work+=v;response=512+sum(160+len(name)+19*len(a[1])for name,a in selected.items())
+ else:work+=v;response=512+sum(384+len(name)+19*len(a[1])for name,a in selected.items())
  c=dict(label=label,source=source,inputs=[dict(name=n,path=p,**store(a))for n,p,a in inputs],result=result,stream=stream,caps=[resident,work,payload,disk])
  if error:c['error']=error
  else:
   c['expected']={name:(filedesc(a)if stream else dense(a))for name,a in selected.items()}
-  c['receipt']=dict(kernels_started=k,scale_calls=s,gemm_calls=g,input_owners=len(unique),accepted_allocations=len(unique)+k,resident_peak_bytes=resident,work_spent=work,payload_spent=payload,response_bound_bytes=response)
+  c['receipt']=dict(kernels_started=k,scale_calls=s,gemm_calls=g,view_calls=0,materialize_calls=0,input_owners=len(unique),accepted_allocations=len(unique)+k,resident_peak_bytes=resident,work_spent=work,payload_spent=payload,response_bound_bytes=response)
   if stream:c['receipt'].update(output_bytes=disk,disk_reserved_bytes=disk,temporary_cleanup_pending=False);c['file']=store(y)
  return c
 def clone(c,label,**kwargs):
@@ -88,7 +88,7 @@ def large_arrays(c):
  return a,b,([m,2],x)
 a,b,y=large_arrays(large)
 large['expected']={'Y':filedesc(y)}
-large['receipt']=dict(kernels_started=1,scale_calls=0,gemm_calls=1,input_owners=2,accepted_allocations=3,resident_peak_bytes=large['caps'][0],work_spent=large['caps'][1],payload_spent=large['caps'][2],response_bound_bytes=2048,output_bytes=large['caps'][3],disk_reserved_bytes=large['caps'][3],temporary_cleanup_pending=False)
+large['receipt']=dict(kernels_started=1,scale_calls=0,gemm_calls=1,view_calls=0,materialize_calls=0,input_owners=2,accepted_allocations=3,resident_peak_bytes=large['caps'][0],work_spent=large['caps'][1],payload_spent=large['caps'][2],response_bound_bytes=2048,output_bytes=large['caps'][3],disk_reserved_bytes=large['caps'][3],temporary_cleanup_pending=False)
 C.append(large)
 if __name__=='__main__':
  (P/'reference.json').write_bytes((json.dumps(C,sort_keys=True,separators=(',',':'))+'\n').encode());print(len(C),sum('error'not in c for c in C),large['caps'],large['expected'])
