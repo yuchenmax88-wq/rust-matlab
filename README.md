@@ -30,7 +30,8 @@
 | Track | Verified status |
 | --- | --- |
 | Downloadable release | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1), a prerelease, not a stable release. |
-| Last fully qualified GitHub checkpoint | [`09d1811`](https://github.com/yuchenmax88-wq/rust-matlab/commit/09d18114ce29ba1245cab3fbb2b0859e53a62fee): native SPD heuristic condition estimate, all 24 Linux/Windows CI jobs passed. [Default CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52262057578) · [Opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52262057574). |
+| Last fully qualified GitHub checkpoint | [`fdbd84e`](https://github.com/yuchenmax88-wq/rust-matlab/commit/fdbd84e1f3b739b3ce3189e8b0a43ea1a0fc4805): private normalized LU inverse/transpose, all 24 Linux/Windows CI jobs green; RC unchanged. |
+| **General LU one-norm condition heuristic** | A04-04c2 shares the SPD estimator, with explicit inverse/transpose actions. Independent optimized verification: 28 estimates, 4 explicit refusals, 133 raw actions, 2,619 cancellation cuts and 4/4 resource tests. Heuristic, not certification; current commit CI pending. [Details](docs/NV-A04-04C2-LU-CONDITION.md) |
 | **Reusable normalized LU inverse and transpose** | A04-04c1 opt-in private foundation: one shared ordinary LU inverse body and correct reverse suffix-pivot history for Uᵀ inverse action. 102 independent actions, 510 admission controls, 859 cancellation cuts; old multi-RHS and raw factor behavior exact. [Evidence and scope](docs/NV-A04-04C1-LU-ACTIONS.md). No public general condition claim. |
 | **Native heuristic SPD one-norm condition estimate** | A04-04b opt-in explicit Cholesky factor reuse with scaled magnitudes and separate finite views; no inverse matrix or fallback. Independent 25 successes, 3 arithmetic refusals, 142 hook probes, 3,693 cancellation cuts. [Evidence and scope](docs/NV-A04-04B-CONDITION.md). Heuristic, not a condition certificate. |
 | **Shared normalized triangular application** | A04-04a private opt-in prerequisite for condition estimation: one shared Cholesky triangular body, in-place caller scratch, explicit finite/resource admission. Independent 97 probes, 956 cancellation cuts, 38 boundary controls; 55 old raw files and 286 records exact. [Evidence and reproduction](docs/NV-A04-04A-NORMALIZED-CHOLESKY.md). |
@@ -215,6 +216,7 @@ The [independent gates and coverage ledger](docs/NUMVERIS-ARCHITECTURE-AND-GATES
 
 - [Architecture foundation and measurable gates](docs/ARCHITECTURE-GATES.md)
 - [SciRS2 v0.6.7 architectural reference and independent regression lessons](docs/REFERENCE-SCIRS2-v0.6.7.md)
+- [Sparse direct solver architecture references and proposed gates](docs/REFERENCE-SPARSE-DIRECT.md)
 - [Long-term roadmap](docs/ROADMAP.md)
 - [Replacement goals and acceptance gates](docs/REPLACEMENT-ROADMAP.md)
 - [Full workflow replacement architecture and engineering gates](docs/NUMVERIS-ARCHITECTURE-AND-GATES.md)

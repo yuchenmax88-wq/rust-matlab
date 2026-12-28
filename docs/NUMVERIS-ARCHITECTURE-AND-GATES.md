@@ -671,3 +671,7 @@ Use P0–P4 as dependency stages under the existing architecture gates. F5 inven
 **Release statement template.** “For [target product and update], [named input class] on [OS/architecture], [artifact digest] completed [operations] under [accuracy and resource contract]. Independent [reference] met [frozen thresholds]. [Known losses, rejected modes and unverified dependencies] remain.” Leave out a speed comparison unless that exact lane passed section 8. No version number, test count, catalog size or isolated benchmark can substitute for that statement.
 
 External reference: [SciRS2 v0.6.7 architecture and proposed independent regression lessons](REFERENCE-SCIRS2-v0.6.7.md). No dependency or parity claim.
+
+
+A04-04c2: [shared ordinary LU one-norm condition heuristic](NV-A04-04C2-LU-CONDITION.md), reusing the SPD flow and true transpose inverse, with one scratch and explicit bounded non-certified semantics.
+Next [canonical CSC / symbolic / numeric / multi-RHS / pivoted MNA research](REFERENCE-SPARSE-DIRECT.md) draws architecture lessons from faer, SciRS2/OxiBLAS and SuiteSparse without adopting dependencies.

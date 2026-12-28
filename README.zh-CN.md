@@ -30,7 +30,8 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 可下载版本 | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，预发行，不是正式版。 |
-| 最近完整 GitHub 验收点 | [`09d1811`](https://github.com/yuchenmax88-wq/rust-matlab/commit/09d18114ce29ba1245cab3fbb2b0859e53a62fee)：原生 SPD 条件数启发式估计，Linux/Windows 24 项 CI 全通过。[默认 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52262057578) · [可选 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52262057574)。 |
+| 最近完整验收的 GitHub 检查点 | [`fdbd84e`](https://github.com/yuchenmax88-wq/rust-matlab/commit/fdbd84e1f3b739b3ce3189e8b0a43ea1a0fc4805)：LU 逆与转置逆，24/24 Linux/Windows CI 全绿，RC 不变。 |
+| **通用 LU 一范数条件数估计** | A04-04c2 与 SPD 共用同一估计算法，独立正式优化验收 28 个成功估计、4 个明确拒绝、133 次逆作用与 2,619 次取消；资源 4/4。启发式非证书，当前提交跨平台 CI 待验证。[说明](docs/NV-A04-04C2-LU-CONDITION.md#中文说明) |
 | **统一 LU 逆与转置逆作用** | A04-04c1 可选私有基础层：共用旧 LU 算术，正确逆序重放后缀主元历史实现转置逆。102 次独立操作、510 准入控制、859 次取消，旧多 RHS 与原始因子完全一致。[证据与范围](docs/NV-A04-04C1-LU-ACTIONS.md#中文说明)。不宣称已完成通用条件数。 |
 | **原生 SPD 一范数条件数启发式估计** | A04-04b 可选显式 Cholesky 复用、规格化大小及标量视图，不构造逆矩阵或回退。25 成功、3 数值拒绝、142 次内核探针、3693 次取消。[证据与范围](docs/NV-A04-04B-CONDITION.md#中文说明)。并非严格认证。 |
 | **共享归一化三角作用** | A04-04a 私有可选条件估计基础层：复用唯一 Cholesky 三角内核、调用者原地工作向量及显式有限性/资源准入。97 组探针、956 次取消、38 项边界，55 个旧原始文件及 286 条记录完全一致。[证据及复跑](docs/NV-A04-04A-NORMALIZED-CHOLESKY.md#中文说明)。 |
@@ -225,3 +226,4 @@ cargo run --locked --offline --example quality -- --full --no-bench
 采用 [MIT 许可证](LICENSE)，发行包包含适用的第三方通知。Numveris 为独立项目，与 MathWorks 无从属关系；MATLAB、Simulink 与 Simscape 仅作为文件交换和能力对照的参考。
 
 [外部架构参考：SciRS2 v0.6.7](docs/REFERENCE-SCIRS2-v0.6.7.md)
+[稀疏直接求解架构借鉴与分阶段方案](docs/REFERENCE-SPARSE-DIRECT.md#中文说明)

@@ -671,3 +671,7 @@ matlab -batch "addpath('validation'); matlab_reference"
 **发布声明模板。** “针对[对照产品与更新号]的[指定输入类别]，在[系统/架构]上，[工件摘要]按[精度及资源契约]完成[操作]。独立[参考]满足[冻结阈值]。仍有[已知损失、拒绝模式与未验依赖]。” 只有该项通过第 8 节时才附速度比较。版本号、测试数量、目录大小或孤立基准都不能替代此声明。
 
 外部架构参考：[SciRS2 v0.6.7 架构借鉴与独立验收建议](REFERENCE-SCIRS2-v0.6.7.md)。非依赖引入或性能承诺。
+
+
+A04-04c2：[共用普通 LU 一范数条件估计算法](NV-A04-04C2-LU-CONDITION.md#中文说明)，与旧 SPD 共用估计流程、真实转置逆、单工作向量，明确启发式而非证书。
+后续 [规范 CSC/符号/数值/多 RHS/主元 MNA 研究](REFERENCE-SPARSE-DIRECT.md#中文说明)，参考 faer、SciRS2/OxiBLAS 和 SuiteSparse，不直接引入依赖。

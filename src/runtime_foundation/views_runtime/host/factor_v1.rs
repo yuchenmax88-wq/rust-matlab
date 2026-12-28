@@ -393,3 +393,15 @@ impl DenseLuFactorV1 {
         backend::apply_normalized_lu_column(&self.0.packed, direction, col, work_cap, poll)
     }
 }
+
+#[cfg(feature = "runtime-lu-condition-experimental")]
+impl DenseLuFactorV1 {
+    pub(super) fn condition_source(
+        &self,
+    ) -> Result<(Affine<'_>, DenseArrayDescriptorV1, (u64, u64)), super::factor_native::BorrowReason>
+    {
+        use super::factor_native::{ShapeRule, borrow_native_matrix};
+        let (a, d) = borrow_native_matrix(&self.0.source, ShapeRule::Square)?;
+        Ok((a, d, self.0.packed.capacities()))
+    }
+}

@@ -413,3 +413,36 @@ jobs:
           python -I -B validation/runtime-mixed-array-v1.py target/condition-opt-in/release/examples/typed_mixed_array_static${{ matrix.suffix }} target/condition-opt-in/release/examples/typed_mixed_array${{ matrix.suffix }}
           target/condition-opt-in/release/examples/typed_mixed_csc_static${{ matrix.suffix }}
           target/condition-opt-in/release/examples/typed_mixed_csc${{ matrix.suffix }}
+
+  lu-condition-experimental:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            toolchain: stable-x86_64-unknown-linux-gnu
+          - os: windows-latest
+            toolchain: stable-x86_64-pc-windows-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+      CARGO_TARGET_DIR: target/lu-condition-opt-in
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare Rust
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component rustfmt,clippy
+      - name: Independent ordinary LU condition and legacy SPD behavior
+        shell: bash
+        run: |
+          rustc -Vv
+          rustc -Vv | tr -d '\r' | grep -Fx "host: ${RUSTUP_TOOLCHAIN#stable-}"
+          cargo clippy --locked --offline --features runtime-lu-condition-experimental --all-targets -- -D warnings
+          cargo test --locked --offline --features runtime-lu-condition-experimental
+          cargo test --locked --offline --release --features runtime-lu-condition-experimental --test runtime_condition_v1_public
+          cargo test --locked --offline --release --features runtime-lu-condition-experimental --lib c2_resource
+          python -I -B validation/runtime-lu-condition-v1-prepare-table.py validation > lu-condition-reference.inc.rs
+          cmp lu-condition-reference.inc.rs tests/fixtures/runtime_lu_condition_v1_public_table.inc.rs
+          cargo test --locked --offline --release --features runtime-lu-condition-experimental --test runtime_lu_condition_v1_public

@@ -868,70 +868,70 @@ fn hook(
     }
     c.poll(Ev::AfterApply { role }, poll)
 }
-fn source_norm(
+#[rustfmt::skip] fn source_norm(
     c: &mut Run,
     a: &NativeAffine<'_>,
     scale: f64,
     poll: &mut impl FnMut(Ev) -> bool,
 ) -> R<ScaledMagnitudeV1> {
-    let mut best = 0.0_f64;
-    for j in 0..a.cols {
-        let mut sum = 0.0;
-        for start in (0..a.rows).step_by(256) {
-            let ev = Ev::SourceChunk {
-                col: j as u64,
-                start: start as u64,
-            };
-            c.poll(ev, poll)?;
-            for i in start..(start + 256).min(a.rows) {
-                c.progress.source_affine_attempts += 1;
-                let v = a
-                    .read(i, j)
-                    .ok_or_else(|| c.lane(Why::Layout, ev, i as u64, "source_read", None))?;
-                c.progress.source_affine_reads += 1;
-                c.progress.source_normalize_attempts += 1;
-                let v = normalize(v, scale).map_err(|e| match e {
-                    NormError::NonFinite(b) => c.lane(
-                        Why::SourceNonFinite,
-                        ev,
-                        i as u64,
-                        "source_normalize",
-                        Some(b),
-                    ),
-                    NormError::Erasure(b) => c.lane(
-                        Why::SourceErasure,
-                        ev,
-                        i as u64,
-                        "source_normalize",
-                        Some(b),
-                    ),
-                })?;
-                c.progress.source_normalized_words += 1;
-                c.progress.source_norm_add_attempts += 1;
-                sum += v.abs();
-                if !sum.is_finite() {
-                    return Err(c.lane(
-                        Why::SourceNorm,
-                        ev,
-                        i as u64,
-                        "source_norm_add",
-                        Some(sum.to_bits()),
-                    ));
-                }
-                c.progress.source_norm_adds += 1;
-            }
-        }
-        if sum > best {
-            best = sum;
-        }
-        c.progress.source_columns_completed += 1;
-    }
-    magnitude::from_positive(best).ok_or_else(|| {
-        let mut e = c.err(Why::SourceNorm, Ph::SourceChunk);
-        e.operation = Some("source_norm_max");
-        e.raw_word = Some(best.to_bits());
-        e
-    })
+    self::condition_source_norm_body!(c, a, scale, poll)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 }
 fn probe(w: Witness, n: usize, i: usize) -> f64 {
     match w {
@@ -949,7 +949,7 @@ fn probe(w: Witness, n: usize, i: usize) -> f64 {
         }
     }
 }
-fn fill(
+#[rustfmt::skip] fn fill(
     c: &mut Run,
     x: &mut Vec<f64>,
     n: usize,
@@ -957,243 +957,243 @@ fn fill(
     role: Role,
     poll: &mut impl FnMut(Ev) -> bool,
 ) -> R<f64> {
-    let first = x.is_empty();
-    let mut den = 0.0;
-    for start in (0..n).step_by(256) {
-        let ev = Ev::FillChunk {
-            role,
-            start: start as u64,
-        };
-        c.poll(ev, poll)?;
-        if start == 0 && matches!(role, Role::Main { .. }) {
-            c.progress.main_iterations_started += 1;
-        }
-        for i in start..(start + 256).min(n) {
-            c.progress.fill_words_attempted += 1;
-            let v = probe(w, n, i);
-            if !v.is_finite() {
-                return Err(c.lane(
-                    Why::ProbeNonFinite,
-                    ev,
-                    i as u64,
-                    "probe_fill",
-                    Some(v.to_bits()),
-                ));
-            }
-            den += v.abs();
-            if !den.is_finite() {
-                return Err(c.lane(
-                    Why::ProbeNonFinite,
-                    ev,
-                    i as u64,
-                    "probe_norm_add",
-                    Some(den.to_bits()),
-                ));
-            }
-            if first {
-                x.push(v);
-            } else {
-                x[i] = v;
-            }
-            c.progress.fill_words_written += 1;
-        }
-    }
-    if den <= 0.0 {
-        return Err(c.err(Why::Invariant, Ph::FillChunk));
-    }
-    c.progress.fills_completed += 1;
-    Ok(den)
+    self::condition_fill_body!(c, x, n, w, role, poll, i,
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                x[i],
+
+
+
+
+
+
+
+
+    )
 }
-fn signs(c: &mut Run, x: &mut [f64], iteration: u64, poll: &mut impl FnMut(Ev) -> bool) -> R<()> {
-    for (ch, part) in x.chunks_mut(256).enumerate() {
-        let ev = Ev::SignChunk {
-            iteration,
-            start: (ch * 256) as u64,
-        };
-        c.poll(ev, poll)?;
-        for (i, v) in part.iter_mut().enumerate() {
-            c.progress.sign_words_attempted += 1;
-            if !v.is_finite() {
-                return Err(c.lane(
-                    Why::WitnessNonFinite,
-                    ev,
-                    (ch * 256 + i) as u64,
-                    "probe_fill",
-                    Some(v.to_bits()),
-                ));
-            }
-            *v = if *v < 0.0 { -1.0 } else { 1.0 };
-            c.progress.sign_words_written += 1;
-        }
-    }
-    c.progress.signs_completed += 1;
-    Ok(())
+#[rustfmt::skip] fn signs(c: &mut Run, x: &mut [f64], iteration: u64, poll: &mut impl FnMut(Ev) -> bool) -> R<()> {
+    self::condition_signs_body!(c, x, iteration, poll)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 }
-fn rho(
+#[rustfmt::skip] fn rho(
     c: &mut Run,
     x: &[f64],
     den: f64,
     role: Role,
     poll: &mut impl FnMut(Ev) -> bool,
 ) -> R<ScaledMagnitudeV1> {
-    let mut max = 0.0_f64;
-    for (ch, part) in x.chunks(256).enumerate() {
-        let ev = Ev::WitnessMaxChunk {
-            role,
-            start: (ch * 256) as u64,
-        };
-        c.poll(ev, poll)?;
-        for (i, &v) in part.iter().enumerate() {
-            c.progress.witness_max_words += 1;
-            if !v.is_finite() {
-                return Err(c.lane(
-                    Why::WitnessNonFinite,
-                    ev,
-                    (ch * 256 + i) as u64,
-                    "witness_max",
-                    Some(v.to_bits()),
-                ));
-            }
-            if v.abs() > max {
-                max = v.abs();
-            }
-        }
-    }
-    if max <= 0.0 {
-        let mut e = c.err(Why::WitnessZero, Ph::WitnessMaxChunk);
-        e.role = Some(role);
-        e.operation = Some("witness_max");
-        e.raw_word = Some(max.to_bits());
-        return Err(e);
-    }
-    let mut sum = 0.0_f64;
-    for (ch, part) in x.chunks(256).enumerate() {
-        let ev = Ev::WitnessSumChunk {
-            role,
-            start: (ch * 256) as u64,
-        };
-        c.poll(ev, poll)?;
-        for (i, &v) in part.iter().enumerate() {
-            c.progress.witness_sum_words += 1;
-            let v = v.abs() / max;
-            if !v.is_finite() {
-                return Err(c.lane(
-                    Why::WitnessNonFinite,
-                    ev,
-                    (ch * 256 + i) as u64,
-                    "witness_abs_ratio",
-                    Some(v.to_bits()),
-                ));
-            }
-            sum += v;
-            if !sum.is_finite() {
-                return Err(c.lane(
-                    Why::WitnessNonFinite,
-                    ev,
-                    (ch * 256 + i) as u64,
-                    "witness_norm_add",
-                    Some(sum.to_bits()),
-                ));
-            }
-        }
-    }
-    let r = magnitude::from_positive(max)
-        .zip(magnitude::from_positive(sum))
-        .and_then(|(a, b)| magnitude::mul(a, b))
-        .zip(magnitude::from_positive(den))
-        .and_then(|(a, b)| magnitude::div(a, b))
-        .ok_or_else(|| {
-            let mut e = c.err(Why::MagnitudeRange, Ph::WitnessSumChunk);
-            e.role = Some(role);
-            e.operation = Some("magnitude");
-            e
-        })?;
-    c.progress.witnesses_completed += 1;
-    Ok(r)
+    self::condition_rho_body!(c, x, den, role, poll)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 }
-fn score(
+#[rustfmt::skip] fn score(
     c: &mut Run,
     x: &[f64],
     w: Witness,
     iteration: u64,
     poll: &mut impl FnMut(Ev) -> bool,
 ) -> R<(u64, f64)> {
-    let mut max = 0.0_f64;
-    let mut j = 0u64;
-    for (ch, part) in x.chunks(256).enumerate() {
-        let ev = Ev::AdjointMaxChunk {
-            iteration,
-            start: (ch * 256) as u64,
-        };
-        c.poll(ev, poll)?;
-        for (i, &v) in part.iter().enumerate() {
-            c.progress.adjoint_max_words += 1;
-            if !v.is_finite() {
-                return Err(c.lane(
-                    Why::AdjointNonFinite,
-                    ev,
-                    (ch * 256 + i) as u64,
-                    "adjoint_max",
-                    Some(v.to_bits()),
-                ));
-            }
-            if v.abs() > max {
-                max = v.abs();
-                j = (ch * 256 + i) as u64;
-            }
-        }
-    }
-    if max <= 0.0 {
-        let mut e = c.err(Why::AdjointZero, Ph::AdjointMaxChunk);
-        e.role = Some(Role::Adjoint { iteration });
-        e.operation = Some("adjoint_max");
-        e.raw_word = Some(max.to_bits());
-        return Err(e);
-    }
-    let mut sum = 0.0_f64;
-    for (ch, part) in x.chunks(256).enumerate() {
-        let ev = Ev::AdjointScoreChunk {
-            iteration,
-            start: (ch * 256) as u64,
-        };
-        c.poll(ev, poll)?;
-        for (i, &v) in part.iter().enumerate() {
-            let index = ch * 256 + i;
-            c.progress.adjoint_score_words += 1;
-            let z = v / max;
-            if !z.is_finite() {
-                return Err(c.lane(
-                    Why::AdjointNonFinite,
-                    ev,
-                    index as u64,
-                    "adjoint_scale",
-                    Some(z.to_bits()),
-                ));
-            }
-            let p = z * probe(w, x.len(), index);
-            if !p.is_finite() {
-                return Err(c.lane(
-                    Why::AdjointNonFinite,
-                    ev,
-                    index as u64,
-                    "adjoint_product",
-                    Some(p.to_bits()),
-                ));
-            }
-            sum += p;
-            if !sum.is_finite() {
-                return Err(c.lane(
-                    Why::AdjointNonFinite,
-                    ev,
-                    index as u64,
-                    "adjoint_add",
-                    Some(sum.to_bits()),
-                ));
-            }
-        }
-    }
-    c.progress.adjoint_scores_completed += 1;
-    Ok((j, sum))
+    self::condition_score_body!(c, x, w, iteration, poll)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 }
 
 pub fn estimate(
@@ -1206,155 +1206,155 @@ pub fn estimate(
         cancel.load(AtomicOrdering::Acquire)
     })
 }
-pub(super) fn estimate_with_probe(
+#[rustfmt::skip] pub(super) fn estimate_with_probe(
     factor: &FactorHandleV1,
     method: ConditionMethodV1,
     limits: AggregateLimitsV1,
     poll: &mut impl FnMut(Ev) -> bool,
 ) -> R<(ConditionEstimateV1, ConditionReceiptV1)> {
-    let mut c = Run::new(factor, method, ConditionStageV1::Estimate);
-    c.poll(Ev::Entry, poll)?;
-    admit(&c, Why::LimitCapability, caps(limits), HARD)?;
-    let (q, f, a) = price(&c, factor)?;
-    admit(&c, Why::ResourceLimit, needs(&q), caps(limits))?;
-    c.poll(Ev::Admitted, poll)?;
-    let norm = source_norm(&mut c, &a, f.scale(), poll)?;
-    c.poll(Ev::BeforeAlloc, poll)?;
-    let n = q.n as usize;
-    let mut x = exact_reserve::<f64>(n).map_err(|e| {
-        c.err(
-            match e {
-                ReserveError::Alloc => Why::Allocation,
-                ReserveError::Capacity => Why::Capacity,
-            },
-            Ph::BeforeAlloc,
-        )
-    })?;
-    c.progress.scratch_capacity_bytes = 8 * x.capacity() as u64;
-    let mut seen = [None; 5];
-    let mut w = Witness::Uniform;
-    let mut previous = None;
-    let mut best: Option<(ScaledMagnitudeV1, Witness, Option<u64>)> = None;
-    let stop = loop {
-        let iteration = c.progress.main_iterations_completed + 1;
-        let role = Role::Main { iteration };
-        let den = fill(&mut c, &mut x, n, w, role, poll)?;
-        hook(&mut c, f, &q, &mut x, role, poll)?;
-        let r = rho(&mut c, &x, den, role, poll)?;
-        c.poll(
-            Ev::Decision {
-                role,
-                decision: ConditionDecisionV1::Witness,
-            },
-            poll,
-        )?;
-        c.progress.witness_decisions += 1;
-        c.progress.main_iterations_completed += 1;
-        if best.is_none_or(|(v, _, _)| magnitude::cmp(r, v) == Ordering::Greater) {
-            best = Some((r, w, Some(iteration)));
-        }
-        if n == 1 {
-            break Stop::Scalar;
-        }
-        if previous.is_some_and(|v| magnitude::cmp(r, v) != Ordering::Greater) {
-            break Stop::NoIncrease;
-        }
-        if iteration == 5 {
-            break Stop::Limit;
-        }
-        previous = Some(r);
-        signs(&mut c, &mut x, iteration, poll)?;
-        let role = Role::Adjoint { iteration };
-        hook(&mut c, f, &q, &mut x, role, poll)?;
-        let (j, sum) = score(&mut c, &x, w, iteration, poll)?;
-        c.poll(
-            Ev::Decision {
-                role,
-                decision: ConditionDecisionV1::Stationary,
-            },
-            poll,
-        )?;
-        c.progress.stationary_decisions += 1;
-        if sum >= den {
-            break Stop::Stationary;
-        }
-        if seen.contains(&Some(j)) {
-            break Stop::Cycle;
-        }
-        seen[iteration as usize - 1] = Some(j);
-        w = Witness::Basis { index: j };
-    };
-    if n > 1 {
-        let role = Role::Alternating;
-        let w = Witness::Alternating;
-        let den = fill(&mut c, &mut x, n, w, role, poll)?;
-        hook(&mut c, f, &q, &mut x, role, poll)?;
-        let r = rho(&mut c, &x, den, role, poll)?;
-        c.poll(
-            Ev::Decision {
-                role,
-                decision: ConditionDecisionV1::Witness,
-            },
-            poll,
-        )?;
-        c.progress.witness_decisions += 1;
-        if best.is_none_or(|(v, _, _)| magnitude::cmp(r, v) == Ordering::Greater) {
-            best = Some((r, w, None));
-        }
-    }
-    c.poll(Ev::Finalize, poll)?;
-    let (best, best_witness, best_main_iteration) =
-        best.ok_or_else(|| c.err(Why::Invariant, Ph::Finalize))?;
-    let mag_error = || {
-        let mut e = c.err(Why::MagnitudeRange, Ph::Finalize);
-        e.operation = Some("magnitude");
-        e
-    };
-    let raw = magnitude::mul(norm, best).ok_or_else(mag_error)?;
-    let one = ScaledMagnitudeV1 {
-        mantissa: 1.0,
-        exponent2: 0,
-    };
-    let clamp = magnitude::cmp(raw, one) == Ordering::Less;
-    if clamp {
-        let floor = magnitude::from_positive(1.0 - 64.0 * (n as f64) * (f64::EPSILON * 0.5))
-            .ok_or_else(mag_error)?;
-        if magnitude::cmp(raw, floor) == Ordering::Less {
-            let mut e = c.err(Why::InconsistentEstimate, Ph::Finalize);
-            e.operation = Some("condition_floor");
-            e.raw_word = magnitude::finite_view(raw).map(f64::to_bits);
-            return Err(e);
-        }
-    }
-    let effective = if clamp { one } else { raw };
-    let reciprocal = magnitude::reciprocal(effective).ok_or_else(mag_error)?;
-    let value = ConditionEstimateV1 {
-        method,
-        metric: ConditionMetricV1::OrdinaryF64OneNormSpd,
-        evidence: ConditionEvidenceV1::HeuristicNotCertificate,
-        selection: c.selection,
-        source_digest: f.source_digest(),
-        factor_digest: f.factor_digest(),
-        source_norm: magnitude::view(norm),
-        inverse_norm_estimate: magnitude::view(best),
-        raw_condition_estimate: magnitude::view(raw),
-        condition_estimate: magnitude::view(effective),
-        reciprocal_condition_estimate: magnitude::view(reciprocal),
-        clamped_to_unity: clamp,
-        best_witness,
-        best_main_iteration,
-        main_stop: stop,
-        main_iterations: c.progress.main_iterations_completed,
-        applications: c.progress.hook_calls_completed,
-    };
-    c.poll(Ev::Commit, poll)?;
-    Ok((
-        value,
-        ConditionReceiptV1 {
-            quote: q,
-            progress: c.progress,
-        },
-    ))
+    self::condition_estimate_body!(factor, method, limits, poll, seen, iteration,
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+        seen[iteration as usize - 1],
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                ConditionMetricV1::OrdinaryF64OneNormSpd,
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    )
 }
 
 // Logical metadata peaks, not physical stack measurements. The nested hook owns
@@ -1386,3 +1386,469 @@ const _: () = assert!(
 
 #[cfg(test)]
 mod resource_regression_tests;
+
+// One private numerical body per estimator operation; typed adapters supply observers/actions.
+#[rustfmt::skip]
+macro_rules! condition_source_norm_body {
+    ($c:ident, $a:ident, $scale:ident, $poll:ident) => {{
+        let mut best = 0.0_f64;
+        for j in 0..$a.cols {
+            let mut sum = 0.0;
+            for start in (0..$a.rows).step_by(256) {
+                let ev = Ev::SourceChunk {
+                    col: j as u64,
+                    start: start as u64,
+                };
+                $c.poll(ev, $poll)?;
+                for i in start..(start + 256).min($a.rows) {
+                    $c.progress.source_affine_attempts += 1;
+                    let v = $a
+                        .read(i, j)
+                        .ok_or_else(|| $c.lane(Why::Layout, ev, i as u64, "source_read", None))?;
+                    $c.progress.source_affine_reads += 1;
+                    $c.progress.source_normalize_attempts += 1;
+                    let v = normalize(v, $scale).map_err(|e| match e {
+                        NormError::NonFinite(b) => $c.lane(
+                            Why::SourceNonFinite,
+                            ev,
+                            i as u64,
+                            "source_normalize",
+                            Some(b),
+                        ),
+                        NormError::Erasure(b) => $c.lane(
+                            Why::SourceErasure,
+                            ev,
+                            i as u64,
+                            "source_normalize",
+                            Some(b),
+                        ),
+                    })?;
+                    $c.progress.source_normalized_words += 1;
+                    $c.progress.source_norm_add_attempts += 1;
+                    sum += v.abs();
+                    if !sum.is_finite() {
+                        return Err($c.lane(
+                            Why::SourceNorm,
+                            ev,
+                            i as u64,
+                            "source_norm_add",
+                            Some(sum.to_bits()),
+                        ));
+                    }
+                    $c.progress.source_norm_adds += 1;
+                }
+            }
+            if sum > best {
+                best = sum;
+            }
+            $c.progress.source_columns_completed += 1;
+        }
+        magnitude::from_positive(best).ok_or_else(|| {
+            let mut e = $c.err(Why::SourceNorm, Ph::SourceChunk);
+            e.operation = Some("source_norm_max");
+            e.raw_word = Some(best.to_bits());
+            e
+        })
+    }};
+}
+use condition_source_norm_body;
+
+#[rustfmt::skip]
+macro_rules! condition_fill_body {
+    ($c:ident, $x:ident, $n:ident, $w:ident, $role:ident, $poll:ident, $i:ident, $overwrite:expr,) => {{
+        let first = $x.is_empty();
+        let mut den = 0.0;
+        for start in (0..$n).step_by(256) {
+            let ev = Ev::FillChunk {
+                $role,
+                start: start as u64,
+            };
+            $c.poll(ev, $poll)?;
+            if start == 0 && matches!($role, Role::Main { .. }) {
+                $c.progress.main_iterations_started += 1;
+            }
+            for $i in start..(start + 256).min($n) {
+                $c.progress.fill_words_attempted += 1;
+                let v = probe($w, $n, $i);
+                if !v.is_finite() {
+                    return Err($c.lane(
+                        Why::ProbeNonFinite,
+                        ev,
+                        $i as u64,
+                        "probe_fill",
+                        Some(v.to_bits()),
+                    ));
+                }
+                den += v.abs();
+                if !den.is_finite() {
+                    return Err($c.lane(
+                        Why::ProbeNonFinite,
+                        ev,
+                        $i as u64,
+                        "probe_norm_add",
+                        Some(den.to_bits()),
+                    ));
+                }
+                if first {
+                    $x.push(v);
+                } else {
+                    $overwrite = v;
+                }
+                $c.progress.fill_words_written += 1;
+            }
+        }
+        if den <= 0.0 {
+            return Err($c.err(Why::Invariant, Ph::FillChunk));
+        }
+        $c.progress.fills_completed += 1;
+        Ok(den)
+    }};
+}
+use condition_fill_body;
+
+#[rustfmt::skip]
+macro_rules! condition_signs_body {
+    ($c:ident, $x:ident, $iteration:ident, $poll:ident) => {{
+        for (ch, part) in $x.chunks_mut(256).enumerate() {
+            let ev = Ev::SignChunk {
+                $iteration,
+                start: (ch * 256) as u64,
+            };
+            $c.poll(ev, $poll)?;
+            for (i, v) in part.iter_mut().enumerate() {
+                $c.progress.sign_words_attempted += 1;
+                if !v.is_finite() {
+                    return Err($c.lane(
+                        Why::WitnessNonFinite,
+                        ev,
+                        (ch * 256 + i) as u64,
+                        "probe_fill",
+                        Some(v.to_bits()),
+                    ));
+                }
+                *v = if *v < 0.0 { -1.0 } else { 1.0 };
+                $c.progress.sign_words_written += 1;
+            }
+        }
+        $c.progress.signs_completed += 1;
+        Ok(())
+    }};
+}
+use condition_signs_body;
+
+#[rustfmt::skip]
+macro_rules! condition_rho_body {
+    ($c:ident, $x:ident, $den:ident, $role:ident, $poll:ident) => {{
+        let mut max = 0.0_f64;
+        for (ch, part) in $x.chunks(256).enumerate() {
+            let ev = Ev::WitnessMaxChunk {
+                $role,
+                start: (ch * 256) as u64,
+            };
+            $c.poll(ev, $poll)?;
+            for (i, &v) in part.iter().enumerate() {
+                $c.progress.witness_max_words += 1;
+                if !v.is_finite() {
+                    return Err($c.lane(
+                        Why::WitnessNonFinite,
+                        ev,
+                        (ch * 256 + i) as u64,
+                        "witness_max",
+                        Some(v.to_bits()),
+                    ));
+                }
+                if v.abs() > max {
+                    max = v.abs();
+                }
+            }
+        }
+        if max <= 0.0 {
+            let mut e = $c.err(Why::WitnessZero, Ph::WitnessMaxChunk);
+            e.role = Some($role);
+            e.operation = Some("witness_max");
+            e.raw_word = Some(max.to_bits());
+            return Err(e);
+        }
+        let mut sum = 0.0_f64;
+        for (ch, part) in $x.chunks(256).enumerate() {
+            let ev = Ev::WitnessSumChunk {
+                $role,
+                start: (ch * 256) as u64,
+            };
+            $c.poll(ev, $poll)?;
+            for (i, &v) in part.iter().enumerate() {
+                $c.progress.witness_sum_words += 1;
+                let v = v.abs() / max;
+                if !v.is_finite() {
+                    return Err($c.lane(
+                        Why::WitnessNonFinite,
+                        ev,
+                        (ch * 256 + i) as u64,
+                        "witness_abs_ratio",
+                        Some(v.to_bits()),
+                    ));
+                }
+                sum += v;
+                if !sum.is_finite() {
+                    return Err($c.lane(
+                        Why::WitnessNonFinite,
+                        ev,
+                        (ch * 256 + i) as u64,
+                        "witness_norm_add",
+                        Some(sum.to_bits()),
+                    ));
+                }
+            }
+        }
+        let r = magnitude::from_positive(max)
+            .zip(magnitude::from_positive(sum))
+            .and_then(|(a, b)| magnitude::mul(a, b))
+            .zip(magnitude::from_positive($den))
+            .and_then(|(a, b)| magnitude::div(a, b))
+            .ok_or_else(|| {
+                let mut e = $c.err(Why::MagnitudeRange, Ph::WitnessSumChunk);
+                e.role = Some($role);
+                e.operation = Some("magnitude");
+                e
+            })?;
+        $c.progress.witnesses_completed += 1;
+        Ok(r)
+    }};
+}
+use condition_rho_body;
+
+#[rustfmt::skip]
+macro_rules! condition_score_body {
+    ($c:ident, $x:ident, $w:ident, $iteration:ident, $poll:ident) => {{
+        let mut max = 0.0_f64;
+        let mut j = 0u64;
+        for (ch, part) in $x.chunks(256).enumerate() {
+            let ev = Ev::AdjointMaxChunk {
+                $iteration,
+                start: (ch * 256) as u64,
+            };
+            $c.poll(ev, $poll)?;
+            for (i, &v) in part.iter().enumerate() {
+                $c.progress.adjoint_max_words += 1;
+                if !v.is_finite() {
+                    return Err($c.lane(
+                        Why::AdjointNonFinite,
+                        ev,
+                        (ch * 256 + i) as u64,
+                        "adjoint_max",
+                        Some(v.to_bits()),
+                    ));
+                }
+                if v.abs() > max {
+                    max = v.abs();
+                    j = (ch * 256 + i) as u64;
+                }
+            }
+        }
+        if max <= 0.0 {
+            let mut e = $c.err(Why::AdjointZero, Ph::AdjointMaxChunk);
+            e.role = Some(Role::Adjoint { $iteration });
+            e.operation = Some("adjoint_max");
+            e.raw_word = Some(max.to_bits());
+            return Err(e);
+        }
+        let mut sum = 0.0_f64;
+        for (ch, part) in $x.chunks(256).enumerate() {
+            let ev = Ev::AdjointScoreChunk {
+                $iteration,
+                start: (ch * 256) as u64,
+            };
+            $c.poll(ev, $poll)?;
+            for (i, &v) in part.iter().enumerate() {
+                let index = ch * 256 + i;
+                $c.progress.adjoint_score_words += 1;
+                let z = v / max;
+                if !z.is_finite() {
+                    return Err($c.lane(
+                        Why::AdjointNonFinite,
+                        ev,
+                        index as u64,
+                        "adjoint_scale",
+                        Some(z.to_bits()),
+                    ));
+                }
+                let p = z * probe($w, $x.len(), index);
+                if !p.is_finite() {
+                    return Err($c.lane(
+                        Why::AdjointNonFinite,
+                        ev,
+                        index as u64,
+                        "adjoint_product",
+                        Some(p.to_bits()),
+                    ));
+                }
+                sum += p;
+                if !sum.is_finite() {
+                    return Err($c.lane(
+                        Why::AdjointNonFinite,
+                        ev,
+                        index as u64,
+                        "adjoint_add",
+                        Some(sum.to_bits()),
+                    ));
+                }
+            }
+        }
+        $c.progress.adjoint_scores_completed += 1;
+        Ok((j, sum))
+    }};
+}
+use condition_score_body;
+
+#[rustfmt::skip]
+macro_rules! condition_estimate_body {
+    ($factor:ident, $method:ident, $limits:ident, $poll:ident, $seen:ident, $iteration:ident, $seen_place:expr, $metric:expr,) => {{
+        let mut c = Run::new($factor, $method, ConditionStageV1::Estimate);
+        c.poll(Ev::Entry, $poll)?;
+        admit(&c, Why::LimitCapability, caps($limits), HARD)?;
+        let (q, f, a) = price(&c, $factor)?;
+        admit(&c, Why::ResourceLimit, needs(&q), caps($limits))?;
+        c.poll(Ev::Admitted, $poll)?;
+        let norm = source_norm(&mut c, &a, f.scale(), $poll)?;
+        c.poll(Ev::BeforeAlloc, $poll)?;
+        let n = q.n as usize;
+        let mut x = exact_reserve::<f64>(n).map_err(|e| {
+            c.err(
+                match e {
+                    ReserveError::Alloc => Why::Allocation,
+                    ReserveError::Capacity => Why::Capacity,
+                },
+                Ph::BeforeAlloc,
+            )
+        })?;
+        c.progress.scratch_capacity_bytes = 8 * x.capacity() as u64;
+        let mut $seen = [None; 5];
+        let mut w = Witness::Uniform;
+        let mut previous = None;
+        let mut best: Option<(ScaledMagnitudeV1, Witness, Option<u64>)> = None;
+        let stop = loop {
+            let $iteration = c.progress.main_iterations_completed + 1;
+            let role = Role::Main { $iteration };
+            let den = fill(&mut c, &mut x, n, w, role, $poll)?;
+            hook(&mut c, f, &q, &mut x, role, $poll)?;
+            let r = rho(&mut c, &x, den, role, $poll)?;
+            c.poll(
+                Ev::Decision {
+                    role,
+                    decision: ConditionDecisionV1::Witness,
+                },
+                $poll,
+            )?;
+            c.progress.witness_decisions += 1;
+            c.progress.main_iterations_completed += 1;
+            if best.is_none_or(|(v, _, _)| magnitude::cmp(r, v) == Ordering::Greater) {
+                best = Some((r, w, Some($iteration)));
+            }
+            if n == 1 {
+                break Stop::Scalar;
+            }
+            if previous.is_some_and(|v| magnitude::cmp(r, v) != Ordering::Greater) {
+                break Stop::NoIncrease;
+            }
+            if $iteration == 5 {
+                break Stop::Limit;
+            }
+            previous = Some(r);
+            signs(&mut c, &mut x, $iteration, $poll)?;
+            let role = Role::Adjoint { $iteration };
+            hook(&mut c, f, &q, &mut x, role, $poll)?;
+            let (j, sum) = score(&mut c, &x, w, $iteration, $poll)?;
+            c.poll(
+                Ev::Decision {
+                    role,
+                    decision: ConditionDecisionV1::Stationary,
+                },
+                $poll,
+            )?;
+            c.progress.stationary_decisions += 1;
+            if sum >= den {
+                break Stop::Stationary;
+            }
+            if $seen.contains(&Some(j)) {
+                break Stop::Cycle;
+            }
+            $seen_place = Some(j);
+            w = Witness::Basis { index: j };
+        };
+        if n > 1 {
+            let role = Role::Alternating;
+            let w = Witness::Alternating;
+            let den = fill(&mut c, &mut x, n, w, role, $poll)?;
+            hook(&mut c, f, &q, &mut x, role, $poll)?;
+            let r = rho(&mut c, &x, den, role, $poll)?;
+            c.poll(
+                Ev::Decision {
+                    role,
+                    decision: ConditionDecisionV1::Witness,
+                },
+                $poll,
+            )?;
+            c.progress.witness_decisions += 1;
+            if best.is_none_or(|(v, _, _)| magnitude::cmp(r, v) == Ordering::Greater) {
+                best = Some((r, w, None));
+            }
+        }
+        c.poll(Ev::Finalize, $poll)?;
+        let (best, best_witness, best_main_iteration) =
+            best.ok_or_else(|| c.err(Why::Invariant, Ph::Finalize))?;
+        let mag_error = || {
+            let mut e = c.err(Why::MagnitudeRange, Ph::Finalize);
+            e.operation = Some("magnitude");
+            e
+        };
+        let raw = magnitude::mul(norm, best).ok_or_else(mag_error)?;
+        let one = ScaledMagnitudeV1 {
+            mantissa: 1.0,
+            exponent2: 0,
+        };
+        let clamp = magnitude::cmp(raw, one) == Ordering::Less;
+        if clamp {
+            let floor = magnitude::from_positive(1.0 - 64.0 * (n as f64) * (f64::EPSILON * 0.5))
+                .ok_or_else(mag_error)?;
+            if magnitude::cmp(raw, floor) == Ordering::Less {
+                let mut e = c.err(Why::InconsistentEstimate, Ph::Finalize);
+                e.operation = Some("condition_floor");
+                e.raw_word = magnitude::finite_view(raw).map(f64::to_bits);
+                return Err(e);
+            }
+        }
+        let effective = if clamp { one } else { raw };
+        let reciprocal = magnitude::reciprocal(effective).ok_or_else(mag_error)?;
+        let value = ConditionEstimateV1 {
+            $method,
+            metric: $metric,
+            evidence: ConditionEvidenceV1::HeuristicNotCertificate,
+            selection: c.selection,
+            source_digest: f.source_digest(),
+            factor_digest: f.factor_digest(),
+            source_norm: magnitude::view(norm),
+            inverse_norm_estimate: magnitude::view(best),
+            raw_condition_estimate: magnitude::view(raw),
+            condition_estimate: magnitude::view(effective),
+            reciprocal_condition_estimate: magnitude::view(reciprocal),
+            clamped_to_unity: clamp,
+            best_witness,
+            best_main_iteration,
+            main_stop: stop,
+            main_iterations: c.progress.main_iterations_completed,
+            applications: c.progress.hook_calls_completed,
+        };
+        c.poll(Ev::Commit, $poll)?;
+        Ok((
+            value,
+            ConditionReceiptV1 {
+                quote: q,
+                progress: c.progress,
+            },
+        ))
+    }};
+}
+use condition_estimate_body;
+
+#[cfg(feature = "runtime-lu-condition-experimental")]
+pub mod lu;
