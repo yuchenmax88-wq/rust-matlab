@@ -269,6 +269,7 @@ enum AllocationStrategy<'a> {
 // carriers can enter the shared transaction. No external implementers.
 trait NativeElement: Copy + Send + Sync + 'static {
     const IS_BYTE: bool;
+    const IS_U64: bool = false;
 }
 impl NativeElement for u8 {
     const IS_BYTE: bool = true;
@@ -277,11 +278,20 @@ impl NativeElement for u8 {
 impl NativeElement for f64 {
     const IS_BYTE: bool = false;
 }
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeElement for u64 {
+    const IS_BYTE: bool = false;
+    const IS_U64: bool = true;
+}
 
 trait NativeInitializer {
     type Element: NativeElement;
     type Failure;
     fn ledger(e: E) -> Self::Failure;
+    // Only external typed ingress requests a cumulative transfer floor.
+    fn payload_floor(&self, _requested_bytes: u64) -> Option<u64> {
+        None
+    }
     fn initialize(
         self,
         job: &JobBudgetV1,
@@ -598,6 +608,25 @@ const _: () = assert!(
         + size_of::<CopyPatchErrorV1>() * 2
         + size_of::<E>() * 3
         + size_of::<[u128; 4]>()
+        + size_of::<[usize; 24]>()
+        <= SHELL_BYTES as usize
+);
+// Optional transfer floor is a transient pre-reservation scalar; unlike
+// the NativeAllocation role, no native buffer/owner/result exists yet.
+const _: () = assert!(
+    size_of::<ContextInner>()
+        + size_of::<ResolvedResourcePolicyV1>() * 2
+        + size_of::<JobEntry>() * 2
+        + size_of::<ReservationEntry>() * 2
+        + size_of::<OwnerEntry>() * 2
+        + size_of::<PinEntry>() * 2
+        + size_of::<Reservation<'static>>()
+        + size_of::<JobBudgetV1>()
+        + size_of::<E>() * 3
+        + size_of::<AllocationStrategy<'static>>()
+        + size_of::<PreparedCopyPatch<'static>>() * 2
+        + size_of::<Option<u64>>()
+        + size_of::<[u128; 8]>()
         + size_of::<[usize; 24]>()
         <= SHELL_BYTES as usize
 );
@@ -934,6 +963,30 @@ impl LedgerState {
         )?;
         Ok((global, local))
     }
+    fn payload(
+        &self,
+        job: JobEntry,
+        delta: u64,
+        policy: &ResolvedResourcePolicyV1,
+    ) -> R<(u64, u64)> {
+        let global = self.payload as u128 + delta as u128;
+        let local = job.stats.payload_spent as u128 + delta as u128;
+        within(
+            global,
+            policy.project_limits.payload_bytes as u128,
+            C::PayloadLimit,
+            D::PayloadBytes,
+            L::Context,
+        )?;
+        within(
+            local,
+            job.limits.payload_bytes as u128,
+            C::PayloadLimit,
+            D::PayloadBytes,
+            L::Job,
+        )?;
+        Ok((global as u64, local as u64))
+    }
 }
 impl ResourceContextV1 {
     /// Returns the original creation policy, which never changes.
@@ -1228,27 +1281,28 @@ impl JobBudgetV1 {
     pub fn debit_payload(&self, delta: u64, cancel: &AtomicBool) -> R<()> {
         let mut s = self.ctx.admission(cancel)?;
         let job = s.job(self.key)?;
-        let global = s.payload as u128 + delta as u128;
-        let local = job.stats.payload_spent as u128 + delta as u128;
-        within(
-            global,
-            s.active_policy.project_limits.payload_bytes as u128,
-            C::PayloadLimit,
-            D::PayloadBytes,
-            L::Context,
-        )?;
-        within(
-            local,
-            job.limits.payload_bytes as u128,
-            C::PayloadLimit,
-            D::PayloadBytes,
-            L::Job,
-        )?;
+        let (global, local) = s.payload(job, delta, &s.active_policy)?;
         item_mut(&mut s.jobs, self.key)
             .ok_or_else(invariant)?
             .stats
-            .payload_spent = local as u64;
-        s.payload = global as u64;
+            .payload_spent = local;
+        s.payload = global;
+        Ok(())
+    }
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    fn debit_ingress(&self, work: u128, payload: u64, cancel: &AtomicBool) -> R<()> {
+        let mut s = self.ctx.admission(cancel)?;
+        let job = s.job(self.key)?;
+        // Frozen precedence: context/job work, then context/job payload.
+        let (global_work, local_work) = s.work(job, work, &s.active_policy)?;
+        let (global_payload, local_payload) = s.payload(job, payload, &s.active_policy)?;
+        // All checks precede either mutation. The one lock makes this a
+        // single debit of the prepaid element chunk, before source reads.
+        let stats = &mut item_mut(&mut s.jobs, self.key).ok_or_else(invariant)?.stats;
+        stats.work_spent = local_work;
+        stats.payload_spent = local_payload;
+        s.work = global_work;
+        s.payload = global_payload;
         Ok(())
     }
     pub fn reserve_disk(&self, bytes: u64, cancel: &AtomicBool) -> R<DiskLeaseV1<'_>> {
@@ -1361,6 +1415,15 @@ impl JobBudgetV1 {
         Ok((key, Arc::clone(owner)))
     }
     fn reserve_host(&self, n: u64, work_floor: u128, cancel: &AtomicBool) -> R<Reservation<'_>> {
+        self.reserve_host_floors(n, work_floor, None, cancel)
+    }
+    fn reserve_host_floors(
+        &self,
+        n: u64,
+        work_floor: u128,
+        payload_floor: Option<u64>,
+        cancel: &AtomicBool,
+    ) -> R<Reservation<'_>> {
         let mut s = self.ctx.admission(cancel)?;
         let job = s.job(self.key)?;
         if s.pressure_unknown {
@@ -1384,6 +1447,9 @@ impl JobBudgetV1 {
         let local_peak = LedgerState::job_resident(job, n)?;
         s.host(n as u128 + OWNER_SHELL_BYTES as u128, &policy)?;
         s.work(job, work_floor, &policy)?;
+        if let Some(payload_floor) = payload_floor {
+            s.payload(job, payload_floor, &policy)?;
+        }
         let j = item_mut(&mut s.jobs, self.key).ok_or_else(invariant)?;
         j.stats.pending_bytes += n;
         j.stats.live_reservations += 1;
@@ -1608,9 +1674,13 @@ impl JobBudgetV1 {
         cancel: &AtomicBool,
         actual: &mut Option<u64>,
     ) -> Result<NativeAllocation<I::Element>, I::Failure> {
-        let mut reservation = self
-            .reserve_host(requested_bytes, work_floor, cancel)
-            .map_err(I::ledger)?;
+        let mut reservation = match strategy.payload_floor(requested_bytes) {
+            None => self.reserve_host(requested_bytes, work_floor, cancel),
+            Some(payload) => {
+                self.reserve_host_floors(requested_bytes, work_floor, Some(payload), cancel)
+            }
+        }
+        .map_err(I::ledger)?;
         checkpoint(TestPoint::AfterReservation);
         reservation.before_allocate(cancel).map_err(I::ledger)?;
         checkpoint(TestPoint::BeforeNative);
@@ -1630,9 +1700,18 @@ impl JobBudgetV1 {
                     actual: cap,
                     ptr: bytes.get_mut().as_ptr() as usize,
                 });
-            } else {
+            } else if !I::Element::IS_U64 {
                 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
                 checkpoint(TestPoint::F64AfterNative {
+                    requested_elements: elements,
+                    requested_bytes,
+                    actual_capacity_elements: capacity_elements as u64,
+                    actual_capacity_bytes: cap,
+                    ptr: bytes.get_mut().as_ptr() as usize,
+                });
+            } else {
+                #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+                checkpoint(TestPoint::U64AfterNative {
                     requested_elements: elements,
                     requested_bytes,
                     actual_capacity_elements: capacity_elements as u64,
@@ -2436,8 +2515,235 @@ enum F64ChunkKind {
     Patch,
     Scale,
 }
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum U64ChunkKind {
+    Progression,
+    Ingress,
+}
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CscScanPhase {
+    PointerChunk,
+    ColumnEnd,
+    RowChunk,
+    ValueChunk,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ActualSpmvInit {
+        start: u64,
+        elems: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ActualSpmvX {
+        column: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ActualSpmvPtr {
+        index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ActualSpmvRow {
+        slot: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ActualSpmvValue {
+        slot: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ActualSpmvOutputRead {
+        row: u64,
+        slot: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ActualSpmvOutputWrite {
+        row: u64,
+        slot: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SpmvBeforeInit {
+        start: u64,
+        elems: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SpmvBeforeInitData {
+        start: u64,
+        elems: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SpmvAfterInit {
+        start: u64,
+        elems: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SpmvBeforeColumn {
+        column: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SpmvBeforeColumnData {
+        column: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SpmvAfterColumnRead {
+        column: u64,
+        start: u64,
+        end: u64,
+        x_word: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SpmvBeforeEntries {
+        column: u64,
+        first_slot: u64,
+        entries: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SpmvBeforeEntriesData {
+        column: u64,
+        first_slot: u64,
+        entries: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SpmvAfterEntries {
+        column: u64,
+        first_slot: u64,
+        entries: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SpmvNonFinite {
+        op: SpmvArithmeticOpV1,
+        row: u64,
+        column: u64,
+        slot: u64,
+        raw_word: u64,
+        paid_chunk_work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscBeforeChunk {
+        phase: CscScanPhase,
+        index: u64,
+        column: Option<u64>,
+        elements: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscBeforeData {
+        phase: CscScanPhase,
+        index: u64,
+        column: Option<u64>,
+        elements: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscAfterChunk {
+        phase: CscScanPhase,
+        index: u64,
+        column: Option<u64>,
+        elements: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscActualRead {
+        phase: CscScanPhase,
+        index: u64,
+        column: Option<u64>,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscBeforeView,
+
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    U64AfterNative {
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    U64BeforeChunk {
+        kind: U64ChunkKind,
+        output_offset: u64,
+        elements: u64,
+        source_offset: Option<u64>,
+        work: u128,
+        payload: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    U64BeforeData {
+        kind: U64ChunkKind,
+        output_offset: u64,
+        elements: u64,
+        source_offset: Option<u64>,
+        work: u128,
+        payload: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    U64AfterChunk {
+        kind: U64ChunkKind,
+        output_offset: u64,
+        elements: u64,
+        source_offset: Option<u64>,
+        work: u128,
+        payload: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ActualU64ProgressionWrite {
+        index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ActualU64IngressCopy {
+        offset: u64,
+        elements: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    F64IngressBeforeChunk {
+        output_offset: u64,
+        elements: u64,
+        source_offset: u64,
+        work: u128,
+        payload: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    F64IngressBeforeData {
+        output_offset: u64,
+        elements: u64,
+        source_offset: u64,
+        work: u128,
+        payload: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    F64IngressAfterChunk {
+        output_offset: u64,
+        elements: u64,
+        source_offset: u64,
+        work: u128,
+        payload: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    F64IngressNonFinite {
+        index: u64,
+        raw_word: u64,
+        initialized: u64,
+        paid_chunk_work: u128,
+        paid_chunk_payload: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ActualF64IngressRead {
+        index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ActualF64IngressPush {
+        index: u64,
+    },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     ActualF64Read {
         index: u64,
@@ -2687,3 +2993,39 @@ fn resource_actual_common_roles() -> (usize, usize, usize, usize) {
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[path = "f64-reference-tests.rs"]
 mod f64_reference_tests;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+mod u64_native;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use u64_native::*;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+mod csc_native;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use csc_native::*;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+mod spmv_native;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use spmv_native::*;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod csc_resource;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod spmv_resource;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod u64_ingress_resource;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[path = "csc-reference-tests.rs"]
+mod csc_reference_tests;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[path = "spmv-reference-tests.rs"]
+mod spmv_reference_tests;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[path = "u64-ingress-reference-tests.rs"]
+mod u64_ingress_reference_tests;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[path = "index-csc-reference-model.rs"]
+mod index_csc_reference_model;

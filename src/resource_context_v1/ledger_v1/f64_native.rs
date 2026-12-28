@@ -45,6 +45,11 @@ pub struct F64AllocationReceiptV1 {
     pub work_credits: u128,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct F64IngressReceiptV1 {
+    pub allocation: F64AllocationReceiptV1,
+    pub payload_bytes: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum F64InputOperandV1 {
     Source,
     Destination,
@@ -195,12 +200,19 @@ enum F64Strategy<'a> {
     Fill(f64),
     CopyPatch(PreparedCopyPatch<'a, f64>),
     Scale { source: &'a [f64], alpha: f64 },
+    Ingress(&'a [f64]),
 }
 impl NativeInitializer for F64Strategy<'_> {
     type Element = f64;
     type Failure = F64ErrorV1;
     fn ledger(e: E) -> F64ErrorV1 {
         F64ErrorV1::Ledger(e)
+    }
+    fn payload_floor(&self, requested_bytes: u64) -> Option<u64> {
+        match self {
+            Self::Ingress(_) => Some(requested_bytes),
+            _ => None,
+        }
     }
     fn initialize(
         self,
@@ -220,6 +232,7 @@ impl NativeInitializer for F64Strategy<'_> {
             Self::Scale { source, alpha } => {
                 initialize_scale(job, values, source, alpha, actual, cancel)
             }
+            Self::Ingress(input) => initialize_f64_ingress(job, values, input, actual, cancel),
         }
     }
 }
@@ -301,6 +314,77 @@ fn initialize_scale(
     Ok(())
 }
 
+// No pre-scan. Each chunk pays work and payload as one atomic debit before
+// the actual first source word. Failure preserves the paid full chunk.
+fn initialize_f64_ingress(
+    job: &JobBudgetV1,
+    dest: &mut Vec<f64>,
+    input: &[f64],
+    actual: u64,
+    cancel: &AtomicBool,
+) -> Result<(), F64ErrorV1> {
+    let n = input.len() as u64;
+    let mut output_offset = 0_u64;
+    while output_offset < n {
+        let elements = (n - output_offset).min(256);
+        let work = 3 * elements as u128;
+        let payload = 8 * elements;
+        #[cfg(test)]
+        checkpoint(TestPoint::F64IngressBeforeChunk {
+            output_offset,
+            elements,
+            source_offset: output_offset,
+            work,
+            payload,
+        });
+        job.debit_ingress(work, payload, cancel)
+            .map_err(F64ErrorV1::Ledger)?;
+        #[cfg(test)]
+        checkpoint(TestPoint::F64IngressBeforeData {
+            output_offset,
+            elements,
+            source_offset: output_offset,
+            work,
+            payload,
+        });
+        let end = output_offset + elements;
+        for index in output_offset..end {
+            #[cfg(test)]
+            checkpoint(TestPoint::ActualF64IngressRead { index });
+            let value = input[index as usize];
+            if !value.is_finite() {
+                let raw_word = value.to_bits();
+                #[cfg(test)]
+                checkpoint(TestPoint::F64IngressNonFinite {
+                    index,
+                    raw_word,
+                    initialized: dest.len() as u64,
+                    paid_chunk_work: work,
+                    paid_chunk_payload: payload,
+                });
+                return Err(F64ErrorV1::Input(F64InputErrorV1 {
+                    index: Some(index),
+                    raw_word: Some(raw_word),
+                    actual_capacity_bytes: Some(actual),
+                    ..super::f64_native::input(Op::Source, IC::NonFinite, requested_bytes(n))
+                }));
+            }
+            #[cfg(test)]
+            checkpoint(TestPoint::ActualF64IngressPush { index });
+            dest.push(value);
+        }
+        #[cfg(test)]
+        checkpoint(TestPoint::F64IngressAfterChunk {
+            output_offset,
+            elements,
+            source_offset: output_offset,
+            work,
+            payload,
+        });
+        output_offset = end;
+    }
+    Ok(())
+}
 impl JobBudgetV1 {
     pub fn pin_f64<'j>(&'j self, owner: &TrackedF64V1, cancel: &AtomicBool) -> R<PinnedF64V1<'j>> {
         let (key, owner) = self.pin_owner(&owner.inner, cancel)?;
@@ -416,6 +500,28 @@ impl JobBudgetV1 {
             cancel,
         )
     }
+    /// Imports a caller-owned borrowed native slice by paid transfer into
+    /// a distinct tracked F64 owner. Source backing is outside this ledger.
+    pub fn import_f64<'j>(
+        &'j self,
+        input: &[f64],
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedF64V1<'j>, F64IngressReceiptV1), F64ErrorV1> {
+        let n = input.len() as u64;
+        let wide = requested_bytes(n);
+        let s = self.f64_admission(wide, cancel)?;
+        let bytes = represent_bytes(wide).map_err(|e| ledger_error(e, wide, None))?;
+        drop(s);
+        let (pin, allocation) =
+            self.allocate_f64_inner(n, bytes, 3 * n as u128, F64Strategy::Ingress(input), cancel)?;
+        Ok((
+            pin,
+            F64IngressReceiptV1 {
+                allocation,
+                payload_bytes: bytes,
+            },
+        ))
+    }
     fn allocate_f64_inner(
         &self,
         n: u64,
@@ -524,3 +630,28 @@ pub(super) fn resource_actual_typed_roles() -> (usize, usize) {
             + size_of::<[usize; 24]>(),
     )
 }
+
+const _: () = assert!(
+    size_of::<ContextInner>()
+        + size_of::<ResolvedResourcePolicyV1>() * 2
+        + size_of::<JobEntry>() * 2
+        + size_of::<ReservationEntry>() * 2
+        + size_of::<PinEntry>() * 2
+        + size_of::<OwnerEntry>() * 2
+        + size_of::<OwnerInner<f64>>()
+        + size_of::<JobBudgetV1>()
+        + size_of::<Reservation<'static>>()
+        + size_of::<NativeBuffer<f64>>()
+        + size_of::<Vec<f64>>() * 4
+        + size_of::<F64Strategy<'static>>() * 2
+        + size_of::<E>() * 3
+        + size_of::<F64ErrorV1>() * 2
+        + size_of::<AllocationReceiptV1>()
+        + size_of::<F64AllocationReceiptV1>()
+        + size_of::<F64IngressReceiptV1>()
+        + size_of::<NativeAllocation<f64>>()
+        + size_of::<PinnedF64V1<'static>>()
+        + size_of::<[u128; 12]>()
+        + size_of::<[usize; 28]>()
+        <= SHELL_BYTES as usize
+);

@@ -32,6 +32,7 @@
 | 可下载版本 | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，预发行，不是正式版。 |
 | 最近完整验收的 GitHub 检查点 | [`3a6fd4a`](https://github.com/yuchenmax88-wq/rust-matlab/commit/3a6fd4a15bafb857ffbeaa318f4624551c6c5b19)：受保护复制和观察刷新，Linux/Windows 标准及可选 CI 全绿，RC 不变。 |
 | **可复用原生稀疏 LLᵀ 求解** | NV-A04-SPARSE-01c 正式独立数值 62/62、资源 4/4；两组真实 10 万阶对角单 RHS，逻辑峰值约 7.25 MiB。仅原生正定实验接口。[范围、证据与接口](docs/NV-A04-SPARSE-01C-SOLVE.md#中文说明) |
+| **通用 CSC 千万阶矩阵–向量计算** | NV-RES-01b.1：真实百万/千万阶规范稀疏 A=2I 与非恒定 x 通用内核逐位匹配、残差0；千万逻辑峰值400MB、计算461.538ms，另有非对角验证。不是线性求解或 MATLAB 对比。[证据](docs/NV-RES-01B1-NATIVE-CSC-SPMV.md#中文说明) |
 | **原生 F64 千万元素实际计算** | NV-RES-01b.0a：真实百万、千万元素非恒定运算，独立流式逐位核对残差 0；千万逻辑峰值160MB，云端缩放35.141ms。不是 MATLAB 对比或千万阶求解。[证据](docs/NV-RES-01B0A-NATIVE-F64.md#中文说明) |
 | **Linux 实际部分资源观察** | NV-RES-01a3a0：43项模拟解析、2项实际只读探测通过，未完成的组/磁盘/线程事实明确 Unknown。[范围](docs/NV-RES-01A3A0-LINUX-PARTIAL-PROBE.md#中文说明) |
 | **受保护复制与资源观察刷新** | NV-RES-01a2a/b：真实非零字节复制、逐块精确计价、静止状态模拟资源刷新不重复扣减已有所有者；新增公开 5+6、资源 7+6 组独立通过。[证据与范围](docs/NV-RES-01A2-COPY-AND-OBSERVATION.md#中文说明) |
