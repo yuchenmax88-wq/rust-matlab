@@ -1,0 +1,10 @@
+Copy dc2_resource_r.rs and dc2-case-table.rs to src/resource_context_v1/ledger_v1/group_native/.
+Append to src/resource_context_v1/ledger_v1/group_native.rs:
+
+#[cfg(test)]
+mod dc2_resource_r;
+
+Add the two new paths to sorted desktop/portable-rust-inputs.txt.
+The test uses only existing cfg(test) TestPoint observers and private diagnostic
+owner flags; no production observer added, no protected cases.
+Run cargo test --locked --offline --release --lib --features runtime-scalable-value-experimental dc2_resource_public -- --nocapture --test-threads=1

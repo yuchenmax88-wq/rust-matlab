@@ -274,6 +274,8 @@ enum NativePrimitive {
     U32,
     U64,
     F64,
+    MnaStamp,
+    MnaTerm,
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 impl NativePrimitive {
@@ -282,6 +284,8 @@ impl NativePrimitive {
             Self::U8 => 1,
             Self::U32 => 4,
             Self::U64 | Self::F64 => 8,
+            Self::MnaStamp => size_of::<crate::physics::Stamp>() as u128,
+            Self::MnaTerm => size_of::<MnaTerm>() as u128,
         }
     }
 }
@@ -313,6 +317,24 @@ impl NativeElement for u32 {
     const IS_BYTE: bool = false;
 } // fixed private raw scratch only
 
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeElement for crate::physics::Stamp {
+    const PRIMITIVE: NativePrimitive = NativePrimitive::MnaStamp;
+    const IS_BYTE: bool = false;
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Copy)]
+struct MnaTerm {
+    row: u64,
+    col: u64,
+    ordinal: u64,
+    stamp: crate::physics::Stamp,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeElement for MnaTerm {
+    const PRIMITIVE: NativePrimitive = NativePrimitive::MnaTerm;
+    const IS_BYTE: bool = false;
+}
 trait NativeInitializer {
     type Element: NativeElement;
     type Failure;
@@ -2725,6 +2747,134 @@ enum TestPoint {
     },
 
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaBeforeNative {
+        role: usize,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAfterNative {
+        role: usize,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAfterMaterialization {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaBeforeScratchDrop {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAfterScratchDrop {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAfterScratchRelease {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaBeforeShell {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAfterShell {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAfterVecDrop {
+        role: usize,
+        prepared: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaBeforeAction {
+        stage: NativeDcCompileStageV2,
+        index: Option<u64>,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAfterAction {
+        stage: NativeDcCompileStageV2,
+        index: Option<u64>,
+        cost: u64,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaBeforeCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAfterCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAfterRollback,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaSolveBeforeNative {
+        role: usize,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaSolveAfterNative {
+        role: usize,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaSolveAfterMaterialization {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaSolveBeforeScratchDrop {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaSolveAfterScratchDrop {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaSolveAfterScratchRelease {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaSolveBeforeShell {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaSolveAfterShell {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaSolveAfterVecDrop {
+        role: usize,
+        prepared: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaSolveBeforeAction {
+        stage: NativeDcSolveStageV2,
+        index: Option<u64>,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaSolveAfterAction {
+        stage: NativeDcSolveStageV2,
+        index: Option<u64>,
+        cost: u64,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaSolveBeforeCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaSolveAfterCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaSolveAfterRollback,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     GmresBeforeNative {
         role: usize,
         requested_elements: u64,
@@ -3727,3 +3877,23 @@ pub use array_native::*;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[path = "ledger_v1/array_resource_r.rs"]
 mod array_resource_r;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) use group_native::GmresCheckedFailure;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    MNA_COMPILE_METADATA_ROLES_V2, NativeDcCompileCodeV2, NativeDcCompileErrorV2,
+    NativeDcCompileOperandV2, NativeDcCompileReceiptV2, NativeDcCompileRoleV2,
+    NativeDcCompileStageV2, NativeDcCompiledV2,
+};
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[path = "dc1_resource_r.rs"]
+mod dc1_resource_r;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    MNA_SOLVE_METADATA_ROLES_V2, NativeDcSolveErrorV2, NativeDcSolveInputCodeV2,
+    NativeDcSolveOperandV2, NativeDcSolveReceiptV2, NativeDcSolveRoleV2, NativeDcSolveStageV2,
+};

@@ -32,7 +32,7 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最近完整验收的 GitHub 检查点 | [`a5cec67`](https://github.com/yuchenmax88-wq/rust-matlab/commit/a5cec67ddf78c36fcb2dfef9fe60c41769068515)：原生流式文件计算与共享 GEMM，Linux 组合1,054/默认1,045/优化451项通过；[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52336845602) 2/2、[可选 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52336845423) 30/30，总计32/32核验通过。后续 GMRES 检查点 `2f79dac` 标准2/2，一项 Windows 可选评分输出失败，当前修复待新门禁。 |
+| 最近完整验收的 GitHub 检查点 | [`ce9e167`](https://github.com/yuchenmax88-wq/rust-matlab/commit/ce9e167ba5431ee7409a89655a23cd44ffa1bb7b)：原生 N-D CLI 与统一主运行时 REPL，Linux组合1,084/默认1,075项通过；当前实际计算投影183/183，REPL12/12会话49记录。[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52349966333)2/2、[可选 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52349966282)30/30、全部32/32核验通过，含此前 Windows 可扩展参考输出修复。新线性 DC 开发检查点有单独本地实际证据，其远端门禁仍待运行。 |
 | **当前主要类型化计算与工作台** | 默认 CLI/工作台共用类型化运行时，显式原生 Dense/多维命名文件、别名、零复制视图及显式物化、缩放和普通矩阵乘法走实际资源所有者，选定结果文件流式输出或有界 JSON，不回退旧解释器。核心与独立真实较大矩形 GEMM 已验证，当前联合优化多维 CLI35/35与先前148/148，完整语言与自动硬件准入尚未完成。[范围](docs/TYPED-CALC.md) |
 | **默认有状态类型化 REPL** | 持久会话复用主解析器、受检 IR/VM，不可变绑定及逐行原子回滚，标准输出每条一份 schema3 JSON，不另造旧解释器。此前独立 E/V12会话49记录含实际别名/额度复用、编译/执行/序列化失败回滚、UTF-8/EOF边界；当前联合官方优化重放12/12会话49记录通过。[范围](docs/TYPED-CALC.md#stateful-primary-typed-repl) |
 | **真实原生 N-D 仿射宿主** | 0–8秩检查布局、置换/负步长/单元广播/同元素规范重塑共享不可变资源所有者，显式资源托管物化。独立 V13例/35状态及真实400,012字秩3物化，冻结宿主独立 R6/6及26真实取消点准确。当前默认原生 CLI 已复用同一布局及所有者，提供显式 NVARRAY1 载体和物化；独立真实秩4输出400,012原始字全部准确，无隐式物化。[宿主证据](docs/NV-RES-NATIVE-ARRAY-HOST.md#中文说明) · [脚本/文件范围](docs/TYPED-CALC.md#native-n-d-arrays-zero-copy-views-and-explicit-materialization) |
@@ -42,6 +42,8 @@
 | **通用 CSC 千万阶矩阵–向量计算** | NV-RES-01b.1：真实百万/千万阶规范稀疏 A=2I 与非恒定 x 通用内核逐位匹配、残差0；千万逻辑峰值400MB、计算461.538ms，另有非对角验证。不是线性求解或 MATLAB 对比。[证据](docs/NV-RES-01B1-NATIVE-CSC-SPMV.md#中文说明) |
 | **原生 F64 千万元素实际计算** | NV-RES-01b.0a：真实百万、千万元素非恒定运算，独立流式逐位核对残差 0；千万逻辑峰值160MB，云端缩放35.141ms。不是 MATLAB 对比或千万阶求解。[证据](docs/NV-RES-01B0A-NATIVE-F64.md#中文说明) |
 | **原生重启稀疏 GMRES** | 通用资源托管宿主接口，支持非对称/不定 CSC，真实残差验收；独立小例11成功/3拒绝、资源7/7通过。监管真实100,003阶非对称带状与千万阶对角例；千万阶残差0、逻辑峰640,000,064字节、求解2.419秒。不代表任意系统收敛或 MATLAB 对比。[证据](docs/NV-RES-NATIVE-GMRES.md#中文说明) |
+| **真实原生线性 DC 方程编译** | 宿主接口 R/V/I/VCCS 同一元件印章、原生 CSC/RHS、动态资源准入，无固定节点/元件数。独立实际编译100,003节点、300,008元件、300,007非零项，所有输出字一致；峰值52,001,264 B、编译372 ms。仅方程编译。[证据](docs/NV-NATIVE-DC-CANDIDATE.md#中文说明) |
+| **原生动态线性 DC 物理解算** | 宿主接口复用相同真实源/方程所有者与统一 GMRES；已表示矩阵充分唯一性及原始物理残差/KCL/功率审计通过才提交输出。实际100,003节点非对称网络、400,010元件、26次迭代，相对残差8.49e−16、最大解误差3.55e−15、峰值62,401,472 B、编译611 ms/求解744 ms。特定合成网络，不代表任意 MNA/DAE 收敛或 MATLAB 对比。[证据](docs/NV-NATIVE-DC-CANDIDATE.md#中文说明) |
 | **真实资源托管稀疏 LLᵀ 求解** | 复用真实因子，单原生输出所有者，两位宽统一三角计算、多右端与原坐标结果；独立48次真实请求（22成功/26拒绝）。监督真实百万/千万阶完整对角求解及非对角带状例；千万阶求解2.002秒、子进程18.6105秒、逻辑峰680,000,016字节、独立残差0。仅 SPD，不代表任意不定或密集填充、非 MATLAB 比较。[证据](docs/NV-RES-S4-NATIVE-SPARSE-LLT-SOLVE.md#中文说明) |
 | **真实资源托管稀疏数值 LLᵀ** | 通用归一化单纯形 SPD 分解，两位宽共用数值计算，真实因子所有权和结构校验；独立69次分解请求。监管真实百万/千万阶对角数值分解，逐项结构与因子原始位精确校验，千万阶逻辑峰640,000,016字节，分解5.185秒（子进程16.796秒）。不代表大型求解或不定 MNA。[证据](docs/NV-RES-S3-NATIVE-SPARSE-LLT.md#中文说明) |
 | **真实资源托管稀疏符号计划** | Compact/Wide 共用遍历、原生分阶段所有者原子发布及真实重新 Pin。监督实测百万/千万阶规范对角阵，结构字与摘要全部相符；千万逻辑峰值520,000,012字节，隔离 Linux 分析10.862秒。通用图及原子拒绝门禁通过。仅结构，非数值分解或求解。[证据](docs/NV-RES-S2B-NATIVE-SYMBOLIC.md#中文说明) |

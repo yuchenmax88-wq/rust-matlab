@@ -174,3 +174,31 @@ required-features = ["runtime-scalable-value-experimental"]
 [[test]]
 name = "native_gmres_independent_v"
 required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "native_linear_dc"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "native_dc_compile"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "native_dc_independent_v"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "native_dc_compile_independent_v"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "native_dc_solve_v2"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "native_dc_solve_independent_v"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "native_dc_solve_large_v"
+required-features = ["runtime-scalable-value-experimental"]

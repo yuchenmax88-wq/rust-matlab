@@ -1,0 +1,4 @@
+
+#[cfg(test)]
+#[path = "d1_resource_r.rs"]
+mod resource_r;

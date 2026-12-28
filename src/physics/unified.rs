@@ -18,7 +18,11 @@ use super::{
 };
 use crate::portable_float::PortableFloat;
 mod historical_exp;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+mod native_dc;
 use crate::{Matrix, Trace, Waveforms};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use native_dc::*;
 use std::{collections::BTreeMap, fmt::Write as _};
 
 const MAX_STEPS: usize = 100_000;
@@ -927,7 +931,7 @@ impl Ledger {
     }
 }
 
-fn add(a: &mut f64, b: f64, what: &str) -> Result<()> {
+pub(crate) fn add(a: &mut f64, b: f64, what: &str) -> Result<()> {
     *a = finite(*a + b, what)?;
     Ok(())
 }
@@ -937,11 +941,11 @@ fn add(a: &mut f64, b: f64, what: &str) -> Result<()> {
 // Rounding the nonnegative bound upward avoids certifying a lost tiny term.
 // This does not bound rounding *inside* an individual device formula.
 #[derive(Clone, Copy, Default)]
-struct Stamp {
+pub(crate) struct Stamp {
     compensated_kcl: bool,
     signed_tail: f64,
-    value: f64,
-    error: f64,
+    pub(crate) value: f64,
+    pub(crate) error: f64,
 }
 
 // Two-limb arithmetic local to the bounded Shockley residual experiment.
@@ -1140,7 +1144,7 @@ fn split_shockley(d: &super::diode::Device, tag: &str, dv: Two) -> Result<(f64, 
     ))
 }
 
-fn stamp_sum(a: &mut Stamp, b: f64, what: &str) -> Result<()> {
+pub(crate) fn stamp_sum(a: &mut Stamp, b: f64, what: &str) -> Result<()> {
     let (hi, lo) = if a.value.abs() >= b.abs() {
         (a.value, b)
     } else {
@@ -1162,22 +1166,24 @@ fn stamp_sum(a: &mut Stamp, b: f64, what: &str) -> Result<()> {
 // One typed assembly path for device equations; the default still compiles
 // into the existing dense solver. A private sparse sink below is exercised
 // against the same device stamps, not built by converting a dense matrix.
-trait JacobianStamps {
-    type Values;
+pub(crate) trait JacobianEntries {
     fn dimension(&self) -> usize;
     fn entry(&mut self, row: usize, col: usize) -> Result<&mut Stamp>;
+}
+trait JacobianStamps: JacobianEntries {
+    type Values;
     fn finish(self, tol: f64) -> Result<Self::Values>;
     fn row_scale(values: &Self::Values, row: usize, x: &[f64]) -> Result<f64>;
 }
 
-fn check_jacobian_stamp(entry: &Stamp, tol: f64) -> Result<()> {
+pub(crate) fn check_jacobian_stamp(entry: &Stamp, tol: f64) -> Result<()> {
     if entry.error > tol * entry.value.abs() {
         return Err("P_NUMERIC unresolved cancellation assembling unified Jacobian".into());
     }
     Ok(())
 }
 
-fn normalized_value(value: f64, scale: f64, rhs: bool) -> Result<f64> {
+pub(crate) fn normalized_value(value: f64, scale: f64, rhs: bool) -> Result<f64> {
     let out = finite(
         value / scale,
         if rhs {
@@ -1203,7 +1209,7 @@ struct NormalizedSparse {
     b: Vec<f64>,
 }
 
-fn stamp_scale(magnitude: &mut f64, value: f64, state: f64) -> Result<()> {
+pub(crate) fn stamp_scale(magnitude: &mut f64, value: f64, state: f64) -> Result<()> {
     if value != 0. && state != 0. {
         add(
             magnitude,
@@ -1230,8 +1236,7 @@ impl DenseStamps {
     }
 }
 
-impl JacobianStamps for DenseStamps {
-    type Values = Vec<f64>;
+impl JacobianEntries for DenseStamps {
     fn dimension(&self) -> usize {
         self.dim
     }
@@ -1241,6 +1246,9 @@ impl JacobianStamps for DenseStamps {
         }
         Ok(&mut self.entries[row * self.dim + col])
     }
+}
+impl JacobianStamps for DenseStamps {
+    type Values = Vec<f64>;
     fn finish(self, tol: f64) -> Result<Self::Values> {
         for entry in &self.entries {
             check_jacobian_stamp(entry, tol)?;
@@ -1274,8 +1282,7 @@ impl SparseStamps<'_> {
     }
 }
 
-impl JacobianStamps for SparseStamps<'_> {
-    type Values = BTreeMap<(usize, usize), f64>;
+impl JacobianEntries for SparseStamps<'_> {
     fn dimension(&self) -> usize {
         self.dim
     }
@@ -1298,6 +1305,9 @@ impl JacobianStamps for SparseStamps<'_> {
             }
         }
     }
+}
+impl JacobianStamps for SparseStamps<'_> {
+    type Values = BTreeMap<(usize, usize), f64>;
     fn finish(self, tol: f64) -> Result<Self::Values> {
         for entry in self.entries.values() {
             check_jacobian_stamp(entry, tol)?;
@@ -1318,9 +1328,239 @@ impl JacobianStamps for SparseStamps<'_> {
     }
 }
 
+// One actual linear-device stamp body for parsed, typed dynamic, and transient
+// circuits. The caller owns topology and scratch, not the formulas.
+fn linear_stamp(
+    slot: &Slot<'_>,
+    method: Method,
+    x: &[f64],
+    residual: &mut [Stamp],
+    jac: &mut impl JacobianEntries,
+    n: usize,
+    ground: usize,
+) -> Result<()> {
+    let [p, q, _] = slot.ports;
+    let drop = || voltage_difference(x, p, q, ground, "unified branch voltage");
+    match slot.device {
+        Device::Resistor(r) => {
+            let g = finite(r.recip(), "unified resistor conductance")?;
+            if g == 0. {
+                return Err("P_NUMERIC resistor conductance underflows".into());
+            }
+            let dv = drop()?;
+            let current = mul(dv, g, "unified resistor current")?;
+            if p != ground {
+                stamp_sum(&mut residual[p], current, "unified resistor KCL")?;
+            }
+            if q != ground {
+                stamp_sum(&mut residual[q], -current, "unified resistor KCL")?;
+            }
+            if matches!(method, Method::BackwardEuler { .. } | Method::Bdf2 { .. }) {
+                // Correct the rounded voltage subtraction and the product by
+                // rounded reciprocal to (vp-vq)/r at the given stored state.
+                let a = voltage_at(x, p, ground);
+                let b = -voltage_at(x, q, ground);
+                let (hi, lo) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
+                let rem = lo - (dv - hi);
+                let tail = finite(((-current).fused_add(r, dv) + rem) / r, "BE resistor low")?;
+                for (node, sign) in [(p, 1.), (q, -1.)] {
+                    if node != ground {
+                        residual[node].signed_tail =
+                            finite(residual[node].signed_tail + sign * tail, "BE KCL low")?;
+                    }
+                }
+            }
+            stamp_conductance(jac, n, ground, p, q, g, "unified resistor Jacobian")?;
+        }
+        Device::Voltage(value) => {
+            let col = slot
+                .col
+                .ok_or_else(|| format!("P_MNA {}: missing branch current column", slot.label))?;
+            stamp_current(
+                residual,
+                jac,
+                n,
+                ground,
+                [p, q, col],
+                x[col],
+                "unified voltage-source KCL",
+            )?;
+            let dv = drop()?;
+            stamp_sum(
+                &mut residual[col],
+                finite(dv - value, "unified voltage-source residual")?,
+                "unified voltage-source residual",
+            )?;
+            if p != ground {
+                stamp_sum(jac.entry(col, p)?, 1., "unified voltage-source law")?;
+            }
+            if q != ground {
+                stamp_sum(jac.entry(col, q)?, -1., "unified voltage-source law")?;
+            }
+        }
+        Device::Current(value) => {
+            // A fixed current is an affine KCL contribution. It has no
+            // branch-current unknown and therefore cannot manufacture
+            // a voltage-reference path or amend another branch's law.
+            if p != ground {
+                stamp_sum(&mut residual[p], value, "unified current-source KCL")?;
+            }
+            if q != ground {
+                stamp_sum(&mut residual[q], -value, "unified current-source KCL")?;
+            }
+        }
+        Device::Vccs {
+            sense: [sp, sq],
+            gain,
+        } => {
+            let sensed = voltage_difference(x, sp, sq, ground, "unified VCCS sensed voltage")?;
+            let current = mul(gain, sensed, "unified VCCS current")?;
+            if matches!(method, Method::BackwardEuler { .. } | Method::Bdf2 { .. }) {
+                let a = voltage_at(x, sp, ground);
+                let b = -voltage_at(x, sq, ground);
+                let (hi, lo) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
+                let rem = lo - (sensed - hi);
+                let tail = finite(gain.fused_add(sensed, -current) + gain * rem, "BE VCCS low")?;
+                for (node, sign) in [(p, 1.), (q, -1.)] {
+                    if node != ground {
+                        residual[node].signed_tail =
+                            finite(residual[node].signed_tail + sign * tail, "BE KCL low")?;
+                    }
+                }
+            }
+            if p != ground {
+                stamp_sum(&mut residual[p], current, "unified VCCS KCL")?;
+                for (node, sign) in [(sp, 1.), (sq, -1.)] {
+                    if node != ground {
+                        stamp_sum(jac.entry(p, node)?, sign * gain, "unified VCCS law")?;
+                    }
+                }
+            }
+            if q != ground {
+                stamp_sum(&mut residual[q], -current, "unified VCCS KCL")?;
+                for (node, sign) in [(sp, 1.), (sq, -1.)] {
+                    if node != ground {
+                        stamp_sum(jac.entry(q, node)?, -sign * gain, "unified VCCS law")?;
+                    }
+                }
+            }
+        }
+        _ => return Err("P_MNA unsupported linear stamp".into()),
+    }
+    Ok(())
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+fn native_linear_slot(
+    kind: u64,
+    from: usize,
+    to: usize,
+    sense: [usize; 2],
+    parameter: f64,
+    column: Option<usize>,
+) -> Result<Slot<'static>> {
+    let device = match kind {
+        0 => Device::Resistor(parameter),
+        1 => Device::Voltage(parameter),
+        2 => Device::Current(parameter),
+        3 => Device::Vccs {
+            sense,
+            gain: parameter,
+        },
+        _ => return Err("P_MNA unsupported native linear kind".into()),
+    };
+    let slot = Slot {
+        label: "native-record",
+        ports: [from, to, 0],
+        device,
+        col: column,
+    };
+    Ok(slot)
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[allow(clippy::too_many_arguments)] // fixed, borrowed typed device/stamp operands
+pub(crate) fn native_linear_stamp(
+    kind: u64,
+    from: usize,
+    to: usize,
+    sense: [usize; 2],
+    parameter: f64,
+    column: Option<usize>,
+    x: &[f64],
+    residual: &mut [Stamp],
+    jac: &mut impl JacobianEntries,
+    ground: usize,
+) -> Result<()> {
+    let slot = native_linear_slot(kind, from, to, sense, parameter, column)?;
+    linear_stamp(&slot, Method::Static, x, residual, jac, x.len(), ground)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum LinearPowerClass {
+    Resistor,
+    Independent,
+    Controlled,
+}
+fn linear_reading(
+    slot: &Slot<'_>,
+    x: &[f64],
+    ground: usize,
+    dv: f64,
+) -> Result<(f64, f64, LinearPowerClass)> {
+    let (current, power, class) = match slot.device {
+        Device::Resistor(r) => {
+            let i = finite(dv / r, "unified measured resistor current")?;
+            let p = mul(dv, i, "unified measured resistor power")?;
+            (i, p, LinearPowerClass::Resistor)
+        }
+        Device::Voltage(_) | Device::Sine(_) => {
+            let col = slot
+                .col
+                .ok_or_else(|| format!("P_MNA {}: missing branch current column", slot.label))?;
+            let i = x[col];
+            let p = mul(dv, i, "unified measured source power")?;
+            (i, p, LinearPowerClass::Independent)
+        }
+        Device::Current(i) => {
+            let p = mul(dv, i, "unified measured current-source power")?;
+            (i, p, LinearPowerClass::Independent)
+        }
+        Device::Vccs {
+            sense: [sp, sq],
+            gain,
+        } => {
+            let sensed = voltage_difference(x, sp, sq, ground, "unified measured VCCS control")?;
+            let i = mul(gain, sensed, "unified measured VCCS current")?;
+            let p = mul(dv, i, "unified controlled source power")?;
+            (i, p, LinearPowerClass::Controlled)
+        }
+        _ => return Err("P_MNA unsupported linear reading".into()),
+    };
+    Ok((current, power, class))
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn native_linear_reading(
+    kind: u64,
+    from: usize,
+    to: usize,
+    sense: [usize; 2],
+    parameter: f64,
+    column: Option<usize>,
+    x: &[f64],
+    ground: usize,
+) -> Result<(f64, f64, LinearPowerClass)> {
+    let slot = native_linear_slot(kind, from, to, sense, parameter, column)?;
+    let dv = voltage_difference(x, from, to, ground, "unified measured branch voltage")?;
+    linear_reading(&slot, x, ground, dv)
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) fn upper_stamp_sum(a: f64, b: f64) -> f64 {
+    let Two(sum, rem) = Two::sum(a, b);
+    if rem > 0. { sum.next_up() } else { sum }
+}
 fn stamp_current(
     residual: &mut [Stamp],
-    jacobian: &mut impl JacobianStamps,
+    jacobian: &mut impl JacobianEntries,
     dim: usize,
     ground: usize,
     [from, to, col]: [usize; 3],
@@ -1340,7 +1580,7 @@ fn stamp_current(
 }
 
 fn stamp_conductance(
-    jacobian: &mut impl JacobianStamps,
+    jacobian: &mut impl JacobianEntries,
     dim: usize,
     ground: usize,
     from: usize,
@@ -2096,75 +2336,13 @@ impl<'a> Circuit<'a> {
             let [p, q, _] = slot.ports;
             let drop = || voltage_difference(x, p, q, ground, "unified branch voltage");
             match slot.device {
-                Device::Resistor(r) => {
-                    let g = finite(r.recip(), "unified resistor conductance")?;
-                    if g == 0. {
-                        return Err("P_NUMERIC resistor conductance underflows".into());
-                    }
-                    let dv = drop()?;
-                    let current = mul(dv, g, "unified resistor current")?;
-                    if p != ground {
-                        stamp_sum(&mut residual[p], current, "unified resistor KCL")?;
-                    }
-                    if q != ground {
-                        stamp_sum(&mut residual[q], -current, "unified resistor KCL")?;
-                    }
-                    if matches!(
-                        ctx.method,
-                        Method::BackwardEuler { .. } | Method::Bdf2 { .. }
-                    ) {
-                        // Correct the rounded voltage subtraction and the product by
-                        // rounded reciprocal to (vp-vq)/r at the given stored state.
-                        let a = voltage_at(x, p, ground);
-                        let b = -voltage_at(x, q, ground);
-                        let (hi, lo) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
-                        let rem = lo - (dv - hi);
-                        let tail =
-                            finite(((-current).fused_add(r, dv) + rem) / r, "BE resistor low")?;
-                        for (node, sign) in [(p, 1.), (q, -1.)] {
-                            if node != ground {
-                                residual[node].signed_tail =
-                                    finite(residual[node].signed_tail + sign * tail, "BE KCL low")?;
-                            }
-                        }
-                    }
-                    stamp_conductance(&mut jac, n, ground, p, q, g, "unified resistor Jacobian")?;
+                Device::Resistor(_)
+                | Device::Voltage(_)
+                | Device::Current(_)
+                | Device::Vccs { .. } => {
+                    linear_stamp(slot, ctx.method, x, &mut residual, &mut jac, n, ground)?;
                 }
-                Device::Voltage(value) => {
-                    let col = self.current_column(slot)?;
-                    stamp_current(
-                        &mut residual,
-                        &mut jac,
-                        n,
-                        ground,
-                        [p, q, col],
-                        x[col],
-                        "unified voltage-source KCL",
-                    )?;
-                    let dv = drop()?;
-                    stamp_sum(
-                        &mut residual[col],
-                        finite(dv - value, "unified voltage-source residual")?,
-                        "unified voltage-source residual",
-                    )?;
-                    if p != ground {
-                        stamp_sum(jac.entry(col, p)?, 1., "unified voltage-source law")?;
-                    }
-                    if q != ground {
-                        stamp_sum(jac.entry(col, q)?, -1., "unified voltage-source law")?;
-                    }
-                }
-                Device::Current(value) => {
-                    // A fixed current is an affine KCL contribution. It has no
-                    // branch-current unknown and therefore cannot manufacture
-                    // a voltage-reference path or amend another branch's law.
-                    if p != ground {
-                        stamp_sum(&mut residual[p], value, "unified current-source KCL")?;
-                    }
-                    if q != ground {
-                        stamp_sum(&mut residual[q], -value, "unified current-source KCL")?;
-                    }
-                }
+
                 Device::CurrentSine(wave) => {
                     // Like a fixed current source this is an affine,
                     // time-varying KCL term: no extra branch-current unknown
@@ -2478,47 +2656,7 @@ impl<'a> Circuit<'a> {
                         }
                     }
                 }
-                Device::Vccs {
-                    sense: [sp, sq],
-                    gain,
-                } => {
-                    let sensed =
-                        voltage_difference(x, sp, sq, ground, "unified VCCS sensed voltage")?;
-                    let current = mul(gain, sensed, "unified VCCS current")?;
-                    if matches!(
-                        ctx.method,
-                        Method::BackwardEuler { .. } | Method::Bdf2 { .. }
-                    ) {
-                        let a = voltage_at(x, sp, ground);
-                        let b = -voltage_at(x, sq, ground);
-                        let (hi, lo) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
-                        let rem = lo - (sensed - hi);
-                        let tail =
-                            finite(gain.fused_add(sensed, -current) + gain * rem, "BE VCCS low")?;
-                        for (node, sign) in [(p, 1.), (q, -1.)] {
-                            if node != ground {
-                                residual[node].signed_tail =
-                                    finite(residual[node].signed_tail + sign * tail, "BE KCL low")?;
-                            }
-                        }
-                    }
-                    if p != ground {
-                        stamp_sum(&mut residual[p], current, "unified VCCS KCL")?;
-                        for (node, sign) in [(sp, 1.), (sq, -1.)] {
-                            if node != ground {
-                                stamp_sum(jac.entry(p, node)?, sign * gain, "unified VCCS law")?;
-                            }
-                        }
-                    }
-                    if q != ground {
-                        stamp_sum(&mut residual[q], -current, "unified VCCS KCL")?;
-                        for (node, sign) in [(sp, 1.), (sq, -1.)] {
-                            if node != ground {
-                                stamp_sum(jac.entry(q, node)?, -sign * gain, "unified VCCS law")?;
-                            }
-                        }
-                    }
-                }
+
                 Device::Ccvs { meter, gain } => {
                     let col = self.current_column(slot)?;
                     let measured = self.meter_column(meter)?;
@@ -2867,6 +3005,16 @@ impl<'a> Circuit<'a> {
             Err(reason) => return Err(reason),
         };
         let candidate = backend.evaluate(self, ctx, &x, counts)?;
+        self.check_affine_residual(&origin, &candidate)?;
+        counts.iterations += usize::from(x != previous);
+        Ok(x)
+    }
+
+    fn check_affine_residual<J>(
+        &self,
+        origin: &Assembled<J>,
+        candidate: &Assembled<J>,
+    ) -> Result<()> {
         let threshold = 64. * (self.dim as f64) * f64::EPSILON;
         for (row, &r) in candidate.residual.iter().enumerate() {
             // max instead of sum avoids overflow. The two terms measure
@@ -2879,8 +3027,7 @@ impl<'a> Circuit<'a> {
                 ));
             }
         }
-        counts.iterations += usize::from(x != previous);
-        Ok(x)
+        Ok(())
     }
 
     fn newton<B: NewtonBackend>(
@@ -3164,39 +3311,33 @@ impl<'a> Circuit<'a> {
             }
             let dv = voltage_difference(x, p, q, n, "unified measured branch voltage")?;
             let (current, power, ideal) = match slot.device {
-                Device::Resistor(r) => {
-                    let current = finite(dv / r, "unified measured resistor current")?;
-                    let power = mul(dv, current, "unified measured resistor power")?;
-                    add(
-                        &mut point.resistor_power,
-                        power,
-                        "unified resistor dissipation",
-                    )?;
-                    (current, power, false)
-                }
-                Device::Voltage(_) | Device::Sine(_) => {
-                    let col = self.current_column(slot)?;
-                    let current = x[col];
-                    let power = mul(dv, current, "unified measured source power")?;
-                    add(
-                        &mut point.source_delivered,
-                        -power,
-                        "unified source delivered power",
-                    )?;
-                    (current, power, false)
-                }
-                Device::Current(value) => {
-                    let current = value;
-                    // Positive declared current enters FROM (absorbs winding
-                    // power dv*I); its signed delivered power is -dv*I, as
-                    // for the voltage source. Regeneration therefore appears
-                    // with the physical sign in the single source ledger.
-                    let power = mul(dv, current, "unified measured current-source power")?;
-                    add(
-                        &mut point.source_delivered,
-                        -power,
-                        "unified current-source delivered power",
-                    )?;
+                Device::Resistor(_)
+                | Device::Voltage(_)
+                | Device::Sine(_)
+                | Device::Current(_)
+                | Device::Vccs { .. } => {
+                    let (current, power, class) = linear_reading(slot, x, n, dv)?;
+                    match class {
+                        LinearPowerClass::Resistor => add(
+                            &mut point.resistor_power,
+                            power,
+                            "unified resistor dissipation",
+                        )?,
+                        LinearPowerClass::Independent => add(
+                            &mut point.source_delivered,
+                            -power,
+                            if matches!(slot.device, Device::Current(_)) {
+                                "unified current-source delivered power"
+                            } else {
+                                "unified source delivered power"
+                            },
+                        )?,
+                        LinearPowerClass::Controlled => add(
+                            &mut point.controlled_power,
+                            power,
+                            "unified controlled source dissipation",
+                        )?,
+                    }
                     (current, power, false)
                 }
                 Device::CurrentSine(wave) => {
@@ -3242,20 +3383,6 @@ impl<'a> Circuit<'a> {
                 Device::Vcvs { .. } | Device::Ccvs { .. } => {
                     let col = self.current_column(slot)?;
                     let current = x[col];
-                    let power = mul(dv, current, "unified controlled source power")?;
-                    add(
-                        &mut point.controlled_power,
-                        power,
-                        "unified controlled source dissipation",
-                    )?;
-                    (current, power, false)
-                }
-                Device::Vccs {
-                    sense: [sp, sq],
-                    gain,
-                } => {
-                    let sensed = voltage_difference(x, sp, sq, n, "unified measured VCCS control")?;
-                    let current = mul(gain, sensed, "unified measured VCCS current")?;
                     let power = mul(dv, current, "unified controlled source power")?;
                     add(
                         &mut point.controlled_power,

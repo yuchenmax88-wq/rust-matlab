@@ -1,0 +1,1011 @@
+//! Dynamic native linear DC equation compiler. No parser cap, topology copy,
+//! dense expansion, rank assertion or solver. Actual source pins are borrowed.
+#![allow(clippy::result_large_err)]
+#![allow(clippy::needless_range_loop)]
+use super::super::work_prepay::{WorkPrepayReceiptV1, WorkPrepayV1};
+use super::*;
+use crate::physics::{
+    JacobianEntries, Stamp, check_jacobian_stamp, native_linear_stamp, stamp_sum,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeDcCompileStageV2 {
+    Entry,
+    Validate,
+    Count,
+    Emit,
+    Sort,
+    Fold,
+    Publish,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeDcCompileRoleV2 {
+    Residual,
+    ZeroState,
+    Terms,
+    Pointer,
+    Rows,
+    Values,
+    Rhs,
+}
+impl NativeDcCompileRoleV2 {
+    const ALL: [Self; 7] = [
+        Self::Residual,
+        Self::ZeroState,
+        Self::Terms,
+        Self::Pointer,
+        Self::Rows,
+        Self::Values,
+        Self::Rhs,
+    ];
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeDcCompileOperandV2 {
+    Topology,
+    Parameters,
+    Nodes,
+    Record,
+    Workspace,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeDcCompileCodeV2 {
+    ForeignContext,
+    WrongJob,
+    Shape,
+    Representation,
+    Kind,
+    Port,
+    Sense,
+    NonPositiveResistance,
+}
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeDcCompileErrorV2 {
+    Input {
+        operand: NativeDcCompileOperandV2,
+        code: NativeDcCompileCodeV2,
+        index: Option<u64>,
+        raw_word: Option<u64>,
+        need: Option<u128>,
+        cap: Option<u128>,
+        work: WorkPrepayReceiptV1,
+    },
+    Ledger {
+        stage: NativeDcCompileStageV2,
+        index: Option<u64>,
+        error: E,
+        work: WorkPrepayReceiptV1,
+    },
+    Native {
+        stage: NativeDcCompileStageV2,
+        role: Option<NativeDcCompileRoleV2>,
+        phase: Phase,
+        error: E,
+        requested_bytes: [u128; 7],
+        actual_capacity_bytes: [Option<u64>; 7],
+        work: WorkPrepayReceiptV1,
+    },
+    Physics {
+        stage: NativeDcCompileStageV2,
+        index: Option<u64>,
+        message: String,
+        work: WorkPrepayReceiptV1,
+    },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeDcCompileReceiptV2 {
+    pub nodes: u64,
+    pub unknowns: u64,
+    pub devices: u64,
+    pub voltage_sources: u64,
+    pub terms: u64,
+    pub nnz: u64,
+    pub source_owner_ids: [Key; 2],
+    pub owner_ids: [Key; 4],
+    pub lengths: [u64; 7],
+    pub requested_bytes: [u128; 7],
+    pub actual_capacity_bytes: [u64; 7],
+    pub work: WorkPrepayReceiptV1,
+}
+pub struct NativeDcCompiledV2<'j> {
+    pub(super) job: &'j JobBudgetV1,
+    pub(super) records: &'j PinnedU64V1<'j>,
+    pub(super) parameters: &'j PinnedF64V1<'j>,
+    pub(super) ptr: PinnedU64V1<'j>,
+    pub(super) rows: PinnedU64V1<'j>,
+    pub(super) values: PinnedF64V1<'j>,
+    pub(super) rhs: PinnedF64V1<'j>,
+    pub(super) receipt: NativeDcCompileReceiptV2,
+}
+impl NativeDcCompiledV2<'_> {
+    pub fn receipt(&self) -> NativeDcCompileReceiptV2 {
+        self.receipt
+    }
+    pub fn canonical_csc(&self, cancel: &AtomicBool) -> Result<CanonicalCscViewV1<'_>, CscErrorV1> {
+        self.job.validate_csc(
+            CscShapeV1 {
+                rows: self.receipt.unknowns,
+                cols: self.receipt.unknowns,
+            },
+            &self.ptr,
+            &self.rows,
+            &self.values,
+            cancel,
+        )
+    }
+    pub fn rhs(&self) -> &PinnedF64V1<'_> {
+        &self.rhs
+    }
+    pub fn source_records(&self) -> &PinnedU64V1<'_> {
+        self.records
+    }
+    pub fn source_parameters(&self) -> &PinnedF64V1<'_> {
+        self.parameters
+    }
+}
+use NativeDcCompileCodeV2 as Code;
+use NativeDcCompileErrorV2 as ErrV;
+use NativeDcCompileOperandV2 as Op;
+use NativeDcCompileStageV2 as St;
+type A<T> = Result<T, ErrV>;
+struct Meter<'j, 'c> {
+    work: Option<WorkPrepayV1<'j, 'c>>,
+    sealed: Option<WorkPrepayReceiptV1>,
+    stage: St,
+}
+impl Meter<'_, '_> {
+    fn receipt(&self) -> WorkPrepayReceiptV1 {
+        self.sealed
+            .unwrap_or_else(|| self.work.as_ref().expect("live prepay").receipt())
+    }
+    fn seal(&mut self) -> A<WorkPrepayReceiptV1> {
+        let previous = self.receipt();
+        let stage = self.stage;
+        let out = self
+            .work
+            .take()
+            .expect("live prepay")
+            .seal()
+            .map_err(|error| ErrV::Ledger {
+                stage,
+                index: None,
+                error,
+                work: previous,
+            })?;
+        self.sealed = Some(out);
+        Ok(out)
+    }
+    fn ledger(&self, index: Option<u64>, error: E) -> ErrV {
+        ErrV::Ledger {
+            stage: self.stage,
+            index,
+            error,
+            work: self.receipt(),
+        }
+    }
+    fn pay(&mut self, index: Option<u64>, cost: u64) -> A<()> {
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaBeforeAction {
+            stage: self.stage,
+            index,
+            cost,
+        });
+        self.work
+            .as_mut()
+            .expect("live prepay")
+            .charge(cost)
+            .map_err(|e| self.ledger(index, e))?;
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaAfterAction {
+            stage: self.stage,
+            index,
+            cost,
+            authorized: self.receipt().authorized,
+            prepaid: self.receipt().prepaid,
+        });
+        Ok(())
+    }
+    fn phys(&self, index: Option<u64>, message: String) -> ErrV {
+        ErrV::Physics {
+            stage: self.stage,
+            index,
+            message,
+            work: self.receipt(),
+        }
+    }
+    fn input(
+        &self,
+        operand: Op,
+        code: Code,
+        index: Option<u64>,
+        raw_word: Option<u64>,
+        need: Option<u128>,
+        cap: Option<u128>,
+    ) -> ErrV {
+        ErrV::Input {
+            operand,
+            code,
+            index,
+            raw_word,
+            need,
+            cap,
+            work: self.receipt(),
+        }
+    }
+    fn bind(&self, operand: Op, e: SourceBindingError) -> ErrV {
+        match e {
+            SourceBindingError::ForeignContext => {
+                self.input(operand, Code::ForeignContext, None, None, None, None)
+            }
+            SourceBindingError::WrongJob => {
+                self.input(operand, Code::WrongJob, None, None, None, None)
+            }
+            SourceBindingError::Ledger(e) => self.ledger(None, e),
+        }
+    }
+}
+const TABLE: [RoleSpec; 7] = [
+    RoleSpec::new(NativePrimitive::MnaStamp, false),
+    RoleSpec::new(NativePrimitive::F64, false),
+    RoleSpec::new(NativePrimitive::MnaTerm, false),
+    RoleSpec::new(NativePrimitive::U64, true),
+    RoleSpec::new(NativePrimitive::U64, true),
+    RoleSpec::new(NativePrimitive::F64, true),
+    RoleSpec::new(NativePrimitive::F64, true),
+];
+struct Draft<'j> {
+    res: PhaseReservation<'j, 7>,
+    lengths: [u64; 7],
+    requested: [u128; 7],
+    actual: [Option<u64>; 7],
+    residual: Option<NativeBuffer<Stamp>>,
+    zero: Option<NativeBuffer<f64>>,
+    terms: Option<NativeBuffer<MnaTerm>>,
+    ptr: Option<NativeBuffer<u64>>,
+    rows: Option<NativeBuffer<u64>>,
+    values: Option<NativeBuffer<f64>>,
+    rhs: Option<NativeBuffer<f64>>,
+    pp: Option<Arc<OwnerInner<u64>>>,
+    rr: Option<Arc<OwnerInner<u64>>>,
+    vv: Option<Arc<OwnerInner<f64>>>,
+    bb: Option<Arc<OwnerInner<f64>>>,
+}
+impl Drop for Draft<'_> {
+    fn drop(&mut self) {
+        if self.res.active == 0 {
+            return;
+        }
+        drop_shared(RoleOp::mna(0), &mut self.residual, &mut None);
+        drop_shared(RoleOp::mna(1), &mut self.zero, &mut None);
+        drop_shared(RoleOp::mna(2), &mut self.terms, &mut None);
+        drop_shared(RoleOp::mna(3), &mut self.ptr, &mut self.pp);
+        drop_shared(RoleOp::mna(4), &mut self.rows, &mut self.rr);
+        drop_shared(RoleOp::mna(5), &mut self.values, &mut self.vv);
+        drop_shared(RoleOp::mna(6), &mut self.rhs, &mut self.bb);
+        if self.res.release_roles(self.res.active).is_ok() {
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaAfterRollback);
+        }
+    }
+}
+impl Draft<'_> {
+    fn err(
+        &self,
+        m: &Meter<'_, '_>,
+        role: Option<usize>,
+        phase: Phase,
+        error: E,
+        capacity: Option<u64>,
+    ) -> ErrV {
+        let mut actual = self.actual;
+        if let Some(r) = role
+            && capacity.is_some()
+        {
+            actual[r] = capacity;
+        }
+        ErrV::Native {
+            stage: m.stage,
+            role: role.map(|r| NativeDcCompileRoleV2::ALL[r]),
+            phase,
+            error,
+            requested_bytes: self.requested,
+            actual_capacity_bytes: actual,
+            work: m.receipt(),
+        }
+    }
+    fn admit<const COUNT: usize, const F: usize>(
+        &mut self,
+        m: &mut Meter<'_, '_>,
+        roles: [usize; COUNT],
+        lengths: [u64; COUNT],
+        floor: u128,
+        cancel: &AtomicBool,
+    ) -> A<()> {
+        for (r, n) in roles.into_iter().zip(lengths) {
+            self.lengths[r] = n;
+            self.requested[r] = TABLE[r].bytes(n);
+        }
+        self.res
+            .admit_stage::<COUNT, F>(
+                roles,
+                lengths,
+                m.work
+                    .as_ref()
+                    .expect("live prepay")
+                    .additional_needed(floor),
+                cancel,
+            )
+            .map_err(|e| self.err(m, e.role, e.phase, e.error, None))?;
+        Ok(())
+    }
+}
+fn resize_paid<T: NativeElement>(
+    m: &mut Meter<'_, '_>,
+    v: &mut Vec<T>,
+    n: usize,
+    init: T,
+    reset: bool,
+) -> A<()> {
+    let mut i = 0;
+    while i < n {
+        let k = (n - i).min(256);
+        m.pay(Some(i as u64), k as u64)?;
+        if reset {
+            v[i..i + k].fill(init);
+        } else {
+            v.resize(i + k, init);
+        }
+        i += k;
+    }
+    Ok(())
+}
+struct CountSink {
+    n: usize,
+    count: u64,
+    one: Stamp,
+}
+impl JacobianEntries for CountSink {
+    fn dimension(&self) -> usize {
+        self.n
+    }
+    fn entry(&mut self, row: usize, col: usize) -> crate::Result<&mut Stamp> {
+        if row >= self.n || col >= self.n {
+            return Err("P_MNA invalid Count address".into());
+        }
+        self.count = self
+            .count
+            .checked_add(1)
+            .ok_or("P_MNA term count overflow")?;
+        self.one = Stamp::default();
+        Ok(&mut self.one)
+    }
+}
+struct EmitSink<'a> {
+    n: usize,
+    limit: u64,
+    out: &'a mut Vec<MnaTerm>,
+}
+impl JacobianEntries for EmitSink<'_> {
+    fn dimension(&self) -> usize {
+        self.n
+    }
+    fn entry(&mut self, row: usize, col: usize) -> crate::Result<&mut Stamp> {
+        let ord = self.out.len() as u64;
+        if row >= self.n || col >= self.n || ord >= self.limit {
+            return Err("P_MNA invalid Emit address or count".into());
+        }
+        self.out.push(MnaTerm {
+            row: row as u64,
+            col: col as u64,
+            ordinal: ord,
+            stamp: Stamp::default(),
+        });
+        Ok(&mut self.out.last_mut().expect("emitted term").stamp)
+    }
+}
+fn traverse(
+    m: &mut Meter<'_, '_>,
+    nodes: usize,
+    records: &[u64],
+    parameters: &[f64],
+    z: &[f64],
+    residual: &mut [Stamp],
+    sink: &mut impl JacobianEntries,
+) -> A<()> {
+    let mut next = nodes;
+    for k in 0..parameters.len() {
+        m.pay(Some(k as u64), 64)?;
+        let r = &records[5 * k..5 * k + 5];
+        let kind = r[0];
+        let column = if kind == 1 {
+            let col = next;
+            next += 1;
+            Some(col)
+        } else {
+            None
+        };
+        let sense = if kind == 3 {
+            [r[3] as usize, r[4] as usize]
+        } else {
+            [nodes, nodes]
+        };
+        native_linear_stamp(
+            kind,
+            r[1] as usize,
+            r[2] as usize,
+            sense,
+            parameters[k],
+            column,
+            z,
+            residual,
+            sink,
+            nodes,
+        )
+        .map_err(|e| m.phys(Some(k as u64), e))?;
+    }
+    Ok(())
+}
+fn key(t: &MnaTerm) -> (u64, u64, u64) {
+    (t.col, t.row, t.ordinal)
+}
+fn sift(m: &mut Meter<'_, '_>, a: &mut [MnaTerm], mut root: usize) -> A<()> {
+    loop {
+        m.pay(Some(root as u64), 1)?;
+        let Some(left) = root
+            .checked_mul(2)
+            .and_then(|x| x.checked_add(1))
+            .filter(|&x| x < a.len())
+        else {
+            return Ok(());
+        };
+        let mut larger = left;
+        if left + 1 < a.len() && key(&a[left]) < key(&a[left + 1]) {
+            larger = left + 1;
+        }
+        if key(&a[root]) >= key(&a[larger]) {
+            return Ok(());
+        }
+        a.swap(root, larger);
+        root = larger;
+    }
+}
+fn sort(m: &mut Meter<'_, '_>, a: &mut [MnaTerm]) -> A<()> {
+    for root in (0..a.len() / 2).rev() {
+        sift(m, a, root)?;
+    }
+    for end in (1..a.len()).rev() {
+        m.pay(Some(end as u64), 1)?;
+        a.swap(0, end);
+        sift(m, &mut a[..end], 0)?;
+    }
+    Ok(())
+}
+fn fold(m: &mut Meter<'_, '_>, a: &mut Vec<MnaTerm>, tol: f64) -> A<usize> {
+    let mut write = 0;
+    let mut current: Option<MnaTerm> = None;
+    let flush =
+        |m: &Meter<'_, '_>, term: MnaTerm, a: &mut Vec<MnaTerm>, write: &mut usize| -> A<()> {
+            check_jacobian_stamp(&term.stamp, tol).map_err(|e| m.phys(Some(term.ordinal), e))?;
+            if term.stamp.value != 0. {
+                a[*write] = term;
+                *write += 1;
+            }
+            Ok(())
+        };
+    for read in 0..a.len() {
+        m.pay(Some(read as u64), 1)?;
+        let t = a[read];
+        if let Some(ref mut c) = current
+            && c.row == t.row
+            && c.col == t.col
+        {
+            stamp_sum(&mut c.stamp, t.stamp.value, "unified native Jacobian fold")
+                .map_err(|e| m.phys(Some(t.ordinal), e))?;
+        } else {
+            if let Some(c) = current.take() {
+                flush(m, c, a, &mut write)?;
+            }
+            current = Some(t);
+        }
+    }
+    if let Some(c) = current {
+        m.pay(None, 1)?;
+        flush(m, c, a, &mut write)?;
+    }
+    a.truncate(write);
+    Ok(write)
+}
+impl JobBudgetV1 {
+    pub fn compile_linear_dc_v2<'j>(
+        &'j self,
+        nodes: u64,
+        records: &'j PinnedU64V1<'j>,
+        parameters: &'j PinnedF64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> A<NativeDcCompiledV2<'j>> {
+        let mut m = Meter {
+            work: Some(WorkPrepayV1::new(self, cancel)),
+            sealed: None,
+            stage: St::Entry,
+        };
+        let mut s = self.ctx.admission(cancel).map_err(|e| m.ledger(None, e))?;
+        s.job(self.key).map_err(|e| m.ledger(None, e))?;
+        let rec = self
+            .bind_source(&mut s, records.job, records.key, &records.owner.inner)
+            .map_err(|e| m.bind(Op::Topology, e))?;
+        let par = self
+            .bind_source(
+                &mut s,
+                parameters.job,
+                parameters.key,
+                &parameters.owner.inner,
+            )
+            .map_err(|e| m.bind(Op::Parameters, e))?;
+        drop(s);
+        m.stage = St::Validate;
+        if nodes == 0 {
+            return Err(m.input(Op::Nodes, Code::Shape, None, None, Some(1), Some(0)));
+        }
+        if par.is_empty() {
+            return Err(m.input(Op::Parameters, Code::Shape, None, None, Some(1), Some(0)));
+        }
+        let need = 5 * par.len() as u128;
+        if rec.len() as u128 != need {
+            return Err(m.input(
+                Op::Topology,
+                Code::Shape,
+                None,
+                None,
+                Some(need),
+                Some(rec.len() as u128),
+            ));
+        }
+        let devices = par.len() as u64;
+        let mut vs = 0_u64;
+        for k in 0..par.len() {
+            m.pay(Some(k as u64), 16)?;
+            let r = &rec[5 * k..5 * k + 5];
+            let idx = Some(k as u64);
+            let kind = r[0];
+            if kind > 3 {
+                return Err(m.input(Op::Record, Code::Kind, idx, Some(kind), None, None));
+            }
+            for port in [r[1], r[2]] {
+                if port > nodes {
+                    return Err(m.input(
+                        Op::Record,
+                        Code::Port,
+                        idx,
+                        Some(port),
+                        Some(port as u128),
+                        Some(nodes as u128),
+                    ));
+                }
+            }
+            if r[1] == r[2] {
+                return Err(m.input(Op::Record, Code::Port, idx, Some(r[1]), None, None));
+            }
+            if kind == 3 {
+                for port in [r[3], r[4]] {
+                    if port > nodes {
+                        return Err(m.input(
+                            Op::Record,
+                            Code::Sense,
+                            idx,
+                            Some(port),
+                            Some(port as u128),
+                            Some(nodes as u128),
+                        ));
+                    }
+                }
+                if r[3] == r[4] {
+                    return Err(m.input(Op::Record, Code::Sense, idx, Some(r[3]), None, None));
+                }
+            } else {
+                for port in [r[3], r[4]] {
+                    if port != u64::MAX {
+                        return Err(m.input(Op::Record, Code::Sense, idx, Some(port), None, None));
+                    }
+                }
+            }
+            if kind == 0 && par[k] <= 0. {
+                return Err(m.input(
+                    Op::Parameters,
+                    Code::NonPositiveResistance,
+                    idx,
+                    Some(par[k].to_bits()),
+                    None,
+                    None,
+                ));
+            }
+            if kind == 1 {
+                vs += 1;
+            }
+        }
+        let repr = || m.input(Op::Workspace, Code::Representation, None, None, None, None);
+        let unknown = nodes.checked_add(vs).ok_or_else(repr)?;
+        let ptr_len = unknown.checked_add(1).ok_or_else(repr)?;
+        let n = usize::try_from(unknown).map_err(|_| repr())?;
+        // Every role is checked again on its actual admission before allocation.
+        let mut d = Draft {
+            res: PhaseReservation::new(self, &TABLE),
+            lengths: [0; 7],
+            requested: [0; 7],
+            actual: [None; 7],
+            residual: None,
+            zero: None,
+            terms: None,
+            ptr: None,
+            rows: None,
+            values: None,
+            rhs: None,
+            pp: None,
+            rr: None,
+            vv: None,
+            bb: None,
+        };
+        macro_rules! alloc {
+            ($r:literal,$f:ident) => {{
+                let (_, cap) = allocate_shared(&d.res, RoleOp::mna($r), &mut d.$f, cancel)
+                    .map_err(|e| d.err(&m, Some($r), e.phase, e.error, e.actual))?;
+                d.actual[$r] = Some(cap);
+            }};
+        }
+        m.stage = St::Count;
+        d.admit::<2, 0>(
+            &mut m,
+            [0, 1],
+            [unknown, unknown],
+            2 * unknown as u128 + 64 * devices as u128,
+            cancel,
+        )?;
+        alloc!(0, residual);
+        alloc!(1, zero);
+        let residual = d.residual.as_mut().unwrap().get_mut();
+        let zero = d.zero.as_mut().unwrap().get_mut();
+        resize_paid(&mut m, residual, n, Stamp::default(), false)?;
+        resize_paid(&mut m, zero, n, 0., false)?;
+        let mut count = CountSink {
+            n,
+            count: 0,
+            one: Stamp::default(),
+        };
+        traverse(&mut m, nodes as usize, rec, par, zero, residual, &mut count)?;
+        let terms = count.count;
+        m.stage = St::Emit;
+        d.admit::<1, 0>(
+            &mut m,
+            [2],
+            [terms],
+            unknown as u128 + 64 * devices as u128,
+            cancel,
+        )?;
+        alloc!(2, terms);
+        let residual = d.residual.as_mut().unwrap().get_mut();
+        let zero = d.zero.as_mut().unwrap().get_mut();
+        let a = d.terms.as_mut().unwrap().get_mut();
+        resize_paid(&mut m, residual, n, Stamp::default(), true)?;
+        traverse(
+            &mut m,
+            nodes as usize,
+            rec,
+            par,
+            zero,
+            residual,
+            &mut EmitSink {
+                n,
+                limit: terms,
+                out: a,
+            },
+        )?;
+        if a.len() as u64 != terms {
+            return Err(m.phys(None, "P_MNA Count/Emit mismatch".into()));
+        }
+        m.stage = St::Sort;
+        sort(&mut m, a)?;
+        m.stage = St::Fold;
+        // Fixed relative bound on accumulated rounding of already-rounded
+        // stamps. Never relax uncertainty merely because topology is large.
+        let tol = 64. * f64::EPSILON;
+        let nnz = fold(&mut m, a, tol)? as u64;
+        for i in 0..n {
+            m.pay(Some(i as u64), 1)?;
+            if residual[i].error > tol * residual[i].value.abs() {
+                return Err(m.phys(
+                    Some(i as u64),
+                    "P_NUMERIC unresolved cancellation assembling unified equation".into(),
+                ));
+            }
+        }
+        // Zero state is no longer live before final group admission.
+        release_scratch_shared(&mut d.res, RoleOp::mna(1), &mut d.zero, d.actual[1], cancel)
+            .map_err(|e| d.err(&m, Some(1), e.phase, e.error, e.actual))?;
+        m.stage = St::Publish;
+        d.admit::<4, 4>(
+            &mut m,
+            [3, 4, 5, 6],
+            [ptr_len, nnz, nnz, unknown],
+            ptr_len as u128 + nnz as u128 + unknown as u128,
+            cancel,
+        )?;
+        alloc!(3, ptr);
+        alloc!(4, rows);
+        alloc!(5, values);
+        alloc!(6, rhs);
+        let ptr = d.ptr.as_mut().unwrap().get_mut();
+        let rows = d.rows.as_mut().unwrap().get_mut();
+        let values = d.values.as_mut().unwrap().get_mut();
+        let rhs = d.rhs.as_mut().unwrap().get_mut();
+        let a = d.terms.as_mut().unwrap().get_mut();
+        let residual = d.residual.as_mut().unwrap().get_mut();
+        m.pay(Some(0), 1)?;
+        ptr.push(0);
+        let mut cursor = 0;
+        for col in 0..unknown {
+            m.pay(Some(col + 1), 1)?;
+            while cursor < a.len() && a[cursor].col == col {
+                m.pay(Some(cursor as u64), 1)?;
+                rows.push(a[cursor].row);
+                values.push(a[cursor].stamp.value);
+                cursor += 1;
+            }
+            ptr.push(cursor as u64);
+        }
+        for i in 0..n {
+            m.pay(Some(i as u64), 1)?;
+            rhs.push(-residual[i].value);
+        }
+        if cursor as u64 != nnz {
+            return Err(m.phys(None, "P_MNA publication term cursor mismatch".into()));
+        }
+        let work = m.seal()?;
+        macro_rules! release {
+            ($r:literal,$f:ident) => {
+                release_scratch_shared(
+                    &mut d.res,
+                    RoleOp::mna($r),
+                    &mut d.$f,
+                    d.actual[$r],
+                    cancel,
+                )
+                .map_err(|e| d.err(&m, Some($r), e.phase, e.error, e.actual))?;
+            };
+        }
+        release!(0, residual);
+        release!(2, terms);
+        macro_rules! prepare {
+            ($r:literal,$f:ident,$p:ident) => {
+                prepare_shared(
+                    &d.res,
+                    RoleOp::mna($r),
+                    &mut d.$f,
+                    &mut d.$p,
+                    d.actual[$r],
+                    cancel,
+                )
+                .map_err(|e| d.err(&m, Some($r), e.phase, e.error, e.actual))?;
+            };
+        }
+        prepare!(3, ptr, pp);
+        prepare!(4, rows, rr);
+        prepare!(5, values, vv);
+        prepare!(6, rhs, bb);
+        let pp = Arc::get_mut(d.pp.as_mut().unwrap()).unwrap();
+        let rr = Arc::get_mut(d.rr.as_mut().unwrap()).unwrap();
+        let vv = Arc::get_mut(d.vv.as_mut().unwrap()).unwrap();
+        let bb = Arc::get_mut(d.bb.as_mut().unwrap()).unwrap();
+        let receipt = NativeDcCompileReceiptV2 {
+            nodes,
+            unknowns: unknown,
+            devices,
+            voltage_sources: vs,
+            terms,
+            nnz,
+            source_owner_ids: [records.owner_id(), parameters.owner_id()],
+            owner_ids: [pp.id, rr.id, vv.id, bb.id],
+            lengths: d.lengths,
+            requested_bytes: d.requested,
+            actual_capacity_bytes: d.actual.map(|x| x.unwrap()),
+            work,
+        };
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaBeforeCommit);
+        let members = [
+            PendingCommitMember::from_unique(3, pp),
+            PendingCommitMember::from_unique(4, rr),
+            PendingCommitMember::from_unique(5, vv),
+            PendingCommitMember::from_unique(6, bb),
+        ];
+        let keys = d
+            .res
+            .commit_set(members, cancel)
+            .map_err(|e| d.err(&m, None, Phase::Commit, e, None))?;
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaAfterCommit);
+        Ok(NativeDcCompiledV2 {
+            job: self,
+            records,
+            parameters,
+            receipt,
+            ptr: PinnedU64V1 {
+                job: self,
+                key: keys[0],
+                owner: TrackedU64V1 {
+                    inner: d.pp.take().unwrap(),
+                },
+            },
+            rows: PinnedU64V1 {
+                job: self,
+                key: keys[1],
+                owner: TrackedU64V1 {
+                    inner: d.rr.take().unwrap(),
+                },
+            },
+            values: PinnedF64V1 {
+                job: self,
+                key: keys[2],
+                owner: TrackedF64V1 {
+                    inner: d.vv.take().unwrap(),
+                },
+            },
+            rhs: PinnedF64V1 {
+                job: self,
+                key: keys[3],
+                owner: TrackedF64V1 {
+                    inner: d.bb.take().unwrap(),
+                },
+            },
+        })
+    }
+}
+pub const MNA_COMPILE_METADATA_ROLES_V2: [usize; 3] = [
+    size_of::<ContextInner>()
+        + size_of::<Meter>()
+        + size_of::<NativeDcCompileErrorV2>()
+        + size_of::<JobBudgetV1>()
+        + size_of::<PinnedU64V1>()
+        + size_of::<PinnedF64V1>()
+        + size_of::<JobEntry>()
+        + 2 * size_of::<PinEntry>()
+        + 2 * size_of::<OwnerEntry>()
+        + size_of::<[usize; 32]>(),
+    size_of::<ContextInner>()
+        + size_of::<Draft>()
+        + size_of::<Meter>()
+        + size_of::<NativeDcCompileErrorV2>()
+        + size_of::<[MnaTerm; 4]>()
+        + size_of::<RoleFailure>()
+        + size_of::<StageFailure>()
+        + 2 * size_of::<ResolvedResourcePolicyV1>()
+        + 2 * size_of::<JobEntry>()
+        + 4 * size_of::<ReservationEntry>()
+        + 4 * size_of::<OwnerEntry>()
+        + 4 * size_of::<PinEntry>()
+        + size_of::<OwnerInner<u64>>()
+        + size_of::<OwnerInner<f64>>()
+        + size_of::<NativeBuffer<MnaTerm>>()
+        + size_of::<NativeBuffer<Stamp>>()
+        + size_of::<[Key; 7]>()
+        + size_of::<[usize; 64]>(),
+    size_of::<ContextInner>()
+        + size_of::<Draft>()
+        + size_of::<NativeDcCompiledV2>()
+        + size_of::<NativeDcCompileErrorV2>()
+        + 4 * size_of::<PendingCommitMember>()
+        + 4 * size_of::<CommitKeyRecord>()
+        + 4 * size_of::<RoleRecord>()
+        + size_of::<ResolvedResourcePolicyV1>()
+        + 2 * size_of::<JobEntry>()
+        + 4 * size_of::<ReservationEntry>()
+        + 4 * size_of::<OwnerEntry>()
+        + 4 * size_of::<PinEntry>()
+        + size_of::<NativeDcCompileReceiptV2>()
+        + size_of::<Meter>()
+        + size_of::<[usize; 32]>(),
+];
+const _: () = {
+    let r = MNA_COMPILE_METADATA_ROLES_V2;
+    assert!(
+        r[0] <= SHELL_BYTES as usize
+            && r[1] <= SHELL_BYTES as usize
+            && r[2] <= SHELL_BYTES as usize
+    );
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mna_actual_sort_cancel_and_atomic_four_owner_pointer_commit() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let limits = ResourceLimitsV1 {
+            resident_bytes: 1_000_000,
+            work_credits: 1_000_000,
+            payload_bytes: 1_000_000,
+            disk_bytes: 0,
+            workers: 1,
+        };
+        let ctx = create_resource_context_v1(
+            ResourceRequestV1::ExplicitV1(limits),
+            LedgerSlotsV1 {
+                jobs: 2,
+                owners: 16,
+                reservations: 12,
+                pins: 16,
+                metadata_bytes: 1_000_000,
+            },
+            &cancel,
+        )
+        .unwrap();
+        let j = ctx.open_job(limits, &cancel).unwrap();
+        let x = u64::MAX;
+        let (r, _) = j
+            .import_u64(
+                &[
+                    0, 0, 2, x, x, 0, 1, 2, x, x, 0, 0, 1, x, x, 1, 0, 2, x, x, 3, 1, 2, 0, 2,
+                ],
+                &cancel,
+            )
+            .unwrap();
+        let (p, _) = j.import_f64(&[1., 2., 3., 1., 0.25], &cancel).unwrap();
+        let before = ctx.snapshot().unwrap();
+        let c = Arc::clone(&cancel);
+        TEST_PROBE.with(|q| {
+            *q.borrow_mut() = Some(Box::new(move |e| {
+                if matches!(
+                    e,
+                    TestPoint::MnaAfterAction {
+                        stage: St::Sort,
+                        ..
+                    }
+                ) {
+                    c.store(true, Ordering::Release);
+                }
+            }))
+        });
+        let e = j.compile_linear_dc_v2(2, &r, &p, &cancel).err().unwrap();
+        TEST_PROBE.with(|q| *q.borrow_mut() = None);
+        cancel.store(false, Ordering::Release);
+        assert!(matches!(e,ErrV::Ledger{stage:St::Sort,error,..} if error.code==C::Cancelled));
+        let after = ctx.snapshot().unwrap();
+        assert_eq!(after.committed_bytes, before.committed_bytes);
+        assert_eq!(after.pending_bytes, 0);
+        assert_eq!(after.accepted_allocations, before.accepted_allocations + 3);
+        let ptrs = Arc::new(std::sync::Mutex::new([0_usize; 4]));
+        let pp = Arc::clone(&ptrs);
+        let c = Arc::clone(&cancel);
+        TEST_PROBE.with(|q| {
+            *q.borrow_mut() = Some(Box::new(move |e| match e {
+                TestPoint::MnaAfterNative { role, ptr, .. } if role >= 3 => {
+                    pp.lock().unwrap()[role - 3] = ptr
+                }
+                TestPoint::MnaAfterCommit => c.store(true, Ordering::Release),
+                _ => {}
+            }))
+        });
+        let a = j.compile_linear_dc_v2(2, &r, &p, &cancel).unwrap();
+        TEST_PROBE.with(|q| *q.borrow_mut() = None);
+        assert!(cancel.load(Ordering::Acquire));
+        cancel.store(false, Ordering::Release);
+        let view = a.canonical_csc(&cancel).unwrap();
+        assert_eq!(
+            *ptrs.lock().unwrap(),
+            [
+                view.col_ptr().as_ptr() as usize,
+                view.row_idx().as_ptr() as usize,
+                view.values().as_ptr() as usize,
+                a.rhs().as_slice().as_ptr() as usize
+            ]
+        );
+        drop(a);
+        assert_eq!(
+            ctx.snapshot().unwrap().committed_bytes,
+            before.committed_bytes
+        );
+        assert_eq!(ctx.snapshot().unwrap().pending_bytes, 0);
+    }
+}
+
+#[cfg(test)]
+#[path = "d1_resource_r.rs"]
+mod resource_r;

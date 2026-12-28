@@ -975,6 +975,8 @@ enum Lane {
     Symbolic(Stage),
     Numeric,
     Iterative,
+    Mna,
+    MnaSolve,
 }
 #[derive(Clone, Copy)]
 struct RoleOp {
@@ -1006,6 +1008,18 @@ impl RoleOp {
             role,
         }
     }
+    fn mna(role: usize) -> Self {
+        Self {
+            lane: Lane::Mna,
+            role,
+        }
+    }
+    fn mna_solve(role: usize) -> Self {
+        Self {
+            lane: Lane::MnaSolve,
+            role,
+        }
+    }
     #[cfg(test)]
     fn before_native(self, requested_elements: u64, requested_bytes: u64) {
         match self.lane {
@@ -1021,6 +1035,16 @@ impl RoleOp {
                 requested_bytes,
             }),
             Lane::Iterative => checkpoint(TestPoint::GmresBeforeNative {
+                role: self.role,
+                requested_elements,
+                requested_bytes,
+            }),
+            Lane::Mna => checkpoint(TestPoint::MnaBeforeNative {
+                role: self.role,
+                requested_elements,
+                requested_bytes,
+            }),
+            Lane::MnaSolve => checkpoint(TestPoint::MnaSolveBeforeNative {
                 role: self.role,
                 requested_elements,
                 requested_bytes,
@@ -1067,6 +1091,22 @@ impl RoleOp {
                 actual_capacity_bytes,
                 ptr,
             }),
+            Lane::Mna => checkpoint(TestPoint::MnaAfterNative {
+                role: self.role,
+                requested_elements,
+                requested_bytes,
+                actual_capacity_elements,
+                actual_capacity_bytes,
+                ptr,
+            }),
+            Lane::MnaSolve => checkpoint(TestPoint::MnaSolveAfterNative {
+                role: self.role,
+                requested_elements,
+                requested_bytes,
+                actual_capacity_elements,
+                actual_capacity_bytes,
+                ptr,
+            }),
             Lane::Numeric => checkpoint(TestPoint::ContextLltAfterNative {
                 role: self.role,
                 requested_elements,
@@ -1088,6 +1128,10 @@ impl RoleOp {
                 role: SymbolicRoleV1::ALL[self.role],
             }),
             Lane::Iterative => checkpoint(TestPoint::GmresAfterMaterialization { role: self.role }),
+            Lane::Mna => checkpoint(TestPoint::MnaAfterMaterialization { role: self.role }),
+            Lane::MnaSolve => {
+                checkpoint(TestPoint::MnaSolveAfterMaterialization { role: self.role })
+            }
             Lane::Numeric => {
                 checkpoint(TestPoint::ContextLltAfterMaterialization { role: self.role })
             }
@@ -1109,7 +1153,9 @@ impl RoleOp {
                 elements,
                 work,
             }),
-            Lane::Iterative => unreachable!("GMRES has its own paid scratch initialization"),
+            Lane::Iterative | Lane::Mna | Lane::MnaSolve => {
+                unreachable!("GMRES/MNA have own paid scratch initialization")
+            }
             Lane::Numeric => checkpoint(TestPoint::ContextLltBeforeWrite {
                 role: self.role,
                 offset,
@@ -1134,7 +1180,9 @@ impl RoleOp {
                 elements,
                 work,
             }),
-            Lane::Iterative => unreachable!("GMRES has its own paid scratch initialization"),
+            Lane::Iterative | Lane::Mna | Lane::MnaSolve => {
+                unreachable!("GMRES/MNA have own paid scratch initialization")
+            }
             Lane::Numeric => checkpoint(TestPoint::ContextLltBeforeWrite {
                 role: self.role,
                 offset,
@@ -1159,7 +1207,9 @@ impl RoleOp {
                 elements,
                 work,
             }),
-            Lane::Iterative => unreachable!("GMRES has its own paid scratch initialization"),
+            Lane::Iterative | Lane::Mna | Lane::MnaSolve => {
+                unreachable!("GMRES/MNA have own paid scratch initialization")
+            }
             Lane::Numeric => checkpoint(TestPoint::ContextLltAfterWrite {
                 role: self.role,
                 offset,
@@ -1177,6 +1227,8 @@ impl RoleOp {
                 role: SymbolicRoleV1::ALL[self.role],
             }),
             Lane::Iterative => checkpoint(TestPoint::GmresBeforeScratchDrop { role: self.role }),
+            Lane::Mna => checkpoint(TestPoint::MnaBeforeScratchDrop { role: self.role }),
+            Lane::MnaSolve => checkpoint(TestPoint::MnaSolveBeforeScratchDrop { role: self.role }),
             Lane::Numeric => checkpoint(TestPoint::ContextLltBeforeScratchDrop { role: self.role }),
         }
     }
@@ -1189,6 +1241,8 @@ impl RoleOp {
                 role: SymbolicRoleV1::ALL[self.role],
             }),
             Lane::Iterative => checkpoint(TestPoint::GmresAfterScratchDrop { role: self.role }),
+            Lane::Mna => checkpoint(TestPoint::MnaAfterScratchDrop { role: self.role }),
+            Lane::MnaSolve => checkpoint(TestPoint::MnaSolveAfterScratchDrop { role: self.role }),
             Lane::Numeric => checkpoint(TestPoint::ContextLltAfterScratchDrop { role: self.role }),
         }
     }
@@ -1201,6 +1255,10 @@ impl RoleOp {
                 role: SymbolicRoleV1::ALL[self.role],
             }),
             Lane::Iterative => checkpoint(TestPoint::GmresAfterScratchRelease { role: self.role }),
+            Lane::Mna => checkpoint(TestPoint::MnaAfterScratchRelease { role: self.role }),
+            Lane::MnaSolve => {
+                checkpoint(TestPoint::MnaSolveAfterScratchRelease { role: self.role })
+            }
             Lane::Numeric => {
                 checkpoint(TestPoint::ContextLltAfterScratchRelease { role: self.role })
             }
@@ -1216,6 +1274,8 @@ impl RoleOp {
                 role: SymbolicRoleV1::ALL[self.role],
             }),
             Lane::Iterative => checkpoint(TestPoint::GmresBeforeShell { role: self.role }),
+            Lane::Mna => checkpoint(TestPoint::MnaBeforeShell { role: self.role }),
+            Lane::MnaSolve => checkpoint(TestPoint::MnaSolveBeforeShell { role: self.role }),
             Lane::Numeric => checkpoint(TestPoint::ContextLltBeforeShell { role: self.role }),
         }
     }
@@ -1229,6 +1289,8 @@ impl RoleOp {
                 role: SymbolicRoleV1::ALL[self.role],
             }),
             Lane::Iterative => checkpoint(TestPoint::GmresAfterShell { role: self.role }),
+            Lane::Mna => checkpoint(TestPoint::MnaAfterShell { role: self.role }),
+            Lane::MnaSolve => checkpoint(TestPoint::MnaSolveAfterShell { role: self.role }),
             Lane::Numeric => checkpoint(TestPoint::ContextLltAfterShell { role: self.role }),
         }
     }
@@ -1244,6 +1306,14 @@ impl RoleOp {
                 prepared,
             }),
             Lane::Iterative => checkpoint(TestPoint::GmresAfterVecDrop {
+                role: self.role,
+                prepared,
+            }),
+            Lane::Mna => checkpoint(TestPoint::MnaAfterVecDrop {
+                role: self.role,
+                prepared,
+            }),
+            Lane::MnaSolve => checkpoint(TestPoint::MnaSolveAfterVecDrop {
                 role: self.role,
                 prepared,
             }),
@@ -1342,7 +1412,7 @@ fn fill_shared<T: NativeElement, const N: usize>(
                 elements,
                 ptr: buffer.as_ptr() as usize,
             }),
-            Lane::Numeric | Lane::Iterative => {
+            Lane::Numeric | Lane::Iterative | Lane::Mna | Lane::MnaSolve => {
                 unreachable!("numeric uses shared paid initialization")
             }
             Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicActualWrite {
@@ -2114,3 +2184,12 @@ pub use context_factor::*;
 
 mod context_gmres;
 pub use context_gmres::*;
+
+mod context_mna_compile;
+pub use context_mna_compile::*;
+
+mod context_mna_solve;
+pub use context_mna_solve::*;
+
+#[cfg(test)]
+mod dc2_resource_r;

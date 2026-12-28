@@ -1,0 +1,321 @@
+{
+  "cases": [
+    {
+      "A": [
+        [
+          "1/4"
+        ]
+      ],
+      "C": 448,
+      "E": 1664,
+      "M": 1,
+      "N": 80,
+      "R": 256,
+      "audit_cap_exact_if_one_refill": 8229,
+      "audit_cap_one_short_if_one_refill": 8228,
+      "b": [
+        "3/4"
+      ],
+      "before_gmres": 2469,
+      "controlled": "0",
+      "csc_work": 9,
+      "delivered": "9/4",
+      "expected_success_work_if_one_refill": 8229,
+      "gmres_floor": 28,
+      "gmres_scratch_words": 10,
+      "host_work": 4112,
+      "import_work": [
+        4,
+        2,
+        3,
+        3
+      ],
+      "m": 1,
+      "n": 1,
+      "name": "one_node_current",
+      "nodes": 1,
+      "peak": 128,
+      "resistor": "9/4",
+      "slots": 2,
+      "source_bytes": [
+        16,
+        8,
+        8,
+        8
+      ],
+      "x": [
+        "3"
+      ]
+    },
+    {
+      "A": [
+        [
+          "1/10",
+          "1"
+        ],
+        [
+          "1",
+          "0"
+        ]
+      ],
+      "C": 448,
+      "E": 1792,
+      "M": 3,
+      "N": 224,
+      "R": 448,
+      "audit_cap_exact_if_one_refill": 8847,
+      "audit_cap_one_short_if_one_refill": 8846,
+      "b": [
+        "0",
+        "5"
+      ],
+      "before_gmres": 2959,
+      "controlled": "0",
+      "csc_work": 20,
+      "delivered": "5/2",
+      "expected_success_work_if_one_refill": 8847,
+      "gmres_floor": 64,
+      "gmres_scratch_words": 23,
+      "host_work": 4704,
+      "import_work": [
+        6,
+        6,
+        9,
+        6
+      ],
+      "m": 2,
+      "n": 2,
+      "name": "voltage_resistor",
+      "nodes": 1,
+      "peak": 288,
+      "resistor": "5/2",
+      "slots": 2,
+      "source_bytes": [
+        24,
+        24,
+        24,
+        16
+      ],
+      "x": [
+        "5",
+        "-1/2"
+      ]
+    },
+    {
+      "A": [
+        [
+          "1/2",
+          "0"
+        ],
+        [
+          "1/8",
+          "1/4"
+        ]
+      ],
+      "C": 640,
+      "E": 2304,
+      "M": 3,
+      "N": 224,
+      "R": 576,
+      "audit_cap_exact_if_one_refill": 10191,
+      "audit_cap_one_short_if_one_refill": 10190,
+      "b": [
+        "2",
+        "0"
+      ],
+      "before_gmres": 3791,
+      "controlled": "-1",
+      "csc_work": 20,
+      "delivered": "8",
+      "expected_success_work_if_one_refill": 10191,
+      "gmres_floor": 64,
+      "gmres_scratch_words": 23,
+      "host_work": 6048,
+      "import_work": [
+        6,
+        6,
+        9,
+        6
+      ],
+      "m": 2,
+      "n": 2,
+      "name": "controlled_two_nodes",
+      "nodes": 2,
+      "peak": 288,
+      "resistor": "9",
+      "slots": 4,
+      "source_bytes": [
+        24,
+        24,
+        24,
+        16
+      ],
+      "x": [
+        "4",
+        "-2"
+      ]
+    }
+  ],
+  "cuts": [
+    {
+      "accepted": 0,
+      "cap": 447,
+      "kind": "work",
+      "payload": 0,
+      "spent": 0,
+      "stage": "C"
+    },
+    {
+      "accepted": 0,
+      "cap": 2111,
+      "kind": "work",
+      "payload": 0,
+      "spent": 448,
+      "stage": "E"
+    },
+    {
+      "accepted": 0,
+      "cap": 2367,
+      "kind": "work",
+      "payload": 0,
+      "spent": 2112,
+      "stage": "R"
+    },
+    {
+      "accepted": 0,
+      "cap": 2447,
+      "kind": "work",
+      "payload": 0,
+      "spent": 2368,
+      "stage": "N"
+    },
+    {
+      "accepted": 0,
+      "cap": 15,
+      "field": 0,
+      "kind": "resident",
+      "payload": 0,
+      "spent": 2448
+    },
+    {
+      "accepted": 0,
+      "cap": 15,
+      "field": 0,
+      "kind": "payload",
+      "payload": 0,
+      "spent": 2448
+    },
+    {
+      "accepted": 0,
+      "cap": 2451,
+      "field": 0,
+      "kind": "work",
+      "payload": 0,
+      "spent": 2448
+    },
+    {
+      "accepted": 1,
+      "cap": 23,
+      "field": 1,
+      "kind": "resident",
+      "payload": 16,
+      "spent": 2452
+    },
+    {
+      "accepted": 1,
+      "cap": 23,
+      "field": 1,
+      "kind": "payload",
+      "payload": 16,
+      "spent": 2452
+    },
+    {
+      "accepted": 1,
+      "cap": 2453,
+      "field": 1,
+      "kind": "work",
+      "payload": 16,
+      "spent": 2452
+    },
+    {
+      "accepted": 2,
+      "cap": 31,
+      "field": 2,
+      "kind": "resident",
+      "payload": 24,
+      "spent": 2454
+    },
+    {
+      "accepted": 2,
+      "cap": 31,
+      "field": 2,
+      "kind": "payload",
+      "payload": 24,
+      "spent": 2454
+    },
+    {
+      "accepted": 2,
+      "cap": 2456,
+      "field": 2,
+      "kind": "work",
+      "payload": 24,
+      "spent": 2454
+    },
+    {
+      "accepted": 3,
+      "cap": 39,
+      "field": 3,
+      "kind": "resident",
+      "payload": 32,
+      "spent": 2457
+    },
+    {
+      "accepted": 3,
+      "cap": 39,
+      "field": 3,
+      "kind": "payload",
+      "payload": 32,
+      "spent": 2457
+    },
+    {
+      "accepted": 3,
+      "cap": 2459,
+      "field": 3,
+      "kind": "work",
+      "payload": 32,
+      "spent": 2457
+    },
+    {
+      "accepted": 4,
+      "cap": 2468,
+      "kind": "work",
+      "payload": 40,
+      "spent": 2460,
+      "stage": "CSC"
+    },
+    {
+      "accepted": 4,
+      "cap": 2496,
+      "kind": "work",
+      "payload": 40,
+      "spent": 2469,
+      "stage": "GMRES"
+    },
+    {
+      "accepted": 4,
+      "cap": 127,
+      "kind": "resident",
+      "payload": 40,
+      "spent": 2469,
+      "stage": "GMRES"
+    },
+    {
+      "accepted": 6,
+      "cap": 8228,
+      "kind": "work",
+      "payload": 40,
+      "spent": 6565,
+      "stage": "Audit"
+    }
+  ]
+}

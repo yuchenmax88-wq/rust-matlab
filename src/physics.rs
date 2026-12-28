@@ -13,6 +13,10 @@ mod sparse_dc;
 mod stamped_be;
 mod switch;
 mod unified;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use unified::{
+    NativeDcErrorV1, NativeDcInputV1, NativeDcRankCodeV1, NativeDcReceiptV1, NativeDcStageV1,
+};
 
 use crate::{
     Result, Trace, Unit, Waveforms, identifier, limits, number, ode, report::quote, units::Kind,
@@ -1176,4 +1180,11 @@ pub fn check_canonical_result_pin(
 
 pub(crate) use unified::{
     BranchRead, FeedbackMode, FeedbackPlant, FeedbackProfile, FeedbackSensor,
+};
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) use unified::{
+    JacobianEntries, LinearPowerClass, Stamp, add as mna_add, check_jacobian_stamp,
+    native_linear_reading, native_linear_stamp, normalized_value, stamp_scale, stamp_sum,
+    upper_stamp_sum,
 };

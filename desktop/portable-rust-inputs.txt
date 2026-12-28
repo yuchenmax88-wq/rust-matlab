@@ -114,6 +114,7 @@ src/physics/unified.rs
 src/physics/unified/feedback.rs
 src/physics/unified/feedback/capture.rs
 src/physics/unified/historical_exp.rs
+src/physics/unified/native_dc.rs
 src/physics_cli.rs
 src/policy-reference-table.rs
 src/policy-reference-tests.rs
@@ -125,6 +126,7 @@ src/resource_context_v1.rs
 src/resource_context_v1/copy-patch-reference-tests.rs
 src/resource_context_v1/csc-reference-table.rs
 src/resource_context_v1/csc-reference-tests.rs
+src/resource_context_v1/dc1_resource_r.rs
 src/resource_context_v1/f64-reference-table.rs
 src/resource_context_v1/f64-reference-tests.rs
 src/resource_context_v1/index-csc-reference-model.rs
@@ -152,7 +154,13 @@ src/resource_context_v1/ledger_v1/group_native/context_analyze.rs
 src/resource_context_v1/ledger_v1/group_native/context_factor.rs
 src/resource_context_v1/ledger_v1/group_native/context_factor_resource_r.rs
 src/resource_context_v1/ledger_v1/group_native/context_gmres.rs
+src/resource_context_v1/ledger_v1/group_native/context_mna_compile.rs
+src/resource_context_v1/ledger_v1/group_native/context_mna_solve.rs
 src/resource_context_v1/ledger_v1/group_native/context_resource_r.rs
+src/resource_context_v1/ledger_v1/group_native/d1-cases.rs
+src/resource_context_v1/ledger_v1/group_native/d1_resource_r.rs
+src/resource_context_v1/ledger_v1/group_native/dc2-case-table.rs
+src/resource_context_v1/ledger_v1/group_native/dc2_resource_r.rs
 src/resource_context_v1/ledger_v1/group_native/gmres-case-table.rs
 src/resource_context_v1/ledger_v1/group_native/gmres_resource_r.rs
 src/resource_context_v1/ledger_v1/group_native/symbolic_group_reference_tests.rs

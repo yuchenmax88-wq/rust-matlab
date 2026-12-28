@@ -1,0 +1,200 @@
+{
+  "audit": [
+    {
+      "authorized": 1,
+      "cost": 1,
+      "stage": "Audit"
+    },
+    {
+      "authorized": 2,
+      "cost": 1,
+      "stage": "Audit"
+    },
+    {
+      "authorized": 3,
+      "cost": 1,
+      "stage": "Audit"
+    },
+    {
+      "authorized": 131,
+      "cost": 128,
+      "stage": "Audit"
+    },
+    {
+      "authorized": 259,
+      "cost": 128,
+      "stage": "Audit"
+    },
+    {
+      "authorized": 260,
+      "cost": 1,
+      "stage": "Audit"
+    },
+    {
+      "authorized": 261,
+      "cost": 1,
+      "stage": "Audit"
+    },
+    {
+      "authorized": 262,
+      "cost": 1,
+      "stage": "Audit"
+    },
+    {
+      "authorized": 263,
+      "cost": 1,
+      "stage": "Audit"
+    },
+    {
+      "authorized": 264,
+      "cost": 1,
+      "stage": "Audit"
+    }
+  ],
+  "cancel_sites": [
+    "entry",
+    "rank last materialization",
+    "rank before first action",
+    "rank after first authorization",
+    "after rank Parent drop",
+    "normalize last materialization",
+    "before internal commit",
+    "after internal commit",
+    "GMRES scratch materialization",
+    "GMRES before first action",
+    "GMRES after first authorization",
+    "audit last materialization",
+    "audit before first action",
+    "audit after first authorization",
+    "audit after residual scratch drop",
+    "physical before commit",
+    "physical after commit"
+  ],
+  "rank_normalize": [
+    {
+      "authorized": 2,
+      "cost": 2,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 4,
+      "cost": 2,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 5,
+      "cost": 1,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 7,
+      "cost": 2,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 8,
+      "cost": 1,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 9,
+      "cost": 1,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 25,
+      "cost": 16,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 41,
+      "cost": 16,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 42,
+      "cost": 1,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 43,
+      "cost": 1,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 44,
+      "cost": 1,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 45,
+      "cost": 1,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 46,
+      "cost": 1,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 47,
+      "cost": 1,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 48,
+      "cost": 1,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 49,
+      "cost": 1,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 50,
+      "cost": 1,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 51,
+      "cost": 1,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 52,
+      "cost": 1,
+      "stage": "Rank"
+    },
+    {
+      "authorized": 53,
+      "cost": 1,
+      "stage": "Normalize"
+    },
+    {
+      "authorized": 54,
+      "cost": 1,
+      "stage": "Normalize"
+    },
+    {
+      "authorized": 55,
+      "cost": 1,
+      "stage": "Normalize"
+    },
+    {
+      "authorized": 56,
+      "cost": 1,
+      "stage": "Normalize"
+    },
+    {
+      "authorized": 57,
+      "cost": 1,
+      "stage": "Normalize"
+    },
+    {
+      "authorized": 58,
+      "cost": 1,
+      "stage": "Normalize"
+    }
+  ]
+}

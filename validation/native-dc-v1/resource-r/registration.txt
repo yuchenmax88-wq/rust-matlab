@@ -1,0 +1,9 @@
+Copy dc1_resource_r.rs to src/resource_context_v1/dc1_resource_r.rs.
+Append to src/resource_context_v1/ledger_v1.rs:
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[path = "dc1_resource_r.rs"]
+mod dc1_resource_r;
+
+Add src/resource_context_v1/dc1_resource_r.rs to sorted desktop/portable-rust-inputs.txt.
+Run cargo test --locked --offline --release --lib --features runtime-scalable-value-experimental dc1_resource_public -- --nocapture --test-threads=1

@@ -714,6 +714,22 @@ jobs:
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test native_gmres_independent_v -- --nocapture --test-threads=1 --format terse > native-gmres-actual.log 2>&1 || { cat native-gmres-actual.log; exit 1; }
           cat native-gmres-actual.log
           python -I -B validation/native-gmres-v1/score.py native-gmres-actual.log
+          python -I -B validation/native-dc-reference-check.py
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib dc1_resource_public -- --test-threads=1
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib d1_resource_public -- --test-threads=1
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib dc2_resource_public -- --test-threads=1
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test native_linear_dc -- --test-threads=1
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test native_dc_compile -- --test-threads=1
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test native_dc_solve_v2 -- --test-threads=1
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test native_dc_compile_independent_v -- --test-threads=1
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test native_dc_independent_v -- --test-threads=1
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test native_dc_independent_v -- independent_exact_linear_dc --exact --nocapture --test-threads=1 --format terse > native_dc_independent_v-actual.log 2>&1 || { cat native_dc_independent_v-actual.log; exit 1; }
+          cat native_dc_independent_v-actual.log
+          python -I -B validation/native-dc-v1/score.py native_dc_independent_v-actual.log
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test native_dc_solve_independent_v -- --test-threads=1
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test native_dc_solve_independent_v -- independent_dynamic_mna --exact --nocapture --test-threads=1 --format terse > native_dc_solve_independent_v-actual.log 2>&1 || { cat native_dc_solve_independent_v-actual.log; exit 1; }
+          cat native_dc_solve_independent_v-actual.log
+          python -I -B validation/native-dc-solve-v2/score.py native_dc_solve_independent_v-actual.log
           if [[ "${{ matrix.os }}" == ubuntu-latest ]]; then
             cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib independent_43_literal_proc_cases
             cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib independent_hierarchy

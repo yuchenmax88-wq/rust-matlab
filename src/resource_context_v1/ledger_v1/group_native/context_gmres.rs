@@ -668,6 +668,17 @@ fn run(
     ))
 }
 
+#[allow(clippy::large_enum_variant)] // retain native error by value
+pub(crate) enum GmresCheckedFailure<X> {
+    Solve(GmresErrorV1),
+    Check(X),
+}
+impl<X> From<GmresErrorV1> for GmresCheckedFailure<X> {
+    fn from(error: GmresErrorV1) -> Self {
+        Self::Solve(error)
+    }
+}
+
 impl JobBudgetV1 {
     pub fn gmres_csc<'j>(
         &'j self,
@@ -676,6 +687,22 @@ impl JobBudgetV1 {
         p: GmresPolicyV1,
         cancel: &AtomicBool,
     ) -> A<(PinnedF64V1<'j>, GmresReceiptV1)> {
+        match self.gmres_csc_checked(matrix, rhs, p, cancel, |_| {
+            Ok::<_, std::convert::Infallible>(())
+        }) {
+            Ok((x, receipt, ())) => Ok((x, receipt)),
+            Err(GmresCheckedFailure::Solve(e)) => Err(e),
+            Err(GmresCheckedFailure::Check(never)) => match never {},
+        }
+    }
+    pub(crate) fn gmres_csc_checked<'j, T, X>(
+        &'j self,
+        matrix: &CanonicalCscViewV1<'_>,
+        rhs: &PinnedF64V1<'_>,
+        p: GmresPolicyV1,
+        cancel: &AtomicBool,
+        check: impl FnOnce(&[f64]) -> Result<T, X>,
+    ) -> Result<(PinnedF64V1<'j>, GmresReceiptV1, T), GmresCheckedFailure<X>> {
         let mut s = self
             .ctx
             .admission(cancel)
@@ -712,7 +739,7 @@ impl JobBudgetV1 {
             || !std::ptr::eq(values, matrix.values)
         {
             s.health = H::InvariantUnavailable;
-            return Err(bad(Op::Matrix, IC::Invariant));
+            return Err(bad(Op::Matrix, IC::Invariant).into());
         }
         let b = self
             .bind_source(&mut s, rhs.job, rhs.key, &rhs.owner.inner)
@@ -721,7 +748,7 @@ impl JobBudgetV1 {
         drop(s);
         let n = d.shape.rows;
         if n == 0 {
-            return Err(input(Op::Matrix, IC::Shape, Some(1), Some(0)));
+            return Err(input(Op::Matrix, IC::Shape, Some(1), Some(0)).into());
         }
         if d.shape.cols != n {
             return Err(input(
@@ -729,15 +756,11 @@ impl JobBudgetV1 {
                 IC::Shape,
                 Some(u128::from(n)),
                 Some(u128::from(d.shape.cols)),
-            ));
+            )
+            .into());
         }
         if b.len() as u128 != u128::from(n) {
-            return Err(input(
-                Op::Rhs,
-                IC::Length,
-                Some(n as u128),
-                Some(b.len() as u128),
-            ));
+            return Err(input(Op::Rhs, IC::Length, Some(n as u128), Some(b.len() as u128)).into());
         }
         policy(n, p)?;
         let (lengths, requested, floor) = layout(n, p.restart, d.nnz)?;
@@ -775,6 +798,10 @@ impl JobBudgetV1 {
         zero_vec(&mut c, x, lengths[0] as usize)?;
         zero_vec(&mut c, scratch, lengths[1] as usize)?;
         run(&mut c, self, Matrix { ptr, rows, values }, b, x, scratch, p)?;
+        // A domain may independently validate the private candidate. No
+        // physical output owner exists until this check succeeds and the
+        // regular final health/cancellation barrier and commit pass.
+        let checked = check(x).map_err(GmresCheckedFailure::Check)?;
         let progress = c.progress;
         let receipt_before = c.work.receipt();
         let actual_capacity_bytes = c.actual_capacity_bytes;
@@ -842,10 +869,20 @@ impl JobBudgetV1 {
                 },
             },
             receipt,
+            checked,
         ))
     }
 }
 
+// The arithmetic traversal has returned before a domain check runs.
+// This bound covers the retained private output/scratch control frame;
+// callback storage is accounted by the domain's own role proof.
+pub(super) const GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2: usize = size_of::<Draft<'static>>()
+    + size_of::<Meter<'static, 'static>>()
+    + size_of::<GmresPolicyV1>()
+    + size_of::<GmresErrorV1>()
+    + size_of::<NativeCscDescriptorV1>()
+    + size_of::<[usize; 24]>();
 pub const GMRES_METADATA_ROLES_V2: [usize; 3] = {
     let outer = size_of::<ContextInner>()
         + size_of::<JobBudgetV1>()
@@ -908,6 +945,70 @@ const _: () = {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn actual_physics_audit_refuses_before_gmres_commit() {
+        use crate::physics::{NativeDcErrorV1, Physics};
+        let cancel = AtomicBool::new(false);
+        let limits = ResourceLimitsV1 {
+            resident_bytes: 1_000_000,
+            work_credits: 1_000_000,
+            payload_bytes: 1_000_000,
+            disk_bytes: 0,
+            workers: 1,
+        };
+        let ctx = create_resource_context_v1(
+            ResourceRequestV1::ExplicitV1(limits),
+            LedgerSlotsV1 {
+                jobs: 2,
+                owners: 12,
+                reservations: 8,
+                pins: 12,
+                metadata_bytes: 1_000_000,
+            },
+            &cancel,
+        )
+        .unwrap();
+        let j = ctx.open_job(limits, &cancel).unwrap();
+        let model=Physics::parse("ruat-physics 2\ntime 1 ms 2 ms\nground G\nnode A\nvoltage Va A G 1 V\ncurrent Feed G A 1 A\nresistor R A G 1 ohm\n").unwrap();
+        let p = GmresPolicyV1 {
+            restart: 1,
+            max_iterations: 4,
+            relative_tolerance: 0.9,
+            absolute_tolerance: 0.,
+            orthogonality_tolerance: 1e-8,
+            breakdown_tolerance: 1e-14,
+            pivot_tolerance: 1e-14,
+        };
+        let hooks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let h = Arc::clone(&hooks);
+        TEST_PROBE.with(|q| {
+            *q.borrow_mut() = Some(Box::new(move |e| match e {
+                TestPoint::GmresBeforeCommit => {
+                    h.fetch_or(1, Ordering::Relaxed);
+                }
+                TestPoint::GmresAfterCommit => {
+                    h.fetch_or(2, Ordering::Relaxed);
+                }
+                TestPoint::GmresAfterRollback => {
+                    h.fetch_or(4, Ordering::Relaxed);
+                }
+                _ => {}
+            }))
+        });
+        let before = ctx.snapshot().unwrap();
+        let error = model
+            .solve_native_linear_dc_v1(&j, p, &cancel)
+            .err()
+            .unwrap();
+        TEST_PROBE.with(|q| *q.borrow_mut() = None);
+        assert!(matches!(error, NativeDcErrorV1::Audit(_)));
+        assert_eq!(hooks.load(Ordering::Relaxed), 4);
+        let after = ctx.snapshot().unwrap();
+        assert_eq!(after.committed_bytes, before.committed_bytes);
+        assert_eq!(after.pending_bytes, 0);
+        assert_eq!(after.accepted_allocations, before.accepted_allocations + 6);
+        assert_eq!(j.snapshot().unwrap().distinct_pins, 0);
+    }
     #[test]
     fn native_group_cancel_spare_cap_paid_core_and_postcommit_pointer() {
         let cancel = Arc::new(AtomicBool::new(false));
