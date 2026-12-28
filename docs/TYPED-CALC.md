@@ -90,7 +90,7 @@ this primary source bridge.
 The old `calc SCRIPT NEW_OUTPUT_DIR [INPUT.csv]` positional invocation and its
 CSV/.ruws export are not accepted by the new calculation command. Old syntax
 is reported as an error, never retried through Workspace. Existing project,
-exchange, resume, REPL, and offline historical-workspace routes still need
+exchange, resume, and offline historical-workspace routes still need
 the legacy Workspace carrier and will be migrated separately. Source save
 rather than evaluation remains available in Workbench. The specialized
 `runtime-experimental` commands remain typed-path engineering/verification
@@ -107,7 +107,7 @@ harnesses, not a second fallback calculator.
 输出 schema 3，`variables` 保存所有变量或指定结果，使用列主序 F64 的逐位十六进制
 编码；CSC 的 ptr/row 使用零基索引。错误返回结构化错误码、源码字节范围、实际内核
 启动次数，失败无部分变量。旧批处理输出目录/CSV 位置参数、旧脚本运算符与任意
-MATLAB 脚本不兼容，明确拒绝。项目/交换/恢复/REPL/离线历史工作区暂仍依赖旧载体。
+MATLAB 脚本不兼容，明确拒绝。项目/交换/恢复/离线历史工作区暂仍依赖旧载体。
 当前桥接仍受原有 typed runtime 工作与内存、输出上限约束；后续统一资源账本的
 千万级实际能力尚未自动接入此脚本入口，不宣称无上限、MATLAB 替代或性能优势。
 
@@ -236,3 +236,61 @@ NVDENSE1 文件，计算不经过 JSON 大数组，不复制完整结果。文�
 不覆盖原子硬链接公布完整文件；路径存在即拒绝，失败不公布部分
 结果，提交后不再因取消否认已完成文件。不声称任意磁盘容量、断电
 持久化或全部 MATLAB 功能。
+
+
+## Stateful primary typed REPL
+
+The default ruat repl uses the same primary dense typed parser, verified
+register IR, numeric VM and ordinary F64 Dense/view model as ruat calc.
+It no longer invokes the legacy Workspace interpreter. Each nonblank
+stdin line (LF or CRLF) is one atomic typed program; use semicolon-delimited
+assignments on one line. Successful requests return the last assigned
+binding as one compact schema 3 JSON record on stdout, plan dense-repl-v1;
+there is no prompt or banner. The source SHA is the exact framed request
+bytes without the line delimiter. An EOF-terminated final line is evaluated.
+
+    ruat repl --resident-bytes 8388608 --response-bytes 2097152
+
+Example input:
+
+    A=[1 2;3 4];
+    B=A;
+    A=cow_set_f64(A,1,1,9);
+    Y=gemm_f64(A,B);
+    :get B
+    :vars
+    :clear
+    :quit
+
+:get NAME returns one existing binding; :vars returns all current bindings;
+:clear returns an empty binding record and releases session references;
+:quit stops without another record. Blank lines are ignored. These control
+records use zero numeric work/kernel receipt (presentation is not numeric
+execution). Unsupported commands and failed compiler, execution, capacity,
+cancellation or response requests produce structured errors and do not
+replace any existing session binding. Subsequent requests can continue.
+Natural EOF or quit is process status 0; invalid startup usage or I/O
+delivery failure is status 2.
+
+The session maintains real immutable typed values: staged commits clone the
+binding map and Arc references, not numerical backing, and only publish
+after complete selected response generation. Aliases/contiguous views of
+the same actual Dense owner are charged once for physical retained resident
+capacity; explicit COW creates a distinct backing when needed. The existing
+logical payload estimate remains conservative. Startup resident and JSON
+response limits may be lowered; source lines are bounded at 128 KiB. This
+scope is the current bounded primary dense profile, not persistent native
+file-backed job/ledger sessions, general language/control flow, whole
+workspace persistence or total process RSS. Native input/streaming and
+named native GEMM remain available in calc; recovery/resume storage is a
+separate migration, not a compatibility fallback.
+
+### 中文：有状态的原生交互
+
+默认 repl 使用与 calc 相同的类型化解析器、IR、VM 和普通 F64
+不可变数据。每行原子执行，可在同一行分号分隔多条赋值，成功输出
+最后赋值的变量；:get NAME 查单个变量，:vars 查看全部，:clear
+清空，:quit 退出。失败、取消、资源或显示限制不会发布暂存结果，
+旧变量与别名继续可用；不会重跑历史脚本或回退旧 Workspace。
+当前为有限稠密交互范围，原生文件输入/流式结果和通用持久化工作区
+仍分别通过 calc 或后续迁移，不声称完整 MATLAB 语言。

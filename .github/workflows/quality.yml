@@ -53,3 +53,8 @@ jobs:
           python -I -B native-multi-reference-check/reference.py
           cmp native-multi-reference-check/reference.json validation/native-multi-gemm/reference.json
           python -I -B validation/native-multi-gemm/run.py "$binary"
+          mkdir -p native-repl-reference-check
+          cp validation/native-repl/reference.py native-repl-reference-check/
+          python -I -B native-repl-reference-check/reference.py
+          cmp native-repl-reference-check/reference.json validation/native-repl/reference.json
+          python -I -B validation/native-repl/run.py "$binary"

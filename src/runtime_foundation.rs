@@ -2499,3 +2499,6 @@ pub(crate) use views_runtime::native_calc::run_file as run_native_file_calc;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub(crate) use views_runtime::native_calc::run_named as run_native_named_calc;
+
+#[cfg(feature = "runtime-foundation-experimental")]
+pub use views_runtime::{TypedReplReply, TypedReplSession};

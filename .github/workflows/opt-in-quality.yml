@@ -690,6 +690,18 @@ jobs:
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib gemm_r2_resource_public
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib gemm_r3_resource_public
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib stream_resource_public
+          mkdir -p native-array-reference-check
+          cp validation/native-array-v1/reference.py native-array-reference-check/
+          python -I -B native-array-reference-check/reference.py
+          cmp native-array-reference-check/reference.json validation/native-array-v1/reference.json
+          cmp native-array-reference-check/table.rs tests/fixtures/native-array-v1/table.rs
+          python -I -B validation/native-array-resource-v1/reference.py > array-resource-reference.check.json
+          cmp array-resource-reference.check.json validation/native-array-resource-v1/reference.json
+          python -I -B validation/native-array-resource-v1/cancel-prefix-table.py > array-cancel-prefix.check.json
+          cmp array-cancel-prefix.check.json validation/native-array-resource-v1/cancel-prefix-table.json
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test native_array_independent_v
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib array_resource_public -- --nocapture --test-threads=1 > array-resource-actual.log
+          python -I -B validation/native-array-resource-v1/score-cancel.py array-resource-actual.log
           mkdir -p gmres-reference-check
           cp validation/native-gmres-v1/math-reference.py validation/native-gmres-v1/render.py gmres-reference-check/
           python -I -B gmres-reference-check/math-reference.py
@@ -698,7 +710,8 @@ jobs:
           cmp gmres-reference-check/table.rs tests/fixtures/native-gmres-v1/table.rs
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib gmres_resource_public
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test context_gmres
-          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test native_gmres_independent_v -- --nocapture > native-gmres-actual.log
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test native_gmres_independent_v -- --nocapture --test-threads=1 --format terse > native-gmres-actual.log 2>&1 || { cat native-gmres-actual.log; exit 1; }
+          cat native-gmres-actual.log
           python -I -B validation/native-gmres-v1/score.py native-gmres-actual.log
           if [[ "${{ matrix.os }}" == ubuntu-latest ]]; then
             cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib independent_43_literal_proc_cases

@@ -2697,6 +2697,33 @@ enum CscScanPhase {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
+    #[cfg(all(
+        test,
+        feature = "runtime-scalable-value-experimental",
+        feature = "runtime-foundation-experimental"
+    ))]
+    ArrayBeforeSpan {
+        span: NativeArraySpanV1,
+    },
+    #[cfg(all(
+        test,
+        feature = "runtime-scalable-value-experimental",
+        feature = "runtime-foundation-experimental"
+    ))]
+    ArrayAfterAuthorization {
+        span: NativeArraySpanV1,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(
+        test,
+        feature = "runtime-scalable-value-experimental",
+        feature = "runtime-foundation-experimental"
+    ))]
+    ArrayAfterSpan {
+        span: NativeArraySpanV1,
+    },
+
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     GmresBeforeNative {
         role: usize,
@@ -3685,3 +3712,18 @@ pub use group_native::{
     GMRES_METADATA_ROLES_V2, GmresErrorV1, GmresInputCodeV1, GmresNumericalCodeV1, GmresOperandV1,
     GmresPolicyFieldV1, GmresPolicyV1, GmresProgressV1, GmresReceiptV1,
 };
+
+#[cfg(all(
+    feature = "runtime-scalable-value-experimental",
+    feature = "runtime-foundation-experimental"
+))]
+mod array_native;
+#[cfg(all(
+    feature = "runtime-scalable-value-experimental",
+    feature = "runtime-foundation-experimental"
+))]
+pub use array_native::*;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[path = "ledger_v1/array_resource_r.rs"]
+mod array_resource_r;

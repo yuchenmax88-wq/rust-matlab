@@ -9,9 +9,13 @@ pub(crate) enum ViewReject {
     Layout,
     Overflow,
     Slice,
-    #[cfg(any(test, feature = "runtime-mixed-array-experimental"))]
+    #[cfg(any(
+        test,
+        feature = "runtime-mixed-array-experimental",
+        feature = "runtime-scalable-value-experimental"
+    ))]
     Permutation,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "runtime-scalable-value-experimental"))]
     Broadcast,
     Reshape,
     ResidentLimit,
@@ -91,6 +95,184 @@ fn extent(offset: u64, shape: Shape, strides: [i64; 8], backing_len: u64) -> VRe
     }
     Ok(())
 }
+/// Common allocation-free checked column-major layout for both legacy and
+/// genuinely resource-backed views. No backing handle or numeric access.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StridedLayout {
+    pub(crate) shape: Shape,
+    pub(crate) offset: u64,
+    pub(crate) strides: [i64; 8],
+}
+impl StridedLayout {
+    pub(crate) fn canonical(shape: Shape, backing_len: u64) -> VResult<Self> {
+        Self::checked(shape, 0, canonical_strides(shape)?, backing_len)
+    }
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub(crate) fn validate(&self, backing_len: u64) -> VResult<()> {
+        extent(self.offset, self.shape, self.strides, backing_len)
+    }
+    fn checked(
+        shape: Shape,
+        mut offset: u64,
+        mut strides: [i64; 8],
+        backing_len: u64,
+    ) -> VResult<Self> {
+        if shape.logical() == 0 {
+            offset = 0;
+            strides = [0; 8];
+        }
+        extent(offset, shape, strides, backing_len)?;
+        Ok(Self {
+            shape,
+            offset,
+            strides,
+        })
+    }
+    fn derive(
+        &self,
+        shape: Shape,
+        offset: u64,
+        strides: [i64; 8],
+        backing_len: u64,
+    ) -> VResult<Self> {
+        Self::checked(shape, offset, strides, backing_len)
+    }
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub(crate) fn linear_physical(&self, mut index: u64, backing_len: u64) -> VResult<u64> {
+        if index >= self.shape.logical() {
+            return Err(Reject::Index.into());
+        }
+        let mut coords = [0; 8];
+        for (axis, &d) in self.shape.axes().iter().enumerate() {
+            coords[axis] = index % d;
+            index /= d;
+        }
+        self.physical(&coords[..self.shape.axes().len()], backing_len)
+    }
+    #[cfg(any(
+        test,
+        feature = "runtime-mixed-array-experimental",
+        feature = "runtime-scalable-value-experimental"
+    ))]
+    pub(crate) fn permute(&self, order: &[usize], p: Policy, backing_len: u64) -> VResult<Self> {
+        let rank = self.shape.axes().len();
+        if order.len() != rank {
+            return Err(ViewReject::Permutation);
+        }
+        let (mut axes, mut ss, mut seen) = ([0; 8], [0; 8], [false; 8]);
+        for (i, &j) in order.iter().enumerate() {
+            if j >= rank || seen[j] {
+                return Err(ViewReject::Permutation);
+            }
+            seen[j] = true;
+            axes[i] = self.shape.axes()[j];
+            ss[i] = self.strides[j];
+        }
+        self.derive(Shape::new(&axes[..rank], p)?, self.offset, ss, backing_len)
+    }
+
+    pub(crate) fn slice(
+        &self,
+        axis: usize,
+        start: u64,
+        len: u64,
+        step: i64,
+        p: Policy,
+        backing_len: u64,
+    ) -> VResult<Self> {
+        let rank = self.shape.axes().len();
+        if axis >= rank || step == 0 {
+            return Err(ViewReject::Slice);
+        }
+        let dim = self.shape.axes()[axis];
+        if len == 0 {
+            if start > dim {
+                return Err(ViewReject::Slice);
+            }
+        } else {
+            let last = i128::from(start)
+                .checked_add(
+                    i128::from(len - 1)
+                        .checked_mul(i128::from(step))
+                        .ok_or(ViewReject::Overflow)?,
+                )
+                .ok_or(ViewReject::Overflow)?;
+            if start >= dim || last < 0 || last >= i128::from(dim) {
+                return Err(ViewReject::Slice);
+            }
+        }
+        let mut axes = [0; 8];
+        axes[..rank].copy_from_slice(self.shape.axes());
+        axes[axis] = len;
+        let shape = Shape::new(&axes[..rank], p)?;
+        if shape.logical() == 0 {
+            return self.derive(shape, 0, [0; 8], backing_len);
+        }
+        let delta = i128::from(start)
+            .checked_mul(i128::from(self.strides[axis]))
+            .ok_or(ViewReject::Overflow)?;
+        let off = i128::from(self.offset)
+            .checked_add(delta)
+            .ok_or(ViewReject::Overflow)?;
+        let mut ss = self.strides;
+        ss[axis] = ss[axis].checked_mul(step).ok_or(ViewReject::Overflow)?;
+        self.derive(
+            shape,
+            u64::try_from(off).map_err(|_| ViewReject::Layout)?,
+            ss,
+            backing_len,
+        )
+    }
+    #[cfg(any(test, feature = "runtime-scalable-value-experimental"))]
+    pub(crate) fn broadcast_to(&self, axes: &[u64], p: Policy, backing_len: u64) -> VResult<Self> {
+        if axes.len() != self.shape.axes().len() {
+            return Err(ViewReject::Broadcast);
+        }
+        let mut ss = self.strides;
+        for (i, (&old, &new)) in self.shape.axes().iter().zip(axes).enumerate() {
+            if old != new {
+                if old != 1 {
+                    return Err(ViewReject::Broadcast);
+                }
+                ss[i] = 0;
+            }
+        }
+        self.derive(Shape::new(axes, p)?, self.offset, ss, backing_len)
+    }
+
+    pub(crate) fn reshape(&self, axes: &[u64], p: Policy, backing_len: u64) -> VResult<Self> {
+        let shape = Shape::new(axes, p)?;
+        if shape.logical() != self.shape.logical() || self.strides != canonical_strides(self.shape)?
+        {
+            return Err(ViewReject::Reshape);
+        }
+        self.derive(shape, self.offset, canonical_strides(shape)?, backing_len)
+    }
+
+    pub(crate) fn physical(&self, coords: &[u64], backing_len: u64) -> VResult<u64> {
+        if coords.len() != self.shape.axes().len()
+            || self.shape.logical() == 0
+            || coords.iter().zip(self.shape.axes()).any(|(&i, &d)| i >= d)
+        {
+            return Err(Reject::Index.into());
+        }
+        let mut off = i128::from(self.offset);
+        for (&i, &s) in coords.iter().zip(&self.strides) {
+            off = off
+                .checked_add(
+                    i128::from(i)
+                        .checked_mul(i128::from(s))
+                        .ok_or(ViewReject::Overflow)?,
+                )
+                .ok_or(ViewReject::Overflow)?;
+        }
+        let off = u64::try_from(off).map_err(|_| ViewReject::Layout)?;
+        if off >= backing_len {
+            return Err(ViewReject::Layout);
+        }
+        Ok(off)
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct View {
     backing: Arc<Dense>,
@@ -148,7 +330,7 @@ impl View {
             return Err(ViewReject::Layout);
         }
         admit_resident(cap_bytes(&d)?, b)?;
-        let strides = canonical_strides(shape)?;
+        let strides = StridedLayout::canonical(shape, d.shape.logical())?.strides;
         Ok(Self {
             backing: Arc::new(d),
             shape,
@@ -160,12 +342,9 @@ impl View {
     fn derive(&self, shape: Shape, offset: u64, strides: [i64; 8], b: ViewBudget) -> VResult<Self> {
         let quote = dense_quote(shape, self.backing.dtype, b.value)?;
         admit_resident(cap_bytes(&self.backing)?, b)?;
-        let (offset, strides) = if shape.logical() == 0 {
-            (0, [0; 8])
-        } else {
-            (offset, strides)
-        };
-        extent(offset, shape, strides, self.backing.shape.logical())?;
+        let StridedLayout {
+            offset, strides, ..
+        } = StridedLayout::checked(shape, offset, strides, self.backing.shape.logical())?;
         Ok(Self {
             backing: Arc::clone(&self.backing),
             shape,
@@ -182,22 +361,19 @@ impl View {
     fn shares(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.backing, &other.backing)
     }
+    fn layout(&self) -> StridedLayout {
+        StridedLayout {
+            shape: self.shape,
+            offset: self.offset,
+            strides: self.strides,
+        }
+    }
     #[cfg(any(test, feature = "runtime-mixed-array-experimental"))]
     pub(super) fn permute(&self, order: &[usize], b: ViewBudget) -> VResult<Self> {
-        let rank = self.shape.axes().len();
-        if order.len() != rank {
-            return Err(ViewReject::Permutation);
-        }
-        let (mut axes, mut ss, mut seen) = ([0; 8], [0; 8], [false; 8]);
-        for (i, &j) in order.iter().enumerate() {
-            if j >= rank || seen[j] {
-                return Err(ViewReject::Permutation);
-            }
-            seen[j] = true;
-            axes[i] = self.shape.axes()[j];
-            ss[i] = self.strides[j];
-        }
-        self.derive(Shape::new(&axes[..rank], b.value)?, self.offset, ss, b)
+        let l = self
+            .layout()
+            .permute(order, b.value, self.backing.shape.logical())?;
+        self.derive(l.shape, l.offset, l.strides, b)
     }
     #[cfg(test)]
     fn transpose(&self, b: ViewBudget) -> VResult<Self> {
@@ -214,95 +390,31 @@ impl View {
         step: i64,
         b: ViewBudget,
     ) -> VResult<Self> {
-        let rank = self.shape.axes().len();
-        if axis >= rank || step == 0 {
-            return Err(ViewReject::Slice);
-        }
-        let dim = self.shape.axes()[axis];
-        if len == 0 {
-            if start > dim {
-                return Err(ViewReject::Slice);
-            }
-        } else {
-            let last = i128::from(start)
-                .checked_add(
-                    i128::from(len - 1)
-                        .checked_mul(i128::from(step))
-                        .ok_or(ViewReject::Overflow)?,
-                )
-                .ok_or(ViewReject::Overflow)?;
-            if start >= dim || last < 0 || last >= i128::from(dim) {
-                return Err(ViewReject::Slice);
-            }
-        }
-        let mut axes = [0; 8];
-        axes[..rank].copy_from_slice(self.shape.axes());
-        axes[axis] = len;
-        let shape = Shape::new(&axes[..rank], b.value)?;
-        if shape.logical() == 0 {
-            return self.derive(shape, 0, [0; 8], b);
-        }
-        let delta = i128::from(start)
-            .checked_mul(i128::from(self.strides[axis]))
-            .ok_or(ViewReject::Overflow)?;
-        let off = i128::from(self.offset)
-            .checked_add(delta)
-            .ok_or(ViewReject::Overflow)?;
-        let mut ss = self.strides;
-        ss[axis] = ss[axis].checked_mul(step).ok_or(ViewReject::Overflow)?;
-        self.derive(
-            shape,
-            u64::try_from(off).map_err(|_| ViewReject::Layout)?,
-            ss,
-            b,
-        )
+        let l = self.layout().slice(
+            axis,
+            start,
+            len,
+            step,
+            b.value,
+            self.backing.shape.logical(),
+        )?;
+        self.derive(l.shape, l.offset, l.strides, b)
     }
     #[cfg(test)]
     fn broadcast_to(&self, axes: &[u64], b: ViewBudget) -> VResult<Self> {
-        if axes.len() != self.shape.axes().len() {
-            return Err(ViewReject::Broadcast);
-        }
-        let mut ss = self.strides;
-        for (i, (&old, &new)) in self.shape.axes().iter().zip(axes).enumerate() {
-            if old != new {
-                if old != 1 {
-                    return Err(ViewReject::Broadcast);
-                }
-                ss[i] = 0;
-            }
-        }
-        self.derive(Shape::new(axes, b.value)?, self.offset, ss, b)
+        let l = self
+            .layout()
+            .broadcast_to(axes, b.value, self.backing.shape.logical())?;
+        self.derive(l.shape, l.offset, l.strides, b)
     }
     pub(crate) fn reshape(&self, axes: &[u64], b: ViewBudget) -> VResult<Self> {
-        let shape = Shape::new(axes, b.value)?;
-        if shape.logical() != self.shape.logical() || self.strides != canonical_strides(self.shape)?
-        {
-            return Err(ViewReject::Reshape);
-        }
-        self.derive(shape, self.offset, canonical_strides(shape)?, b)
+        let l = self
+            .layout()
+            .reshape(axes, b.value, self.backing.shape.logical())?;
+        self.derive(l.shape, l.offset, l.strides, b)
     }
     fn physical(&self, coords: &[u64]) -> VResult<u64> {
-        if coords.len() != self.shape.axes().len()
-            || self.shape.logical() == 0
-            || coords.iter().zip(self.shape.axes()).any(|(&i, &d)| i >= d)
-        {
-            return Err(Reject::Index.into());
-        }
-        let mut off = i128::from(self.offset);
-        for (&i, &s) in coords.iter().zip(&self.strides) {
-            off = off
-                .checked_add(
-                    i128::from(i)
-                        .checked_mul(i128::from(s))
-                        .ok_or(ViewReject::Overflow)?,
-                )
-                .ok_or(ViewReject::Overflow)?;
-        }
-        let off = u64::try_from(off).map_err(|_| ViewReject::Layout)?;
-        if off >= self.backing.shape.logical() {
-            return Err(ViewReject::Layout);
-        }
-        Ok(off)
+        self.layout().physical(coords, self.backing.shape.logical())
     }
     #[cfg(test)]
     fn word_offset(&self, coords: &[u64], plane: u64) -> VResult<u64> {
@@ -466,8 +578,10 @@ impl ViewReject {
             Self::Overflow => Reject::PayloadOverflow,
             Self::ResidentLimit => Reject::PayloadLimit,
             Self::Layout | Self::Slice | Self::Reshape => Reject::LegacyShape,
-            #[cfg(test)]
-            Self::Permutation | Self::Broadcast => Reject::LegacyShape, #[cfg(all(not(test), feature="runtime-mixed-array-experimental"))] Self::Permutation=>Reject::LegacyShape,
+            #[cfg(any(test, feature="runtime-scalable-value-experimental"))]
+            Self::Broadcast => Reject::LegacyShape,
+            #[cfg(any(test, feature="runtime-mixed-array-experimental", feature="runtime-scalable-value-experimental"))]
+            Self::Permutation => Reject::LegacyShape,
         }
     }
 }
@@ -488,8 +602,7 @@ impl View {
             return Err(ViewReject::Layout);
         }
         admit_resident(cap_bytes(&backing)?, b)?;
-        let strides = canonical_strides(shape)?;
-        extent(0, shape, strides, backing.shape.logical())?;
+        let strides = StridedLayout::canonical(shape, backing.shape.logical())?.strides;
         Ok(Self {
             backing,
             shape,

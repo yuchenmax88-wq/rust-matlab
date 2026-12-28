@@ -521,7 +521,7 @@ impl Dense {
         })
     }
     /// Transfer a genuine tracked finite owner into existing Dense metadata.
-    /// The host establishes the rank-two shape/length proof before invoking
+    /// The host establishes the checked shape/length proof before invoking
     /// this path; the resource kernel preserves that count on successful output.
     #[cfg(all(
         feature = "runtime-scalable-value-experimental",
@@ -531,7 +531,6 @@ impl Dense {
         shape: Shape,
         owner: crate::resource_context_v1::ledger_v1::TrackedF64V1,
     ) -> Self {
-        assert_eq!(shape.axes().len(), 2, "tracked dense rank proof");
         assert_eq!(shape.logical(), owner.len(), "tracked dense length proof");
         let payload_bytes = shape
             .logical()

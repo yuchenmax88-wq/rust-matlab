@@ -149,9 +149,22 @@ fn descriptor(
 }
 
 impl NativeDenseHandleV1 {
+    pub(super) fn from_native_array_dense(backing: Dense) -> Self {
+        Self(backing)
+    }
+    /// Retain the same genuine native owner in the shared checked N-D layout.
+    pub fn as_array(&self) -> super::native_array_v1::NativeArrayHandleV1 {
+        super::native_array_v1::NativeArrayHandleV1::from_dense(&self.0)
+    }
     pub(in crate::runtime_foundation) fn from_value(value: &Value) -> R<Self> {
         match value {
-            Value::Dense(d) if d.tracked_f64_owner().is_some() => Ok(Self((**d).clone())),
+            Value::Dense(d)
+                if d.shape().axes().len() == 2
+                    && d.shape().logical() != 0
+                    && d.tracked_f64_owner().is_some() =>
+            {
+                Ok(Self((**d).clone()))
+            }
             _ => Err(NativeDenseErrorV1::Invariant),
         }
     }

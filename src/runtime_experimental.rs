@@ -243,3 +243,6 @@ pub fn calc_json(
         cancel,
     )
 }
+
+/// Stateful primary typed session; no legacy Workspace evaluator.
+pub use crate::runtime_foundation::{TypedReplReply, TypedReplSession};

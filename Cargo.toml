@@ -158,3 +158,19 @@ required-features = ["runtime-scalable-value-experimental"]
 [[example]]
 name = "gemm_r3_preflight"
 required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "native_array_independent_v"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[example]]
+name = "native_array_bridge"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "native_gmres_large_v"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "native_gmres_independent_v"
+required-features = ["runtime-scalable-value-experimental"]

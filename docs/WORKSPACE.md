@@ -16,7 +16,7 @@ cargo run --locked --offline --release -- run data/catalog.tsv projects/rc.ruat 
 
 ## 三种入口
 
-- 命令行交互用 `cargo run --offline -- repl`。逐行输入脚本，分号抑制回显，未赋名的结果保存在 ans。用 :vars 查看变量，:history 查看本次会话成功执行的命令，:clear 清空变量和历史，:quit 退出。历史上限 100 条及 256 KiB。某行计算失败会回滚该行内的所有赋值。
+- 开发版命令行交互 repl 已迁移至同一类型化 calc 运行时，不再使用本文旧 Workspace 解释器。参阅 [有状态类型化 REPL](TYPED-CALC.md#stateful-primary-typed-repl)。
 - **历史批处理接口（已被主入口移除）**原用 `ruat calc SCRIPT.m [NEW_OUTPUT_DIR [INPUT.csv]]`。指定无表头数值 CSV 时，脚本可用 data(:,1) 访问第一列。每次都新建工作区。成功时退出码 0，标准输出 JSON 的 status 为 computed，只表示完成了计算。失败时退出码 2，status 为 error。若给了输出目录，会为每个变量生成 CSV，索引前缀防止 Windows 大小写文件名冲突。每个导出的实部/虚部 CSV 都能按同一条命令的 4 MiB 输入限制重读：若原十进制文本能放下则逐字保留，否则用可逐位还原的科学计数法，不减少精度或采样点。workspace.json 中的 data 按行存储，脚本中的线性索引按列计算。
 - 离线工作区由 Rust 内核编译到 WebAssembly，HTML、CSS 和 JavaScript 负责交互及绘图。运行下面两条命令后在浏览器打开 target/RUAT.html。首次安装目标平台需要可用的 Rust 下载源。生成后可离线复制使用，不依赖后台服务。也可在单独的设备上打开文件。
 

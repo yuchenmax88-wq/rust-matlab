@@ -3,7 +3,7 @@ use ruat::runtime_experimental::{Diagnostic, run_branch_json, run_cow_json, run_
 use std::{
     ffi::OsString,
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, BufRead, Read, Write},
     path::Path,
     sync::atomic::AtomicBool,
 };
@@ -331,4 +331,132 @@ pub(super) fn emit_calc(result: Result<String, ruat::runtime_experimental::CalcD
         return 2;
     }
     status
+}
+
+enum ReplFrame {
+    Line,
+    Oversized,
+    Eof,
+}
+
+/// One bounded line. Oversized input is discarded through the next physical
+/// LF so the following independent request can recover; memory never grows
+/// with the discarded suffix.
+fn read_repl_frame(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<ReplFrame> {
+    line.clear();
+    let mut oversized = false;
+    let mut any = false;
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            if !any {
+                return Ok(ReplFrame::Eof);
+            }
+            return Ok(if oversized || line.len() > MAX_SOURCE {
+                ReplFrame::Oversized
+            } else {
+                ReplFrame::Line
+            });
+        }
+        let newline = available.iter().position(|b| *b == b'\n');
+        let n = newline.unwrap_or(available.len());
+        any = true;
+        if !oversized {
+            if line
+                .len()
+                .checked_add(n)
+                .is_some_and(|len| len <= MAX_SOURCE + 1)
+            {
+                line.extend_from_slice(&available[..n]);
+            } else {
+                oversized = true;
+                line.clear();
+            }
+        }
+        reader.consume(n + usize::from(newline.is_some()));
+        if newline.is_some() {
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            return Ok(if oversized || line.len() > MAX_SOURCE {
+                ReplFrame::Oversized
+            } else {
+                ReplFrame::Line
+            });
+        }
+    }
+}
+fn repl_limits(
+    args: &[OsString],
+) -> Result<(u64, usize), ruat::runtime_experimental::CalcDiagnostic> {
+    use ruat::runtime_experimental::CalcDiagnostic;
+    let usage = || CalcDiagnostic::new("R_CLI_USAGE", "cli");
+    let mut resident = None;
+    let mut response = None;
+    for pair in args.chunks(2) {
+        let [flag, value] = pair else {
+            return Err(usage());
+        };
+        let s = value.to_str().ok_or_else(usage)?;
+        if s.is_empty()
+            || !s.bytes().all(|b| b.is_ascii_digit())
+            || s.len() > 1 && s.starts_with('0')
+        {
+            return Err(usage());
+        }
+        let n = s.parse::<u64>().map_err(|_| usage())?;
+        if flag == "--resident-bytes" && resident.is_none() && n <= 8388608 {
+            resident = Some(n);
+        } else if flag == "--response-bytes" && response.is_none() && (512..=2097152).contains(&n) {
+            response = Some(n as usize);
+        } else {
+            return Err(usage());
+        }
+    }
+    Ok((resident.unwrap_or(8388608), response.unwrap_or(2097152)))
+}
+fn write_repl_record(out: &mut impl Write, record: &str) -> io::Result<()> {
+    out.write_all(record.as_bytes())?;
+    out.write_all(b"\n")?;
+    out.flush()
+}
+pub(super) fn repl_execute(args: &[OsString]) -> u8 {
+    use ruat::runtime_experimental::{CalcDiagnostic, TypedReplReply, TypedReplSession};
+    let mut session = match repl_limits(args)
+        .and_then(|(resident, response)| TypedReplSession::new(resident, response))
+    {
+        Ok(session) => session,
+        Err(e) => return emit_calc(Err(e)),
+    };
+    let mut line = Vec::new();
+    if line.try_reserve_exact(MAX_SOURCE + 1).is_err() {
+        return emit_calc(Err(CalcDiagnostic::new("R_REPL_IO", "repl")));
+    }
+    let cancel = AtomicBool::new(false);
+    let mut input = io::stdin().lock();
+    let mut out = io::stdout().lock();
+    loop {
+        let result = match read_repl_frame(&mut input, &mut line) {
+            Ok(ReplFrame::Eof) => return 0,
+            Ok(ReplFrame::Oversized) => Err(CalcDiagnostic::new("R_SOURCE", "compile")),
+            Ok(ReplFrame::Line) => match std::str::from_utf8(&line) {
+                Ok(source) => session.submit(source, &cancel),
+                Err(_) => Err(CalcDiagnostic::new("R_SOURCE", "compile")),
+            },
+            Err(_) => {
+                let _ =
+                    write_repl_record(&mut out, &CalcDiagnostic::new("R_REPL_IO", "repl").json());
+                return 2;
+            }
+        };
+        let record = match result {
+            Ok(TypedReplReply::Ignore) => continue,
+            Ok(TypedReplReply::Quit) => return 0,
+            Ok(TypedReplReply::Record(s)) => s,
+            Err(e) => e.json(),
+        };
+        if write_repl_record(&mut out, &record).is_err() {
+            return 2;
+        }
+    }
 }

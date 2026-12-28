@@ -101,3 +101,9 @@ MNA assembly/DAE engine, preconditioned GMRES, or MATLAB equivalence.
 640,000,064 字节，实际进程最大 RSS 626,668 KiB，求解2.419秒，
 子进程总耗时3.208秒。以上为独立 Linux 单次受监管合成验证，
 不能外推为任意千万阶系统收敛、通用 MNA/DAE 或 MATLAB 性能对比。
+
+### CI transcript integrity / CI 输出完整性
+
+The previous Windows opt-in scorer lacked one expected GMRES label; original raw transcript was unavailable, so presentation interleaving is a plausible explanation, not a proven diagnosis. Current capture is explicitly serial with terse libtest formatting and prints the complete transcript, including on test failure. Local current Linux replay of the actual integrated test executable demonstrated ordinary serial formatting prefixes its first record (not a numerical failure), while serial terse formatting retained all 14 expected records: 11 successful and 3 refusal, exact rational residual scoring unchanged (maximum relative 2.8293500236823584e-11). The current official optimized Linux test target also passed both tests with this invocation and the unchanged scorer recovered all 14 labels. The two GMRES independent test targets explicitly require the scalable feature, correcting no-default all-target compilation without suppressing feature-on tests. Windows gate remains pending fresh CI; no inferred Windows success.
+
+此前 Windows 可选门禁独立评分少一标签；原始日志未保留，输出交错为可能原因而非确证；现改为显式单测试线程、terse 输出并完整打印，失败也保留日志。不改独立数学评分和用例。本地当前实际 Linux 串行缺省格式会在首记录前缀测试名，串行 terse 完整保留14条（11成功/3拒绝），最大独立有理相对残差2.8293500236823584e-11。当前官方优化 Linux 专项同一命令2/2通过、评分完整14条。两项独立 GMRES 测试目标明确要求 scalable 特性；修复无默认特性全目标编译，不屏蔽特性开启测试。Windows 等待实际重新门禁，不宣称已通过。

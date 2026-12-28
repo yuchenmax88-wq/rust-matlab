@@ -61,24 +61,7 @@ pub(crate) fn run_primary_calc(
         (session, receipt, digest, "sparse-v1")
     } else {
         let mut base = Session::default();
-        let p =
-            compile_views_version(source, &base, limits, 5).map_err(|f| failure(f, "compile"))?;
-        // Dense primary execution intentionally admits the ordinary native
-        // operations, not the unrelated legacy CSC adapter or certified GEMM.
-        if let Some(i) = p.linear.inst.iter().find(|i| {
-            !matches!(
-                &i.op,
-                Op::CowSet(..)
-                    | Op::Input(_)
-                    | Op::Literal(_)
-                    | Op::Flatten(_)
-                    | Op::Column(..)
-                    | Op::Scalar(..)
-                    | Op::GemmF64 { .. }
-            )
-        }) {
-            return Err(failure(err("R_PLAN_PROFILE", i.span), "compile"));
-        }
+        let p = compile_primary_dense(source, &base, limits)?;
         if result.is_some_and(|name| !p.linear.binds.iter().any(|(n, _)| n == name)) {
             return Err(error("R5_RESULT_NAME", "compile", 0));
         }
@@ -97,6 +80,26 @@ pub(crate) fn run_primary_calc(
         max_components,
         cancel,
     )
+}
+fn compile_primary_dense(source: &str, base: &Session, limits: ViewLimits) -> O<ViewPlan> {
+    let p = compile_views_version(source, base, limits, 5).map_err(|f| failure(f, "compile"))?;
+    // Dense primary execution intentionally admits the ordinary native
+    // operations, not the unrelated legacy CSC adapter or certified GEMM.
+    if let Some(i) = p.linear.inst.iter().find(|i| {
+        !matches!(
+            &i.op,
+            Op::CowSet(..)
+                | Op::Input(_)
+                | Op::Literal(_)
+                | Op::Flatten(_)
+                | Op::Column(..)
+                | Op::Scalar(..)
+                | Op::GemmF64 { .. }
+        )
+    }) {
+        return Err(failure(err("R_PLAN_PROFILE", i.span), "compile"));
+    }
+    Ok(p)
 }
 #[allow(clippy::too_many_arguments)]
 fn serialize(
@@ -282,3 +285,6 @@ fn serialize(
     ensure_running(cancel, k)?;
     Ok(j.text)
 }
+
+mod repl;
+pub use repl::{TypedReplReply, TypedReplSession};

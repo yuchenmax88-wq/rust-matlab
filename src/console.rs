@@ -3,7 +3,7 @@ use ruat::{Matrix, Result, Workspace};
 use std::{
     ffi::OsString,
     fs,
-    io::{self, BufRead, Write},
+    io::{self, Write},
     path::Path,
 };
 
@@ -147,42 +147,6 @@ fn save_export(
         });
     }
     Ok(())
-}
-
-pub fn repl() -> Result<u8> {
-    let mut w = Workspace::default();
-    let mut lines = io::stdin().lock().lines();
-    println!("RUAT    :vars    :history    :clear    :quit");
-    loop {
-        print!(">> ");
-        io::stdout().flush().map_err(|e| e.to_string())?;
-        let Some(line) = lines.next() else { break };
-        let line = line.map_err(|e| e.to_string())?;
-        match line.trim() {
-            "" => continue,
-            ":quit" => break,
-            ":clear" => w = Workspace::default(),
-            ":vars" => {
-                for (name, m) in w.variables() {
-                    println!("{name}  {:?}", m.dims())
-                }
-            }
-            ":history" => {
-                for row in w.history() {
-                    println!("{row}")
-                }
-            }
-            cmd => match w.eval(cmd) {
-                Ok(values) => {
-                    for s in values {
-                        println!("{s}")
-                    }
-                }
-                Err(e) => eprintln!("{e}"),
-            },
-        }
-    }
-    Ok(0)
 }
 
 #[cfg(test)]

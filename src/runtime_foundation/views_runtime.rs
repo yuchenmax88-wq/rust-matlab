@@ -13,6 +13,8 @@ mod primary_calc;
 mod region_execution;
 #[cfg(feature = "runtime-foundation-experimental")]
 pub(crate) use primary_calc::run_primary_calc;
+#[cfg(feature = "runtime-foundation-experimental")]
+pub use primary_calc::{TypedReplReply, TypedReplSession};
 #[derive(Clone, Copy, Debug)]
 struct ViewLimits {
     legacy: Limits,
@@ -200,9 +202,17 @@ fn finish_view_plan(version: u32, linear: Plan, guards: Vec<InputGuard>) -> View
     let mut adapter_peak = 0u64;
     let mut extra_work = 0u64;
     let mut bounds = Vec::with_capacity(q.inst.len());
+    // Input names and contiguous views can refer to the same physical
+    // immutable Dense backing. Charge genuine distinct live owners, not
+    // the number of aliases. This does not change logical payload quotes.
+    let mut seen:Vec<&Value>=Vec::with_capacity(actual.len());
     for g in &actual {
         if let Some(b) = g.backing {
-            retained = checked_add(retained, b.capacity, ROOT)?;
+            let v=base.bindings.get(&g.name).ok_or(err("R3_BACKING_SIGNATURE",ROOT))?.as_ref();
+            if !seen.iter().any(|old|v.shares_dense_backing(old)){
+                retained=checked_add(retained,b.capacity,ROOT)?;
+                seen.push(v);
+            }
         }
     }
     for ins in &q.inst {

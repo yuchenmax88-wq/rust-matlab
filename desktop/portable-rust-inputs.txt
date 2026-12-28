@@ -130,6 +130,8 @@ src/resource_context_v1/f64-reference-tests.rs
 src/resource_context_v1/index-csc-reference-model.rs
 src/resource_context_v1/ledger-reference-tests.rs
 src/resource_context_v1/ledger_v1.rs
+src/resource_context_v1/ledger_v1/array_native.rs
+src/resource_context_v1/ledger_v1/array_resource_r.rs
 src/resource_context_v1/ledger_v1/case-table.rs
 src/resource_context_v1/ledger_v1/context_solve.rs
 src/resource_context_v1/ledger_v1/context_solve_resource_r.rs
@@ -223,6 +225,7 @@ src/runtime_foundation/views_runtime/host/mixed/runtime/observation.rs
 src/runtime_foundation/views_runtime/host/mixed/runtime/observation_tests.rs
 src/runtime_foundation/views_runtime/host/mixed/sealed.rs
 src/runtime_foundation/views_runtime/host/mixed/sealed/tests.rs
+src/runtime_foundation/views_runtime/host/native_array.rs
 src/runtime_foundation/views_runtime/host/native_dense.rs
 src/runtime_foundation/views_runtime/host/qr_v1.rs
 src/runtime_foundation/views_runtime/host/qr_v1/public_reference_table.inc.rs
@@ -257,6 +260,7 @@ src/runtime_foundation/views_runtime/native_calc.rs
 src/runtime_foundation/views_runtime/native_calc/stream_output.rs
 src/runtime_foundation/views_runtime/native_calc/stream_resource_r.rs
 src/runtime_foundation/views_runtime/primary_calc.rs
+src/runtime_foundation/views_runtime/primary_calc/repl.rs
 src/runtime_foundation/views_runtime/region_execution.rs
 src/runtime_foundation/views_runtime/sparse_runtime.rs
 src/signal.rs
