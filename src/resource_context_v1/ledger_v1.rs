@@ -1,7 +1,7 @@
 //! Experimental shared bounded resource ledger and immutable byte carrier.
 use super::{
-    ResolvedResourcePolicyV1, ResourceLimitsV1, ResourcePolicyErrorV1, ResourceRequestV1,
-    resolve_resource_policy_v1,
+    EnvironmentFactsV1, ResolvedResourcePolicyV1, ResourceLimitsV1, ResourcePolicyErrorV1,
+    ResourceProfileV1, ResourceRequestV1, resolve_resource_policy_v1,
 };
 use std::mem::size_of;
 use std::sync::{
@@ -147,6 +147,124 @@ pub struct AllocationReceiptV1 {
     pub initialized_bytes: u64,
     pub work_credits: u128,
 }
+/// Context-local observation sequence; caller IDs are opaque, not timestamps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResourceObservationEpochV1 {
+    pub sequence: u64,
+    pub observation_id: Option<u64>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResourceObservationSnapshotV1 {
+    pub epoch: ResourceObservationEpochV1,
+    pub policy: ResolvedResourcePolicyV1,
+    pub ledger: ResourceContextSnapshotV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceObservationErrorCodeV1 {
+    Cancelled,
+    Unavailable,
+    UnsupportedProfile,
+    Busy,
+    StaleObservation,
+    Policy,
+    Overflow,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResourceObservationErrorV1 {
+    pub code: ResourceObservationErrorCodeV1,
+    pub current_observation_id: Option<u64>,
+    pub supplied_observation_id: Option<u64>,
+    pub policy_error: Option<ResourcePolicyErrorV1>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResourceObservationRefreshReceiptV1 {
+    pub previous_epoch: ResourceObservationEpochV1,
+    pub current: ResourceObservationSnapshotV1,
+    pub previous_pressure_unknown: bool,
+}
+fn observation_error(
+    code: ResourceObservationErrorCodeV1,
+    current_observation_id: Option<u64>,
+    supplied_observation_id: Option<u64>,
+) -> ResourceObservationErrorV1 {
+    ResourceObservationErrorV1 {
+        code,
+        current_observation_id,
+        supplied_observation_id,
+        policy_error: None,
+    }
+}
+
+/// A logical range of bytes, with a zero-based offset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ByteRangeV1 {
+    pub offset: u64,
+    pub len: u64,
+}
+
+/// A repeated scalar patch, relative to the materialized output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScalarBytePatchV1 {
+    pub offset: u64,
+    pub len: u64,
+    pub value: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyPatchInputOperandV1 {
+    Source,
+    Destination,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyPatchInputCodeV1 {
+    ForeignContext,
+    WrongJob,
+    Range,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CopyPatchInputErrorV1 {
+    pub operand: CopyPatchInputOperandV1,
+    pub code: CopyPatchInputCodeV1,
+    pub need: Option<u128>,
+    pub cap: Option<u128>,
+    pub requested_capacity: u64,
+    pub actual_capacity: Option<u64>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyPatchErrorV1 {
+    Ledger(ResourceLedgerErrorV1),
+    Input(CopyPatchInputErrorV1),
+}
+
+fn copy_input(
+    operand: CopyPatchInputOperandV1,
+    code: CopyPatchInputCodeV1,
+    requested_capacity: u64,
+    need: Option<u128>,
+    cap: Option<u128>,
+) -> CopyPatchErrorV1 {
+    CopyPatchErrorV1::Input(CopyPatchInputErrorV1 {
+        operand,
+        code,
+        need,
+        cap,
+        requested_capacity,
+        actual_capacity: None,
+    })
+}
+
+struct PreparedCopyPatch<'a> {
+    source: &'a [u8],
+    source_offset: usize,
+    patch_offset: u64,
+    patch_len: u64,
+    value: u8,
+}
+enum AllocationStrategy<'a> {
+    Zero,
+    CopyPatch(PreparedCopyPatch<'a>),
+}
+
 type E = ResourceLedgerErrorV1;
 type R<T> = Result<T, E>;
 use ResourceLedgerCodeV1 as C;
@@ -321,6 +439,8 @@ struct PinEntry {
     live: bool,
 }
 struct LedgerState {
+    active_policy: ResolvedResourcePolicyV1,
+    observation_sequence: u64,
     jobs: Vec<Slot<JobEntry>>,
     owners: Vec<Slot<OwnerEntry>>,
     reservations: Vec<Slot<ReservationEntry>>,
@@ -408,6 +528,35 @@ const _: () = assert!(
         + size_of::<AllocationReceiptV1>()
         + size_of::<Vec<u8>>() * 5
         + size_of::<usize>() * 16
+        + size_of::<AllocationStrategy<'static>>()
+        + size_of::<PreparedCopyPatch<'static>>() * 2
+        + size_of::<ByteRangeV1>()
+        + size_of::<ScalarBytePatchV1>()
+        + size_of::<CopyPatchErrorV1>() * 2
+        + size_of::<u128>() * 4
+        + size_of::<[usize; 8]>()
+        <= SHELL_BYTES as usize
+);
+// Refresh is quiescent: no allocation/copy transaction or pending owner
+// exists concurrently in the same context. Count the context plus the active
+// refresh frame, resolver request/results, complete receipt and snapshots,
+// diagnostics, scalar scan variables and context control overhead.
+const _: () = assert!(
+    size_of::<ContextInner>()
+        + size_of::<ResourceContextV1>()
+        + size_of::<EnvironmentFactsV1>() * 2
+        + size_of::<ResourceRequestV1>()
+        + size_of::<ResolvedResourcePolicyV1>() * 3
+        + size_of::<super::AdaptiveResolutionV1>()
+        + size_of::<ResourceObservationEpochV1>() * 2
+        + size_of::<ResourceContextSnapshotV1>()
+        + size_of::<ResourceObservationSnapshotV1>()
+        + size_of::<ResourceObservationRefreshReceiptV1>()
+        + size_of::<ResourceObservationErrorV1>() * 3
+        + size_of::<ResourcePolicyErrorV1>()
+        + size_of::<OwnerEntry>()
+        + size_of::<u128>() * 2
+        + size_of::<[usize; 24]>()
         <= SHELL_BYTES as usize
 );
 fn table_quote<T>(n: u32) -> R<u64> {
@@ -586,6 +735,8 @@ pub fn create_resource_context_v1(
     let inner = Arc::new(ContextInner {
         quote,
         state: Mutex::new(LedgerState {
+            active_policy: quote.policy,
+            observation_sequence: 0,
             jobs,
             owners,
             reservations,
@@ -640,6 +791,12 @@ impl ContextInner {
     }
 }
 impl LedgerState {
+    fn observation_epoch(&self) -> ResourceObservationEpochV1 {
+        ResourceObservationEpochV1 {
+            sequence: self.observation_sequence,
+            observation_id: self.active_policy.adaptive.map(|a| a.facts.observation_id),
+        }
+    }
     fn job(&self, key: Key) -> R<JobEntry> {
         let e = item(&self.jobs, key).ok_or_else(|| error(C::StaleToken))?;
         if e.closed {
@@ -715,14 +872,21 @@ impl LedgerState {
     }
 }
 impl ResourceContextV1 {
+    /// Returns the original creation policy, which never changes.
+    /// Use current_policy or snapshot_observation_v1 after a refresh.
     pub fn policy(&self) -> ResolvedResourcePolicyV1 {
         self.inner.quote.policy
     }
     pub fn metadata_quote(&self) -> LedgerMetadataQuoteV1 {
         self.inner.quote.metadata
     }
+    /// Untagged compatibility snapshot; do not compare observed counters
+    /// across refreshes without their observation epoch.
     pub fn snapshot(&self) -> R<ResourceContextSnapshotV1> {
         let s = self.inner.diagnostic()?;
+        Ok(self.snapshot_locked(&s))
+    }
+    fn snapshot_locked(&self, s: &LedgerState) -> ResourceContextSnapshotV1 {
         let (live_job_slots, retired_jobs) = count(&s.jobs);
         let leaked_jobs = s
             .jobs
@@ -732,7 +896,7 @@ impl ResourceContextV1 {
         let (live_owners, retired_owners) = count(&s.owners);
         let (live_reservations, retired_reservations) = count(&s.reservations);
         let (live_pin_slots, retired_pins) = count(&s.pins);
-        Ok(ResourceContextSnapshotV1 {
+        ResourceContextSnapshotV1 {
             committed_bytes: s.committed,
             pending_bytes: s.pending,
             peak_resident_bytes: s.peak,
@@ -758,11 +922,161 @@ impl ResourceContextV1 {
             retired_owners,
             retired_reservations,
             retired_pins,
+        }
+    }
+
+    /// Current policy under the same lock used for resource admission.
+    pub fn current_policy(&self) -> Result<ResolvedResourcePolicyV1, ResourceObservationErrorV1> {
+        let s = self.inner.diagnostic().map_err(|_| {
+            observation_error(ResourceObservationErrorCodeV1::Unavailable, None, None)
+        })?;
+        Ok(s.active_policy)
+    }
+
+    /// Atomically couples current policy, epoch, and ledger counters.
+    pub fn snapshot_observation_v1(
+        &self,
+    ) -> Result<ResourceObservationSnapshotV1, ResourceObservationErrorV1> {
+        let s = self.inner.diagnostic().map_err(|_| {
+            observation_error(ResourceObservationErrorCodeV1::Unavailable, None, None)
+        })?;
+        Ok(ResourceObservationSnapshotV1 {
+            epoch: s.observation_epoch(),
+            policy: s.active_policy,
+            ledger: self.snapshot_locked(&s),
         })
     }
+
+    /// Refreshes caller-supplied remaining facts only while the context is
+    /// quiescent. The caller asserts that new facts already include all
+    /// retained allocations; an increasing ID is not proof of OS freshness.
+    pub fn refresh_observation_v1(
+        &self,
+        facts: EnvironmentFactsV1,
+        cancel: &AtomicBool,
+    ) -> Result<ResourceObservationRefreshReceiptV1, ResourceObservationErrorV1> {
+        use ResourceObservationErrorCodeV1 as O;
+        let supplied = Some(facts.observation_id);
+        check_cancel(cancel).map_err(|_| observation_error(O::Cancelled, None, supplied))?;
+        #[cfg(test)]
+        checkpoint(TestPoint::BeforeRefreshLock);
+        let mut s = self.inner.admission(cancel).map_err(|e| {
+            observation_error(
+                if e.code == C::Cancelled {
+                    O::Cancelled
+                } else {
+                    O::Unavailable
+                },
+                None,
+                supplied,
+            )
+        })?;
+        let initial = self.inner.quote.policy;
+        if initial.profile != ResourceProfileV1::AdaptiveLocalV1 {
+            return Err(observation_error(O::UnsupportedProfile, None, supplied));
+        }
+        let previous_epoch = s.observation_epoch();
+        let current = previous_epoch.observation_id;
+        let (Some(initial_adaptive), Some(current_id)) = (initial.adaptive, current) else {
+            s.health = H::InvariantUnavailable;
+            return Err(observation_error(O::Unavailable, None, supplied));
+        };
+        // Idle jobs still own worker leases; no job may cross an epoch.
+        if s.jobs.iter().any(|slot| slot.entry.is_some()) {
+            return Err(observation_error(O::Busy, current, supplied));
+        }
+        // With no live job, these charges/slots cannot be present in a valid state.
+        if s.reservations.iter().any(|slot| slot.entry.is_some())
+            || s.pins.iter().any(|slot| slot.entry.is_some())
+            || s.workers != 0
+            || s.pending != 0
+            || s.disk != 0
+            || s.epoch_pending != 0
+        {
+            s.health = H::InvariantUnavailable;
+            return Err(observation_error(O::Unavailable, None, supplied));
+        }
+        let mut owner_bytes = 0_u128;
+        for slot in &s.owners {
+            if let Some(owner) = slot.entry {
+                if !owner.committed || slot.retired || slot.generation == 0 {
+                    s.health = H::InvariantUnavailable;
+                    return Err(observation_error(O::Unavailable, None, supplied));
+                }
+                // At most u32::MAX slots, each capacity at most u64::MAX.
+                let Some(total) = owner_bytes.checked_add(owner.capacity as u128) else {
+                    s.health = H::InvariantUnavailable;
+                    return Err(observation_error(O::Unavailable, None, supplied));
+                };
+                owner_bytes = total;
+            }
+        }
+        if owner_bytes != s.committed as u128 {
+            s.health = H::InvariantUnavailable;
+            return Err(observation_error(O::Unavailable, None, supplied));
+        }
+        if facts.observation_id <= current_id {
+            return Err(observation_error(O::StaleObservation, current, supplied));
+        }
+        let policy = resolve_resource_policy_v1(ResourceRequestV1::AdaptiveLocalV1 {
+            ceilings: initial.project_limits,
+            host_headroom: initial_adaptive.host.requested_headroom,
+            disk_headroom: initial_adaptive.requested_disk_headroom,
+            facts,
+        })
+        .map_err(|e| ResourceObservationErrorV1 {
+            policy_error: Some(e),
+            ..observation_error(O::Policy, current, supplied)
+        })?;
+        let sequence = s
+            .observation_sequence
+            .checked_add(1)
+            .ok_or_else(|| observation_error(O::Overflow, current, supplied))?;
+        let epoch = ResourceObservationEpochV1 {
+            sequence,
+            observation_id: supplied,
+        };
+        let previous_pressure_unknown = s.pressure_unknown;
+        // Complete the bounded metadata-only snapshot scan before the final
+        // cancellation check, then prepare the receipt without another scan.
+        let mut ledger = self.snapshot_locked(&s);
+        ledger.host_epoch_unmaterialized = 0;
+        ledger.host_epoch_materialized = 0;
+        ledger.pressure_unknown = false;
+        let receipt = ResourceObservationRefreshReceiptV1 {
+            previous_epoch,
+            current: ResourceObservationSnapshotV1 {
+                epoch,
+                policy,
+                ledger,
+            },
+            previous_pressure_unknown,
+        };
+        // Deterministic test-only final safe point: no callback/reentry under
+        // the mutex, only a direct flag injection before the real check.
+        #[cfg(test)]
+        TEST_REFRESH_CANCEL_BEFORE_COMMIT.with(|inject| {
+            if inject.get() {
+                cancel.store(true, Ordering::Release);
+            }
+        });
+        check_cancel(cancel).map_err(|_| observation_error(O::Cancelled, current, supplied))?;
+        // Linearization point: no allocation, fallible action, or metadata
+        // scan after these assignments. Existing committed owners remain charged.
+        s.active_policy = policy;
+        s.observation_sequence = sequence;
+        s.epoch_pending = 0;
+        s.epoch_materialized = 0;
+        s.pressure_unknown = false;
+        drop(s);
+        #[cfg(test)]
+        checkpoint(TestPoint::AfterRefreshCommit);
+        Ok(receipt)
+    }
+
     pub fn open_job(&self, limits: ResourceLimitsV1, cancel: &AtomicBool) -> R<JobBudgetV1> {
         let mut s = self.inner.admission(cancel)?;
-        let policy = self.policy();
+        let policy = s.active_policy;
         if limits.workers == 0 {
             return Err(limit(C::InvalidRequest, D::Workers, Some(L::Job), 1, 0));
         }
@@ -839,7 +1153,7 @@ impl JobBudgetV1 {
     pub fn debit_work(&self, delta: u128, cancel: &AtomicBool) -> R<()> {
         let mut s = self.ctx.admission(cancel)?;
         let job = s.job(self.key)?;
-        let (global, local) = s.work(job, delta, &self.ctx.quote.policy)?;
+        let (global, local) = s.work(job, delta, &s.active_policy)?;
         item_mut(&mut s.jobs, self.key)
             .ok_or_else(invariant)?
             .stats
@@ -854,7 +1168,7 @@ impl JobBudgetV1 {
         let local = job.stats.payload_spent as u128 + delta as u128;
         within(
             global,
-            self.ctx.quote.policy.project_limits.payload_bytes as u128,
+            s.active_policy.project_limits.payload_bytes as u128,
             C::PayloadLimit,
             D::PayloadBytes,
             L::Context,
@@ -879,7 +1193,7 @@ impl JobBudgetV1 {
         let key = LedgerState::select(choose(&s.reservations, D::ReservationSlots), &mut s.health)?;
         let global = s.disk as u128 + bytes as u128;
         let local = job.stats.disk_reserved as u128 + bytes as u128;
-        let policy = self.ctx.quote.policy;
+        let policy = s.active_policy;
         within(
             global,
             policy.project_limits.disk_bytes as u128,
@@ -974,7 +1288,7 @@ impl JobBudgetV1 {
             owner: owner.clone(),
         })
     }
-    fn reserve_host(&self, n: u64, cancel: &AtomicBool) -> R<Reservation<'_>> {
+    fn reserve_host(&self, n: u64, work_floor: u128, cancel: &AtomicBool) -> R<Reservation<'_>> {
         let mut s = self.ctx.admission(cancel)?;
         let job = s.job(self.key)?;
         if s.pressure_unknown {
@@ -993,11 +1307,11 @@ impl JobBudgetV1 {
         let key = LedgerState::select(choose(&s.reservations, D::ReservationSlots), &mut s.health)?;
         let owner = LedgerState::select(choose(&s.owners, D::OwnerSlots), &mut s.health)?;
         let pin = LedgerState::select(choose(&s.pins, D::PinSlots), &mut s.health)?;
-        let policy = self.ctx.quote.policy;
+        let policy = s.active_policy;
         let peak = s.ctx_resident(n, &policy)?;
         let local_peak = LedgerState::job_resident(job, n)?;
         s.host(n as u128 + OWNER_SHELL_BYTES as u128, &policy)?;
-        s.work(job, n as u128, &policy)?;
+        s.work(job, work_floor, &policy)?;
         let j = item_mut(&mut s.jobs, self.key).ok_or_else(invariant)?;
         j.stats.pending_bytes += n;
         j.stats.live_reservations += 1;
@@ -1050,16 +1364,150 @@ impl JobBudgetV1 {
         cancel: &AtomicBool,
     ) -> R<(PinnedBytesV1<'_>, AllocationReceiptV1)> {
         let mut actual = None;
-        let result = self.allocate_inner(n, cancel, &mut actual);
+        let result =
+            self.allocate_inner(n, n as u128, AllocationStrategy::Zero, cancel, &mut actual);
         result.map_err(|e| allocation(e, n, actual))
     }
+    /// Materializes a source range into a distinct tracked owner, replacing a
+    /// destination subrange with the scalar. The original pinned owner is unchanged.
+    pub fn copy_with_patch<'j>(
+        &'j self,
+        source: &PinnedBytesV1<'_>,
+        source_range: ByteRangeV1,
+        patch: ScalarBytePatchV1,
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedBytesV1<'j>, AllocationReceiptV1), CopyPatchErrorV1> {
+        let prepared = self.prepare_copy_patch(source, source_range, patch, cancel)?;
+        let n = source_range.len;
+        let work_floor = 2 * n as u128 - patch.len as u128;
+        let mut actual = None;
+        self.allocate_inner(
+            n,
+            work_floor,
+            AllocationStrategy::CopyPatch(prepared),
+            cancel,
+            &mut actual,
+        )
+        .map_err(|e| CopyPatchErrorV1::Ledger(allocation(e, n, actual)))
+    }
+
+    // Metadata-only validation. The immutable borrow of the source keeps its
+    // exact pin/owner alive across the later independent allocation transaction.
+    fn prepare_copy_patch<'s>(
+        &self,
+        source: &'s PinnedBytesV1<'_>,
+        source_range: ByteRangeV1,
+        patch: ScalarBytePatchV1,
+        cancel: &AtomicBool,
+    ) -> Result<PreparedCopyPatch<'s>, CopyPatchErrorV1> {
+        use CopyPatchInputCodeV1 as InputCode;
+        use CopyPatchInputOperandV1 as Operand;
+        let n = source_range.len;
+        let ledger = |e| CopyPatchErrorV1::Ledger(allocation(e, n, None));
+        let mut s = self.ctx.admission(cancel).map_err(ledger)?;
+        s.job(self.key).map_err(ledger)?;
+        if s.pressure_unknown {
+            return Err(ledger(pressure()));
+        }
+        if !Arc::ptr_eq(&self.ctx, &source.job.ctx) {
+            return Err(copy_input(
+                Operand::Source,
+                InputCode::ForeignContext,
+                n,
+                None,
+                None,
+            ));
+        }
+        if self.key != source.job.key {
+            return Err(copy_input(
+                Operand::Source,
+                InputCode::WrongJob,
+                n,
+                None,
+                None,
+            ));
+        }
+        let owner = &source.owner.inner;
+        let bytes = owner.bytes.as_ref();
+        let valid_owner = Arc::ptr_eq(&self.ctx, &owner.ctx)
+            && owner.committed
+            && bytes.is_some_and(|v| {
+                v.len() as u128 <= owner.capacity as u128
+                    && v.capacity() as u128 == owner.capacity as u128
+            })
+            && item(&s.owners, owner.id)
+                .is_some_and(|o| o.committed && o.capacity == owner.capacity)
+            && item(&s.pins, source.key).is_some_and(|p| {
+                p.live
+                    && p.ref_count > 0
+                    && p.job == self.key
+                    && p.owner == owner.id
+                    && p.capacity == owner.capacity
+            });
+        let Some(bytes) = bytes.filter(|_| valid_owner) else {
+            s.health = H::InvariantUnavailable;
+            return Err(ledger(invariant()));
+        };
+        let source_need = source_range.offset as u128 + n as u128;
+        let source_cap = bytes.len() as u128;
+        if source_need > source_cap {
+            return Err(copy_input(
+                Operand::Source,
+                InputCode::Range,
+                n,
+                Some(source_need),
+                Some(source_cap),
+            ));
+        }
+        let destination_need = patch.offset as u128 + patch.len as u128;
+        if destination_need > n as u128 {
+            return Err(copy_input(
+                Operand::Destination,
+                InputCode::Range,
+                n,
+                Some(destination_need),
+                Some(n as u128),
+            ));
+        }
+        // A valid range into an existing Vec is addressable. Retain the same
+        // representation check used by the shared allocation transaction.
+        let cap = (usize::MAX as u128).min(isize::MAX as u128);
+        if n as u128 > cap {
+            return Err(ledger(limit(
+                C::Representation,
+                D::ResidentBytes,
+                None,
+                n as u128,
+                cap,
+            )));
+        }
+        let source_offset = usize::try_from(source_range.offset).map_err(|_| {
+            ledger(limit(
+                C::Representation,
+                D::ResidentBytes,
+                None,
+                source_range.offset as u128,
+                cap,
+            ))
+        })?;
+        Ok(PreparedCopyPatch {
+            source: bytes.as_slice(),
+            source_offset,
+            patch_offset: patch.offset,
+            patch_len: patch.len,
+            value: patch.value,
+        })
+    }
+
     fn allocate_inner(
         &self,
         n: u64,
+        work_floor: u128,
+        strategy: AllocationStrategy<'_>,
         cancel: &AtomicBool,
         actual: &mut Option<u64>,
     ) -> R<(PinnedBytesV1<'_>, AllocationReceiptV1)> {
-        let mut reservation = self.reserve_host(n, cancel)?;
+        let mut reservation = self.reserve_host(n, work_floor, cancel)?;
         checkpoint(TestPoint::AfterReservation);
         reservation.before_allocate(cancel)?;
         checkpoint(TestPoint::BeforeNative);
@@ -1080,17 +1528,24 @@ impl JobBudgetV1 {
         let cap = actual.ok_or_else(invariant)?;
         checkpoint(TestPoint::AfterMaterialization);
         check_cancel(cancel)?;
-        let mut initialized = 0_u64;
-        while initialized < n {
-            checkpoint(TestPoint::BeforeChunk { initialized });
-            let chunk = (n - initialized).min(256);
-            self.debit_work(chunk as u128, cancel)?;
-            // Accepted capacity >= n; this resize cannot reallocate.
-            #[cfg(test)]
-            checkpoint(TestPoint::BeforeZeroWrite { initialized, chunk });
-            bytes.get_mut().resize((initialized + chunk) as usize, 0);
-            initialized += chunk;
-            checkpoint(TestPoint::AfterChunk { initialized });
+        match strategy {
+            AllocationStrategy::Zero => {
+                let mut initialized = 0_u64;
+                while initialized < n {
+                    checkpoint(TestPoint::BeforeChunk { initialized });
+                    let chunk = (n - initialized).min(256);
+                    self.debit_work(chunk as u128, cancel)?;
+                    // Accepted capacity >= n; this resize cannot reallocate.
+                    #[cfg(test)]
+                    checkpoint(TestPoint::BeforeZeroWrite { initialized, chunk });
+                    bytes.get_mut().resize((initialized + chunk) as usize, 0);
+                    initialized += chunk;
+                    checkpoint(TestPoint::AfterChunk { initialized });
+                }
+            }
+            AllocationStrategy::CopyPatch(prepared) => {
+                self.initialize_copy_patch(bytes.get_mut(), n, prepared, cancel)?;
+            }
         }
         checkpoint(TestPoint::BeforeOwnerShell);
         let owner = reservation.prepare_owner(cancel)?;
@@ -1116,9 +1571,94 @@ impl JobBudgetV1 {
                 requested_bytes: n,
                 actual_capacity_bytes: cap,
                 initialized_bytes: n,
-                work_credits: n as u128,
+                work_credits: work_floor,
             },
         ))
+    }
+
+    fn initialize_copy_patch(
+        &self,
+        bytes: &mut Vec<u8>,
+        n: u64,
+        prepared: PreparedCopyPatch<'_>,
+        cancel: &AtomicBool,
+    ) -> R<()> {
+        // Source and destination ends were validated against existing Vec
+        // length and output length. No chunk crosses a segment boundary.
+        let mut initialized = 0_u64;
+        let prefix = if prepared.patch_len == 0 {
+            n
+        } else {
+            prepared.patch_offset
+        };
+        let fill_end = prefix + prepared.patch_len;
+        while initialized < n {
+            let (end, fill) = if initialized < prefix {
+                (prefix, false)
+            } else if initialized < fill_end {
+                (fill_end, true)
+            } else {
+                (n, false)
+            };
+            let chunk = (end - initialized).min(256);
+            #[cfg(test)]
+            let kind = if fill {
+                CopyPatchChunkKind::Fill
+            } else {
+                CopyPatchChunkKind::Copy
+            };
+            #[cfg(test)]
+            let source_offset = if fill {
+                None
+            } else {
+                Some(prepared.source_offset as u64 + initialized)
+            };
+            #[cfg(test)]
+            checkpoint(TestPoint::BeforeCopyPatchChunk {
+                kind,
+                initialized,
+                chunk,
+                source_offset,
+            });
+            self.debit_work(
+                if fill {
+                    chunk as u128
+                } else {
+                    2 * chunk as u128
+                },
+                cancel,
+            )?;
+            #[cfg(test)]
+            checkpoint(TestPoint::BeforeCopyPatchWrite {
+                kind,
+                initialized,
+                chunk,
+                source_offset,
+            });
+            if fill {
+                // Overwritten source bytes are never indexed/read.
+                #[cfg(test)]
+                checkpoint(TestPoint::ActualCopyPatchFill { initialized, chunk });
+                bytes.resize((initialized + chunk) as usize, prepared.value);
+            } else {
+                let start = prepared.source_offset + initialized as usize;
+                #[cfg(test)]
+                checkpoint(TestPoint::ActualCopyPatchRead {
+                    offset: start as u64,
+                    chunk,
+                });
+                bytes.extend_from_slice(&prepared.source[start..start + chunk as usize]);
+            }
+            #[cfg(test)]
+            checkpoint(TestPoint::AfterCopyPatchChunk {
+                kind,
+                initialized,
+                chunk,
+                source_offset,
+            });
+            initialized += chunk;
+        }
+        Ok(())
     }
 }
 impl Reservation<'_> {
@@ -1144,7 +1684,7 @@ impl Reservation<'_> {
             s.health = H::InvariantUnavailable;
             return Err(invariant());
         }
-        if self.job.ctx.quote.policy.adaptive.is_some() {
+        if s.active_policy.adaptive.is_some() {
             let pending = s
                 .epoch_pending
                 .checked_sub(OWNER_SHELL_BYTES)
@@ -1181,7 +1721,7 @@ impl Reservation<'_> {
     fn inspect_actual(&self, n: u64, reported: u128) -> R<()> {
         let ctx = &self.job.ctx;
         let mut s = ctx.cleanup();
-        let adaptive = ctx.quote.policy.adaptive.is_some();
+        let adaptive = s.active_policy.adaptive.is_some();
         let result = (|| {
             s.returns = s
                 .returns
@@ -1211,7 +1751,7 @@ impl Reservation<'_> {
             }
             let job = s.job(self.job.key)?;
             let delta = actual - n;
-            let policy = ctx.quote.policy;
+            let policy = s.active_policy;
             let peak = s.ctx_resident(delta, &policy)?;
             let local_peak = LedgerState::job_resident(job, delta)?;
             s.host(delta as u128, &policy)?;
@@ -1387,7 +1927,7 @@ impl Drop for Reservation<'_> {
             let pending = s.pending.checked_sub(capacity)?;
             let local = j.stats.pending_bytes.checked_sub(capacity)?;
             let reservations = j.stats.live_reservations.checked_sub(1)?;
-            let epoch_pending = if self.job.ctx.quote.policy.adaptive.is_some() {
+            let epoch_pending = if s.active_policy.adaptive.is_some() {
                 let numeric_pending = if actual.is_none() { requested } else { 0 };
                 let shell_pending = if shell_materialized {
                     0
@@ -1607,8 +2147,24 @@ enum TableKind {
     Reservations,
     Pins,
 }
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CopyPatchChunkKind {
+    Copy,
+    Fill,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
+    #[cfg(test)]
+    ActualCopyPatchRead {
+        offset: u64,
+        chunk: u64,
+    },
+    #[cfg(test)]
+    ActualCopyPatchFill {
+        initialized: u64,
+        chunk: u64,
+    },
     #[cfg(test)]
     BeforeMetadataReserve {
         table: TableKind,
@@ -1638,9 +2194,34 @@ enum TestPoint {
     AfterChunk {
         initialized: u64,
     },
+    #[cfg(test)]
+    BeforeCopyPatchChunk {
+        kind: CopyPatchChunkKind,
+        initialized: u64,
+        chunk: u64,
+        source_offset: Option<u64>,
+    },
+    #[cfg(test)]
+    BeforeCopyPatchWrite {
+        kind: CopyPatchChunkKind,
+        initialized: u64,
+        chunk: u64,
+        source_offset: Option<u64>,
+    },
+    #[cfg(test)]
+    AfterCopyPatchChunk {
+        kind: CopyPatchChunkKind,
+        initialized: u64,
+        chunk: u64,
+        source_offset: Option<u64>,
+    },
     BeforeOwnerShell,
     BeforeCommit,
     AfterCommit,
+    #[cfg(test)]
+    BeforeRefreshLock,
+    #[cfg(test)]
+    AfterRefreshCommit,
     AfterVecDrop {
         owner: Option<ResourceOwnerIdV1>,
     },
@@ -1655,6 +2236,7 @@ thread_local! {
     static TEST_PROBE:std::cell::RefCell<TestProbe> = const {std::cell::RefCell::new(None)};
     static TEST_RESERVE_EXTRA:std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
     static TEST_METADATA_EXTRA:std::cell::Cell<(Option<TableKind>,usize)> = const {std::cell::Cell::new((None,0))};
+    static TEST_REFRESH_CANCEL_BEFORE_COMMIT:std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
 }
 #[cfg(test)]
 fn checkpoint(point: TestPoint) {
@@ -1677,3 +2259,12 @@ mod ledger_reference_tests;
 
 #[cfg(test)]
 mod resource_overlay;
+
+#[cfg(test)]
+mod copy_patch_resource;
+#[cfg(test)]
+mod refresh_resource;
+
+#[cfg(test)]
+#[path = "copy-patch-reference-tests.rs"]
+mod copy_patch_reference_tests;

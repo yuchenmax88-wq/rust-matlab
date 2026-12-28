@@ -581,3 +581,9 @@ jobs:
           cargo test --locked --offline --release --features runtime-resource-context-experimental --lib public_policy_independent_
           cargo test --locked --offline --release --features runtime-resource-context-experimental --lib public_ledger_
           cargo test --locked --offline --release --features runtime-resource-context-experimental --lib ledger_resource_public
+          python -I -B validation/runtime-resource-copy-patch-v1-prepare-resource-table.py > copy-patch-reference.rs
+          cmp copy-patch-reference.rs src/resource_context_v1/ledger_v1/copy_patch_resource_data.rs
+          cargo test --locked --offline --release --features runtime-resource-context-experimental --lib public_copy_patch_
+          cargo test --locked --offline --release --features runtime-resource-context-experimental --lib copy_patch_resource_public
+          cargo test --locked --offline --release --features runtime-resource-context-experimental --lib refresh_resource_public
+          cargo test --locked --offline --release --features runtime-resource-context-experimental --test resource_observation_v1_public
