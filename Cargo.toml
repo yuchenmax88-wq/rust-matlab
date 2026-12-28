@@ -82,3 +82,7 @@ required-features = ["runtime-cholesky-experimental"]
 [[test]]
 name = "dispatcher_wrapper_public"
 required-features = ["runtime-factor-dispatch-experimental"]
+
+[[test]]
+name = "runtime_condition_v1_public"
+required-features = ["runtime-condition-experimental"]

@@ -30,7 +30,8 @@
 | Track | Verified status |
 | --- | --- |
 | Downloadable release | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1), a prerelease, not a stable release. |
-| Last fully qualified GitHub checkpoint | [`f2cce3c`](https://github.com/yuchenmax88-wq/rust-matlab/commit/f2cce3c83df5146aaccd01bed13adffb4fd46ab9): explicit common decomposition dispatcher, all 22 Linux/Windows CI jobs passed. [Default CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52180948488) · [Opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52180948452). |
+| Last fully qualified GitHub checkpoint | [`36c34ac`](https://github.com/yuchenmax88-wq/rust-matlab/commit/36c34ac3a1267477959880996337786a5df8f743): shared normalized triangular application, all 24 Linux/Windows CI jobs passed. [Default CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52256181896) · [Opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52256181837). |
+| **Native heuristic SPD one-norm condition estimate** | A04-04b opt-in explicit Cholesky factor reuse with scaled magnitudes and separate finite views; no inverse matrix or fallback. Independent 25 successes, 3 arithmetic refusals, 142 hook probes, 3,693 cancellation cuts. [Evidence and scope](docs/NV-A04-04B-CONDITION.md). Heuristic, not a condition certificate. |
 | **Shared normalized triangular application** | A04-04a private opt-in prerequisite for condition estimation: one shared Cholesky triangular body, in-place caller scratch, explicit finite/resource admission. Independent 97 probes, 956 cancellation cuts, 38 boundary controls; 55 old raw files and 286 records exact. [Evidence and reproduction](docs/NV-A04-04A-NORMALIZED-CHOLESKY.md). |
 | **Explicit common decomposition dispatch** | A04-03b opt-in typed Rust host: LU, CPQR and Cholesky share explicit selection, resource admission, immutable factors and tagged output, without automatic fallback or duplicate numerical work. Linux 851/0/2; 45 factor and 79 solve attempts, 408 exact direct-backend records, 151 actual cancellation cuts; Windows 850/0/2 and all 22 CI jobs passed. [Evidence and reproduction](docs/NV-A04-03B-DISPATCH.md). |
 | **Reusable native SPD Cholesky** | A04-03a: one packed lower triangle, one in-place multi-RHS output, strict original symmetry and positive-pivot guards. Linux 846/0/2, independent 113 numeric attempts, 461 real cancellation checks, 260×260 and 100,000 RHS synthetic cases; six SciPy reference cases max scaled difference 6.66e−16. [Evidence and reproduction](docs/NV-A04-03A-CHOLESKY.md). Windows 845/0/2; both platform CI passed. Not a timing or MATLAB comparison. |
@@ -179,7 +180,7 @@ The repository also includes [examples](examples/), [sample projects](projects/)
 | --- | --- |
 | **Published RC: Linux x86-64** | Default 623 passed, 0 failed, 2 ignored; 49/49 independent numerical acceptance checks. Separate opt-in MAT5 build 627/0/2. Original same-host relocation calls passed; 22 fixed Node/WASM checks passed. |
 | **Published RC: Windows x64** | Original 12 native portable suites passed; two independent cold builds and ZIP assemblies on the same host were byte-identical. Actual 5 V RC workflow displayed 501 points and ≈ 4.96631 V after 5 ms; workbench point checks passed, pinned reference unchecked. |
-| **Latest qualified post-RC code (2026-12-28)** | [`f2cce3c`](https://github.com/yuchenmax88-wq/rust-matlab/commit/f2cce3c83df5146aaccd01bed13adffb4fd46ab9): explicit common decomposition dispatcher, all 22 Linux/Windows jobs green. Historical [C7c measurements](docs/NV-A03E0C-C7C-SCALE-AND-REUSE.md) remain measured on their original source. |
+| **Latest qualified post-RC code (2026-12-28)** | [`36c34ac`](https://github.com/yuchenmax88-wq/rust-matlab/commit/36c34ac3a1267477959880996337786a5df8f743): shared normalized triangular application, all 24 Linux/Windows jobs green. Historical [C7c measurements](docs/NV-A03E0C-C7C-SCALE-AND-REUSE.md) remain measured on their original source. |
 
 [Release evidence](docs/RELEASE-1.0.0-rc.1.md) · [Acceptance criteria](docs/ACCEPTANCE.md) · [Development progress](docs/PROGRESS.md) · [Post-RC changes](docs/POST_RC_DEVELOPMENT.md)
 
@@ -212,6 +213,7 @@ The long-term target is full MATLAB, Simulink and Simscape workflow coverage: na
 The [independent gates and coverage ledger](docs/NUMVERIS-ARCHITECTURE-AND-GATES.md) control promotion. Open required rows or dependencies prevent a full replacement claim.
 
 - [Architecture foundation and measurable gates](docs/ARCHITECTURE-GATES.md)
+- [SciRS2 v0.6.7 architectural reference and independent regression lessons](docs/REFERENCE-SCIRS2-v0.6.7.md)
 - [Long-term roadmap](docs/ROADMAP.md)
 - [Replacement goals and acceptance gates](docs/REPLACEMENT-ROADMAP.md)
 - [Full workflow replacement architecture and engineering gates](docs/NUMVERIS-ARCHITECTURE-AND-GATES.md)

@@ -393,6 +393,10 @@ jobs:
           cargo clippy --locked --offline --features runtime-condition-experimental --all-targets -- -D warnings
           cargo test --locked --offline --features runtime-condition-experimental
           cargo test --locked --offline --release --features runtime-condition-experimental --lib normalized_resource_
+          cargo test --locked --offline --release --features runtime-condition-experimental --lib condition_resource_
+          python -I -B validation/runtime-condition-v1-oracle.py validation --table > condition-reference.inc.rs
+          cmp condition-reference.inc.rs tests/fixtures/runtime_condition_v1_public_table.inc.rs
+          cargo test --locked --offline --release --features runtime-condition-experimental --test runtime_condition_v1_public
           mkdir -p dispatch-reference
           python -I -B validation/runtime-dispatch-v1-reference.py --suite public > dispatch-reference/public.json
           python -I -B validation/runtime-dispatch-v1-reference.py --suite mirror > dispatch-reference/mirror.json

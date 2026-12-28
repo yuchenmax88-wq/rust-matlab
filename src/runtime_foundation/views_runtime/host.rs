@@ -2672,5 +2672,7 @@ pub mod qr_v1;
 #[cfg(feature = "runtime-cholesky-experimental")]
 pub mod chol_v1;
 
+#[cfg(feature = "runtime-condition-experimental")]
+pub mod condition_v1;
 #[cfg(feature = "runtime-factor-dispatch-experimental")]
 pub mod decomposition_v1;

@@ -293,3 +293,12 @@ impl DenseCholeskyFactorV1 {
         backend::apply_normalized_column(&self.0.packed, scratch, work_cap, poll)
     }
 }
+#[cfg(feature = "runtime-condition-experimental")]
+impl DenseCholeskyFactorV1 {
+    pub(super) fn condition_source(
+        &self,
+    ) -> Result<(NativeAffine<'_>, DenseArrayDescriptorV1, u64), BorrowReason> {
+        let (a, d) = borrow_native_matrix(&self.0.source, ShapeRule::Square)?;
+        Ok((a, d, self.0.packed.capacity()))
+    }
+}
