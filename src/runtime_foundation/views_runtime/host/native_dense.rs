@@ -5,8 +5,8 @@
 #![allow(clippy::result_large_err)] // exact allocation-free native errors
 use super::*;
 use crate::resource_context_v1::ledger_v1::{
-    F64AllocationReceiptV1, F64ErrorV1, JobBudgetV1, PinnedF64V1, ResourceLedgerErrorV1,
-    ResourceOwnerIdV1, TrackedF64V1,
+    F64AllocationReceiptV1, F64ErrorV1, JobBudgetV1, NativeGemmErrorV1, NativeGemmReceiptV1,
+    PinnedF64V1, ResourceLedgerErrorV1, ResourceOwnerIdV1, TrackedF64V1,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +19,24 @@ pub enum NativeDenseErrorV1 {
     Arithmetic(F64ErrorV1),
     Invariant,
 }
+/// Separate fixed GEMM diagnostic keeps the existing scale role small.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeDenseGemmErrorV1 {
+    Dense(NativeDenseErrorV1),
+    Gemm(NativeGemmErrorV1),
+}
+impl From<NativeDenseErrorV1> for NativeDenseGemmErrorV1 {
+    fn from(e: NativeDenseErrorV1) -> Self {
+        Self::Dense(e)
+    }
+}
+impl fmt::Display for NativeDenseGemmErrorV1 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "native dense GEMM: {self:?}")
+    }
+}
+impl std::error::Error for NativeDenseGemmErrorV1 {}
 impl fmt::Display for NativeDenseErrorV1 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "native dense: {self:?}")
@@ -201,8 +219,46 @@ impl NativeDenseHandleV1 {
         let result = Self(Dense::from_proven_tracked_f64(input.shape, output.share()));
         Ok((result, receipt))
     }
+    /// Resource-scoped ordinary F64 matrix multiplication, using the same
+    /// arithmetic core as the current typed VM. No untracked result backing.
+    pub fn gemm(
+        &self,
+        rhs: &Self,
+        job: &JobBudgetV1,
+        cancel: &AtomicBool,
+    ) -> std::result::Result<(Self, NativeGemmReceiptV1), NativeDenseGemmErrorV1> {
+        let left = self.pin(job, cancel)?;
+        let right = rhs.pin(job, cancel)?;
+        left.gemm(&right, job, cancel)
+    }
 }
 impl PinnedNativeDenseV1<'_> {
+    pub fn gemm(
+        &self,
+        rhs: &Self,
+        job: &JobBudgetV1,
+        cancel: &AtomicBool,
+    ) -> std::result::Result<(NativeDenseHandleV1, NativeGemmReceiptV1), NativeDenseGemmErrorV1>
+    {
+        let left_axes = shape_axes(self.shape);
+        let right_axes = shape_axes(rhs.shape);
+        let axes = [left_axes[0], right_axes[1]];
+        let count = u128::from(axes[0]) * u128::from(axes[1]);
+        let cap = (isize::MAX as u128 / 8).min(u64::MAX as u128 / 8);
+        if count > cap {
+            return Err(NativeDenseErrorV1::Extent { need: count, cap }.into());
+        }
+        let shape = checked_shape(axes, count as u64, (8 * count) as u64)?;
+        let (output, receipt) = job
+            .gemm_f64(&self.pin, left_axes, &rhs.pin, right_axes, cancel)
+            .map_err(NativeDenseGemmErrorV1::Gemm)?;
+        // Exact shape proven before transactional output publication. No
+        // fallible scan, second allocation, or cancellation after commit.
+        Ok((
+            NativeDenseHandleV1(Dense::from_proven_tracked_f64(shape, output.share())),
+            receipt,
+        ))
+    }
     pub fn descriptor(&self) -> NativeDenseDescriptorV1 {
         descriptor(self.shape, self.pin.owner_id(), self.pin.capacity_bytes())
     }
@@ -258,6 +314,21 @@ const _: () = assert!(
         + std::mem::size_of::<[usize; 4]>()
         + std::mem::size_of::<f64>()
         <= 4096
+);
+
+/// Logical combined host/ledger role, includes live two input guards, checked
+/// shape and result/error metadata, not actual stack/RSS measurement.
+pub const NATIVE_DENSE_GEMM_METADATA_ROLE_BYTES_V1: usize =
+    crate::resource_context_v1::ledger_v1::NATIVE_GEMM_METADATA_ROLE_BYTES_V1
+        + 2 * std::mem::size_of::<NativeDenseHandleV1>()
+        + 2 * std::mem::size_of::<PinnedNativeDenseV1<'static>>()
+        + std::mem::size_of::<Shape>()
+        + std::mem::size_of::<NativeDenseGemmErrorV1>()
+        + std::mem::size_of::<NativeGemmReceiptV1>()
+        + std::mem::size_of::<[usize; 16]>();
+const _: () = assert!(
+    NATIVE_DENSE_GEMM_METADATA_ROLE_BYTES_V1
+        <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2 as usize
 );
 
 #[cfg(feature = "runtime-sparse-llt-solve-experimental")]

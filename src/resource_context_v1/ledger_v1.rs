@@ -595,6 +595,14 @@ pub struct PinnedBytesV1<'j> {
     key: Key,
     owner: TrackedBytesV1,
 }
+struct HostAdmission {
+    key: Key,
+    owner: Key,
+    pin: Key,
+    peak: u64,
+    local_peak: u64,
+    adaptive: bool,
+}
 struct Reservation<'j> {
     job: &'j JobBudgetV1,
     key: Key,
@@ -1365,6 +1373,12 @@ impl JobBudgetV1 {
         s.payload = global_payload;
         Ok(())
     }
+    /// Export uses the same atomic work/payload transfer debit as ingress.
+    /// The caller must pay before reading or encoding the actual output words.
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub(crate) fn debit_export(&self, work: u128, payload: u64, cancel: &AtomicBool) -> R<()> {
+        self.debit_ingress(work, payload, cancel)
+    }
     pub fn reserve_disk(&self, bytes: u64, cancel: &AtomicBool) -> R<DiskLeaseV1<'_>> {
         let mut s = self.ctx.admission(cancel)?;
         let job = s.job(self.key)?;
@@ -1477,14 +1491,15 @@ impl JobBudgetV1 {
     fn reserve_host(&self, n: u64, work_floor: u128, cancel: &AtomicBool) -> R<Reservation<'_>> {
         self.reserve_host_floors(n, work_floor, None, cancel)
     }
-    fn reserve_host_floors(
+    // One prospective host-admission implementation, used by actual reservation
+    // and optional preflight. Provisional keys never mutate generations or slots.
+    fn check_host_admission(
         &self,
+        s: &mut LedgerState,
         n: u64,
         work_floor: u128,
         payload_floor: Option<u64>,
-        cancel: &AtomicBool,
-    ) -> R<Reservation<'_>> {
-        let mut s = self.ctx.admission(cancel)?;
+    ) -> R<HostAdmission> {
         let job = s.job(self.key)?;
         if s.pressure_unknown {
             return Err(pressure());
@@ -1510,13 +1525,44 @@ impl JobBudgetV1 {
         if let Some(payload_floor) = payload_floor {
             s.payload(job, payload_floor, &policy)?;
         }
+        Ok(HostAdmission {
+            key,
+            owner,
+            pin,
+            peak,
+            local_peak,
+            adaptive: policy.adaptive.is_some(),
+        })
+    }
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    fn preflight_host(&self, n: u64, work_floor: u128, cancel: &AtomicBool) -> R<()> {
+        let mut s = self.ctx.admission(cancel)?;
+        self.check_host_admission(&mut s, n, work_floor, None)?;
+        Ok(())
+    }
+    fn reserve_host_floors(
+        &self,
+        n: u64,
+        work_floor: u128,
+        payload_floor: Option<u64>,
+        cancel: &AtomicBool,
+    ) -> R<Reservation<'_>> {
+        let mut s = self.ctx.admission(cancel)?;
+        let HostAdmission {
+            key,
+            owner,
+            pin,
+            peak,
+            local_peak,
+            adaptive,
+        } = self.check_host_admission(&mut s, n, work_floor, payload_floor)?;
         let j = item_mut(&mut s.jobs, self.key).ok_or_else(invariant)?;
         j.stats.pending_bytes += n;
         j.stats.live_reservations += 1;
         j.stats.peak_resident_bytes = j.stats.peak_resident_bytes.max(local_peak);
         s.pending += n;
         s.peak = s.peak.max(peak);
-        if policy.adaptive.is_some() {
+        if adaptive {
             s.epoch_pending += n + OWNER_SHELL_BYTES;
         }
         install(
@@ -2651,6 +2697,21 @@ enum CscScanPhase {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GemmBeforeSpan {
+        span: crate::matrix::f3_ordinary::core::GemmCoreSpanV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GemmAfterAuthorization {
+        span: crate::matrix::f3_ordinary::core::GemmCoreSpanV1,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GemmAfterSpan {
+        span: crate::matrix::f3_ordinary::core::GemmCoreSpanV1,
+    },
+
     #[cfg(all(
         test,
         feature = "runtime-scalable-value-experimental",
@@ -3547,3 +3608,8 @@ mod context_solve;
     feature = "runtime-sparse-llt-solve-experimental"
 ))]
 pub use context_solve::*;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+mod gemm_native;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use gemm_native::*;

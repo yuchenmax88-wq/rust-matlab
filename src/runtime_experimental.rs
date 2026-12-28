@@ -110,6 +110,9 @@ pub struct CalcDiagnostic {
     pub input_offset: Option<u64>,
     pub element_index: Option<u64>,
     pub raw_bits: Option<u64>,
+    // Compact mutually-exclusive output detail: zero means absent,
+    // MAX means cleanup pending, other values are byte offset + 1.
+    pub(crate) output_detail: u64,
 }
 impl CalcDiagnostic {
     pub fn new(code: &'static str, stage: &'static str) -> Self {
@@ -123,7 +126,31 @@ impl CalcDiagnostic {
             input_offset: None,
             element_index: None,
             raw_bits: None,
+            output_detail: 0,
         }
+    }
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub(crate) fn with_output_offset(mut self, offset: u64) -> Self {
+        self.output_detail = offset
+            .checked_add(1)
+            .filter(|n| *n != u64::MAX)
+            .expect("output SHA length bound");
+        self
+    }
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub(crate) fn with_cleanup_pending(mut self) -> Self {
+        self.output_detail = u64::MAX;
+        self
+    }
+    pub fn output_offset(&self) -> Option<u64> {
+        if self.output_detail != u64::MAX {
+            self.output_detail.checked_sub(1)
+        } else {
+            None
+        }
+    }
+    pub fn temporary_cleanup_pending(&self) -> bool {
+        self.output_detail == u64::MAX
     }
     pub fn json(&self) -> String {
         let mut json = format!(
@@ -146,8 +173,28 @@ impl CalcDiagnostic {
             )
             .expect("String write");
         }
+        if let Some(offset) = self.output_offset() {
+            use std::fmt::Write;
+            json.pop();
+            write!(&mut json, ",\"output_offset\":{offset}}}").expect("String write");
+        }
+        if self.temporary_cleanup_pending() {
+            json.pop();
+            json.push_str(",\"temporary_cleanup_pending\":true}");
+        }
         json
     }
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub fn calc_native_file_json(
+    source: &str,
+    result: &str,
+    input: &std::path::Path,
+    output: &std::path::Path,
+    limits: crate::resource_context_v1::ResourceLimitsV1,
+    cancel: &AtomicBool,
+) -> Result<String, CalcDiagnostic> {
+    crate::runtime_foundation::run_native_file_calc(source, result, input, output, limits, cancel)
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub fn calc_native_json(
@@ -158,6 +205,20 @@ pub fn calc_native_json(
     cancel: &AtomicBool,
 ) -> Result<String, CalcDiagnostic> {
     crate::runtime_foundation::run_native_calc(source, result, input, limits, cancel)
+}
+/// Verified native dense calculation with named genuine NVDENSE1 inputs and
+/// optional atomic selected binary output. Identical path spellings share one
+/// actual immutable imported owner. No untracked fallback.
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub fn calc_native_inputs_json(
+    source: &str,
+    result: Option<&str>,
+    inputs: &[(&str, &std::path::Path)],
+    output: Option<&std::path::Path>,
+    limits: crate::resource_context_v1::ResourceLimitsV1,
+    cancel: &AtomicBool,
+) -> Result<String, CalcDiagnostic> {
+    crate::runtime_foundation::run_native_named_calc(source, result, inputs, output, limits, cancel)
 }
 /// Run a fresh ordinary-F64 typed calculation through the shared verified VM.
 /// With an NVCOO input the one actual native sparse plan receives T and X.

@@ -1,0 +1,27 @@
+# Default native Dense: streamed output and shared ordinary GEMM
+
+The existing checked parser, register IR, and typed VM now accept explicit resource-context native Dense inputs and selected streamed output. Named `--native-input NAME=PATH` may repeat; exact identical supplied path spellings share one owner; no inferred physical-file identity. Native scale and GEMM reuse the same verified plan; no legacy backing conversion or fallback. File format NVDENSE1, positive rank-two extents, finite column-major binary64. See [typed calc](TYPED-CALC.md). This is not a complete source language, arbitrary rank-N, or automatic hardware admission.
+
+## Streamed output
+
+Actual native output uses true disk lease plus atomic work/payload debit, bounded max256 words/2048-byte data chunks, incremental SHA-256, synced and length-checked same-directory temporary and no-replace final hardlink. Both bounded receipts prepared before publication; cancellation only before the final hardlink, transparent cleanup pending if post-link cleanup fails. No adversarial parent-path or power-loss durability guarantee. [Independent tests](../validation/native-stream/README.md) include synthetic exact rounding, actual race/no-replace, resource cap and failure cleanup; independent R actual file-size-limit and cancellation controls.
+
+Actual supervised default CLI 10,000,000 nonconstant F64 elements: scale×2 then reread/scale×0.5, all words and whole-file digests exact. Each file80,000,024 bytes; numeric peak160,000,000 bytes, two actual allocations; disk reserve80,000,024 bytes, payload160,000,024 bytes, response2048 bytes. Separate observed child wall1.115/0.911 s, RSS159,224/159,084 KiB, explicit child address cap536,870,912 B, file cap134,217,728 B. Cgroup visibility not established. Actual supervised evidence precedes the integrated current receipt additions; not performance compared with MATLAB, no automatic hardware admission. Large roundtrip optional only under finite supervision and sufficient host/disk headroom.
+
+## Shared GEMM
+
+Core blocked ordinary F64 GEMM arithmetic used by both typed VM and native Dense job, ascending-inner separate multiplication/addition, no FMA/reassociation, canonical positive zero; resource meter authorizes bounded spans, checked shapes/addressability/work/carriers and actual capacity, immutable inputs and transactional output. R3 host validates prospective capacity/work before scans. Independent core V19 small cases incl6334 successful words /3 first-nonfinite refusals, actual 100003×3 by 3×2 output200006 words exact, both distinct/shared owner and cap controls. [Reference](../validation/native-gemm-v1/README.md). Independent R3 official10/10 including separate actual lock instrumentation, nine noninvasive tests in portable source. No new dependency.
+
+Internal old arithmetic core benchmark (same process, exact all results, not a platform-wide measure): 257×193×129 old2.986ms/new1.455ms 2.052×; 512×512×512 old66.236ms/new26.963ms 2.457×; 513×257×385 old26.235ms/new13.673ms 1.919×. This is distinct from full native file-workflow, not MATLAB speed, not BLAS/SIMD/GPU or arbitrary dimension performance guarantee. No GMRES/indefinite solver claim.
+
+## 中文说明
+
+现有解析、类型化 IR 与 VM 默认 CLI 接入显式资源账本原生 Dense 命名文件、同路径拼写共享同一所有者、缩放及 GEMM。不引入旧数组复制造新解释器，无回退；正二维有限列主序 F64。选定结果支持流式原生二进制输出或有界 JSON，不代表完整语言、任意秩数组或自动硬件准入。
+
+流式输出真实磁盘预留、原子工作/载荷扣除、最多256字/2048字节块、递增 SHA-256；同目录临时同步与长度核对后通过不覆盖硬链接发布，发布前才允许取消，发布后清理失败明示。不声称恶意父路径竞态或断电持久性保证。监督真实默认 CLI 千万非恒定元素乘2、再读乘0.5，全部数值原始字及文件摘要往返精确；两次实际文件各80,000,024字节、数值逻辑峰160,000,000字节、实际两所有者分配，磁盘预留80,000,024字节、载荷160,000,024字节、响应2048字节，子进程耗时1.115/0.911秒、RSS159,224/159,084 KiB，显式地址/文件上限536,870,912/134,217,728字节，cgroup可见性未确立。此独立规模证据早于最终新增回执字段；并非 MATLAB 比较或自动准入。大测试需监督，不在常规门禁运行。
+
+普通 GEMM 在类型化 VM 与原生账本共用分块算术核心，内积升序独立 binary64 乘加、不融合/重排，规范 +0。实际内存及工作额度明确，R3在扫描前预验容量与工作；独立19小例（6334成功值、3首个非有限拒绝），真实100003×3乘3×2全部200006输出字；R3官方独立10/10，九项无侵入公开资源测试。旧内部算术核同进程实际三组全值对照，1.919–2.457倍；并非全流程、MATLAB、BLAS/SIMD/GPU或任意尺寸性能保证。无新依赖、无 GMRES/不定求解结论。
+
+Current integrated Linux combined offline source tests **1,054 passed / 0 failed / 19 ignored**, strict formatting and all-target Clippy passed. Official current default optimized public GEMM tests3/3, native stream1/1, native calc2/2. Superseded prior native scalar GEMM refusal deliberately becomes a positive independently derived identity work/capacity/numeric case; all other prior tests retained (38 native debug, 23 stream debug, 53+3 typed debug). Current optimized CLI independent named-multi19/19 and prior117/117 passed, including genuine multiple inputs, aliases, GEMM+scale, selected file output and first nonfinite fault. [Current runner](../validation/native-multi-gemm/README.md). 当前联合实测1054/0/19、严格格式及Clippy通过；官方当前默认优化 GEMM3/3、stream1/1、native calc2/2。旧 GEMM 明确拒绝例因新能力改为独立计算正例，原数值与额度断言保留，其余测试未删。当前独立命名多源 CLI19/19、先前用例117/117优化通过。
+
+Final current Linux default suite **1,045 passed / 0 failed / 19 ignored**, combined1,054/0/19; official default release library **451 passed / 0 failed / 6 ignored**, current focused GEMM R9 + stream R4 + file rollback1 + WorkPrepay7 + S3 R6 + S4 R6 all pass. Default and combined strict Clippy, formatting and no-default all-target checks passed. Current optimized actual CLI independent19/19 plus prior117/117, public core/stream/native integration 3/1/2 all pass. No Windows/MATLAB result. 最终当前默认1045/0/19、联合1054/0/19、官方默认优化库451/0/6，定向资源和失败回滚均通过；默认/联合严格格式及Clippy、无默认全目标检查通过，实际当前优化独立19/19及先前117/117、公开核心/流式/原生集成3/1/2全过。未实测 Windows/MATLAB。

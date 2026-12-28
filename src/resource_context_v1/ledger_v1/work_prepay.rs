@@ -30,6 +30,7 @@ pub(crate) struct WorkPrepayV1<'j, 'c> {
     job: &'j JobBudgetV1,
     cancel: &'c AtomicBool,
     receipt: WorkPrepayReceiptV1,
+    ceiling: Option<u128>,
 }
 
 impl<'j, 'c> WorkPrepayV1<'j, 'c> {
@@ -38,9 +39,24 @@ impl<'j, 'c> WorkPrepayV1<'j, 'c> {
             job,
             cancel,
             receipt: WorkPrepayReceiptV1::default(),
+            ceiling: None,
         }
     }
 
+    /// V2 precise known-operation ceiling: no speculative paid tail beyond
+    /// this operation's complete exact tariff. Existing unbounded pools unchanged.
+    pub(crate) fn with_ceiling(
+        job: &'j JobBudgetV1,
+        cancel: &'c AtomicBool,
+        ceiling: u128,
+    ) -> Self {
+        Self {
+            job,
+            cancel,
+            receipt: WorkPrepayReceiptV1::default(),
+            ceiling: Some(ceiling),
+        }
+    }
     pub(crate) fn receipt(&self) -> WorkPrepayReceiptV1 {
         self.receipt
     }
@@ -58,6 +74,12 @@ impl<'j, 'c> WorkPrepayV1<'j, 'c> {
         let next = self.receipt.barriers.checked_add(1).ok_or_else(invariant)?;
         let s = self.job.ctx.admission(self.cancel)?;
         let job = s.job(self.job.key)?;
+        if self
+            .ceiling
+            .is_some_and(|cap| future_cost > cap.saturating_sub(self.receipt.authorized))
+        {
+            return Err(invariant());
+        }
         s.work(job, self.additional_needed(future_cost), &s.active_policy)?;
         self.receipt.barriers = next;
         Ok(())
@@ -80,6 +102,14 @@ impl<'j, 'c> WorkPrepayV1<'j, 'c> {
                 u128::from(cost),
                 u128::from(WORK_PREPAY_QUANTUM_V1),
             ));
+        }
+        if let Some(cap) = self.ceiling
+            && u128::from(cost)
+                > cap
+                    .checked_sub(self.receipt.authorized)
+                    .ok_or_else(invariant)?
+        {
+            return Err(invariant());
         }
         if self.receipt.unused >= cost {
             let authorized = self
@@ -104,9 +134,16 @@ impl<'j, 'c> WorkPrepayV1<'j, 'c> {
         // Positive minimum admission above proves both subtractions valid.
         let global_remaining = policy.project_limits.work_credits - s.work;
         let job_remaining = job.limits.work_credits - job.stats.work_spent;
+        let operation_remaining = match self.ceiling {
+            Some(cap) => cap
+                .checked_sub(self.receipt.prepaid)
+                .ok_or_else(invariant)?,
+            None => u128::MAX,
+        };
         let grant = u128::from(WORK_PREPAY_QUANTUM_V1 - self.receipt.unused)
             .min(global_remaining)
-            .min(job_remaining);
+            .min(job_remaining)
+            .min(operation_remaining);
         let (global, local) = s.work(job, grant, &policy)?;
         // Exact global/job overflow and cap precedence is now established.
         // Every fallible local computation precedes the true ledger mutation.

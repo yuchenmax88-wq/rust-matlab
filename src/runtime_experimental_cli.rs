@@ -223,9 +223,11 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
         let mut result = None;
         let mut resident = None;
         let mut input = None;
-        let mut native = None;
+        let mut native: Vec<(String, std::path::PathBuf)> = Vec::new();
         let mut work = None;
         let mut payload = None;
+        let mut output = None;
+        let mut disk = None;
         for pair in tail.chunks(2) {
             let [flag, value] = pair else {
                 return Err(usage());
@@ -236,8 +238,19 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
                 resident = Some(u64::try_from(number(value)?).map_err(|_| usage())?);
             } else if flag == "--input" && input.is_none() {
                 input = Some(Path::new(value));
-            } else if flag == "--native-input" && native.is_none() {
-                native = Some(Path::new(value));
+            } else if flag == "--native-input" {
+                if let Some((name, path)) = value.to_str().and_then(|s| s.split_once('=')) {
+                    if path.is_empty() {
+                        return Err(usage());
+                    }
+                    native.push((name.to_owned(), std::path::PathBuf::from(path)));
+                } else {
+                    native.push(("A".into(), std::path::PathBuf::from(value)));
+                }
+            } else if flag == "--output" && output.is_none() {
+                output = Some(Path::new(value));
+            } else if flag == "--disk-bytes" && disk.is_none() {
+                disk = Some(u64::try_from(number(value)?).map_err(|_| usage())?);
             } else if flag == "--work-credits" && work.is_none() {
                 work = Some(number(value)?);
             } else if flag == "--payload-bytes" && payload.is_none() {
@@ -246,26 +259,34 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
                 return Err(usage());
             }
         }
-        if let Some(native) = native {
-            if input.is_some() || resident.is_none() || work.is_none() || payload.is_none() {
+        if !native.is_empty() {
+            if input.is_some()
+                || resident.is_none()
+                || work.is_none()
+                || payload.is_none()
+                || output.is_some() != disk.is_some()
+                || output.is_some() && result.is_none()
+            {
                 return Err(usage());
             }
             #[cfg(feature = "runtime-scalable-value-experimental")]
             {
                 let text =
                     source(Path::new(path)).map_err(|e| CalcDiagnostic::new(e.code, "source"))?;
-                return ruat::runtime_experimental::calc_native_json(
-                    &text,
-                    result,
-                    native,
-                    ruat::resource_context_v1::ResourceLimitsV1 {
-                        resident_bytes: resident.expect("validated"),
-                        work_credits: work.expect("validated"),
-                        payload_bytes: payload.expect("validated"),
-                        disk_bytes: 0,
-                        workers: 1,
-                    },
-                    &AtomicBool::new(false),
+                let limits = ruat::resource_context_v1::ResourceLimitsV1 {
+                    resident_bytes: resident.expect("validated"),
+                    work_credits: work.expect("validated"),
+                    payload_bytes: payload.expect("validated"),
+                    disk_bytes: disk.unwrap_or(0),
+                    workers: 1,
+                };
+                let cancel = AtomicBool::new(false);
+                let named = native
+                    .iter()
+                    .map(|(name, path)| (name.as_str(), path.as_path()))
+                    .collect::<Vec<_>>();
+                return ruat::runtime_experimental::calc_native_inputs_json(
+                    &text, result, &named, output, limits, &cancel,
                 );
             }
             #[cfg(not(feature = "runtime-scalable-value-experimental"))]
@@ -274,7 +295,12 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
                 return Err(CalcDiagnostic::new("R_NATIVE_DISABLED", "cli"));
             }
         }
-        if work.is_some() || payload.is_some() || resident.is_some_and(|v| v > 8388608) {
+        if work.is_some()
+            || payload.is_some()
+            || disk.is_some()
+            || output.is_some()
+            || resident.is_some_and(|v| v > 8388608)
+        {
             return Err(usage());
         }
         let text = source(Path::new(path)).map_err(|e| CalcDiagnostic::new(e.code, "source"))?;

@@ -45,3 +45,11 @@ jobs:
           python -I -B validation/native-calc/reference.py > native-calc-reference.check.json
           cmp native-calc-reference.check.json validation/native-calc/reference.json
           python -I -B validation/native-calc/run-native.py "$binary"
+          python -I -B validation/native-stream/reference.py > native-stream-reference.check.json
+          cmp native-stream-reference.check.json validation/native-stream/reference.json
+          python -I -B validation/native-stream/run-stream.py "$binary"
+          mkdir -p native-multi-reference-check
+          cp validation/native-multi-gemm/reference.py native-multi-reference-check/
+          python -I -B native-multi-reference-check/reference.py
+          cmp native-multi-reference-check/reference.json validation/native-multi-gemm/reference.json
+          python -I -B validation/native-multi-gemm/run.py "$binary"

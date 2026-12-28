@@ -727,6 +727,46 @@ fn gemm_quote(a: Desc, b: Desc, p: Policy, s: Span) -> R<(Desc, ordinary::Ordina
     let d = dense_desc(q.shape[0] as u64, q.shape[1] as u64, p, s)?;
     Ok((d, q))
 }
+// Native v10 metadata inference checks shapes with the shared addressable
+// kernel plan, not the bounded historical Matrix quote. Actual native work
+// and resident/payload ceilings are checked by the u128 verified-plan quote.
+fn infer_profile(
+    op: &Op,
+    prior: &[Inst],
+    inputs: &[(String, Desc)],
+    p: Policy,
+    s: Span,
+    version: u32,
+) -> R<(Desc, Cost)> {
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    if version == 10
+        && let Op::GemmF64 {
+            left,
+            right,
+            profile: GemmProfile::OrdinaryF64V1,
+        } = op
+    {
+        let a = ordinary_dims(reg(prior, *left, s)?.desc, s)?;
+        let b = ordinary_dims(reg(prior, *right, s)?.desc, s)?;
+        if a.1 != b.0 {
+            return Err(err("R4_GEMM_SHAPE", s));
+        }
+        let q =
+            ordinary::core::GemmCorePlanV1::new(a.0, a.1, b.1).ok_or(err("R4_GEMM_RESOURCE", s))?;
+        let d = dense_desc(q.m as u64, q.n as u64, p, s)?;
+        return Ok((
+            d,
+            Cost {
+                output: 0,
+                scratch: 0,
+                work: 0,
+            },
+        ));
+    }
+    #[cfg(not(feature = "runtime-scalable-value-experimental"))]
+    let _ = version;
+    infer(op, prior, inputs, p, s)
+}
 #[rustfmt::skip] fn infer(
     op: &Op,
     prior: &[Inst],
@@ -1117,7 +1157,7 @@ impl Compiler {
         if self.plan.inst.len() >= 4096 {
             return Err(err("R_REGISTER_LIMIT", s));
         }
-        #[cfg(feature = "runtime-mixed-csc-experimental")] if self.plan.version == 8 { csc_static_op(&op, &self.plan.inst, &self.plan.inputs, s)?; } #[cfg(feature="runtime-mixed-array-experimental")] if self.plan.version==9{array_static::check_op(&op,&self.plan.inst,&self.plan.inputs,self.p,s)?;} let (desc, _) = infer(&op, &self.plan.inst, &self.plan.inputs, self.p, s)?;
+        #[cfg(feature = "runtime-mixed-csc-experimental")] if self.plan.version == 8 { csc_static_op(&op, &self.plan.inst, &self.plan.inputs, s)?; } #[cfg(feature="runtime-mixed-array-experimental")] if self.plan.version==9{array_static::check_op(&op,&self.plan.inst,&self.plan.inputs,self.p,s)?;} let (desc, _) = infer_profile(&op, &self.plan.inst, &self.plan.inputs, self.p, s,self.plan.version)?;
         let i = self.plan.inst.len();
         self.plan.inst.push(Inst { op, desc, span: s });
         Ok(i)
@@ -1137,6 +1177,7 @@ impl Compiler {
                     let source=self.lower(source)?;
                     return self.emit(Op::ScaleF64(source,alpha.to_bits()),s);
                 }
+                ExprKind::Apply(name,args) if name=="gemm_f64"&&args.len()==2=>{let mut args=args.into_iter();let Arg::Expr(left)=args.next().unwrap()else{return Err(err("R_PLAN_PROFILE",s));};let Arg::Expr(right)=args.next().unwrap()else{return Err(err("R_PLAN_PROFILE",s));};let left=self.lower(left)?;let right=self.lower(right)?;return self.emit(Op::GemmF64{left,right,profile:GemmProfile::OrdinaryF64V1},s);}
                 _=>return Err(err("R_PLAN_PROFILE",s)),
             }
         }
@@ -1403,7 +1444,7 @@ fn compile_ast_version(
     }
     for stmt in ast {
         #[cfg(feature = "runtime-scalable-value-experimental")]
-        if version == 10 && stmt.name == "A" {
+        if version == 10 && c.plan.inputs.iter().any(|(name, _)| name == &stmt.name) {
             return Err(err("R_PLAN_PROFILE", stmt.expr.span));
         }
         if version == 6
@@ -1457,12 +1498,12 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
         return Err(err("R_PLAN_IDENTITY", ROOT));
     }
     #[cfg(feature="runtime-scalable-value-experimental")]
-    if version==10 && (plan.inputs.len()!=1 || plan.inputs[0].0!="A" || plan.inputs[0].1.kind!=Kind::DenseF64 || plan.binds.iter().any(|(n,_)|n=="A") || plan.inst.iter().any(|i|!matches!(i.op,Op::Input(0)|Op::ScaleF64(..)))) {return Err(err("R_PLAN_PROFILE",ROOT));}
+    if version==10 && (plan.inputs.is_empty() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|d.kind!=Kind::DenseF64) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n)) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..})})) {return Err(err("R_PLAN_PROFILE",ROOT));}
     if !(cfg!(feature = "runtime-mixed-csc-experimental") && version == 8 || cfg!(feature="runtime-mixed-array-experimental")&&version==9) && plan.inst.iter().any(|i| match &i.op {
         #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)=>version!=10,
         Op::NativeCoo(..) | Op::NativeSpmv(..) => version != 6,
         Op::CowSet(..) => !matches!(version, 5 | 7),
-        Op::GemmF64 { .. } => !matches!(version, 4 | 5 | 7),
+        Op::GemmF64 { .. } => !matches!(version, 4 | 5 | 7 | 10),
         Op::Input(_) => false,
         Op::Literal(_) | Op::Column(..) => version == 6,
         Op::Flatten(_) | Op::Scalar(..) => matches!(version, 6 | 7),
@@ -1511,16 +1552,14 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
         if !d.admits(a) {
             return Err(err("R_INPUT_SIGNATURE", ROOT));
         }
-        payload = checked_add(payload, d.quote(l.value, ROOT)?.payload_bytes, ROOT)?;
+        let q=d.quote(l.value, ROOT)?; if version!=10{payload = checked_add(payload, q.payload_bytes, ROOT)?;}
     }
     for (i, ins) in plan.inst.iter().enumerate() { #[cfg(feature = "runtime-mixed-csc-experimental")] if version == 8 { csc_static_op(&ins.op, &plan.inst[..i], &plan.inputs, ins.span)?; } #[cfg(feature="runtime-mixed-array-experimental")] if version==9 {array_static::check_op(&ins.op,&plan.inst[..i],&plan.inputs,l.value,ins.span)?;}
-        let (d, c) = infer(&ins.op, &plan.inst[..i], &plan.inputs, l.value, ins.span)?;
+        let (d, c) = infer_profile(&ins.op, &plan.inst[..i], &plan.inputs, l.value, ins.span,version)?;
         if d != ins.desc {
             return Err(err("R_IR_TYPE", ins.span));
         }
-        payload = checked_add(payload, c.output, ins.span)?;
-        work = checked_add(work, c.work, ins.span)?;
-        scratch = scratch.max(c.scratch);
+        if version!=10 {payload = checked_add(payload, c.output, ins.span)?;work = checked_add(work, c.work, ins.span)?;scratch = scratch.max(c.scratch);}
     }
     // Conservative: charge even staged references as if copies, and keep
     // all register payloads until commit; no whole-workspace value clone.
@@ -1834,6 +1873,8 @@ struct Receipt {
                             }
                         })?)
                     }
+                    #[cfg(feature="runtime-scalable-value-experimental")]
+                    Op::GemmF64{left,right,profile:GemmProfile::OrdinaryF64V1} if plan.version==10=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.gemm(&regs[*left],&regs[*right],s,receipt.kernels)?,
                     Op::GemmF64 {
                         left,
                         right,
@@ -2452,3 +2493,9 @@ mod array_static;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub(crate) use views_runtime::native_calc::run as run_native_calc;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) use views_runtime::native_calc::run_file as run_native_file_calc;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) use views_runtime::native_calc::run_named as run_native_named_calc;

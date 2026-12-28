@@ -142,3 +142,19 @@ required-features = ["runtime-scalable-value-experimental"]
 [[test]]
 name = "context_llt_solve_large_v"
 required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "native_stream_cli"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "native_gemm_independent_v"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[example]]
+name = "context_gemm_smoke"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[example]]
+name = "gemm_r3_preflight"
+required-features = ["runtime-scalable-value-experimental"]

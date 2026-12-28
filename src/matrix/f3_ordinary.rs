@@ -4,6 +4,7 @@
 //! u=2^-53, eta=2^-1075. Separate binary64 mul/add, gradual underflow,
 //! finite intermediates; not a certificate of relative digits or exact range.
 use super::{LIMIT, WORK};
+pub(crate) mod core;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Profile {
@@ -78,8 +79,11 @@ impl View<'_> {
         Ok(())
     }
 }
+#[cfg(test)]
 const TI: usize = 16;
+#[cfg(test)]
 const TJ: usize = 32;
+#[cfg(test)]
 const TK: usize = 32;
 impl Plan {
     fn new(
@@ -261,48 +265,30 @@ pub(crate) fn ordinary_f64_v1_typed(
     output_limit: usize,
 ) -> Result<OrdinaryTypedResult, Reject> {
     let p = checked_plan(a, b, budget, output_limit)?;
-    // Validated canonical contiguous column-major spans are the caller's
-    // obligation; length and finiteness are checked here before allocation.
-    if a_col.len() != p.m * p.k || b_col.len() != p.k * p.n {
-        return Err(Reject::Length);
-    }
-    if a_col.iter().chain(b_col).any(|x| !x.is_finite()) {
-        return Err(Reject::NonFiniteInput);
-    }
-    let lanes = p.m * p.n;
-    let mut out = Vec::new();
-    out.try_reserve_exact(lanes)
-        .map_err(|_| Reject::Allocation)?;
-    if out.capacity() != lanes {
-        return Err(Reject::OutputCapacity);
-    }
-    out.resize(lanes, 0.);
-    for jj in (0..p.n).step_by(TJ) {
-        for ii in (0..p.m).step_by(TI) {
-            for kk in (0..p.k).step_by(TK) {
-                for j in jj..(jj + TJ).min(p.n) {
-                    for k in kk..(kk + TK).min(p.k) {
-                        let bv = b_col[j * p.k + k];
-                        for i in ii..(ii + TI).min(p.m) {
-                            let av = a_col[k * p.m + i];
-                            let index = j * p.m + i;
-                            // Explicit separate operators, ascending k, no reassociation/FMA.
-                            let product = av * bv;
-                            out[index] += product;
-                        }
-                    }
-                }
+    let core_plan = core::GemmCorePlanV1::new(p.m, p.k, p.n).ok_or(Reject::Size)?;
+    let mut monitor = core::NoMonitor;
+    let convert = |e: core::Error<std::convert::Infallible>| match e {
+        core::Error::Meter(e) => match e {},
+        core::Error::Kernel(core::GemmCoreRejectV1::Length) => Reject::Length,
+        core::Error::Kernel(core::GemmCoreRejectV1::Capacity) => Reject::OutputCapacity,
+        core::Error::Kernel(core::GemmCoreRejectV1::NonFinite { phase, .. }) => {
+            if phase == core::GemmCorePhaseV1::Finalize {
+                Reject::NonFiniteOutput
+            } else {
+                Reject::NonFiniteInput
             }
         }
+    };
+    core::scan_inputs(core_plan, a_col, b_col, &mut monitor).map_err(convert)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(core_plan.c)
+        .map_err(|_| Reject::Allocation)?;
+    if out.capacity() != core_plan.c {
+        return Err(Reject::OutputCapacity);
     }
-    for x in &mut out {
-        if !x.is_finite() {
-            return Err(Reject::NonFiniteOutput);
-        }
-        if *x == 0. {
-            *x = 0.;
-        }
-    }
+    core::initialize(core_plan, &mut out, &mut monitor).map_err(convert)?;
+    core::multiply_into(core_plan, a_col, b_col, &mut out, &mut monitor).map_err(convert)?;
+    core::finalize(core_plan, &mut out, &mut monitor).map_err(convert)?;
     Ok(OrdinaryTypedResult {
         quote: p.into(),
         output: out,

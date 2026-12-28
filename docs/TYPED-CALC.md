@@ -119,51 +119,120 @@ Actual Linux release binary independently verified 53/53 black-box command/workb
 
 ## Native dense calculation (explicit resource context)
 
-The default build also admits one genuinely resource-backed finite binary64
-dense carrier through the same syntax parser, checked register IR and VM.
-No legacy backing conversion occurs. The scale_f64 operator delegates the
-shared native ordinary finite F64 kernel. Source aliases share the same
-native owner.
+The default build admits genuinely resource-backed finite binary64 dense
+carriers through the same syntax parser, checked register IR and VM. No
+legacy backing conversion occurs. `scale_f64` and `gemm_f64` delegate the
+shared native ordinary F64 kernels; the GEMM arithmetic body is also used by
+the existing ordinary typed VM. Source aliases share the same native owner.
 
     ruat calc script.rscript --native-input input.nvdense --resident-bytes 1600032 --work-credits 800016 --payload-bytes 800016 --result Y
+    ruat calc script.rscript --native-input A=left.nvdense --native-input B=right.nvdense --resident-bytes N --work-credits W --payload-bytes P --result C
 
-The versioned independent carrier is exactly 8 ASCII bytes NVDENSE1, two
-little-endian u64 positive extents (rows, columns), then exactly rows×columns
-finite little-endian binary64 words in column-major order. It binds name A.
-Example source: Alias=A;Y=scale_f64(Alias,-2);. This native profile supports
-only names, aliases, and scale calls with literal finite F64 scalar arguments
-(including nesting); A cannot be rebound. Calculations can explicitly rebind
-other names. Existing ordinary dense and sparse source profiles remain bounded.
-No automatic fallback or claim of hardware adaptive admission.
+The versioned carrier is exactly 8 ASCII bytes NVDENSE1, two little-endian
+u64 positive extents (rows, columns), then exactly rows×columns finite
+little-endian binary64 words in column-major order. An unnamed path binds A;
+repeat `--native-input NAME=PATH` for additional names. Names are existing
+ASCII identifiers (up to 48 characters), sorted lexically; duplicate names
+are refused. Exact identical supplied path spellings share a single imported
+owner, not merely equal contents or a guessed physical file identity.
+All unique headers precede shared compilation and signature verification;
+no native numeric bodies are read before the verified resource quote.
+
+Example source: `C=gemm_f64(A,B); Y=scale_f64(C,-2);`. The native profile
+supports names, aliases, scale calls with literal finite F64 scalar arguments
+and ordinary two-input GEMM calls, including nested calls. Input names cannot
+be rebound; other names can. GEMM requires matching inner extents, uses
+ascending-inner separate binary64 multiplication/addition, no FMA or
+reassociation, and canonical positive zero output. No automatic fallback or
+claim of hardware adaptive admission. Numeric extent limits come from checked
+addressability and actual resource budgets, not the historical 100k cap.
 
 All three numeric budget flags are required; the selected result is optional
-(all bindings including A are returned if omitted). Resident is logical
-native owner capacity, work is 3N input + 4N per scale + N per emitted dense
-binding, payload is 8N actual numeric ingress. Header and EOF sentinel are
-fixed format metadata. The engine preflights conservative distinct owner
-capacity before reading numerical data; actual allocation capacity is charged.
-The explicitly quoted resource-context metadata is separate from numeric
-resident bytes, as is bounded JSON response allocation. This is not total
-process RSS or an OS resource guarantee. File reading is chunk-prepaid and
+(all bindings including input aliases are returned if omitted). Nominal
+resident preflight is 8 × (unique input words + each producing scale/GEMM
+register's output words); registers remain live in the current VM. For a
+GEMM of m×k and k×n, exact work is `mk+kn+2mn+2mkn` (two finite input scans,
+output initialization and final scan, and separate multiply/add). Input work
+is 3N per unique import, scale 4N per output, JSON N per emitted binding.
+Known exact GEMM work prepayment is capped at its complete tariff: there is
+no paid unused tail on success, while failure retains actual paid credits.
+Payload is 8N per unique numeric ingress. Header and EOF sentinel are fixed
+format metadata. The actual reserve rechecks resource policy, and actual
+allocation capacity, not just requested length, is charged. The explicitly
+quoted context metadata is separate from numeric resident bytes and bounded
+JSON response allocation. The retained compiler metadata limits are source
+128 KiB, inputs/names128, registers4096, binds512; this is not total process
+RSS or an OS resource guarantee. File reading is chunk-prepaid and
 direct into one native allocation; incomplete/extra/nonfinite input and
 nonfinite arithmetic reject without delivering partial results. The file is
 checked for regular type and exact length; concurrent hostile replacement is
 not a supported snapshot/authentication guarantee.
 
 JSON uses the existing schema 3 and plan native-dense-v1, with actual
-scale_calls, accepted_allocations, resident_peak_bytes, work_spent,
+scale_calls, gemm_calls, input_owners, accepted_allocations, resident_peak_bytes, work_spent,
 payload_spent, response_bound_bytes, and metadata_bytes receipt. A finite
 2 MiB presentation cap is checked before numerical input; it is not an array
-engine size cap. For larger numerical results, streaming file output is a
-distinct future capability, not an implicit truncation. The presently
-supported user entry point is therefore limited by selected JSON
-presentation, not the old 100,000-element native backing limit.
+engine size cap. For larger numerical results, the streamed selected result file route below
+is explicit, not an implicit truncation. The JSON presentation limit is not
+the old 100,000-element native backing limit.
 
 ### 中文：原生稠密计算
 
 默认构建使用同一套词法、语法、验证 IR 与 VM，允许 --native-input
 载入严格的 NVDENSE1 文件：8 字节标记、两个小端 u64 行列数、按列
-主序存放有限 binary64。本功能仅支持 A 输入、别名和原生标量乘法
-scale_f64(A,-2)；别名不复制底层数据。三项资源预算必须显式指定，
+主序存放有限 binary64。支持重复 --native-input NAME=PATH、别名、原生标量乘法
+scale_f64(A,-2) 与矩阵乘法 gemm_f64(A,B)。同一完全相同的路径拼写
+只载入一个真实所有者；输入名不可重绑定。计算保持列主序与逐项普通
+F64 运算，不使用融合乘加或隐式回退。三项资源预算必须显式指定，
 不伪造硬件自动探测，不回退旧解释器。2 MiB JSON 展示上限独立于计算
-内核容量；更大型结果的流式存储尚待实现。
+内核容量；更大型结果可使用下文明确的文件输出方式。
+
+## Native selected result file output (streamed)
+
+For larger results, the same default native calculation accepts a selected
+result and a new output path. Input and output use the same canonical NVDENSE1
+carrier, enabling an actual file round trip without a JSON array or an extra
+full numeric buffer. All four finite budget flags are required:
+
+    ruat calc script.rscript --native-input in.nvdense --result Y --output out.nvdense --resident-bytes 16000000 --work-credits 10000003 --payload-bytes 16000024 --disk-bytes 8000024
+
+With multiple inputs and GEMM, resident and numeric work follow the exact
+verified-plan formulas above. For N selected output words, add 3N+3 export
+work (logical word read/encode/write-digest and 3 fixed header credits).
+Payload adds exact complete output 24+8N bytes to unique numeric ingress.
+Disk lease is 24+8N logical output bytes; it is actually reserved
+through creation, writing, final publication and temporary cleanup. The lease
+is released at completion, while the committed external result remains on
+disk. This is not a long-lived filesystem quota, total process RSS, free-space
+guarantee, or wall-clock estimate. Metadata capacity is separately quoted.
+
+The writer reads the actual immutable native owner with a live job pin,
+prepaying work and payload for bounded chunks of at most 256 words / 2048
+bytes. SHA-256 is incremental over the written canonical header and words.
+A small schema 3 descriptor with encoding nvdense1-le-f64, exact byte length,
+whole-file SHA and actual receipts is prepared before publication. No output
+path, full JSON bits or numeric staging Vec is returned. The former 2 MiB
+JSON-array cap still applies when --output is not supplied.
+
+The destination must be absent (including a dangling symlink or directory).
+A create_new temporary in the same directory is written, synchronized and
+checked for exact length, then the complete file becomes visible via an
+atomic no-replace hard-link operation. The filesystem must support this
+operation; there is no rename-overwrite or copy fallback. Cancellation before
+the successful link leaves no final result, and no cancellation failure is
+reported after that irrevocable commit. Ordinary precommit failure removes
+the temporary; an OS refusal to remove it is explicitly reported. If cleanup
+fails after final publication, the result remains complete and the receipt
+reports temporary_cleanup_pending instead of denying a committed result.
+No adversarial concurrent path replacement, power-loss/crash durability, or
+broken-stdout delivery guarantee is claimed.
+
+### 中文：原生大型结果文件输出
+
+同一个默认 calc 入口增加 --output 和 --disk-bytes，要求明确指定
+--result 与四项有限预算。结果按真实原生数值所有者分块写为独立
+NVDENSE1 文件，计算不经过 JSON 大数组，不复制完整结果。文件字节
+及 SHA-256 可独立检查并供下一次 calc 直接读入。以文件系统支持的
+不覆盖原子硬链接公布完整文件；路径存在即拒绝，失败不公布部分
+结果，提交后不再因取消否认已完成文件。不声称任意磁盘容量、断电
+持久化或全部 MATLAB 功能。

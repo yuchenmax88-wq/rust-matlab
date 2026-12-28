@@ -50,6 +50,13 @@ def case(label,s,ops,selected,shape=(2,3),vals=(1.,-0.,3.,4.,5.,6.),caps=None):
     # No repeated source plan simulation from actual output: independent formulas.
     c['caps']=caps or [e['resident_upper'],e['work_spent'],e['payload_spent']]
     return c
+def identity_gemm_case():
+    # Independent 1×1 alias product; exact rational multiplication, one unique
+    # input owner and one result. Current documented tariff: input 3 words of
+    # work, mk+kn+2mn+2mkn kernel (6), one selected output word (1).
+    x=float(Fraction(1,1)*Fraction(1,1))
+    v=dict(shape=[1,1],length=1,sha256=sha256(struct.pack('<d',x)).hexdigest(),samples={'0':bits(x)},bits=[bits(x)])
+    return dict(label='native_identity_gemm',source='Y=gemm_f64(A,A);\n',operations=[],selected='Y',rows=1,cols=1,words=[bits(1.)],caps=[16,3+1+1+2+2+1,8],expected=dict(variables={'Y':v},kernels_started=1,scale_calls=0,gemm_calls=1,accepted_allocations=2,work_spent=3+1+1+2+2+1,payload_spent=8,response_bound_bytes=512+160+len('Y')+19,resident_upper=16))
 def bad(label,s,code,stage,shape=(1,1),vals=(1.,),selected='Y',mutation=None,caps=(1048576,10000000,1048576),span=None,index=None,raw=None,offset=None,k=0,flags=None):
     c=dict(label=label,source=s,selected=selected,rows=shape[0],cols=shape[1],caps=list(caps),code=code,stage=stage,kernels_started=k,input_offset=offset)
     if vals is not None:c['words']=[bits(x) for x in vals]
@@ -82,7 +89,7 @@ def main():
       bad('unknown_name','Y=B;\n','R_UNKNOWN_NAME','compile',span=[2,3]),
       bad('forbid_rebind_a','A=scale_f64(A,2);\n','R_PLAN_PROFILE','compile',selected='A',span=[2,16]),
       bad('literal_refused','Y=1;\n','R_PLAN_PROFILE','compile',span=[2,3]),
-      bad('legacy_gemm_refused','Y=gemm_f64(A,A);\n','R_PLAN_PROFILE','compile',span=[2,15]),
+      identity_gemm_case(),
       bad('index_refused','Y=A(:,1);\n','R_PLAN_PROFILE','compile',span=[2,8]),
       bad('nonliteral_alpha','B=A;Y=scale_f64(A,B);\n','R_PLAN_PROFILE','compile',span=[6,20]),
       bad('legacy_operator','Y=2*3;\n','R_LEX_UNSUPPORTED','compile',span=[3,4]),
@@ -104,5 +111,5 @@ def main():
     for z in c:
         z['source_sha256']=sha256(z['source'].encode()).hexdigest()
         raw=carrier(z);z['carrier_sha256']=sha256(raw).hexdigest();z['carrier_length']=len(raw)
-    sys.stdout.buffer.write((json.dumps(dict(scope='native-dense calc v1 synthetic oracle, exact finite binary64 scaling',cases=c),sort_keys=True,separators=(',',':'))+'\n').encode())
+    sys.stdout.buffer.write((json.dumps(dict(scope='native-dense calc v1 synthetic oracle, exact finite binary64 scaling and scalar GEMM',cases=c),sort_keys=True,separators=(',',':'))+'\n').encode())
 if __name__=='__main__':main()

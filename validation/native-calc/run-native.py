@@ -35,6 +35,7 @@ def verify(c,p):
    for i,x in want['samples'].items():check(b[int(i)]==x,('sample',k,i))
    if 'bits'in want:check(b==want['bits'],('exact tiny',k))
   r=d.get('receipt');check(type(r)is dict,'receipt')
+  check(r.get('gemm_calls')==e.get('gemm_calls',0) and r.get('input_owners')==1,('current native calls',r,e.get('gemm_calls',0)))
   for k in ('kernels_started','scale_calls','accepted_allocations','work_spent','payload_spent','response_bound_bytes'):
    check(type(r.get(k))is int and r[k]==e[k],('receipt',k,r.get(k),e[k]))
   check(type(r.get('resident_peak_bytes'))is int and r['resident_peak_bytes']==e['resident_upper'],('actual peak',r.get('resident_peak_bytes'),e['resident_upper']))

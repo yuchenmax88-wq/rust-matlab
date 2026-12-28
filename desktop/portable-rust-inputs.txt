@@ -78,6 +78,7 @@ src/matrix/chol_v1/normalized_column_tests.rs
 src/matrix/contraction.rs
 src/matrix/f3_backend.rs
 src/matrix/f3_ordinary.rs
+src/matrix/f3_ordinary/core.rs
 src/matrix/factor_native.rs
 src/matrix/factor_v1.rs
 src/matrix/factor_v1/resource_regression_tests.rs
@@ -139,6 +140,8 @@ src/resource_context_v1/ledger_v1/csc_resource.rs
 src/resource_context_v1/ledger_v1/f64_file.rs
 src/resource_context_v1/ledger_v1/f64_native.rs
 src/resource_context_v1/ledger_v1/f64_resource.rs
+src/resource_context_v1/ledger_v1/gemm_native.rs
+src/resource_context_v1/ledger_v1/gemm_resource_r.rs
 src/resource_context_v1/ledger_v1/group-reference-table.rs
 src/resource_context_v1/ledger_v1/group-reference-tests.rs
 src/resource_context_v1/ledger_v1/group_native.rs
@@ -248,6 +251,8 @@ src/runtime_foundation/views_runtime/host/sparse_symbolic_v1_public_table.rs
 src/runtime_foundation/views_runtime/host/sparse_symbolic_v1_public_tests.rs
 src/runtime_foundation/views_runtime/native_branch.rs
 src/runtime_foundation/views_runtime/native_calc.rs
+src/runtime_foundation/views_runtime/native_calc/stream_output.rs
+src/runtime_foundation/views_runtime/native_calc/stream_resource_r.rs
 src/runtime_foundation/views_runtime/primary_calc.rs
 src/runtime_foundation/views_runtime/region_execution.rs
 src/runtime_foundation/views_runtime/sparse_runtime.rs
