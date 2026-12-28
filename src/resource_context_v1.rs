@@ -258,3 +258,6 @@ pub fn resolve_resource_policy_v1(
 mod policy_reference_tests;
 
 pub mod ledger_v1;
+
+#[cfg(feature = "runtime-linux-resource-observation-experimental")]
+pub mod linux_observation_v1;

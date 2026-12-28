@@ -73,6 +73,8 @@ Primary Rust documentation: https://doc.rust-lang.org/std/vec/struct.Vec.html ; 
 
 ## 6. Estimate vs evidence: next scale ladder
 
+[Actual native F64 vector calculation](NV-RES-01B0A-NATIVE-F64.md) has separately demonstrated real 1M and 10M elements under explicit finite budgets; the sparse-order factor/solve projections below remain unvalidated beyond 100k. [Actual partial Linux observation](NV-RES-01A3A0-LINUX-PARTIAL-PROBE.md) is available opt-in; full hierarchy and hardware capture remain pending.
+
 All following 1M and 10M calculations are **planning estimates from the compact 01a/01b formulas and observed 01c R2 buffer layout on a diagonal structure**, not measured performance or passed tests. They assume u32 slots valid, exact-capacity input, retained schema unchanged, no adaptive owner/control metadata or OS/RSS accounted. Decimal MB unless stated; add future observed metadata overhead. Rows n and stored nonzeros M=F=n.
 
 | Scale | Source S=24n+8 | Plan P=28n+12 | LLT peak B=72n+20 | Factor retained=60n+20 | Status |

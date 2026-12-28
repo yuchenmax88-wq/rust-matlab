@@ -253,18 +253,56 @@ fn copy_input(
     })
 }
 
-struct PreparedCopyPatch<'a> {
-    source: &'a [u8],
+struct PreparedCopyPatch<'a, T: NativeElement = u8> {
+    source: &'a [T],
     source_offset: usize,
     patch_offset: u64,
     patch_len: u64,
-    value: u8,
+    value: T,
 }
 enum AllocationStrategy<'a> {
     Zero,
     CopyPatch(PreparedCopyPatch<'a>),
 }
 
+// Private, closed primitive lane: only native byte and finite real F64
+// carriers can enter the shared transaction. No external implementers.
+trait NativeElement: Copy + Send + Sync + 'static {
+    const IS_BYTE: bool;
+}
+impl NativeElement for u8 {
+    const IS_BYTE: bool = true;
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeElement for f64 {
+    const IS_BYTE: bool = false;
+}
+
+trait NativeInitializer {
+    type Element: NativeElement;
+    type Failure;
+    fn ledger(e: E) -> Self::Failure;
+    fn initialize(
+        self,
+        job: &JobBudgetV1,
+        values: &mut Vec<Self::Element>,
+        n: u64,
+        actual_capacity: u64,
+        cancel: &AtomicBool,
+    ) -> Result<(), Self::Failure>;
+}
+struct NativeAllocation<T: NativeElement> {
+    key: Key,
+    owner: Arc<OwnerInner<T>>,
+    receipt: AllocationReceiptV1,
+}
+
+#[derive(Clone, Copy)]
+enum SourceBindingError {
+    Ledger(E),
+    ForeignContext,
+    WrongJob,
+}
 type E = ResourceLedgerErrorV1;
 type R<T> = Result<T, E>;
 use ResourceLedgerCodeV1 as C;
@@ -481,10 +519,11 @@ pub struct DiskLeaseV1<'j> {
 pub struct TrackedBytesV1 {
     inner: Arc<OwnerInner>,
 }
-struct OwnerInner {
+struct OwnerInner<T: NativeElement = u8> {
     ctx: Arc<ContextInner>,
     id: Key,
-    bytes: Option<Vec<u8>>,
+    // Native elements; field name retained for the incumbent byte carrier.
+    bytes: Option<Vec<T>>,
     capacity: u64,
     committed: bool,
 }
@@ -535,6 +574,31 @@ const _: () = assert!(
         + size_of::<CopyPatchErrorV1>() * 2
         + size_of::<u128>() * 4
         + size_of::<[usize; 8]>()
+        + size_of::<NativeAllocation<u8>>()
+        + size_of::<[u64; 2]>() // element/byte counts supplement the old byte-only path
+        <= SHELL_BYTES as usize
+);
+// Byte source binding is a distinct pre-reservation role: no NativeBuffer,
+// pending owner, or NativeAllocation result yet exists in this call. Count
+// the newly factored binding error and the full old copy input/ledger errors.
+const _: () = assert!(
+    size_of::<ContextInner>()
+        + size_of::<ResourceContextQuoteV1>() * 2
+        + size_of::<ResolvedResourcePolicyV1>()
+        + size_of::<JobEntry>() * 2
+        + size_of::<PinEntry>() * 2
+        + size_of::<OwnerEntry>() * 2
+        + size_of::<OwnerInner<u8>>()
+        + size_of::<JobBudgetV1>()
+        + size_of::<PinnedBytesV1<'static>>() * 2
+        + size_of::<PreparedCopyPatch<'static>>()
+        + size_of::<ByteRangeV1>()
+        + size_of::<ScalarBytePatchV1>()
+        + size_of::<SourceBindingError>() * 2
+        + size_of::<CopyPatchErrorV1>() * 2
+        + size_of::<E>() * 3
+        + size_of::<[u128; 4]>()
+        + size_of::<[usize; 24]>()
         <= SHELL_BYTES as usize
 );
 // Refresh is quiescent: no allocation/copy transaction or pending owner
@@ -1236,14 +1300,26 @@ impl JobBudgetV1 {
         })
     }
     pub fn pin<'j>(&'j self, owner: &TrackedBytesV1, cancel: &AtomicBool) -> R<PinnedBytesV1<'j>> {
+        let (key, owner) = self.pin_owner(&owner.inner, cancel)?;
+        Ok(PinnedBytesV1 {
+            job: self,
+            key,
+            owner: TrackedBytesV1 { inner: owner },
+        })
+    }
+    fn pin_owner<T: NativeElement>(
+        &self,
+        owner: &Arc<OwnerInner<T>>,
+        cancel: &AtomicBool,
+    ) -> R<(Key, Arc<OwnerInner<T>>)> {
         let mut s = self.ctx.admission(cancel)?;
         let job = s.job(self.key)?;
-        if !Arc::ptr_eq(&self.ctx, &owner.inner.ctx) {
+        if !Arc::ptr_eq(&self.ctx, &owner.ctx) {
             return Err(error(C::ForeignOwner));
         }
-        let id = owner.owner_id();
+        let id = owner.id;
         let record = item(&s.owners, id).ok_or_else(|| error(C::StaleToken))?;
-        if !record.committed || record.capacity != owner.capacity_bytes() {
+        if !record.committed || record.capacity != owner.capacity {
             s.health = H::InvariantUnavailable;
             return Err(invariant());
         }
@@ -1264,9 +1340,9 @@ impl JobBudgetV1 {
             key
         } else {
             let key = LedgerState::select(choose(&s.pins, D::PinSlots), &mut s.health)?;
-            let peak = LedgerState::job_resident(job, owner.capacity_bytes())?;
+            let peak = LedgerState::job_resident(job, owner.capacity)?;
             let j = item_mut(&mut s.jobs, self.key).ok_or_else(invariant)?;
-            j.stats.pinned_bytes += owner.capacity_bytes();
+            j.stats.pinned_bytes += owner.capacity;
             j.stats.distinct_pins += 1;
             j.stats.peak_resident_bytes = j.stats.peak_resident_bytes.max(peak);
             install(
@@ -1276,17 +1352,13 @@ impl JobBudgetV1 {
                     job: self.key,
                     owner: id,
                     ref_count: 1,
-                    capacity: owner.capacity_bytes(),
+                    capacity: owner.capacity,
                     live: true,
                 },
             );
             key
         };
-        Ok(PinnedBytesV1 {
-            job: self,
-            key,
-            owner: owner.clone(),
-        })
+        Ok((key, Arc::clone(owner)))
     }
     fn reserve_host(&self, n: u64, work_floor: u128, cancel: &AtomicBool) -> R<Reservation<'_>> {
         let mut s = self.ctx.admission(cancel)?;
@@ -1391,6 +1463,43 @@ impl JobBudgetV1 {
         .map_err(|e| CopyPatchErrorV1::Ledger(allocation(e, n, actual)))
     }
 
+    fn bind_source<'s, T: NativeElement>(
+        &self,
+        s: &mut LedgerState,
+        source_job: &JobBudgetV1,
+        source_key: Key,
+        owner: &'s OwnerInner<T>,
+    ) -> Result<&'s [T], SourceBindingError> {
+        if !Arc::ptr_eq(&self.ctx, &source_job.ctx) {
+            return Err(SourceBindingError::ForeignContext);
+        }
+        if self.key != source_job.key {
+            return Err(SourceBindingError::WrongJob);
+        }
+        let bytes = owner.bytes.as_ref();
+        let size = size_of::<T>() as u128;
+        let valid_owner = Arc::ptr_eq(&self.ctx, &owner.ctx)
+            && owner.committed
+            && bytes.is_some_and(|v| {
+                v.len() as u128 * size <= owner.capacity as u128
+                    && v.capacity() as u128 * size == owner.capacity as u128
+            })
+            && item(&s.owners, owner.id)
+                .is_some_and(|o| o.committed && o.capacity == owner.capacity)
+            && item(&s.pins, source_key).is_some_and(|p| {
+                p.live
+                    && p.ref_count > 0
+                    && p.job == self.key
+                    && p.owner == owner.id
+                    && p.capacity == owner.capacity
+            });
+        let Some(bytes) = bytes.filter(|_| valid_owner) else {
+            s.health = H::InvariantUnavailable;
+            return Err(SourceBindingError::Ledger(invariant()));
+        };
+        Ok(bytes.as_slice())
+    }
+
     // Metadata-only validation. The immutable borrow of the source keeps its
     // exact pin/owner alive across the later independent allocation transaction.
     fn prepare_copy_patch<'s>(
@@ -1409,45 +1518,17 @@ impl JobBudgetV1 {
         if s.pressure_unknown {
             return Err(ledger(pressure()));
         }
-        if !Arc::ptr_eq(&self.ctx, &source.job.ctx) {
-            return Err(copy_input(
-                Operand::Source,
-                InputCode::ForeignContext,
-                n,
-                None,
-                None,
-            ));
-        }
-        if self.key != source.job.key {
-            return Err(copy_input(
-                Operand::Source,
-                InputCode::WrongJob,
-                n,
-                None,
-                None,
-            ));
-        }
-        let owner = &source.owner.inner;
-        let bytes = owner.bytes.as_ref();
-        let valid_owner = Arc::ptr_eq(&self.ctx, &owner.ctx)
-            && owner.committed
-            && bytes.is_some_and(|v| {
-                v.len() as u128 <= owner.capacity as u128
-                    && v.capacity() as u128 == owner.capacity as u128
-            })
-            && item(&s.owners, owner.id)
-                .is_some_and(|o| o.committed && o.capacity == owner.capacity)
-            && item(&s.pins, source.key).is_some_and(|p| {
-                p.live
-                    && p.ref_count > 0
-                    && p.job == self.key
-                    && p.owner == owner.id
-                    && p.capacity == owner.capacity
-            });
-        let Some(bytes) = bytes.filter(|_| valid_owner) else {
-            s.health = H::InvariantUnavailable;
-            return Err(ledger(invariant()));
-        };
+        let bytes = self
+            .bind_source(&mut s, source.job, source.key, &source.owner.inner)
+            .map_err(|e| match e {
+                SourceBindingError::Ledger(e) => ledger(e),
+                SourceBindingError::ForeignContext => {
+                    copy_input(Operand::Source, InputCode::ForeignContext, n, None, None)
+                }
+                SourceBindingError::WrongJob => {
+                    copy_input(Operand::Source, InputCode::WrongJob, n, None, None)
+                }
+            })?;
         let source_need = source_range.offset as u128 + n as u128;
         let source_cap = bytes.len() as u128;
         if source_need > source_cap {
@@ -1491,7 +1572,7 @@ impl JobBudgetV1 {
             ))
         })?;
         Ok(PreparedCopyPatch {
-            source: bytes.as_slice(),
+            source: bytes,
             source_offset,
             patch_offset: patch.offset,
             patch_len: patch.len,
@@ -1507,48 +1588,69 @@ impl JobBudgetV1 {
         cancel: &AtomicBool,
         actual: &mut Option<u64>,
     ) -> R<(PinnedBytesV1<'_>, AllocationReceiptV1)> {
-        let mut reservation = self.reserve_host(n, work_floor, cancel)?;
+        let out = self.allocate_transaction(n, n, work_floor, strategy, cancel, actual)?;
+        Ok((
+            PinnedBytesV1 {
+                job: self,
+                key: out.key,
+                owner: TrackedBytesV1 { inner: out.owner },
+            },
+            out.receipt,
+        ))
+    }
+
+    fn allocate_transaction<I: NativeInitializer>(
+        &self,
+        elements: u64,
+        requested_bytes: u64,
+        work_floor: u128,
+        strategy: I,
+        cancel: &AtomicBool,
+        actual: &mut Option<u64>,
+    ) -> Result<NativeAllocation<I::Element>, I::Failure> {
+        let mut reservation = self
+            .reserve_host(requested_bytes, work_floor, cancel)
+            .map_err(I::ledger)?;
         checkpoint(TestPoint::AfterReservation);
-        reservation.before_allocate(cancel)?;
+        reservation.before_allocate(cancel).map_err(I::ledger)?;
         checkpoint(TestPoint::BeforeNative);
-        let mut bytes = NativeBuffer::new();
-        native_reserve(bytes.get_mut(), n as usize)
-            .map_err(|_| situated(C::Alloc, Some(D::ResidentBytes), None))?;
-        let reported = bytes.get_mut().capacity() as u128;
+        let mut bytes = NativeBuffer::<I::Element>::new();
+        // Representation of contiguous requested bytes was proved at admission.
+        native_reserve(bytes.get_mut(), elements as usize)
+            .map_err(|_| I::ledger(situated(C::Alloc, Some(D::ResidentBytes), None)))?;
+        let capacity_elements = bytes.get_mut().capacity();
+        // Native Vec capacity is bounded by contiguous isize bytes; widened
+        // element-size multiplication is exact, then checked for u64 reporting.
+        let reported = capacity_elements as u128 * size_of::<I::Element>() as u128;
         *actual = u64::try_from(reported).ok();
         if let Some(cap) = *actual {
-            checkpoint(TestPoint::AfterNative {
-                requested: n,
-                actual: cap,
-                ptr: bytes.get_mut().as_ptr() as usize,
-            });
+            if I::Element::IS_BYTE {
+                checkpoint(TestPoint::AfterNative {
+                    requested: requested_bytes,
+                    actual: cap,
+                    ptr: bytes.get_mut().as_ptr() as usize,
+                });
+            } else {
+                #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+                checkpoint(TestPoint::F64AfterNative {
+                    requested_elements: elements,
+                    requested_bytes,
+                    actual_capacity_elements: capacity_elements as u64,
+                    actual_capacity_bytes: cap,
+                    ptr: bytes.get_mut().as_ptr() as usize,
+                });
+            }
         }
-        // Every Ok native return is recorded even if cancelled or denied.
-        reservation.inspect_actual(n, reported)?;
-        let cap = actual.ok_or_else(invariant)?;
+        // Mandatory returned-cap inspection even if cancellation arose in native call.
+        reservation
+            .inspect_actual(requested_bytes, reported)
+            .map_err(I::ledger)?;
+        let cap = actual.ok_or_else(|| I::ledger(invariant()))?;
         checkpoint(TestPoint::AfterMaterialization);
-        check_cancel(cancel)?;
-        match strategy {
-            AllocationStrategy::Zero => {
-                let mut initialized = 0_u64;
-                while initialized < n {
-                    checkpoint(TestPoint::BeforeChunk { initialized });
-                    let chunk = (n - initialized).min(256);
-                    self.debit_work(chunk as u128, cancel)?;
-                    // Accepted capacity >= n; this resize cannot reallocate.
-                    #[cfg(test)]
-                    checkpoint(TestPoint::BeforeZeroWrite { initialized, chunk });
-                    bytes.get_mut().resize((initialized + chunk) as usize, 0);
-                    initialized += chunk;
-                    checkpoint(TestPoint::AfterChunk { initialized });
-                }
-            }
-            AllocationStrategy::CopyPatch(prepared) => {
-                self.initialize_copy_patch(bytes.get_mut(), n, prepared, cancel)?;
-            }
-        }
+        check_cancel(cancel).map_err(I::ledger)?;
+        strategy.initialize(self, bytes.get_mut(), elements, cap, cancel)?;
         checkpoint(TestPoint::BeforeOwnerShell);
-        let owner = reservation.prepare_owner(cancel)?;
+        let owner = reservation.prepare_owner(cancel).map_err(I::ledger)?;
         let mut pending = Arc::new(OwnerInner {
             ctx: Arc::clone(&self.ctx),
             id: owner,
@@ -1557,30 +1659,92 @@ impl JobBudgetV1 {
             committed: false,
         });
         checkpoint(TestPoint::BeforeCommit);
-        let unique = Arc::get_mut(&mut pending).ok_or_else(invariant)?;
-        let key = reservation.commit(unique, cancel)?;
+        let unique = Arc::get_mut(&mut pending).ok_or_else(|| I::ledger(invariant()))?;
+        let key = reservation.commit(unique, cancel).map_err(I::ledger)?;
         checkpoint(TestPoint::AfterCommit);
-        Ok((
-            PinnedBytesV1 {
-                job: self,
-                key,
-                owner: TrackedBytesV1 { inner: pending },
-            },
-            AllocationReceiptV1 {
+        Ok(NativeAllocation {
+            key,
+            owner: pending,
+            receipt: AllocationReceiptV1 {
                 owner,
-                requested_bytes: n,
+                requested_bytes,
                 actual_capacity_bytes: cap,
-                initialized_bytes: n,
+                initialized_bytes: requested_bytes,
                 work_credits: work_floor,
             },
-        ))
+        })
+    }
+    fn initialize_fill<T: NativeElement>(
+        &self,
+        bytes: &mut Vec<T>,
+        n: u64,
+        value: T,
+        cancel: &AtomicBool,
+    ) -> R<()> {
+        let mut initialized = 0_u64;
+        while initialized < n {
+            if T::IS_BYTE {
+                checkpoint(TestPoint::BeforeChunk { initialized });
+            }
+            let chunk = (n - initialized).min(256);
+            #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+            if !T::IS_BYTE {
+                checkpoint(TestPoint::F64BeforeChunk {
+                    kind: F64ChunkKind::Fill,
+                    output_offset: initialized,
+                    elements: chunk,
+                    source_offset: None,
+                    work: chunk as u128,
+                });
+            }
+            self.debit_work(chunk as u128, cancel)?;
+            #[cfg(test)]
+            if T::IS_BYTE {
+                checkpoint(TestPoint::BeforeZeroWrite { initialized, chunk });
+            }
+            #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+            if !T::IS_BYTE {
+                checkpoint(TestPoint::F64BeforeData {
+                    kind: F64ChunkKind::Fill,
+                    output_offset: initialized,
+                    elements: chunk,
+                    source_offset: None,
+                    work: chunk as u128,
+                });
+            }
+            #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+            if !T::IS_BYTE {
+                checkpoint(TestPoint::ActualF64Bulk {
+                    kind: F64ChunkKind::Fill,
+                    offset: initialized,
+                    len: chunk,
+                    source: None,
+                });
+            }
+            bytes.resize((initialized + chunk) as usize, value);
+            #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+            if !T::IS_BYTE {
+                checkpoint(TestPoint::F64AfterChunk {
+                    kind: F64ChunkKind::Fill,
+                    output_offset: initialized,
+                    elements: chunk,
+                    source_offset: None,
+                    work: chunk as u128,
+                });
+            }
+            initialized += chunk;
+            if T::IS_BYTE {
+                checkpoint(TestPoint::AfterChunk { initialized });
+            }
+        }
+        Ok(())
     }
 
-    fn initialize_copy_patch(
+    fn initialize_copy_patch<T: NativeElement>(
         &self,
-        bytes: &mut Vec<u8>,
+        bytes: &mut Vec<T>,
         n: u64,
-        prepared: PreparedCopyPatch<'_>,
+        prepared: PreparedCopyPatch<'_, T>,
         cancel: &AtomicBool,
     ) -> R<()> {
         // Source and destination ends were validated against existing Vec
@@ -1614,12 +1778,35 @@ impl JobBudgetV1 {
                 Some(prepared.source_offset as u64 + initialized)
             };
             #[cfg(test)]
-            checkpoint(TestPoint::BeforeCopyPatchChunk {
-                kind,
-                initialized,
-                chunk,
-                source_offset,
-            });
+            if T::IS_BYTE {
+                checkpoint(TestPoint::BeforeCopyPatchChunk {
+                    kind,
+                    initialized,
+                    chunk,
+                    source_offset,
+                });
+            }
+            #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+            let f64_kind = if fill {
+                F64ChunkKind::Patch
+            } else {
+                F64ChunkKind::Copy
+            };
+            #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+            if !T::IS_BYTE {
+                checkpoint(TestPoint::F64BeforeChunk {
+                    kind: f64_kind,
+                    output_offset: initialized,
+                    elements: chunk,
+                    source_offset,
+                    work: if fill {
+                        chunk as u128
+                    } else {
+                        2 * chunk as u128
+                    },
+                });
+            }
+
             self.debit_work(
                 if fill {
                     chunk as u128
@@ -1629,36 +1816,112 @@ impl JobBudgetV1 {
                 cancel,
             )?;
             #[cfg(test)]
-            checkpoint(TestPoint::BeforeCopyPatchWrite {
-                kind,
-                initialized,
-                chunk,
-                source_offset,
-            });
+            if T::IS_BYTE {
+                checkpoint(TestPoint::BeforeCopyPatchWrite {
+                    kind,
+                    initialized,
+                    chunk,
+                    source_offset,
+                });
+            }
+            #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+            if !T::IS_BYTE {
+                checkpoint(TestPoint::F64BeforeData {
+                    kind: f64_kind,
+                    output_offset: initialized,
+                    elements: chunk,
+                    source_offset,
+                    work: if fill {
+                        chunk as u128
+                    } else {
+                        2 * chunk as u128
+                    },
+                });
+            }
+
             if fill {
                 // Overwritten source bytes are never indexed/read.
                 #[cfg(test)]
-                checkpoint(TestPoint::ActualCopyPatchFill { initialized, chunk });
+                if T::IS_BYTE {
+                    checkpoint(TestPoint::ActualCopyPatchFill { initialized, chunk });
+                }
+                #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+                if !T::IS_BYTE {
+                    checkpoint(TestPoint::ActualF64Bulk {
+                        kind: F64ChunkKind::Patch,
+                        offset: initialized,
+                        len: chunk,
+                        source: None,
+                    });
+                }
                 bytes.resize((initialized + chunk) as usize, prepared.value);
             } else {
                 let start = prepared.source_offset + initialized as usize;
                 #[cfg(test)]
-                checkpoint(TestPoint::ActualCopyPatchRead {
-                    offset: start as u64,
-                    chunk,
-                });
+                if T::IS_BYTE {
+                    checkpoint(TestPoint::ActualCopyPatchRead {
+                        offset: start as u64,
+                        chunk,
+                    });
+                }
+                #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+                if !T::IS_BYTE {
+                    checkpoint(TestPoint::ActualF64Bulk {
+                        kind: F64ChunkKind::Copy,
+                        offset: initialized,
+                        len: chunk,
+                        source: Some(start as u64),
+                    });
+                }
                 bytes.extend_from_slice(&prepared.source[start..start + chunk as usize]);
             }
             #[cfg(test)]
-            checkpoint(TestPoint::AfterCopyPatchChunk {
-                kind,
-                initialized,
-                chunk,
-                source_offset,
-            });
+            if T::IS_BYTE {
+                checkpoint(TestPoint::AfterCopyPatchChunk {
+                    kind,
+                    initialized,
+                    chunk,
+                    source_offset,
+                });
+            }
+            #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+            if !T::IS_BYTE {
+                checkpoint(TestPoint::F64AfterChunk {
+                    kind: f64_kind,
+                    output_offset: initialized,
+                    elements: chunk,
+                    source_offset,
+                    work: if fill {
+                        chunk as u128
+                    } else {
+                        2 * chunk as u128
+                    },
+                });
+            }
+
             initialized += chunk;
         }
         Ok(())
+    }
+}
+impl NativeInitializer for AllocationStrategy<'_> {
+    type Element = u8;
+    type Failure = E;
+    fn ledger(e: E) -> E {
+        e
+    }
+    fn initialize(
+        self,
+        job: &JobBudgetV1,
+        values: &mut Vec<u8>,
+        n: u64,
+        _actual: u64,
+        cancel: &AtomicBool,
+    ) -> R<()> {
+        match self {
+            Self::Zero => job.initialize_fill(values, n, 0, cancel),
+            Self::CopyPatch(prepared) => job.initialize_copy_patch(values, n, prepared, cancel),
+        }
     }
 }
 impl Reservation<'_> {
@@ -1824,7 +2087,11 @@ impl Reservation<'_> {
         }
         Ok(())
     }
-    fn commit(&mut self, unique: &mut OwnerInner, cancel: &AtomicBool) -> R<Key> {
+    fn commit<T: NativeElement>(
+        &mut self,
+        unique: &mut OwnerInner<T>,
+        cancel: &AtomicBool,
+    ) -> R<Key> {
         let mut s = self.job.ctx.admission(cancel)?;
         let (owner, pin, _, actual, shell_materialized) = self.entry(&s)?;
         if !shell_materialized {
@@ -2057,38 +2324,46 @@ impl PinnedBytesV1<'_> {
         self.owner.clone()
     }
 }
+fn release_pin(job: &JobBudgetV1, key: Key, owner: Key, capacity: u64) {
+    let mut s = job.ctx.cleanup();
+    let cleanup = (|| {
+        let p = *item(&s.pins, key)?;
+        if !p.live
+            || p.ref_count == 0
+            || p.job != job.key
+            || p.owner != owner
+            || p.capacity != capacity
+        {
+            return None;
+        }
+        if p.ref_count > 1 {
+            item_mut(&mut s.pins, key)?.ref_count = p.ref_count - 1;
+            return Some(());
+        }
+        let j = item_mut(&mut s.jobs, job.key)?;
+        let pinned = j.stats.pinned_bytes.checked_sub(p.capacity)?;
+        let pins = j.stats.distinct_pins.checked_sub(1)?;
+        j.stats.pinned_bytes = pinned;
+        j.stats.distinct_pins = pins;
+        release(&mut s.pins, key).then_some(())
+    })();
+    if cleanup.is_none() {
+        s.health = H::InvariantUnavailable;
+    }
+    // The field owner is dropped only after this whole Drop method returns,
+    // including release of its local mutex guard.
+}
 impl Drop for PinnedBytesV1<'_> {
     fn drop(&mut self) {
-        let mut s = self.job.ctx.cleanup();
-        let cleanup = (|| {
-            let p = *item(&s.pins, self.key)?;
-            if !p.live
-                || p.ref_count == 0
-                || p.job != self.job.key
-                || p.owner != self.owner.owner_id()
-                || p.capacity != self.owner.capacity_bytes()
-            {
-                return None;
-            }
-            if p.ref_count > 1 {
-                item_mut(&mut s.pins, self.key)?.ref_count = p.ref_count - 1;
-                return Some(());
-            }
-            let j = item_mut(&mut s.jobs, self.job.key)?;
-            let pinned = j.stats.pinned_bytes.checked_sub(p.capacity)?;
-            let pins = j.stats.distinct_pins.checked_sub(1)?;
-            j.stats.pinned_bytes = pinned;
-            j.stats.distinct_pins = pins;
-            release(&mut s.pins, self.key).then_some(())
-        })();
-        if cleanup.is_none() {
-            s.health = H::InvariantUnavailable;
-        }
-        // The field owner is dropped only after this whole Drop method returns,
-        // including release of its local mutex guard.
+        release_pin(
+            self.job,
+            self.key,
+            self.owner.owner_id(),
+            self.owner.capacity_bytes(),
+        );
     }
 }
-impl Drop for OwnerInner {
+impl<T: NativeElement> Drop for OwnerInner<T> {
     fn drop(&mut self) {
         let bytes = self.bytes.take();
         drop(bytes);
@@ -2119,19 +2394,19 @@ impl Drop for OwnerInner {
 
 // Native Vec ownership stays outside the ledger mutex. The test-only callback
 // observes the actual deallocation before the reservation guard is released.
-struct NativeBuffer(Option<Vec<u8>>);
-impl NativeBuffer {
+struct NativeBuffer<T: NativeElement = u8>(Option<Vec<T>>);
+impl<T: NativeElement> NativeBuffer<T> {
     fn new() -> Self {
         Self(Some(Vec::new()))
     }
-    fn get_mut(&mut self) -> &mut Vec<u8> {
+    fn get_mut(&mut self) -> &mut Vec<T> {
         self.0.as_mut().expect("private live buffer")
     }
-    fn take(&mut self) -> Vec<u8> {
+    fn take(&mut self) -> Vec<T> {
         self.0.take().expect("private live buffer")
     }
 }
-impl Drop for NativeBuffer {
+impl<T: NativeElement> Drop for NativeBuffer<T> {
     fn drop(&mut self) {
         if let Some(bytes) = self.0.take() {
             drop(bytes);
@@ -2153,8 +2428,70 @@ enum CopyPatchChunkKind {
     Copy,
     Fill,
 }
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum F64ChunkKind {
+    Fill,
+    Copy,
+    Patch,
+    Scale,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ActualF64Read {
+        index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ActualF64Push {
+        index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ActualF64Bulk {
+        kind: F64ChunkKind,
+        offset: u64,
+        len: u64,
+        source: Option<u64>,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    F64AfterNative {
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    F64BeforeChunk {
+        kind: F64ChunkKind,
+        output_offset: u64,
+        elements: u64,
+        source_offset: Option<u64>,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    F64BeforeData {
+        kind: F64ChunkKind,
+        output_offset: u64,
+        elements: u64,
+        source_offset: Option<u64>,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    F64AfterChunk {
+        kind: F64ChunkKind,
+        output_offset: u64,
+        elements: u64,
+        source_offset: Option<u64>,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    F64NonFinite {
+        index: u64,
+        raw_word: u64,
+        initialized: u64,
+        paid_chunk_work: u128,
+    },
     #[cfg(test)]
     ActualCopyPatchRead {
         offset: u64,
@@ -2246,7 +2583,10 @@ fn checkpoint(point: TestPoint) {
         }
     });
 }
-fn native_reserve(v: &mut Vec<u8>, n: usize) -> Result<(), std::collections::TryReserveError> {
+fn native_reserve<T: NativeElement>(
+    v: &mut Vec<T>,
+    n: usize,
+) -> Result<(), std::collections::TryReserveError> {
     #[cfg(test)]
     let n =
         TEST_RESERVE_EXTRA.with(|extra| n.checked_add(extra.get()).expect("valid test reserve"));
@@ -2268,3 +2608,82 @@ mod refresh_resource;
 #[cfg(test)]
 #[path = "copy-patch-reference-tests.rs"]
 mod copy_patch_reference_tests;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+mod f64_native;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use f64_native::*;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod f64_resource;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+fn resource_actual_common_roles() -> (usize, usize, usize, usize) {
+    (
+        size_of::<OwnerInner>() + 2 * size_of::<usize>() + std::mem::align_of::<OwnerInner>(),
+        size_of::<ContextInner>()
+            + size_of::<OwnerInner>()
+            + size_of::<ResourceContextQuoteV1>() * 2
+            + size_of::<ResourceContextSnapshotV1>()
+            + size_of::<ResourceJobSnapshotV1>() * 2
+            + size_of::<JobEntry>() * 2
+            + size_of::<ReservationEntry>() * 2
+            + size_of::<PinEntry>() * 2
+            + size_of::<OwnerEntry>() * 2
+            + size_of::<E>() * 3
+            + size_of::<ResourceRequestV1>()
+            + size_of::<ResourceContextV1>()
+            + size_of::<JobBudgetV1>()
+            + size_of::<Reservation<'static>>()
+            + size_of::<DiskLeaseV1<'static>>()
+            + size_of::<PinnedBytesV1<'static>>()
+            + size_of::<AllocationReceiptV1>()
+            + size_of::<Vec<u8>>() * 5
+            + size_of::<usize>() * 16
+            + size_of::<AllocationStrategy<'static>>()
+            + size_of::<PreparedCopyPatch<'static>>() * 2
+            + size_of::<ByteRangeV1>()
+            + size_of::<ScalarBytePatchV1>()
+            + size_of::<CopyPatchErrorV1>() * 2
+            + size_of::<u128>() * 4
+            + size_of::<[usize; 8]>()
+            + size_of::<NativeAllocation<u8>>()
+            + size_of::<[u64; 2]>(),
+        size_of::<ContextInner>()
+            + size_of::<ResourceContextQuoteV1>() * 2
+            + size_of::<ResolvedResourcePolicyV1>()
+            + size_of::<JobEntry>() * 2
+            + size_of::<PinEntry>() * 2
+            + size_of::<OwnerEntry>() * 2
+            + size_of::<OwnerInner<u8>>()
+            + size_of::<JobBudgetV1>()
+            + size_of::<PinnedBytesV1<'static>>() * 2
+            + size_of::<PreparedCopyPatch<'static>>()
+            + size_of::<ByteRangeV1>()
+            + size_of::<ScalarBytePatchV1>()
+            + size_of::<SourceBindingError>() * 2
+            + size_of::<CopyPatchErrorV1>() * 2
+            + size_of::<E>() * 3
+            + size_of::<[u128; 4]>()
+            + size_of::<[usize; 24]>(),
+        size_of::<ContextInner>()
+            + size_of::<ResourceContextV1>()
+            + size_of::<EnvironmentFactsV1>() * 2
+            + size_of::<ResourceRequestV1>()
+            + size_of::<ResolvedResourcePolicyV1>() * 3
+            + size_of::<super::AdaptiveResolutionV1>()
+            + size_of::<ResourceObservationEpochV1>() * 2
+            + size_of::<ResourceContextSnapshotV1>()
+            + size_of::<ResourceObservationSnapshotV1>()
+            + size_of::<ResourceObservationRefreshReceiptV1>()
+            + size_of::<ResourceObservationErrorV1>() * 3
+            + size_of::<ResourcePolicyErrorV1>()
+            + size_of::<OwnerEntry>()
+            + size_of::<u128>() * 2
+            + size_of::<[usize; 24]>(),
+    )
+}
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[path = "f64-reference-tests.rs"]
+mod f64_reference_tests;

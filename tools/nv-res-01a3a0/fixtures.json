@@ -1,0 +1,2679 @@
+{
+  "schema": "NV-RES-01a3a0-independent-fixtures-v1",
+  "case_count": 43,
+  "status": "synthetic input expectations only; not actual Linux measurements",
+  "read_rules": {
+    "max_payload_bytes": 65536,
+    "max_chunk_bytes": 4096,
+    "one_sentinel_byte": true,
+    "full_payload_recipe": "prefix followed by filler repeated to exact total bytes; EOF after total bytes; filler is unrelated final line",
+    "read_error": "Intentional fixture provider error, Interrupted maps Io; no retry"
+  },
+  "cases": [
+    {
+      "name": "finite_both_samples",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "unlimited_mode0_skip_irrelevant_bad_fields",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space unlimited unlimited bytes\n",
+        "status_a": {
+          "read_error": "PermissionDenied"
+        },
+        "mode_a": "0\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitted_AS: bad\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: bad\n",
+        "mode_b": "0\n",
+        "status_b": "broken VmSize\n",
+        "limits_b": "Max address space unlimited unlimited bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "NotApplicable",
+          "reason": "ExplicitUnlimited"
+        },
+        "commit": {
+          "fact": "NotApplicable",
+          "reason": "ModeNotStrict"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "strict_mode1_non_strict",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": " 1\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "\t1\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": "NotApplicable",
+          "reason": "ModeNotStrict"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "soft_changed_precedes_invalid_status",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": {
+          "read_error": "Missing"
+        },
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048577 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Changed"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "hard_changed_soft_same_changed",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 3145728 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Changed"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "limits_duplicate_even_malformed_one",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space bad bad bytes\nMax address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": {
+          "read_error": "Missing"
+        }
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Ambiguous"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "first_invalid_limits_a_file_before_b_grammar",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": {
+          "read_error": "PermissionDenied"
+        },
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space junk 1 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "PermissionDenied"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "limits_relevant_bad_grammar",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space +1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Malformed"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "limits_numeric_overflow_literal_not_sentinel",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 18446744073709551616 18446744073709551616 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Overflow"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "limits_u64_max_finite",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 18446744073709551615 unlimited bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 18446744073709551615 unlimited bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 18446744073709346815
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "vmsize_duplicate_beats_malformed",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "VmSize: nonsense\nVmSize: 100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": {
+          "read_error": "Missing"
+        },
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Ambiguous"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "vmsize_wrong_unit",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "VmSize: 100 KB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Malformed"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "vmsize_conversion_overflow",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "VmSize: 18014398509481984 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Overflow"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "vmsize_at_or_above_limit_zero",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "VmSize: 1024 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 2048 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 0
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "vmsize_missing_key_unrelated_ignored",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "VmRSS: 1 kB\nOops malformed\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Missing"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "mode_changed_even_non_strict",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "0\n",
+        "meminfo_a": "MemAvailable: 700 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "1\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": "Unknown",
+          "reason": "Changed"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "mode_a_malformed_before_b_missing",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "02\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": {
+          "read_error": "Missing"
+        },
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": "Unknown",
+          "reason": "Malformed"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "strict_commit_limit_duplicate_over_as_invalid",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\nCommitLimit: broken\nCommitted_AS: overflow\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": "Unknown",
+          "reason": "Ambiguous"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "strict_commit_as_bad_a_before_limit_missing_b",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: foo\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": "Unknown",
+          "reason": "Malformed"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "strict_commit_above_cap_and_physical_zero",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 0 kB\nCommitLimit: 1 kB\nCommitted_AS: 2 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": {
+            "Known": 0
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 0
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "meminfo_a_permission_independent_address",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": {
+          "read_error": "PermissionDenied"
+        },
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": "Unknown",
+          "reason": "PermissionDenied"
+        },
+        "physical": {
+          "fact": "Unknown",
+          "reason": "PermissionDenied"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "physical_missing_first_even_b_read_error",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "CommitLimit:1000 kB\nCommitted_AS:400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": {
+          "read_error": "Io"
+        },
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": "Unknown",
+          "reason": "Io"
+        },
+        "physical": {
+          "fact": "Unknown",
+          "reason": "Missing"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "physical_wrong_units_commit_independent",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 bytes\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": "Unknown",
+          "reason": "Malformed"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "physical_duplicate_commit_independent",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\nMemAvailable: gibberish\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": "Unknown",
+          "reason": "Ambiguous"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "physical_conversion_overflow_commit_independent",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 18014398509481984 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": "Unknown",
+          "reason": "Overflow"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "strict_commit_numeric_overflow",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 18446744073709551616 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": "Unknown",
+          "reason": "Overflow"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "unrelated_bad_lines_ignored_complete_final_record",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Odd irrelevant\nMax address space 1048576 2097152 bytes",
+        "status_a": "Whatever:\tbad\nVmSize: 100 kB",
+        "mode_a": "2\n",
+        "meminfo_a": "Dirty: bad\nMemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "full_payload_exact_65536_eof",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": {
+          "prefix": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+          "fill_char": "X",
+          "total_bytes": 65536
+        },
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "overlong_payload_no_partial_positive",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": {
+          "prefix": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+          "fill_char": "X",
+          "total_bytes": 65537
+        },
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": "Unknown",
+          "reason": "TooLarge"
+        },
+        "physical": {
+          "fact": "Unknown",
+          "reason": "TooLarge"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "worker_hint_overflow_unknown",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 4294967296,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": "Unknown",
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "worker_hint_error_unknown",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": {
+          "read_error": "Io"
+        },
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": "Unknown",
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "interrupted_no_retry",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": {
+          "read_error": "Interrupted"
+        },
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Io"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "address_limit_b_invalid_before_status_a_invalid",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "VmSize: broken\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": {
+          "read_error": "Io"
+        }
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Io"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "strict_mode_b_invalid_before_meminfo_a_invalid",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": {
+          "read_error": "Io"
+        },
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": {
+          "read_error": "PermissionDenied"
+        },
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": "Unknown",
+          "reason": "PermissionDenied"
+        },
+        "physical": {
+          "fact": "Unknown",
+          "reason": "Io"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "limits_inconsistent_soft_exceeds_hard",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 100 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Malformed"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "limits_unlimited_soft_finite_hard_inconsistent",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space unlimited 1048576 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Malformed"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "leading_zero_decimals_accepted",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 0001048576 0002097152 bytes\n",
+        "status_a": "VmSize: 000100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 000700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "status_missing_colon_relevant_malformed",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "VmSize 100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Malformed"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "status_space_before_colon_relevant_malformed",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "VmSize : 100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Malformed"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "status_key_prefix_not_relevant",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "VmSizeExtra: very bad\nVmSize: 100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "status_malformed_key_duplicate_ambiguous",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "VmSize 123 kB\nVmSize: 100 kB\n",
+        "mode_a": "2\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Ambiguous"
+        },
+        "commit": {
+          "fact": {
+            "Known": 409600
+          },
+          "reason": "Measured"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "mode_cr_rejected",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": "Max address space 1048576 2097152 bytes\n",
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": "2\r\n",
+        "meminfo_a": "MemAvailable: 700 kB\nCommitLimit: 1000 kB\nCommitted_AS: 400 kB\n",
+        "std_hint": 3,
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": {
+            "Known": 843776
+          },
+          "reason": "Measured"
+        },
+        "commit": {
+          "fact": "Unknown",
+          "reason": "Malformed"
+        },
+        "physical": {
+          "fact": {
+            "Known": 665600
+          },
+          "reason": "Measured"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": {
+          "Known": 3
+        },
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    },
+    {
+      "name": "all_host_measurements_independent_unknown",
+      "observation_id": 123,
+      "read_sequence": [
+        "limits_a",
+        "status_a",
+        "mode_a",
+        "meminfo_a",
+        "std_hint",
+        "meminfo_b",
+        "mode_b",
+        "status_b",
+        "limits_b"
+      ],
+      "inputs": {
+        "limits_a": {
+          "read_error": "Missing"
+        },
+        "status_a": "Name:\tsynthetic\nVmSize:\t100 kB\n",
+        "mode_a": {
+          "read_error": "Missing"
+        },
+        "meminfo_a": {
+          "read_error": "Missing"
+        },
+        "std_hint": {
+          "read_error": "Io"
+        },
+        "meminfo_b": "MemAvailable: 650 kB\nCommitLimit: 900 kB\nCommitted_AS: 500 kB\n",
+        "mode_b": "2\n",
+        "status_b": "VmSize: 200 kB\n",
+        "limits_b": "Max address space 1048576 2097152 bytes\n"
+      },
+      "expected": {
+        "address": {
+          "fact": "Unknown",
+          "reason": "Missing"
+        },
+        "commit": {
+          "fact": "Unknown",
+          "reason": "Missing"
+        },
+        "physical": {
+          "fact": "Unknown",
+          "reason": "Missing"
+        },
+        "process_group": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "disk": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "workers": {
+          "fact": "Unknown",
+          "reason": "UnsupportedProvider"
+        },
+        "std_worker_hint": "Unknown",
+        "cgroup_ancestors": 0,
+        "full_hierarchy": false
+      }
+    }
+  ]
+}

@@ -587,3 +587,44 @@ jobs:
           cargo test --locked --offline --release --features runtime-resource-context-experimental --lib copy_patch_resource_public
           cargo test --locked --offline --release --features runtime-resource-context-experimental --lib refresh_resource_public
           cargo test --locked --offline --release --features runtime-resource-context-experimental --test resource_observation_v1_public
+
+  scalable-value-linux-observation-experimental:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            toolchain: stable-x86_64-unknown-linux-gnu
+          - os: windows-latest
+            toolchain: stable-x86_64-pc-windows-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+      CARGO_TARGET_DIR: target/scalable-value-observation-opt-in
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare Rust
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component rustfmt,clippy
+      - name: Native finite F64 carrier and partial Linux observation
+        shell: bash
+        run: |
+          rustc -Vv
+          rustc -Vv | tr -d '\r' | grep -Fx "host: ${RUSTUP_TOOLCHAIN#stable-}"
+          cargo clippy --locked --offline --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --all-targets -- -D warnings
+          cargo test --locked --offline --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental
+          python -I -B validation/runtime-f64-vector-v1-reference.py > f64-reference.rs
+          cmp f64-reference.rs src/resource_context_v1/f64-reference-table.rs
+          python -I -B tools/nv-res-01a3a0/generate_fixtures.py linux-fixtures.json
+          cmp linux-fixtures.json tools/nv-res-01a3a0/fixtures.json
+          python -I -B tools/nv-res-01a3a0/render_child.py linux-fixtures.json linux-child.rs
+          rustfmt --edition 2024 linux-child.rs
+          cmp linux-child.rs src/resource_context_v1/linux_observation_v1/linux/independent_prereg.rs
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib public_f64_
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib f64_resource_public
+          if [[ "${{ matrix.os }}" == ubuntu-latest ]]; then
+            cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib independent_43_literal_proc_cases
+          fi
+          cargo test --locked --offline --release --features runtime-linux-resource-observation-experimental --test nv_res_01a3a0_linux_probe

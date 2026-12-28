@@ -20,6 +20,8 @@ runtime-sparse-symbolic-experimental = ["runtime-qr-experimental"]
 runtime-sparse-llt-experimental = ["runtime-sparse-symbolic-experimental"]
 runtime-sparse-llt-solve-experimental = ["runtime-sparse-llt-experimental"]
 runtime-resource-context-experimental = []
+runtime-scalable-value-experimental = ["runtime-resource-context-experimental"]
+runtime-linux-resource-observation-experimental = ["runtime-resource-context-experimental"]
 
 [dependencies]
 

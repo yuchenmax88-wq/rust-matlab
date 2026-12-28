@@ -1,0 +1,526 @@
+//! Finite native binary64 contiguous vector owner and scalar kernels.
+//! All allocation, accounting, ownership and cancellation use the parent ledger.
+// Frozen fixed typed diagnostic is 144B on x86_64; by-value, no allocation.
+// The complete typed role is separately included in the static shell proof.
+#![allow(clippy::result_large_err)]
+use super::*;
+
+#[derive(Clone)]
+pub struct TrackedF64V1 {
+    pub(super) inner: Arc<OwnerInner<f64>>,
+}
+pub struct PinnedF64V1<'j> {
+    pub(super) job: &'j JobBudgetV1,
+    pub(super) key: Key,
+    pub(super) owner: TrackedF64V1,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct F64VectorDescriptorV1 {
+    pub owner: ResourceOwnerIdV1,
+    pub shape: [u64; 2],
+    pub logical_elements: u64,
+    pub capacity_elements: u64,
+    pub capacity_bytes: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct F64ElementRangeV1 {
+    pub offset: u64,
+    pub len: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScalarF64PatchV1 {
+    pub offset: u64,
+    pub len: u64,
+    pub value: f64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct F64AllocationReceiptV1 {
+    pub owner: ResourceOwnerIdV1,
+    pub requested_elements: u64,
+    pub requested_bytes: u64,
+    pub actual_capacity_elements: u64,
+    pub actual_capacity_bytes: u64,
+    pub initialized_elements: u64,
+    pub work_credits: u128,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum F64InputOperandV1 {
+    Source,
+    Destination,
+    Scalar,
+    Result,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum F64InputCodeV1 {
+    ForeignContext,
+    WrongJob,
+    Range,
+    NonFinite,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct F64InputErrorV1 {
+    pub operand: F64InputOperandV1,
+    pub code: F64InputCodeV1,
+    pub need: Option<u128>,
+    pub cap: Option<u128>,
+    pub index: Option<u64>,
+    pub raw_word: Option<u64>,
+    pub requested_bytes: u128,
+    pub actual_capacity_bytes: Option<u64>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum F64ErrorV1 {
+    Ledger(ResourceLedgerErrorV1),
+    Input(F64InputErrorV1),
+}
+use F64InputCodeV1 as IC;
+use F64InputOperandV1 as Op;
+
+fn input(operand: Op, code: IC, requested_bytes: u128) -> F64InputErrorV1 {
+    F64InputErrorV1 {
+        operand,
+        code,
+        need: None,
+        cap: None,
+        index: None,
+        raw_word: None,
+        requested_bytes,
+        actual_capacity_bytes: None,
+    }
+}
+fn input_range(operand: Op, requested_bytes: u128, need: u128, cap: u128) -> F64ErrorV1 {
+    F64ErrorV1::Input(F64InputErrorV1 {
+        need: Some(need),
+        cap: Some(cap),
+        ..input(operand, IC::Range, requested_bytes)
+    })
+}
+fn validate_scalar(value: f64, requested_bytes: u128) -> Result<(), F64ErrorV1> {
+    if value.is_finite() {
+        Ok(())
+    } else {
+        Err(F64ErrorV1::Input(F64InputErrorV1 {
+            raw_word: Some(value.to_bits()),
+            ..input(Op::Scalar, IC::NonFinite, requested_bytes)
+        }))
+    }
+}
+fn ledger_error(mut e: E, requested_bytes: u128, actual: Option<u64>) -> F64ErrorV1 {
+    e.requested_capacity = u64::try_from(requested_bytes).ok();
+    e.actual_capacity = actual;
+    F64ErrorV1::Ledger(e)
+}
+fn requested_bytes(n: u64) -> u128 {
+    n as u128 * size_of::<f64>() as u128
+}
+fn represent_bytes(wide: u128) -> R<u64> {
+    let cap = (u64::MAX as u128)
+        .min(usize::MAX as u128)
+        .min(isize::MAX as u128);
+    if wide > cap {
+        Err(limit(C::Representation, D::ResidentBytes, None, wide, cap))
+    } else {
+        Ok(wide as u64)
+    }
+}
+
+impl TrackedF64V1 {
+    pub fn owner_id(&self) -> ResourceOwnerIdV1 {
+        self.inner.id
+    }
+    pub fn len(&self) -> u64 {
+        self.inner.bytes.as_ref().map_or(0, |v| v.len() as u64)
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn capacity_elements(&self) -> u64 {
+        self.inner.bytes.as_ref().map_or(0, |v| v.capacity() as u64)
+    }
+    pub fn capacity_bytes(&self) -> u64 {
+        self.inner.capacity
+    }
+    pub fn same_owner(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+    pub fn descriptor(&self) -> F64VectorDescriptorV1 {
+        let n = self.len();
+        F64VectorDescriptorV1 {
+            owner: self.owner_id(),
+            shape: [n, 1],
+            logical_elements: n,
+            capacity_elements: self.capacity_elements(),
+            capacity_bytes: self.capacity_bytes(),
+        }
+    }
+}
+impl PinnedF64V1<'_> {
+    pub fn owner_id(&self) -> ResourceOwnerIdV1 {
+        self.owner.owner_id()
+    }
+    pub fn len(&self) -> u64 {
+        self.owner.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn capacity_elements(&self) -> u64 {
+        self.owner.capacity_elements()
+    }
+    pub fn capacity_bytes(&self) -> u64 {
+        self.owner.capacity_bytes()
+    }
+    pub fn descriptor(&self) -> F64VectorDescriptorV1 {
+        self.owner.descriptor()
+    }
+    pub fn as_slice(&self) -> &[f64] {
+        self.owner
+            .inner
+            .bytes
+            .as_deref()
+            .expect("committed F64 owner")
+    }
+    pub fn share(&self) -> TrackedF64V1 {
+        self.owner.clone()
+    }
+}
+impl Drop for PinnedF64V1<'_> {
+    fn drop(&mut self) {
+        release_pin(self.job, self.key, self.owner_id(), self.capacity_bytes());
+    }
+}
+
+enum F64Strategy<'a> {
+    Fill(f64),
+    CopyPatch(PreparedCopyPatch<'a, f64>),
+    Scale { source: &'a [f64], alpha: f64 },
+}
+impl NativeInitializer for F64Strategy<'_> {
+    type Element = f64;
+    type Failure = F64ErrorV1;
+    fn ledger(e: E) -> F64ErrorV1 {
+        F64ErrorV1::Ledger(e)
+    }
+    fn initialize(
+        self,
+        job: &JobBudgetV1,
+        values: &mut Vec<f64>,
+        n: u64,
+        actual: u64,
+        cancel: &AtomicBool,
+    ) -> Result<(), F64ErrorV1> {
+        match self {
+            Self::Fill(value) => job
+                .initialize_fill(values, n, value, cancel)
+                .map_err(Self::ledger),
+            Self::CopyPatch(prepared) => job
+                .initialize_copy_patch(values, n, prepared, cancel)
+                .map_err(Self::ledger),
+            Self::Scale { source, alpha } => {
+                initialize_scale(job, values, source, alpha, actual, cancel)
+            }
+        }
+    }
+}
+
+// New numerical operation: prepaid contiguous native F64 chunks; no source
+// copying or initial zero-fill. Only this ordinary finite profile allows
+// natural binary64 underflow (including signed zero).
+fn initialize_scale(
+    job: &JobBudgetV1,
+    dest: &mut Vec<f64>,
+    source: &[f64],
+    alpha: f64,
+    actual: u64,
+    cancel: &AtomicBool,
+) -> Result<(), F64ErrorV1> {
+    let n = source.len() as u64;
+    let mut initialized = 0_u64;
+    while initialized < n {
+        let elements = (n - initialized).min(256);
+        let work = 4 * elements as u128;
+        #[cfg(test)]
+        checkpoint(TestPoint::F64BeforeChunk {
+            kind: F64ChunkKind::Scale,
+            output_offset: initialized,
+            elements,
+            source_offset: Some(initialized),
+            work,
+        });
+        job.debit_work(work, cancel).map_err(F64ErrorV1::Ledger)?;
+        #[cfg(test)]
+        checkpoint(TestPoint::F64BeforeData {
+            kind: F64ChunkKind::Scale,
+            output_offset: initialized,
+            elements,
+            source_offset: Some(initialized),
+            work,
+        });
+        let end = initialized + elements;
+        // Iterate the exact prepaid slice, in ascending logical index order.
+        for (offset, value_ref) in source[initialized as usize..end as usize]
+            .iter()
+            .enumerate()
+        {
+            let index = initialized + offset as u64;
+            #[cfg(test)]
+            checkpoint(TestPoint::ActualF64Read { index });
+            let value = *value_ref;
+            let result = value * alpha;
+            if !result.is_finite() {
+                let raw_word = result.to_bits();
+                #[cfg(test)]
+                checkpoint(TestPoint::F64NonFinite {
+                    index,
+                    raw_word,
+                    initialized: dest.len() as u64,
+                    paid_chunk_work: work,
+                });
+                return Err(F64ErrorV1::Input(F64InputErrorV1 {
+                    index: Some(index),
+                    raw_word: Some(raw_word),
+                    actual_capacity_bytes: Some(actual),
+                    ..input(Op::Result, IC::NonFinite, requested_bytes(n))
+                }));
+            }
+            #[cfg(test)]
+            checkpoint(TestPoint::ActualF64Push { index });
+            dest.push(result);
+        }
+        #[cfg(test)]
+        checkpoint(TestPoint::F64AfterChunk {
+            kind: F64ChunkKind::Scale,
+            output_offset: initialized,
+            elements,
+            source_offset: Some(initialized),
+            work,
+        });
+        initialized = end;
+    }
+    Ok(())
+}
+
+impl JobBudgetV1 {
+    pub fn pin_f64<'j>(&'j self, owner: &TrackedF64V1, cancel: &AtomicBool) -> R<PinnedF64V1<'j>> {
+        let (key, owner) = self.pin_owner(&owner.inner, cancel)?;
+        Ok(PinnedF64V1 {
+            job: self,
+            key,
+            owner: TrackedF64V1 { inner: owner },
+        })
+    }
+    fn f64_admission(
+        &self,
+        wide: u128,
+        cancel: &AtomicBool,
+    ) -> Result<MutexGuard<'_, LedgerState>, F64ErrorV1> {
+        let s = self
+            .ctx
+            .admission(cancel)
+            .map_err(|e| ledger_error(e, wide, None))?;
+        s.job(self.key).map_err(|e| ledger_error(e, wide, None))?;
+        if s.pressure_unknown {
+            return Err(ledger_error(pressure(), wide, None));
+        }
+        Ok(s)
+    }
+    fn f64_source<'s>(
+        &self,
+        s: &mut LedgerState,
+        source: &'s PinnedF64V1<'_>,
+        wide: u128,
+    ) -> Result<&'s [f64], F64ErrorV1> {
+        self.bind_source(s, source.job, source.key, &source.owner.inner)
+            .map_err(|e| match e {
+                SourceBindingError::Ledger(e) => ledger_error(e, wide, None),
+                SourceBindingError::ForeignContext => {
+                    F64ErrorV1::Input(input(Op::Source, IC::ForeignContext, wide))
+                }
+                SourceBindingError::WrongJob => {
+                    F64ErrorV1::Input(input(Op::Source, IC::WrongJob, wide))
+                }
+            })
+    }
+    pub fn allocate_f64_fill<'j>(
+        &'j self,
+        n: u64,
+        value: f64,
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedF64V1<'j>, F64AllocationReceiptV1), F64ErrorV1> {
+        let wide = requested_bytes(n);
+        let s = self.f64_admission(wide, cancel)?;
+        validate_scalar(value, wide)?;
+        let bytes = represent_bytes(wide).map_err(|e| ledger_error(e, wide, None))?;
+        drop(s);
+        self.allocate_f64_inner(n, bytes, n as u128, F64Strategy::Fill(value), cancel)
+    }
+    pub fn copy_f64_with_patch<'j>(
+        &'j self,
+        source: &PinnedF64V1<'_>,
+        source_range: F64ElementRangeV1,
+        patch: ScalarF64PatchV1,
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedF64V1<'j>, F64AllocationReceiptV1), F64ErrorV1> {
+        let n = source_range.len;
+        let wide = requested_bytes(n);
+        let mut s = self.f64_admission(wide, cancel)?;
+        let values = self.f64_source(&mut s, source, wide)?;
+        let source_need = source_range.offset as u128 + n as u128;
+        let source_cap = values.len() as u128;
+        if source_need > source_cap {
+            return Err(input_range(Op::Source, wide, source_need, source_cap));
+        }
+        let dest_need = patch.offset as u128 + patch.len as u128;
+        if dest_need > n as u128 {
+            return Err(input_range(Op::Destination, wide, dest_need, n as u128));
+        }
+        validate_scalar(patch.value, wide)?;
+        let bytes = represent_bytes(wide).map_err(|e| ledger_error(e, wide, None))?;
+        // The checked range lies in an existing Vec, so its offset is addressable.
+        let prepared = PreparedCopyPatch {
+            source: values,
+            source_offset: source_range.offset as usize,
+            patch_offset: patch.offset,
+            patch_len: patch.len,
+            value: patch.value,
+        };
+        drop(s);
+        self.allocate_f64_inner(
+            n,
+            bytes,
+            2 * n as u128 - patch.len as u128,
+            F64Strategy::CopyPatch(prepared),
+            cancel,
+        )
+    }
+    pub fn scale_f64<'j>(
+        &'j self,
+        source: &PinnedF64V1<'_>,
+        alpha: f64,
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedF64V1<'j>, F64AllocationReceiptV1), F64ErrorV1> {
+        // Length metadata is not a read of source numerical data.
+        let n = source.len();
+        let wide = requested_bytes(n);
+        let mut s = self.f64_admission(wide, cancel)?;
+        let source = self.f64_source(&mut s, source, wide)?;
+        validate_scalar(alpha, wide)?;
+        let bytes = represent_bytes(wide).map_err(|e| ledger_error(e, wide, None))?;
+        drop(s);
+        self.allocate_f64_inner(
+            n,
+            bytes,
+            4 * n as u128,
+            F64Strategy::Scale { source, alpha },
+            cancel,
+        )
+    }
+    fn allocate_f64_inner(
+        &self,
+        n: u64,
+        bytes: u64,
+        work: u128,
+        strategy: F64Strategy<'_>,
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedF64V1<'_>, F64AllocationReceiptV1), F64ErrorV1> {
+        let mut actual = None;
+        let out = self
+            .allocate_transaction(n, bytes, work, strategy, cancel, &mut actual)
+            .map_err(|e| match e {
+                F64ErrorV1::Ledger(e) => ledger_error(e, bytes as u128, actual),
+                F64ErrorV1::Input(e) => F64ErrorV1::Input(e),
+            })?;
+        let r = out.receipt;
+        let receipt = F64AllocationReceiptV1 {
+            owner: r.owner,
+            requested_elements: n,
+            requested_bytes: r.requested_bytes,
+            actual_capacity_elements: r.actual_capacity_bytes / (size_of::<f64>() as u64),
+            actual_capacity_bytes: r.actual_capacity_bytes,
+            initialized_elements: n,
+            work_credits: r.work_credits,
+        };
+        Ok((
+            PinnedF64V1 {
+                job: self,
+                key: out.key,
+                owner: TrackedF64V1 { inner: out.owner },
+            },
+            receipt,
+        ))
+    }
+}
+
+const _: () = assert!(
+    size_of::<OwnerInner<f64>>() + 2 * size_of::<usize>() + std::mem::align_of::<OwnerInner<f64>>()
+        <= OWNER_SHELL_BYTES as usize
+);
+// Typed allocation/data-init role. Context creation and refresh/snapshot
+// construction are disjoint from a live job's allocation transaction.
+// Count context/control, actual policy/job/slot record copies, common
+// reservation and pending owner, native Vec headers, strategy and validated
+// source descriptor copies, input/error/receipt/result and bounded scalar
+// operations; no numeric payload is present in this role.
+const _: () = assert!(
+    size_of::<ContextInner>()
+        + size_of::<ResolvedResourcePolicyV1>() * 2
+        + size_of::<JobEntry>() * 2
+        + size_of::<ReservationEntry>() * 2
+        + size_of::<PinEntry>() * 2
+        + size_of::<OwnerEntry>() * 2
+        + size_of::<OwnerInner<f64>>()
+        + size_of::<JobBudgetV1>()
+        + size_of::<Reservation<'static>>()
+        + size_of::<NativeBuffer<f64>>()
+        + size_of::<Vec<f64>>() * 4
+        + size_of::<F64Strategy<'static>>() * 2
+        + size_of::<PreparedCopyPatch<'static, f64>>() * 2
+        + size_of::<F64ElementRangeV1>()
+        + size_of::<ScalarF64PatchV1>()
+        + size_of::<F64VectorDescriptorV1>()
+        + size_of::<E>() * 3
+        + size_of::<F64ErrorV1>() * 2
+        + size_of::<SourceBindingError>()
+        + size_of::<AllocationReceiptV1>()
+        + size_of::<F64AllocationReceiptV1>()
+        + size_of::<NativeAllocation<f64>>()
+        + size_of::<PinnedF64V1<'static>>() * 2
+        + size_of::<[u128; 8]>()
+        + size_of::<[usize; 24]>()
+        <= SHELL_BYTES as usize
+);
+
+#[cfg(test)]
+pub(super) fn resource_actual_typed_roles() -> (usize, usize) {
+    (
+        size_of::<OwnerInner<f64>>()
+            + 2 * size_of::<usize>()
+            + std::mem::align_of::<OwnerInner<f64>>(),
+        size_of::<ContextInner>()
+            + size_of::<ResolvedResourcePolicyV1>() * 2
+            + size_of::<JobEntry>() * 2
+            + size_of::<ReservationEntry>() * 2
+            + size_of::<PinEntry>() * 2
+            + size_of::<OwnerEntry>() * 2
+            + size_of::<OwnerInner<f64>>()
+            + size_of::<JobBudgetV1>()
+            + size_of::<Reservation<'static>>()
+            + size_of::<NativeBuffer<f64>>()
+            + size_of::<Vec<f64>>() * 4
+            + size_of::<F64Strategy<'static>>() * 2
+            + size_of::<PreparedCopyPatch<'static, f64>>() * 2
+            + size_of::<F64ElementRangeV1>()
+            + size_of::<ScalarF64PatchV1>()
+            + size_of::<F64VectorDescriptorV1>()
+            + size_of::<E>() * 3
+            + size_of::<F64ErrorV1>() * 2
+            + size_of::<SourceBindingError>()
+            + size_of::<AllocationReceiptV1>()
+            + size_of::<F64AllocationReceiptV1>()
+            + size_of::<NativeAllocation<f64>>()
+            + size_of::<PinnedF64V1<'static>>() * 2
+            + size_of::<[u128; 8]>()
+            + size_of::<[usize; 24]>(),
+    )
+}
