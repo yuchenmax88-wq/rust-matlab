@@ -267,24 +267,49 @@ enum AllocationStrategy<'a> {
 
 // Private, closed primitive lane: only native byte and finite real F64
 // carriers can enter the shared transaction. No external implementers.
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NativePrimitive {
+    U8,
+    U32,
+    U64,
+    F64,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativePrimitive {
+    fn width(self) -> u128 {
+        match self {
+            Self::U8 => 1,
+            Self::U32 => 4,
+            Self::U64 | Self::F64 => 8,
+        }
+    }
+}
 trait NativeElement: Copy + Send + Sync + 'static {
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    const PRIMITIVE: NativePrimitive;
     const IS_BYTE: bool;
     const IS_U64: bool = false;
 }
 impl NativeElement for u8 {
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    const PRIMITIVE: NativePrimitive = NativePrimitive::U8;
     const IS_BYTE: bool = true;
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 impl NativeElement for f64 {
+    const PRIMITIVE: NativePrimitive = NativePrimitive::F64;
     const IS_BYTE: bool = false;
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 impl NativeElement for u64 {
+    const PRIMITIVE: NativePrimitive = NativePrimitive::U64;
     const IS_BYTE: bool = false;
     const IS_U64: bool = true;
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 impl NativeElement for u32 {
+    const PRIMITIVE: NativePrimitive = NativePrimitive::U32;
     const IS_BYTE: bool = false;
 } // fixed private raw scratch only
 
@@ -2627,6 +2652,98 @@ enum TestPoint {
         ptr: usize,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicActualWrite {
+        stage: group_native::SymbolicStageV1,
+        role: group_native::SymbolicRoleV1,
+        offset: u64,
+        elements: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicAfterStageReservation {
+        stage: SymbolicStageV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicBeforeNative {
+        stage: SymbolicStageV1,
+        role: SymbolicRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicAfterNative {
+        stage: SymbolicStageV1,
+        role: SymbolicRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicAfterMaterialization {
+        stage: SymbolicStageV1,
+        role: SymbolicRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicBeforeChunk {
+        stage: SymbolicStageV1,
+        role: SymbolicRoleV1,
+        offset: u64,
+        elements: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicBeforeData {
+        stage: SymbolicStageV1,
+        role: SymbolicRoleV1,
+        offset: u64,
+        elements: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicAfterChunk {
+        stage: SymbolicStageV1,
+        role: SymbolicRoleV1,
+        offset: u64,
+        elements: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicBeforeScratchDrop {
+        stage: SymbolicStageV1,
+        role: SymbolicRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicAfterScratchDrop {
+        stage: SymbolicStageV1,
+        role: SymbolicRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicAfterScratchRelease {
+        stage: SymbolicStageV1,
+        role: SymbolicRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicBeforeShell {
+        role: SymbolicRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicAfterShell {
+        role: SymbolicRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicBeforeCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicAfterCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicAfterVecDrop {
+        role: SymbolicRoleV1,
+        prepared: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    SymbolicAfterRollback,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     GroupAfterReservation,
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     GroupBeforeNative {
@@ -3195,4 +3312,4 @@ mod index_csc_reference_model;
 #[cfg(feature = "runtime-scalable-value-experimental")]
 mod group_native;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
-use group_native::GroupRoleV1;
+use group_native::{GroupRoleV1, SymbolicRoleV1, SymbolicStageV1};

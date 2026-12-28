@@ -21,7 +21,7 @@ impl GroupRoleV1 {
             Self::FinalF64 => 2,
         }
     }
-    fn mask(self) -> u8 {
+    fn mask(self) -> u16 {
         1 << self.index()
     }
     fn size(self) -> u128 {
@@ -123,11 +123,34 @@ fn wrapped(
     }
 }
 
-struct GroupReservation<'j> {
+#[derive(Clone, Copy)]
+struct RoleSpec {
+    primitive: NativePrimitive,
+    final_owner: bool,
+}
+impl RoleSpec {
+    const fn new(primitive: NativePrimitive, final_owner: bool) -> Self {
+        Self {
+            primitive,
+            final_owner,
+        }
+    }
+    fn bytes(self, n: u64) -> u128 {
+        n as u128 * self.primitive.width()
+    }
+}
+const TABLE3: [RoleSpec; 3] = [
+    RoleSpec::new(NativePrimitive::U32, false),
+    RoleSpec::new(NativePrimitive::U64, true),
+    RoleSpec::new(NativePrimitive::F64, true),
+];
+struct PhaseReservation<'j, const N: usize> {
     job: &'j JobBudgetV1,
-    keys: [Key; 3],
-    active: u8,
-    lengths: GroupLengthsV1,
+    table: &'static [RoleSpec; N],
+    keys: [Key; N],
+    lengths: [u64; N],
+    active: u16,
+    used: u16,
 }
 #[derive(Clone, Copy)]
 struct RoleRecord {
@@ -154,29 +177,232 @@ impl RoleRecord {
         numeric.checked_add(shell)
     }
 }
-impl GroupReservation<'_> {
-    fn backed(&self, role: Role) -> Reservation<'_> {
-        // Non-owning adapter; the group guard exclusively owns scalar rollback.
+struct StageFailure {
+    role: Option<usize>,
+    phase: Phase,
+    error: E,
+}
+fn stage_error(error: E) -> StageFailure {
+    StageFailure {
+        role: None,
+        phase: if error.code == C::Cancelled {
+            Phase::Entry
+        } else {
+            Phase::Admission
+        },
+        error,
+    }
+}
+fn bit(role: usize) -> u16 {
+    1_u16 << role
+}
+impl<'j, const N: usize> PhaseReservation<'j, N> {
+    fn new(job: &'j JobBudgetV1, table: &'static [RoleSpec; N]) -> Self {
+        assert!(N <= 16);
+        Self {
+            job,
+            table,
+            keys: [Key {
+                slot: 0,
+                generation: 0,
+            }; N],
+            lengths: [0; N],
+            active: 0,
+            used: 0,
+        }
+    }
+    fn admit_stage<const R: usize, const F: usize>(
+        &mut self,
+        roles: [usize; R],
+        lengths: [u64; R],
+        work_floor: u128,
+        cancel: &AtomicBool,
+    ) -> Result<(), StageFailure> {
+        check_cancel(cancel).map_err(stage_error)?;
+        let mut s = self.job.ctx.admission(cancel).map_err(stage_error)?;
+        let job = s.job(self.job.key).map_err(stage_error)?;
+        if s.pressure_unknown {
+            return Err(stage_error(pressure()));
+        }
+        let mut mask = 0_u16;
+        let mut finals = 0_usize;
+        for role in roles {
+            if role >= N || (mask | self.used | self.active) & bit(role) != 0 {
+                s.health = H::InvariantUnavailable;
+                return Err(stage_error(invariant()));
+            }
+            mask |= bit(role);
+            if self.table[role].final_owner {
+                finals += 1;
+            }
+        }
+        if finals != F {
+            s.health = H::InvariantUnavailable;
+            return Err(stage_error(invariant()));
+        }
+        let cap = (u64::MAX as u128)
+            .min(usize::MAX as u128)
+            .min(isize::MAX as u128);
+        let mut bytes = [0_u64; R];
+        let mut wide = 0_u128;
+        for (i, role) in roles.into_iter().enumerate() {
+            let requested = self.table[role].bytes(lengths[i]);
+            if requested > cap {
+                return Err(StageFailure {
+                    role: Some(role),
+                    phase: Phase::Admission,
+                    error: limit(C::Representation, D::ResidentBytes, None, requested, cap),
+                });
+            }
+            bytes[i] = requested as u64;
+            // Each role fits u64, and the compile-time role count cannot exceed 16.
+            wide += requested;
+        }
+        if wide > u64::MAX as u128 {
+            return Err(stage_error(limit(
+                C::Representation,
+                D::ResidentBytes,
+                None,
+                wide,
+                u64::MAX as u128,
+            )));
+        }
+        let total = wide as u64;
+        let reservations = LedgerState::select(
+            choose_many::<_, { R }>(&s.reservations, D::ReservationSlots),
+            &mut s.health,
+        )
+        .map_err(stage_error)?;
+        let owners = LedgerState::select(
+            choose_many::<_, { F }>(&s.owners, D::OwnerSlots),
+            &mut s.health,
+        )
+        .map_err(stage_error)?;
+        let pins =
+            LedgerState::select(choose_many::<_, { F }>(&s.pins, D::PinSlots), &mut s.health)
+                .map_err(stage_error)?;
+        let policy = s.active_policy;
+        let peak = s.ctx_resident(total, &policy).map_err(stage_error)?;
+        let local_peak = LedgerState::job_resident(job, total).map_err(stage_error)?;
+        let observed = wide + F as u128 * OWNER_SHELL_BYTES as u128;
+        s.host(observed, &policy).map_err(stage_error)?;
+        s.work(job, work_floor, &policy).map_err(stage_error)?;
+        let live = job
+            .stats
+            .live_reservations
+            .checked_add(R as u32)
+            .ok_or_else(|| {
+                stage_error(situated(
+                    C::Overflow,
+                    Some(D::ReservationSlots),
+                    Some(L::Job),
+                ))
+            })?;
+        let pending = s
+            .pending
+            .checked_add(total)
+            .ok_or_else(|| stage_error(invariant()))?;
+        let local = job
+            .stats
+            .pending_bytes
+            .checked_add(total)
+            .ok_or_else(|| stage_error(invariant()))?;
+        let epoch = if policy.adaptive.is_some() {
+            s.epoch_pending
+                .checked_add(u64::try_from(observed).map_err(|_| stage_error(invariant()))?)
+                .ok_or_else(|| stage_error(invariant()))?
+        } else {
+            s.epoch_pending
+        };
+        // Every key, counter and cap validated before any install.
+        let j = item_mut(&mut s.jobs, self.job.key).ok_or_else(|| stage_error(invariant()))?;
+        j.stats.pending_bytes = local;
+        j.stats.live_reservations = live;
+        j.stats.peak_resident_bytes = j.stats.peak_resident_bytes.max(local_peak);
+        s.pending = pending;
+        s.peak = s.peak.max(peak);
+        s.epoch_pending = epoch;
+        let mut f = 0;
+        for (i, role) in roles.into_iter().enumerate() {
+            let key = reservations[i];
+            let requested = bytes[i];
+            if self.table[role].final_owner {
+                let owner = owners[f];
+                let pin = pins[f];
+                f += 1;
+                install(
+                    &mut s.reservations,
+                    key,
+                    ReservationEntry::Host {
+                        job: self.job.key,
+                        owner,
+                        pin,
+                        requested,
+                        actual: None,
+                        shell_materialized: false,
+                    },
+                );
+                install(
+                    &mut s.owners,
+                    owner,
+                    OwnerEntry {
+                        capacity: requested,
+                        committed: false,
+                    },
+                );
+                install(
+                    &mut s.pins,
+                    pin,
+                    PinEntry {
+                        job: self.job.key,
+                        owner,
+                        ref_count: 0,
+                        capacity: requested,
+                        live: false,
+                    },
+                );
+            } else {
+                install(
+                    &mut s.reservations,
+                    key,
+                    ReservationEntry::Scratch {
+                        job: self.job.key,
+                        requested,
+                        actual: None,
+                    },
+                );
+            }
+            self.keys[role] = key;
+            self.lengths[role] = lengths[i];
+        }
+        self.active |= mask;
+        self.used |= mask;
+        Ok(())
+    }
+    fn backed(&self, role: usize) -> Reservation<'_> {
         Reservation {
             job: self.job,
-            key: self.keys[role.index()],
+            key: self.keys[role],
             active: false,
         }
     }
-    fn record(&self, s: &LedgerState, role: Role) -> Option<RoleRecord> {
-        if self.active & role.mask() == 0 {
+    fn record(&self, s: &LedgerState, role: usize) -> Option<RoleRecord> {
+        if role >= N || self.active & bit(role) == 0 {
             return None;
         }
-        let requested = u64::try_from(self.lengths.bytes(role)).ok()?;
-        match item(&s.reservations, self.keys[role.index()]).copied()? {
+        let spec = self.table[role];
+        let requested = u64::try_from(spec.bytes(self.lengths[role])).ok()?;
+        let valid = |actual: Option<u64>| {
+            !actual.is_some_and(|a| {
+                a < requested || !(a as u128).is_multiple_of(spec.primitive.width())
+            })
+        };
+        match item(&s.reservations, self.keys[role]).copied()? {
             ReservationEntry::Scratch {
                 job,
                 requested: r,
                 actual,
-            } if role == Role::ScratchU32 && job == self.job.key && r == requested => {
-                if actual.is_some_and(|a| a < r || !(a as u128).is_multiple_of(role.size())) {
-                    return None;
-                }
+            } if !spec.final_owner && job == self.job.key && r == requested && valid(actual) => {
                 Some(RoleRecord {
                     requested,
                     actual,
@@ -191,12 +417,11 @@ impl GroupReservation<'_> {
                 requested: r,
                 actual,
                 shell_materialized,
-            } if role != Role::ScratchU32 && job == self.job.key && r == requested => {
+            } if spec.final_owner && job == self.job.key && r == requested && valid(actual) => {
                 let capacity = actual.unwrap_or(r);
                 let o = item(&s.owners, owner)?;
                 let p = item(&s.pins, pin)?;
-                if actual.is_some_and(|a| a < r || !(a as u128).is_multiple_of(role.size()))
-                    || o.committed
+                if o.committed
                     || o.capacity != capacity
                     || p.live
                     || p.ref_count != 0
@@ -217,7 +442,7 @@ impl GroupReservation<'_> {
             _ => None,
         }
     }
-    fn before_native(&self, role: Role, cancel: &AtomicBool) -> R<()> {
+    fn before_native(&self, role: usize, cancel: &AtomicBool) -> R<()> {
         let mut s = self.job.ctx.admission(cancel)?;
         if s.job(self.job.key).is_err() {
             s.health = H::InvariantUnavailable;
@@ -233,14 +458,13 @@ impl GroupReservation<'_> {
         }
         Reservation::record_attempt(&mut s)
     }
-    fn inspect_actual(&self, role: Role, reported: u128) -> R<()> {
-        let requested = self.lengths.bytes(role) as u64;
+    fn inspect_actual(&self, role: usize, reported: u128) -> R<()> {
+        let spec = self.table[role];
+        let requested = spec.bytes(self.lengths[role]) as u64;
         self.backed(role)
-            .inspect_actual_role(requested, reported, role == Role::ScratchU32, true)
+            .inspect_actual_role(requested, reported, !spec.final_owner, true)
     }
-    // Validate provisional host metadata, then use the singleton shell-transfer
-    // helper while still under the same lock. The next action is Arc::new.
-    fn prepare_shell(&self, role: Role, cancel: &AtomicBool) -> R<Key> {
+    fn prepare_shell(&self, role: usize, cancel: &AtomicBool) -> R<Key> {
         let mut s = self.job.ctx.admission(cancel)?;
         if s.job(self.job.key).is_err() {
             s.health = H::InvariantUnavailable;
@@ -256,9 +480,7 @@ impl GroupReservation<'_> {
         }
         self.backed(role).prepare_owner_locked(&mut s)
     }
-    // Called only after ALL selected native holders have been destroyed.
-    // Validate the complete selected set and all counters before any mutation.
-    fn release_roles(&mut self, mask: u8) -> R<()> {
+    fn release_roles(&mut self, mask: u16) -> R<()> {
         if mask == 0 {
             return Ok(());
         }
@@ -267,18 +489,23 @@ impl GroupReservation<'_> {
             if mask & self.active != mask {
                 return None;
             }
-            let mut records: [Option<RoleRecord>; 3] = [None; 3];
+            // First pass: validate and precompute all scalar deltas and the
+            // compact exact final keys. No numeric data is read.
+            let mut final_keys: [Option<(Key, Key)>; N] = [None; N];
             let mut amount = 0_u64;
             let mut epoch = 0_u64;
             let mut count = 0_u32;
-            for role in Role::ALL {
-                if mask & role.mask() == 0 {
+            for role in 0..N {
+                if mask & bit(role) == 0 {
                     continue;
                 }
                 let record = self.record(&s, role)?;
-                for prev in records.iter().flatten() {
+                for prior in 0..role {
+                    if mask & bit(prior) != 0 && self.keys[prior] == self.keys[role] {
+                        return None;
+                    }
                     if let (Some((owner, pin)), Some((po, pp))) =
-                        (record.final_keys, prev.final_keys)
+                        (record.final_keys, final_keys[prior])
                         && (owner == po || pin == pp)
                     {
                         return None;
@@ -289,27 +516,26 @@ impl GroupReservation<'_> {
                     epoch = epoch.checked_add(record.epoch_pending()?)?;
                 }
                 count = count.checked_add(1)?;
-                records[role.index()] = Some(record);
+                final_keys[role] = record.final_keys;
             }
             let j = *item(&s.jobs, self.job.key)?;
             let pending = s.pending.checked_sub(amount)?;
             let local = j.stats.pending_bytes.checked_sub(amount)?;
             let reservations = j.stats.live_reservations.checked_sub(count)?;
             let epoch_pending = s.epoch_pending.checked_sub(epoch)?;
-            // Every exact slot key/record was inspected under this lock;
-            // the following primitive assignments and slot releases cannot fail.
             let j = item_mut(&mut s.jobs, self.job.key)?;
             j.stats.pending_bytes = local;
             j.stats.live_reservations = reservations;
             s.pending = pending;
             s.epoch_pending = epoch_pending;
-            for role in Role::ALL {
-                if let Some(record) = records[role.index()] {
-                    release_validated(&mut s.reservations, self.keys[role.index()]);
-                    if let Some((owner, pin)) = record.final_keys {
-                        release_validated(&mut s.owners, owner);
-                        release_validated(&mut s.pins, pin);
-                    }
+            for (role, final_keys) in final_keys.into_iter().enumerate() {
+                if mask & bit(role) == 0 {
+                    continue;
+                }
+                release_validated(&mut s.reservations, self.keys[role]);
+                if let Some((owner, pin)) = final_keys {
+                    release_validated(&mut s.owners, owner);
+                    release_validated(&mut s.pins, pin);
                 }
             }
             self.active &= !mask;
@@ -322,58 +548,71 @@ impl GroupReservation<'_> {
             Ok(())
         }
     }
-    fn commit_pair(
+    fn commit_set<const F: usize>(
         &mut self,
-        indices: &mut OwnerInner<u64>,
-        values: &mut OwnerInner<f64>,
+        mut members: [PendingCommitMember<'_>; F],
         cancel: &AtomicBool,
-    ) -> R<[Key; 2]> {
-        let ctx = &self.job.ctx;
-        let mut s = ctx.admission(cancel)?;
+    ) -> R<[Key; F]> {
+        let mut s = self.job.ctx.admission(cancel)?;
         let prepared = (|| {
-            if self.active != Role::FinalU64.mask() | Role::FinalF64.mask() {
+            let mut keys = [CommitKeyRecord::EMPTY; F];
+            let mut total = 0_u64;
+            let mut mask = 0_u16;
+            for (i, m) in members.iter().enumerate() {
+                if m.role >= N || mask & bit(m.role) != 0 {
+                    return None;
+                }
+                mask |= bit(m.role);
+                let rec = self.record(&s, m.role)?;
+                let (owner, pin) = rec.final_keys?;
+                let actual = rec.actual?;
+                if !rec.shell_materialized
+                    || !m.matches(
+                        self.job,
+                        self.table[m.role],
+                        owner,
+                        actual,
+                        self.lengths[m.role],
+                    )
+                {
+                    return None;
+                }
+                for prior in &keys[..i] {
+                    if prior.owner == owner
+                        || prior.pin == pin
+                        || self.keys[prior.role] == self.keys[m.role]
+                    {
+                        return None;
+                    }
+                }
+                total = total.checked_add(actual)?;
+                keys[i] = CommitKeyRecord {
+                    role: m.role,
+                    owner,
+                    pin,
+                    actual,
+                };
+            }
+            if mask != self.active {
                 return None;
             }
-            let i = self.record(&s, Role::FinalU64)?;
-            let f = self.record(&s, Role::FinalF64)?;
-            let (io, ip) = i.final_keys?;
-            let (fo, fp) = f.final_keys?;
-            let ia = i.actual?;
-            let fa = f.actual?;
-            if io == fo
-                || ip == fp
-                || !i.shell_materialized
-                || !f.shell_materialized
-                || !matches_owner(indices, ctx, io, ia, self.lengths.final_u64)
-                || !matches_owner(values, ctx, fo, fa, self.lengths.final_f64)
-            {
-                return None;
-            }
-            let total = ia.checked_add(fa)?;
             let job = s.job(self.job.key).ok()?;
             Some((
-                io,
-                ip,
-                fo,
-                fp,
-                ia,
-                fa,
+                keys,
                 s.pending.checked_sub(total)?,
                 s.committed.checked_add(total)?,
                 job.stats.pending_bytes.checked_sub(total)?,
                 job.stats.pinned_bytes.checked_add(total)?,
-                job.stats.live_reservations.checked_sub(2)?,
-                job.stats.distinct_pins.checked_add(2)?,
+                job.stats.live_reservations.checked_sub(F as u32)?,
+                job.stats.distinct_pins.checked_add(F as u32)?,
             ))
         })();
-        let Some((io, ip, fo, fp, ia, fa, pending, committed, local, pinned, reservations, pins)) =
-            prepared
-        else {
+        let Some((keys, pending, committed, local, pinned, reservations, pins)) = prepared else {
             s.health = H::InvariantUnavailable;
             return Err(invariant());
         };
-        // All preflight checks and unique Arc access complete. One lock,
-        // only infallible scalar/Copy updates, commits both or neither.
+        // Every member and all counters validated. No fallible operation,
+        // callback, or cancellation check between these scalar assignments.
         s.pending = pending;
         s.committed = committed;
         let j = &mut s.jobs[self.job.key.slot as usize]
@@ -385,52 +624,136 @@ impl GroupReservation<'_> {
         j.pinned_bytes = pinned;
         j.live_reservations = reservations;
         j.distinct_pins = pins;
-        for (role, owner, pin, actual) in
-            [(Role::FinalU64, io, ip, ia), (Role::FinalF64, fo, fp, fa)]
-        {
-            s.owners[owner.slot as usize].entry = Some(OwnerEntry {
-                capacity: actual,
+        for (k, m) in keys.iter().zip(&mut members) {
+            s.owners[k.owner.slot as usize].entry = Some(OwnerEntry {
+                capacity: k.actual,
                 committed: true,
             });
-            s.pins[pin.slot as usize].entry = Some(PinEntry {
+            s.pins[k.pin.slot as usize].entry = Some(PinEntry {
                 job: self.job.key,
-                owner,
+                owner: k.owner,
                 ref_count: 1,
-                capacity: actual,
+                capacity: k.actual,
                 live: true,
             });
-            release_validated(&mut s.reservations, self.keys[role.index()]);
+            release_validated(&mut s.reservations, self.keys[k.role]);
+            *m.committed = true;
         }
-        indices.committed = true;
-        values.committed = true;
         self.active = 0;
-        Ok([ip, fp])
+        Ok(keys.map(|k| k.pin))
     }
 }
-// Used only after exact matching generation and occupied entry validated in
-// the same critical section; no second fallible half of the transaction.
+#[derive(Clone, Copy)]
+struct CommitKeyRecord {
+    role: usize,
+    owner: Key,
+    pin: Key,
+    actual: u64,
+}
+impl CommitKeyRecord {
+    const EMPTY: Self = Self {
+        role: 0,
+        owner: Key {
+            slot: 0,
+            generation: 0,
+        },
+        pin: Key {
+            slot: 0,
+            generation: 0,
+        },
+        actual: 0,
+    };
+}
+struct PendingCommitMember<'a> {
+    role: usize,
+    ctx: &'a Arc<ContextInner>,
+    id: Key,
+    capacity: u64,
+    metadata: Option<(u64, u128)>,
+    primitive: NativePrimitive,
+    committed: &'a mut bool,
+}
+impl<'a> PendingCommitMember<'a> {
+    fn from_unique<T: NativeElement>(role: usize, owner: &'a mut OwnerInner<T>) -> Self {
+        let metadata = owner.bytes.as_ref().map(|v| {
+            (
+                v.len() as u64,
+                v.capacity() as u128 * size_of::<T>() as u128,
+            )
+        });
+        Self {
+            role,
+            ctx: &owner.ctx,
+            id: owner.id,
+            capacity: owner.capacity,
+            metadata,
+            primitive: T::PRIMITIVE,
+            committed: &mut owner.committed,
+        }
+    }
+    fn matches(&self, job: &JobBudgetV1, spec: RoleSpec, id: Key, actual: u64, n: u64) -> bool {
+        Arc::ptr_eq(self.ctx, &job.ctx)
+            && self.id == id
+            && self.capacity == actual
+            && !*self.committed
+            && self.primitive == spec.primitive
+            && self.metadata == Some((n, actual as u128))
+    }
+}
 fn release_validated<T>(slots: &mut [Slot<T>], key: Key) {
     let slot = &mut slots[key.slot as usize];
     slot.entry = None;
     slot.retired = slot.generation == u64::MAX;
 }
-fn matches_owner<T: NativeElement>(
-    owner: &OwnerInner<T>,
-    ctx: &Arc<ContextInner>,
-    id: Key,
-    actual: u64,
-    n: u64,
-) -> bool {
-    Arc::ptr_eq(&owner.ctx, ctx)
-        && owner.id == id
-        && owner.capacity == actual
-        && !owner.committed
-        && owner.bytes.as_ref().is_some_and(|v| {
-            v.len() as u128 == n as u128
-                && v.capacity() as u128 * size_of::<T>() as u128 == actual as u128
-        })
-}
 
+// Exact original three-role adapter. The only underlying reservation state is
+// the shared fixed-schema core; the original lengths remain for diagnostics.
+struct GroupReservation<'j> {
+    core: PhaseReservation<'j, 3>,
+    lengths: GroupLengthsV1,
+}
+impl<'j> std::ops::Deref for GroupReservation<'j> {
+    type Target = PhaseReservation<'j, 3>;
+    fn deref(&self) -> &Self::Target {
+        &self.core
+    }
+}
+impl std::ops::DerefMut for GroupReservation<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.core
+    }
+}
+impl GroupReservation<'_> {
+    fn record(&self, s: &LedgerState, role: Role) -> Option<RoleRecord> {
+        self.core.record(s, role.index())
+    }
+    fn before_native(&self, role: Role, cancel: &AtomicBool) -> R<()> {
+        self.core.before_native(role.index(), cancel)
+    }
+    fn inspect_actual(&self, role: Role, reported: u128) -> R<()> {
+        self.core.inspect_actual(role.index(), reported)
+    }
+    fn prepare_shell(&self, role: Role, cancel: &AtomicBool) -> R<Key> {
+        self.core.prepare_shell(role.index(), cancel)
+    }
+    fn release_roles(&mut self, mask: u16) -> R<()> {
+        self.core.release_roles(mask)
+    }
+    fn commit_pair(
+        &mut self,
+        indices: &mut OwnerInner<u64>,
+        values: &mut OwnerInner<f64>,
+        cancel: &AtomicBool,
+    ) -> R<[Key; 2]> {
+        self.core.commit_set(
+            [
+                PendingCommitMember::from_unique(1, indices),
+                PendingCommitMember::from_unique(2, values),
+            ],
+            cancel,
+        )
+    }
+}
 impl JobBudgetV1 {
     fn reserve_group(
         &self,
@@ -438,131 +761,23 @@ impl JobBudgetV1 {
         cancel: &AtomicBool,
     ) -> G<GroupReservation<'_>> {
         let lengths = request.lengths;
-        let error = |e| wrapped(lengths, Phase::Admission, None, None, e);
-        check_cancel(cancel).map_err(|e| wrapped(lengths, Phase::Entry, None, None, e))?;
-        let mut s = self.ctx.admission(cancel).map_err(|e| {
-            if e.code == C::Cancelled {
-                wrapped(lengths, Phase::Entry, None, None, e)
-            } else {
-                error(e)
-            }
-        })?;
-        let job = s.job(self.key).map_err(error)?;
-        if s.pressure_unknown {
-            return Err(error(pressure()));
-        }
-        let mut bytes = [0_u64; 3];
-        let cap = (u64::MAX as u128)
-            .min(usize::MAX as u128)
-            .min(isize::MAX as u128);
-        for role in Role::ALL {
-            let wide = lengths.bytes(role);
-            if wide > cap {
-                return Err(wrapped(
-                    lengths,
-                    Phase::Admission,
-                    Some(role),
-                    None,
-                    limit(C::Representation, D::ResidentBytes, None, wide, cap),
-                ));
-            }
-            bytes[role.index()] = wide as u64;
-        }
-        let wide = lengths.total();
-        if wide > u64::MAX as u128 {
-            return Err(error(limit(
-                C::Representation,
-                D::ResidentBytes,
-                None,
-                wide,
-                u64::MAX as u128,
-            )));
-        }
-        let total = wide as u64;
-        let reservations = LedgerState::select(
-            choose_many::<_, 3>(&s.reservations, D::ReservationSlots),
-            &mut s.health,
+        let mut core = PhaseReservation::new(self, &TABLE3);
+        core.admit_stage::<3, 2>(
+            [0, 1, 2],
+            [lengths.scratch_u32, lengths.final_u64, lengths.final_f64],
+            request.work_floor,
+            cancel,
         )
-        .map_err(error)?;
-        let owners =
-            LedgerState::select(choose_many::<_, 2>(&s.owners, D::OwnerSlots), &mut s.health)
-                .map_err(error)?;
-        let pins = LedgerState::select(choose_many::<_, 2>(&s.pins, D::PinSlots), &mut s.health)
-            .map_err(error)?;
-        let policy = s.active_policy;
-        let peak = s.ctx_resident(total, &policy).map_err(error)?;
-        let local_peak = LedgerState::job_resident(job, total).map_err(error)?;
-        s.host(wide + 2 * OWNER_SHELL_BYTES as u128, &policy)
-            .map_err(error)?;
-        s.work(job, request.work_floor, &policy).map_err(error)?;
-        let live = job.stats.live_reservations.checked_add(3).ok_or_else(|| {
-            error(situated(
-                C::Overflow,
-                Some(D::ReservationSlots),
-                Some(L::Job),
-            ))
+        .map_err(|e| {
+            wrapped(
+                lengths,
+                e.phase,
+                e.role.map(|r| Role::ALL[r]),
+                None,
+                e.error,
+            )
         })?;
-        // Scalar/pin capacities guaranteed by checked admission above.
-        let j = item_mut(&mut s.jobs, self.key).ok_or_else(|| error(invariant()))?;
-        j.stats.pending_bytes += total;
-        j.stats.live_reservations = live;
-        j.stats.peak_resident_bytes = j.stats.peak_resident_bytes.max(local_peak);
-        s.pending += total;
-        s.peak = s.peak.max(peak);
-        if policy.adaptive.is_some() {
-            s.epoch_pending += total + 2 * OWNER_SHELL_BYTES;
-        }
-        install(
-            &mut s.reservations,
-            reservations[0],
-            ReservationEntry::Scratch {
-                job: self.key,
-                requested: bytes[0],
-                actual: None,
-            },
-        );
-        for i in 0..2 {
-            let requested = bytes[i + 1];
-            let owner = owners[i];
-            let pin = pins[i];
-            install(
-                &mut s.reservations,
-                reservations[i + 1],
-                ReservationEntry::Host {
-                    job: self.key,
-                    owner,
-                    pin,
-                    requested,
-                    actual: None,
-                    shell_materialized: false,
-                },
-            );
-            install(
-                &mut s.owners,
-                owner,
-                OwnerEntry {
-                    capacity: requested,
-                    committed: false,
-                },
-            );
-            install(
-                &mut s.pins,
-                pin,
-                PinEntry {
-                    job: self.key,
-                    owner,
-                    ref_count: 0,
-                    capacity: requested,
-                    live: false,
-                },
-            );
-        }
-        Ok(GroupReservation {
-            job: self,
-            keys: reservations,
-            active: 0b111,
-            lengths,
-        })
+        Ok(GroupReservation { core, lengths })
     }
     pub(super) fn run_group_prototype(
         &self,
@@ -708,41 +923,280 @@ impl<'j> GroupDraft<'j> {
     fn release_scratch(&mut self, cancel: &AtomicBool) -> G<()> {
         let lengths = self.res.lengths;
         let role = Role::ScratchU32;
-        let actual = self.actual_bytes[0];
-        let error = |e| wrapped(lengths, Phase::ReleaseScratch, Some(role), actual, e);
-        #[cfg(test)]
-        checkpoint(TestPoint::GroupBeforeScratchDrop);
-        check_cancel(cancel).map_err(error)?;
-        drop(self.scratch.take().expect("accepted scratch"));
-        #[cfg(test)]
-        checkpoint(TestPoint::GroupAfterScratchDrop);
-        // Once actual destruction occurs scalar release is mandatory; cancel
-        // is observed at the next safe phase.
-        self.res.release_roles(role.mask()).map_err(error)?;
-        #[cfg(test)]
-        checkpoint(TestPoint::GroupAfterScratchRelease);
-        Ok(())
+        release_scratch_shared(
+            &mut self.res.core,
+            RoleOp::old(role),
+            &mut self.scratch,
+            self.actual_bytes[0],
+            cancel,
+        )
+        .map_err(|e| old_failure(lengths, role, e))
     }
 }
-fn allocate_role<T: NativeElement>(
-    res: &GroupReservation<'_>,
-    role: Role,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SymbolicRoleV1 {
+    P,
+    Q,
+    Parent,
+    Ancestor,
+    Mark,
+    Count,
+    LPtr,
+    LRows,
+    IncPtr,
+    IncPairs,
+}
+impl SymbolicRoleV1 {
+    const ALL: [Self; 10] = [
+        Self::P,
+        Self::Q,
+        Self::Parent,
+        Self::Ancestor,
+        Self::Mark,
+        Self::Count,
+        Self::LPtr,
+        Self::LRows,
+        Self::IncPtr,
+        Self::IncPairs,
+    ];
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SymbolicStageV1 {
+    Tree,
+    Count,
+    Emit,
+    Incidence,
+    Commit,
+}
+use SymbolicStageV1 as Stage;
+#[derive(Clone, Copy)]
+enum Lane {
+    Prototype,
+    Symbolic(Stage),
+}
+#[derive(Clone, Copy)]
+struct RoleOp {
+    lane: Lane,
+    role: usize,
+}
+impl RoleOp {
+    fn old(role: Role) -> Self {
+        Self {
+            lane: Lane::Prototype,
+            role: role.index(),
+        }
+    }
+    fn symbolic(stage: Stage, role: usize) -> Self {
+        Self {
+            lane: Lane::Symbolic(stage),
+            role,
+        }
+    }
+    #[cfg(test)]
+    fn before_native(self, requested_elements: u64, requested_bytes: u64) {
+        match self.lane {
+            Lane::Prototype => checkpoint(TestPoint::GroupBeforeNative {
+                role: Role::ALL[self.role],
+                requested_elements,
+                requested_bytes,
+            }),
+            Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicBeforeNative {
+                stage,
+                role: SymbolicRoleV1::ALL[self.role],
+                requested_elements,
+                requested_bytes,
+            }),
+        }
+    }
+    #[cfg(test)]
+    fn after_native(
+        self,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    ) {
+        match self.lane {
+            Lane::Prototype => checkpoint(TestPoint::GroupAfterNative {
+                role: Role::ALL[self.role],
+                requested_elements,
+                requested_bytes,
+                actual_capacity_elements,
+                actual_capacity_bytes,
+                ptr,
+            }),
+            Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicAfterNative {
+                stage,
+                role: SymbolicRoleV1::ALL[self.role],
+                requested_elements,
+                requested_bytes,
+                actual_capacity_elements,
+                actual_capacity_bytes,
+                ptr,
+            }),
+        }
+    }
+    #[cfg(test)]
+    fn materialized(self) {
+        match self.lane {
+            Lane::Prototype => checkpoint(TestPoint::GroupAfterMaterialization {
+                role: Role::ALL[self.role],
+            }),
+            Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicAfterMaterialization {
+                stage,
+                role: SymbolicRoleV1::ALL[self.role],
+            }),
+        }
+    }
+    #[cfg(test)]
+    fn before_chunk(self, offset: u64, elements: u64, work: u128) {
+        match self.lane {
+            Lane::Prototype => checkpoint(TestPoint::GroupBeforeChunk {
+                role: Role::ALL[self.role],
+                offset,
+                elements,
+                work,
+            }),
+            Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicBeforeChunk {
+                stage,
+                role: SymbolicRoleV1::ALL[self.role],
+                offset,
+                elements,
+                work,
+            }),
+        }
+    }
+    #[cfg(test)]
+    fn before_data(self, offset: u64, elements: u64, work: u128) {
+        match self.lane {
+            Lane::Prototype => checkpoint(TestPoint::GroupBeforeData {
+                role: Role::ALL[self.role],
+                offset,
+                elements,
+                work,
+            }),
+            Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicBeforeData {
+                stage,
+                role: SymbolicRoleV1::ALL[self.role],
+                offset,
+                elements,
+                work,
+            }),
+        }
+    }
+    #[cfg(test)]
+    fn after_chunk(self, offset: u64, elements: u64, work: u128) {
+        match self.lane {
+            Lane::Prototype => checkpoint(TestPoint::GroupAfterChunk {
+                role: Role::ALL[self.role],
+                offset,
+                elements,
+                work,
+            }),
+            Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicAfterChunk {
+                stage,
+                role: SymbolicRoleV1::ALL[self.role],
+                offset,
+                elements,
+                work,
+            }),
+        }
+    }
+    #[cfg(test)]
+    fn before_scratch_drop(self) {
+        match self.lane {
+            Lane::Prototype => checkpoint(TestPoint::GroupBeforeScratchDrop),
+            Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicBeforeScratchDrop {
+                stage,
+                role: SymbolicRoleV1::ALL[self.role],
+            }),
+        }
+    }
+    #[cfg(test)]
+    fn after_scratch_drop(self) {
+        match self.lane {
+            Lane::Prototype => checkpoint(TestPoint::GroupAfterScratchDrop),
+            Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicAfterScratchDrop {
+                stage,
+                role: SymbolicRoleV1::ALL[self.role],
+            }),
+        }
+    }
+    #[cfg(test)]
+    fn after_scratch_release(self) {
+        match self.lane {
+            Lane::Prototype => checkpoint(TestPoint::GroupAfterScratchRelease),
+            Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicAfterScratchRelease {
+                stage,
+                role: SymbolicRoleV1::ALL[self.role],
+            }),
+        }
+    }
+    #[cfg(test)]
+    fn before_shell(self) {
+        match self.lane {
+            Lane::Prototype => checkpoint(TestPoint::GroupBeforeShell {
+                role: Role::ALL[self.role],
+            }),
+            Lane::Symbolic(_) => checkpoint(TestPoint::SymbolicBeforeShell {
+                role: SymbolicRoleV1::ALL[self.role],
+            }),
+        }
+    }
+    #[cfg(test)]
+    fn after_shell(self) {
+        match self.lane {
+            Lane::Prototype => checkpoint(TestPoint::GroupAfterShell {
+                role: Role::ALL[self.role],
+            }),
+            Lane::Symbolic(_) => checkpoint(TestPoint::SymbolicAfterShell {
+                role: SymbolicRoleV1::ALL[self.role],
+            }),
+        }
+    }
+    #[cfg(test)]
+    fn after_drop(self, prepared: bool) {
+        match self.lane {
+            Lane::Prototype => checkpoint(TestPoint::GroupAfterVecDrop {
+                role: Role::ALL[self.role],
+                prepared,
+            }),
+            Lane::Symbolic(_) => checkpoint(TestPoint::SymbolicAfterVecDrop {
+                role: SymbolicRoleV1::ALL[self.role],
+                prepared,
+            }),
+        }
+    }
+}
+struct RoleFailure {
+    phase: Phase,
+    actual: Option<u64>,
+    error: E,
+}
+fn failure(phase: Phase, actual: Option<u64>, error: E) -> RoleFailure {
+    RoleFailure {
+        phase,
+        actual,
+        error,
+    }
+}
+fn allocate_shared<T: NativeElement, const N: usize>(
+    res: &PhaseReservation<'_, N>,
+    op: RoleOp,
     holder: &mut Option<NativeBuffer<T>>,
     cancel: &AtomicBool,
-) -> G<(u64, u64)> {
-    let lengths = res.lengths;
-    let requested_elements = lengths.elements(role);
-    #[cfg(test)]
-    let requested_bytes = lengths.bytes(role) as u64;
-    let native_error = |e| wrapped(lengths, Phase::Native, Some(role), None, e);
+) -> Result<(u64, u64), RoleFailure> {
+    let role = op.role;
+    let requested_elements = res.lengths[role];
+    let spec = res.table[role];
+    let native_error = |e| failure(Phase::Native, None, e);
+    if T::PRIMITIVE != spec.primitive || holder.is_some() {
+        return Err(native_error(latch_invariant(res.job)));
+    }
     res.before_native(role, cancel).map_err(native_error)?;
     #[cfg(test)]
-    checkpoint(TestPoint::GroupBeforeNative {
-        role,
-        requested_elements,
-        requested_bytes,
-    });
-    // No cancel gap between accounted attempt and opaque allocator call.
+    op.before_native(requested_elements, spec.bytes(requested_elements) as u64);
     *holder = Some(NativeBuffer::new());
     let buffer = holder
         .as_mut()
@@ -754,70 +1208,66 @@ fn allocate_role<T: NativeElement>(
     let reported = actual_elements as u128 * size_of::<T>() as u128;
     let known = u64::try_from(reported).ok();
     #[cfg(test)]
-    if let Some(actual_capacity_bytes) = known {
-        checkpoint(TestPoint::GroupAfterNative {
-            role,
+    if let Some(actual) = known {
+        op.after_native(
             requested_elements,
-            requested_bytes,
-            actual_capacity_elements: actual_elements as u64,
-            actual_capacity_bytes,
-            ptr: buffer.as_ptr() as usize,
-        });
+            spec.bytes(requested_elements) as u64,
+            actual_elements as u64,
+            actual,
+            buffer.as_ptr() as usize,
+        );
     }
-    let actual_error = |e| wrapped(lengths, Phase::Actual, Some(role), known, e);
+    let actual_error = |e| failure(Phase::Actual, known, e);
     res.inspect_actual(role, reported).map_err(actual_error)?;
     let actual = known.ok_or_else(|| actual_error(invariant()))?;
     #[cfg(test)]
-    checkpoint(TestPoint::GroupAfterMaterialization { role });
+    op.materialized();
     check_cancel(cancel).map_err(actual_error)?;
     Ok((actual_elements as u64, actual))
 }
-fn fill_role<T: NativeElement>(
-    res: &GroupReservation<'_>,
-    role: Role,
+fn fill_shared<T: NativeElement, const N: usize>(
+    res: &PhaseReservation<'_, N>,
+    op: RoleOp,
     buffer: &mut Vec<T>,
     value: T,
     actual: Option<u64>,
     cancel: &AtomicBool,
-) -> G<()> {
-    let lengths = res.lengths;
-    let n = lengths.elements(role);
-    let error = |e| wrapped(lengths, Phase::Initialize, Some(role), actual, e);
+) -> Result<(), RoleFailure> {
+    let role = op.role;
+    let n = res.lengths[role];
+    let error = |e| failure(Phase::Initialize, actual, e);
     check_cancel(cancel).map_err(error)?;
+    if T::PRIMITIVE != res.table[role].primitive {
+        return Err(error(latch_invariant(res.job)));
+    }
     let mut offset = 0;
     while offset < n {
         let elements = (n - offset).min(256);
         let work = elements as u128;
         #[cfg(test)]
-        checkpoint(TestPoint::GroupBeforeChunk {
-            role,
-            offset,
-            elements,
-            work,
-        });
+        op.before_chunk(offset, elements, work);
         res.job.debit_work(work, cancel).map_err(error)?;
         #[cfg(test)]
-        checkpoint(TestPoint::GroupBeforeData {
-            role,
-            offset,
-            elements,
-            work,
-        });
+        op.before_data(offset, elements, work);
         #[cfg(test)]
-        checkpoint(TestPoint::GroupActualWrite {
-            role,
-            offset,
-            elements,
-            ptr: buffer.as_ptr() as usize,
-        });
+        match op.lane {
+            Lane::Prototype => checkpoint(TestPoint::GroupActualWrite {
+                role: Role::ALL[op.role],
+                offset,
+                elements,
+                ptr: buffer.as_ptr() as usize,
+            }),
+            Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicActualWrite {
+                stage,
+                role: SymbolicRoleV1::ALL[op.role],
+                offset,
+                elements,
+                ptr: buffer.as_ptr() as usize,
+            }),
+        }
         buffer.resize((offset + elements) as usize, value);
         #[cfg(test)]
-        checkpoint(TestPoint::GroupAfterChunk {
-            role,
-            offset,
-            elements,
-            work,
-        });
+        op.after_chunk(offset, elements, work);
         offset += elements;
     }
     Ok(())
@@ -827,29 +1277,29 @@ fn latch_invariant(job: &JobBudgetV1) -> E {
     s.health = H::InvariantUnavailable;
     invariant()
 }
-fn prepare_role<T: NativeElement>(
-    res: &GroupReservation<'_>,
-    role: Role,
+fn prepare_shared<T: NativeElement, const N: usize>(
+    res: &PhaseReservation<'_, N>,
+    op: RoleOp,
     raw: &mut Option<NativeBuffer<T>>,
     pending: &mut Option<Arc<OwnerInner<T>>>,
     actual: Option<u64>,
     cancel: &AtomicBool,
-) -> G<()> {
-    let lengths = res.lengths;
-    let error = |e| wrapped(lengths, Phase::PrepareShell, Some(role), actual, e);
+) -> Result<(), RoleFailure> {
+    let role = op.role;
+    let error = |e| failure(Phase::PrepareShell, actual, e);
     #[cfg(test)]
-    checkpoint(TestPoint::GroupBeforeShell { role });
+    op.before_shell();
     check_cancel(cancel).map_err(error)?;
     let cap = actual.ok_or_else(|| error(latch_invariant(res.job)))?;
     let buffer = raw.as_mut().ok_or_else(|| error(invariant()))?.get_mut();
     if pending.is_some()
-        || buffer.len() as u128 != lengths.elements(role) as u128
+        || T::PRIMITIVE != res.table[role].primitive
+        || buffer.len() as u128 != res.lengths[role] as u128
         || buffer.capacity() as u128 * size_of::<T>() as u128 != cap as u128
     {
         return Err(error(latch_invariant(res.job)));
     }
     let id = res.prepare_shell(role, cancel).map_err(error)?;
-    // Next action is the actual owned Arc allocation. No observer/cancel gap.
     let bytes = raw.as_mut().expect("checked raw holder").take();
     *pending = Some(Arc::new(OwnerInner {
         ctx: Arc::clone(&res.job.ctx),
@@ -858,35 +1308,93 @@ fn prepare_role<T: NativeElement>(
         capacity: cap,
         committed: false,
     }));
-    raw.take(); // holder now contains no Vec
+    raw.take();
     #[cfg(test)]
-    checkpoint(TestPoint::GroupAfterShell { role });
+    op.after_shell();
     Ok(())
 }
-fn drop_role<T: NativeElement>(
-    role: Role,
+fn drop_shared<T: NativeElement>(
+    op: RoleOp,
     raw: &mut Option<NativeBuffer<T>>,
     pending: &mut Option<Arc<OwnerInner<T>>>,
 ) {
     if let Some(owner) = pending.take() {
         drop(owner);
         #[cfg(test)]
-        checkpoint(TestPoint::GroupAfterVecDrop {
-            role,
-            prepared: true,
-        });
+        op.after_drop(true);
     }
     if let Some(buffer) = raw.take() {
         drop(buffer);
         #[cfg(test)]
-        checkpoint(TestPoint::GroupAfterVecDrop {
-            role,
-            prepared: false,
-        });
+        op.after_drop(false);
     }
     #[cfg(not(test))]
-    let _ = role;
+    let _ = op;
 }
+fn release_scratch_shared<T: NativeElement, const N: usize>(
+    res: &mut PhaseReservation<'_, N>,
+    op: RoleOp,
+    raw: &mut Option<NativeBuffer<T>>,
+    actual: Option<u64>,
+    cancel: &AtomicBool,
+) -> Result<(), RoleFailure> {
+    let error = |e| failure(Phase::ReleaseScratch, actual, e);
+    #[cfg(test)]
+    op.before_scratch_drop();
+    check_cancel(cancel).map_err(error)?;
+    if res.table[op.role].final_owner || T::PRIMITIVE != res.table[op.role].primitive {
+        return Err(error(latch_invariant(res.job)));
+    }
+    drop(raw.take().expect("accepted scratch"));
+    #[cfg(test)]
+    op.after_scratch_drop();
+    res.release_roles(bit(op.role)).map_err(error)?;
+    #[cfg(test)]
+    op.after_scratch_release();
+    Ok(())
+}
+fn old_failure(lengths: GroupLengthsV1, role: Role, e: RoleFailure) -> GroupErrorV1 {
+    wrapped(lengths, e.phase, Some(role), e.actual, e.error)
+}
+fn allocate_role<T: NativeElement>(
+    res: &GroupReservation<'_>,
+    role: Role,
+    holder: &mut Option<NativeBuffer<T>>,
+    cancel: &AtomicBool,
+) -> G<(u64, u64)> {
+    allocate_shared(&res.core, RoleOp::old(role), holder, cancel)
+        .map_err(|e| old_failure(res.lengths, role, e))
+}
+fn fill_role<T: NativeElement>(
+    res: &GroupReservation<'_>,
+    role: Role,
+    buffer: &mut Vec<T>,
+    value: T,
+    actual: Option<u64>,
+    cancel: &AtomicBool,
+) -> G<()> {
+    fill_shared(&res.core, RoleOp::old(role), buffer, value, actual, cancel)
+        .map_err(|e| old_failure(res.lengths, role, e))
+}
+fn prepare_role<T: NativeElement>(
+    res: &GroupReservation<'_>,
+    role: Role,
+    raw: &mut Option<NativeBuffer<T>>,
+    pending: &mut Option<Arc<OwnerInner<T>>>,
+    actual: Option<u64>,
+    cancel: &AtomicBool,
+) -> G<()> {
+    prepare_shared(&res.core, RoleOp::old(role), raw, pending, actual, cancel)
+        .map_err(|e| old_failure(res.lengths, role, e))
+}
+fn drop_role<T: NativeElement>(
+    role: Role,
+    raw: &mut Option<NativeBuffer<T>>,
+    pending: &mut Option<Arc<OwnerInner<T>>>,
+) {
+    drop_shared(RoleOp::old(role), raw, pending);
+}
+
 impl Drop for GroupDraft<'_> {
     fn drop(&mut self) {
         if self.res.active == 0 {
@@ -896,14 +1404,7 @@ impl Drop for GroupDraft<'_> {
         // scalar release. Reverse role order; released scratch is absent.
         drop_role(Role::FinalF64, &mut self.value, &mut self.value_arc);
         drop_role(Role::FinalU64, &mut self.index, &mut self.index_arc);
-        if let Some(buffer) = self.scratch.take() {
-            drop(buffer);
-            #[cfg(test)]
-            checkpoint(TestPoint::GroupAfterVecDrop {
-                role: Role::ScratchU32,
-                prepared: false,
-            });
-        }
+        drop_shared(RoleOp::old(Role::ScratchU32), &mut self.scratch, &mut None);
         if self.res.release_roles(self.res.active).is_ok() {
             #[cfg(test)]
             checkpoint(TestPoint::GroupAfterRollback);
@@ -926,6 +1427,7 @@ const _: () = assert!(
 const _: () = assert!(
     size_of::<ContextInner>()
         + size_of::<GroupRequestV1>() * 2
+        + size_of::<StageFailure>()
         + size_of::<GroupReservation<'static>>()
         + size_of::<ResolvedResourcePolicyV1>() * 2
         + size_of::<JobEntry>() * 2
@@ -944,6 +1446,7 @@ const _: () = assert!(
     size_of::<ContextInner>()
         + size_of::<GroupDraft<'static>>()
         + size_of::<GroupReceiptV1>()
+        + size_of::<RoleFailure>()
         + size_of::<Reservation<'static>>()
         + size_of::<ResolvedResourcePolicyV1>() * 2
         + size_of::<JobEntry>() * 2
@@ -975,16 +1478,541 @@ const _: () = assert!(
         + size_of::<RoleRecord>() * 3
         + size_of::<GroupErrorV1>() * 2
         + size_of::<E>() * 3
+        + size_of::<[PendingCommitMember<'static>; 2]>()
+        + size_of::<[CommitKeyRecord; 2]>()
+        + size_of::<[Option<(Key, Key)>; 3]>()
         + size_of::<[Key; 4]>()
         + size_of::<[u64; 10]>()
         + size_of::<[usize; 24]>()
         <= SHELL_BYTES as usize
 );
 
+// Fixed symbolic-shaped storage rehearsal. These are synthetic role lengths
+// and per-role constants, NOT a sparse symbolic algorithm or source authority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SymbolicGroupWidthV1 {
+    CompactU32,
+    WideU64,
+}
+use SymbolicGroupWidthV1 as Width;
+impl Width {
+    fn primitive(self) -> NativePrimitive {
+        match self {
+            Self::CompactU32 => NativePrimitive::U32,
+            Self::WideU64 => NativePrimitive::U64,
+        }
+    }
+    fn table(self) -> &'static [RoleSpec; 10] {
+        match self {
+            Self::CompactU32 => &TABLE10_COMPACT,
+            Self::WideU64 => &TABLE10_WIDE,
+        }
+    }
+}
+const fn symbolic_table(primitive: NativePrimitive) -> [RoleSpec; 10] {
+    [
+        RoleSpec::new(primitive, true),
+        RoleSpec::new(primitive, true),
+        RoleSpec::new(primitive, false),
+        RoleSpec::new(primitive, false),
+        RoleSpec::new(primitive, false),
+        RoleSpec::new(primitive, false),
+        RoleSpec::new(primitive, true),
+        RoleSpec::new(primitive, true),
+        RoleSpec::new(primitive, true),
+        RoleSpec::new(primitive, true),
+    ]
+}
+const TABLE10_COMPACT: [RoleSpec; 10] = symbolic_table(NativePrimitive::U32);
+const TABLE10_WIDE: [RoleSpec; 10] = symbolic_table(NativePrimitive::U64);
+const LENGTHS10: [u64; 10] = [3, 3, 3, 3, 3, 3, 4, 3, 4, 0];
+const FINAL_IDS: [usize; 6] = [0, 1, 6, 7, 8, 9];
+fn stage_elements(stage: Stage) -> u128 {
+    match stage {
+        Stage::Tree => 12,
+        Stage::Count => 6,
+        Stage::Emit => 7,
+        Stage::Incidence => 4,
+        Stage::Commit => 17,
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SymbolicGroupErrorV1 {
+    pub stage: SymbolicStageV1,
+    pub phase: GroupPhaseV1,
+    pub role: Option<SymbolicRoleV1>,
+    pub group_requested_bytes: u128,
+    pub role_requested_bytes: Option<u128>,
+    pub role_actual_capacity_bytes: Option<u64>,
+    pub ledger: ResourceLedgerErrorV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SymbolicGroupReceiptV1 {
+    pub width: SymbolicGroupWidthV1,
+    pub lengths: [u64; 10],
+    pub stage_requested_bytes: [u128; 4],
+    pub actual_capacity_elements: [u64; 10],
+    pub actual_capacity_bytes: [u64; 10],
+    pub final_owner_ids: [ResourceOwnerIdV1; 6],
+    pub work_credits: u128,
+}
+type SG<T> = Result<T, SymbolicGroupErrorV1>;
+fn symbol_error(
+    width: Width,
+    stage: Stage,
+    phase: Phase,
+    role: Option<usize>,
+    actual: Option<u64>,
+    mut ledger: E,
+) -> SymbolicGroupErrorV1 {
+    let w = width.primitive().width();
+    let group_requested_bytes = w * stage_elements(stage);
+    let role_requested_bytes = role.map(|r| LENGTHS10[r] as u128 * w);
+    ledger.requested_capacity =
+        u64::try_from(role_requested_bytes.unwrap_or(group_requested_bytes)).ok();
+    ledger.actual_capacity = if role.is_some() { actual } else { None };
+    SymbolicGroupErrorV1 {
+        stage,
+        phase,
+        role: role.map(|r| SymbolicRoleV1::ALL[r]),
+        group_requested_bytes,
+        role_requested_bytes,
+        role_actual_capacity_bytes: ledger.actual_capacity,
+        ledger,
+    }
+}
+pub(super) trait IndexWord: NativeElement + From<u32> {}
+impl IndexWord for u32 {}
+impl IndexWord for u64 {}
+pub(super) struct SymbolicPinnedOwner<'j, T: IndexWord> {
+    job: &'j JobBudgetV1,
+    key: Key,
+    owner: Arc<OwnerInner<T>>,
+}
+impl<T: IndexWord> SymbolicPinnedOwner<'_, T> {
+    pub(super) fn as_slice(&self) -> &[T] {
+        self.owner
+            .bytes
+            .as_deref()
+            .expect("committed symbolic owner")
+    }
+    pub(super) fn owner_id(&self) -> ResourceOwnerIdV1 {
+        self.owner.id
+    }
+    pub(super) fn capacity_bytes(&self) -> u64 {
+        self.owner.capacity
+    }
+    pub(super) fn capacity_elements(&self) -> u64 {
+        self.owner
+            .bytes
+            .as_ref()
+            .expect("committed symbolic owner")
+            .capacity() as u64
+    }
+}
+impl<T: IndexWord> Drop for SymbolicPinnedOwner<'_, T> {
+    fn drop(&mut self) {
+        release_pin(self.job, self.key, self.owner.id, self.owner.capacity);
+    }
+}
+pub(super) struct SymbolicBundle<'j, T: IndexWord> {
+    pub owners: [SymbolicPinnedOwner<'j, T>; 6],
+    pub receipt: SymbolicGroupReceiptV1,
+}
+pub(super) enum SymbolicGroupBundleV1<'j> {
+    Compact(SymbolicBundle<'j, u32>),
+    Wide(SymbolicBundle<'j, u64>),
+}
+impl JobBudgetV1 {
+    pub(super) fn run_symbolic_group_prototype(
+        &self,
+        width: Width,
+        cancel: &AtomicBool,
+    ) -> SG<SymbolicGroupBundleV1<'_>> {
+        match width {
+            Width::CompactU32 => SymbolicDraft::<u32>::new(self, width)
+                .run(cancel)
+                .map(SymbolicGroupBundleV1::Compact),
+            Width::WideU64 => SymbolicDraft::<u64>::new(self, width)
+                .run(cancel)
+                .map(SymbolicGroupBundleV1::Wide),
+        }
+    }
+}
+struct SymbolicDraft<'j, W: IndexWord> {
+    core: PhaseReservation<'j, 10>,
+    width: Width,
+    raw: [Option<NativeBuffer<W>>; 10],
+    pending: [Option<Arc<OwnerInner<W>>>; 6],
+    actual: [u64; 10],
+}
+impl<'j, W: IndexWord> SymbolicDraft<'j, W> {
+    fn new(job: &'j JobBudgetV1, width: Width) -> Self {
+        Self {
+            core: PhaseReservation::new(job, width.table()),
+            width,
+            raw: std::array::from_fn(|_| None),
+            pending: std::array::from_fn(|_| None),
+            actual: [0; 10],
+        }
+    }
+    fn run_stage<const R: usize, const F: usize>(
+        &mut self,
+        stage: Stage,
+        roles: [usize; R],
+        cancel: &AtomicBool,
+    ) -> SG<()> {
+        let lengths = roles.map(|r| LENGTHS10[r]);
+        let width = self.width;
+        let work_floor = lengths.iter().map(|&n| n as u128).sum();
+        self.core
+            .admit_stage::<{ R }, F>(roles, lengths, work_floor, cancel)
+            .map_err(|e| {
+                let phase = if e.phase == Phase::Entry && stage != Stage::Tree {
+                    Phase::Admission
+                } else {
+                    e.phase
+                };
+                symbol_error(width, stage, phase, e.role, None, e.error)
+            })?;
+        #[cfg(test)]
+        checkpoint(TestPoint::SymbolicAfterStageReservation { stage });
+        for role in roles {
+            let op = RoleOp::symbolic(stage, role);
+            let (_, bytes) = allocate_shared(&self.core, op, &mut self.raw[role], cancel)
+                .map_err(|e| symbol_error(width, stage, e.phase, Some(role), e.actual, e.error))?;
+            self.actual[role] = bytes;
+        }
+        // All actual capacities of this stage accepted before any first write.
+        for role in roles {
+            let op = RoleOp::symbolic(stage, role);
+            let buffer = self.raw[role]
+                .as_mut()
+                .expect("accepted stage allocation")
+                .get_mut();
+            fill_shared(
+                &self.core,
+                op,
+                buffer,
+                W::from(role as u32 + 1),
+                Some(self.actual[role]),
+                cancel,
+            )
+            .map_err(|e| symbol_error(width, stage, e.phase, Some(role), e.actual, e.error))?;
+        }
+        Ok(())
+    }
+    fn release_scratch(&mut self, stage: Stage, role: usize, cancel: &AtomicBool) -> SG<()> {
+        let width = self.width;
+        release_scratch_shared(
+            &mut self.core,
+            RoleOp::symbolic(stage, role),
+            &mut self.raw[role],
+            Some(self.actual[role]),
+            cancel,
+        )
+        .map_err(|e| symbol_error(width, stage, e.phase, Some(role), e.actual, e.error))
+    }
+    fn run(mut self, cancel: &AtomicBool) -> SG<SymbolicBundle<'j, W>> {
+        self.run_stage::<4, 2>(Stage::Tree, [0, 1, 2, 3], cancel)?;
+        self.release_scratch(Stage::Tree, 3, cancel)?;
+        self.run_stage::<2, 0>(Stage::Count, [4, 5], cancel)?;
+        self.run_stage::<2, 2>(Stage::Emit, [6, 7], cancel)?;
+        self.release_scratch(Stage::Emit, 2, cancel)?;
+        self.release_scratch(Stage::Emit, 4, cancel)?;
+        self.run_stage::<2, 2>(Stage::Incidence, [8, 9], cancel)?;
+        self.release_scratch(Stage::Incidence, 5, cancel)?;
+        let width = self.width;
+        for (i, role) in FINAL_IDS.into_iter().enumerate() {
+            prepare_shared(
+                &self.core,
+                RoleOp::symbolic(Stage::Commit, role),
+                &mut self.raw[role],
+                &mut self.pending[i],
+                Some(self.actual[role]),
+                cancel,
+            )
+            .map_err(|e| {
+                symbol_error(width, Stage::Commit, e.phase, Some(role), e.actual, e.error)
+            })?;
+        }
+        #[cfg(test)]
+        checkpoint(TestPoint::SymbolicBeforeCommit);
+        let commit_error = |e| symbol_error(width, Stage::Commit, Phase::Commit, None, None, e);
+        check_cancel(cancel).map_err(commit_error)?;
+        let w = width.primitive().width() as u64;
+        let ids = self
+            .pending
+            .each_ref()
+            .map(|o| o.as_ref().expect("prepared owner").id);
+        let receipt = SymbolicGroupReceiptV1 {
+            width,
+            lengths: LENGTHS10,
+            stage_requested_bytes: [12, 6, 7, 4].map(|x| x * w as u128),
+            actual_capacity_elements: self.actual.map(|n| n / w),
+            actual_capacity_bytes: self.actual,
+            final_owner_ids: ids,
+            work_credits: 29,
+        };
+        fn unique<T: NativeElement>(
+            p: &mut Option<Arc<OwnerInner<T>>>,
+        ) -> Option<&mut OwnerInner<T>> {
+            p.as_mut().and_then(Arc::get_mut)
+        }
+        let [p, q, lp, lr, ip, ir] = &mut self.pending;
+        let (Some(p), Some(q), Some(lp), Some(lr), Some(ip), Some(ir)) = (
+            unique(p),
+            unique(q),
+            unique(lp),
+            unique(lr),
+            unique(ip),
+            unique(ir),
+        ) else {
+            return Err(commit_error(latch_invariant(self.core.job)));
+        };
+        let members = [
+            PendingCommitMember::from_unique(0, p),
+            PendingCommitMember::from_unique(1, q),
+            PendingCommitMember::from_unique(6, lp),
+            PendingCommitMember::from_unique(7, lr),
+            PendingCommitMember::from_unique(8, ip),
+            PendingCommitMember::from_unique(9, ir),
+        ];
+        let pins = self
+            .core
+            .commit_set(members, cancel)
+            .map_err(commit_error)?;
+        #[cfg(test)]
+        checkpoint(TestPoint::SymbolicAfterCommit);
+        let owners = std::array::from_fn(|i| SymbolicPinnedOwner {
+            job: self.core.job,
+            key: pins[i],
+            owner: self.pending[i].take().expect("committed owner"),
+        });
+        Ok(SymbolicBundle { owners, receipt })
+    }
+}
+impl<W: IndexWord> Drop for SymbolicDraft<'_, W> {
+    fn drop(&mut self) {
+        if self.core.active == 0 {
+            return;
+        }
+        for role in (0..10).rev() {
+            let op = RoleOp::symbolic(Stage::Commit, role);
+            if let Some(i) = FINAL_IDS.iter().position(|&r| r == role) {
+                drop_shared(op, &mut self.raw[role], &mut self.pending[i]);
+            } else {
+                drop_shared(op, &mut self.raw[role], &mut None);
+            }
+        }
+        if self.core.release_roles(self.core.active).is_ok() {
+            #[cfg(test)]
+            checkpoint(TestPoint::SymbolicAfterRollback);
+        }
+    }
+}
+
+// Actual logical shell roles for the synthetic phased driver. Previous
+// native buffers and pending Arc headers are included in the full draft.
+// Numeric payload and each persistent OwnerInner shell are independently
+// charged by the ledger. No claim of physical stack/RSS or S2 future fit.
+const fn symbolic_roles<W: IndexWord>() -> [usize; 5] {
+    // Incremental stage admission while the whole earlier draft exists.
+    let admission = size_of::<ContextInner>()
+        + size_of::<SymbolicDraft<'static, W>>()
+        + size_of::<[usize; 4]>()
+        + size_of::<[u64; 4]>() * 2
+        + size_of::<[Key; 4]>()
+        + size_of::<[Key; 2]>() * 2
+        + size_of::<ResolvedResourcePolicyV1>() * 2
+        + size_of::<JobEntry>() * 2
+        + size_of::<ReservationEntry>()
+        + size_of::<OwnerEntry>()
+        + size_of::<PinEntry>()
+        + size_of::<StageFailure>()
+        + size_of::<SymbolicGroupErrorV1>()
+        + size_of::<E>() * 3
+        + size_of::<[u128; 8]>()
+        + size_of::<[usize; 24]>();
+    // One current actual-cap inspection or physical fill/shell transfer;
+    // not another native allocation list.
+    let native = size_of::<ContextInner>()
+        + size_of::<SymbolicDraft<'static, W>>()
+        + size_of::<Reservation<'static>>()
+        + size_of::<ResolvedResourcePolicyV1>() * 2
+        + size_of::<JobEntry>() * 2
+        + size_of::<ReservationEntry>()
+        + size_of::<OwnerEntry>()
+        + size_of::<PinEntry>()
+        + size_of::<RoleRecord>()
+        + size_of::<NativeBuffer<W>>()
+        + size_of::<OwnerInner<W>>()
+        + size_of::<RoleFailure>()
+        + size_of::<SymbolicGroupErrorV1>() * 2
+        + size_of::<E>() * 3
+        + size_of::<[u128; 8]>()
+        + size_of::<[usize; 24]>();
+    // Separate all-role rollback; the complete fixed compact validated keys
+    // array and current record coexist, no full role-record array hidden.
+    let rollback = size_of::<ContextInner>()
+        + size_of::<SymbolicDraft<'static, W>>()
+        + size_of::<[Option<(Key, Key)>; 10]>()
+        + size_of::<RoleRecord>()
+        + size_of::<ReservationEntry>()
+        + size_of::<OwnerEntry>()
+        + size_of::<PinEntry>()
+        + size_of::<JobEntry>() * 2
+        + size_of::<E>() * 3
+        + size_of::<SymbolicGroupErrorV1>() * 2
+        + size_of::<NativeBuffer<W>>()
+        + size_of::<Arc<OwnerInner<W>>>()
+        + size_of::<[u128; 8]>()
+        + size_of::<[usize; 24]>();
+    // Commit-set actual live scope: whole draft, prebuilt receipt, six
+    // unique member snapshots, six compact validated keys, final pin keys,
+    // one scanned record and checked totals. Returned bundle isn't built yet.
+    let commit = size_of::<ContextInner>()
+        + size_of::<SymbolicDraft<'static, W>>()
+        + size_of::<SymbolicGroupReceiptV1>()
+        + size_of::<[PendingCommitMember<'static>; 6]>()
+        + size_of::<[CommitKeyRecord; 6]>()
+        + size_of::<[Key; 6]>()
+        + size_of::<JobEntry>()
+        + size_of::<RoleRecord>()
+        + size_of::<ReservationEntry>()
+        + size_of::<OwnerEntry>()
+        + size_of::<PinEntry>()
+        + size_of::<SymbolicGroupErrorV1>()
+        + size_of::<E>() * 2
+        + size_of::<[u64; 10]>()
+        + size_of::<[usize; 24]>();
+    // Postcommit move-only result role, commit-set member arrays now gone.
+    let after = size_of::<ContextInner>()
+        + size_of::<SymbolicDraft<'static, W>>()
+        + size_of::<SymbolicBundle<'static, W>>()
+        + size_of::<SymbolicGroupReceiptV1>()
+        + size_of::<[Key; 6]>()
+        + size_of::<[usize; 24]>();
+    [admission, native, rollback, commit, after]
+}
+const _: () = assert!(
+    size_of::<OwnerInner<u32>>() + 2 * size_of::<usize>() + std::mem::align_of::<OwnerInner<u32>>()
+        <= OWNER_SHELL_BYTES as usize
+);
+const _: () = {
+    let compact = symbolic_roles::<u32>();
+    let wide = symbolic_roles::<u64>();
+    let mut i = 0;
+    while i < 5 {
+        assert!(compact[i] <= SHELL_BYTES as usize && wide[i] <= SHELL_BYTES as usize);
+        i += 1;
+    }
+};
+
 #[cfg(test)]
 #[path = "group_resource.rs"]
 mod group_resource;
+#[cfg(test)]
+#[path = "symbolic_group_resource.rs"]
+mod symbolic_group_resource;
 
 #[cfg(test)]
 #[path = "group-reference-tests.rs"]
 mod group_reference_tests;
+#[cfg(test)]
+mod symbolic_group_reference_tests;
+
+// The two independent components share a role-length contract, not storage.
+// This test deliberately does not present the fixed rehearsal as a plan.
+#[cfg(all(test, feature = "runtime-sparse-symbolic-experimental"))]
+#[test]
+fn combined_symbolic_role_shape_and_authority_boundary() {
+    use crate::runtime_experimental::host::{
+        Handle,
+        sparse_symbolic_v1::{SparseOrderV1, SparseSymbolicLimitsV1, analyze},
+    };
+    let cancel = AtomicBool::new(false);
+    let limits = ResourceLimitsV1 {
+        resident_bytes: 4096,
+        work_credits: 4096,
+        payload_bytes: 4096,
+        disk_bytes: 0,
+        workers: 1,
+    };
+    let ctx = create_resource_context_v1(
+        ResourceRequestV1::ExplicitV1(limits),
+        LedgerSlotsV1 {
+            jobs: 1,
+            owners: 6,
+            reservations: 7,
+            pins: 6,
+            metadata_bytes: u64::MAX,
+        },
+        &cancel,
+    )
+    .unwrap();
+    let job = ctx.open_job(limits, &cancel).unwrap();
+    let a = Handle::csc_canonical(
+        [3, 3],
+        vec![0, 1, 2, 3],
+        vec![0, 1, 2],
+        [2.0_f64; 3]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let before = ctx.snapshot().unwrap();
+    let (plan, _) = analyze(
+        &a,
+        SparseOrderV1::Natural,
+        SparseSymbolicLimitsV1::default(),
+        &cancel,
+    )
+    .unwrap();
+    assert_eq!(ctx.snapshot().unwrap(), before);
+    assert_eq!(plan.descriptor().f, 3);
+    assert_eq!(plan.descriptor().u, 0);
+    let (p, q) = plan.permutation();
+    let (lp, lr) = plan.factor_pattern();
+    // Incidence shape follows from n and F; private arrays are independently
+    // checked by the symbolic graph corpus, without broadening visibility.
+    let n = plan.descriptor().n as usize;
+    let f = plan.descriptor().f as usize;
+    let lengths = [p.len(), q.len(), lp.len(), lr.len(), n + 1, 2 * (f - n)];
+    for width in [Width::CompactU32, Width::WideU64] {
+        let bundle = job.run_symbolic_group_prototype(width, &cancel).unwrap();
+        let actual = match &bundle {
+            SymbolicGroupBundleV1::Compact(x) => x.owners.each_ref().map(|o| o.as_slice().len()),
+            SymbolicGroupBundleV1::Wide(x) => x.owners.each_ref().map(|o| o.as_slice().len()),
+        };
+        assert_eq!(actual, lengths);
+        assert_eq!(ctx.snapshot().unwrap().live_owners, 6);
+        drop(bundle);
+        assert_eq!(ctx.snapshot().unwrap().live_owners, 0);
+        assert_eq!(ctx.snapshot().unwrap().pending_bytes, 0);
+    }
+    // A genuine non-diagonal graph has a larger factor pattern, and cannot
+    // be represented by the rehearsal's hard-coded diagonal role shape.
+    let a = Handle::csc_canonical(
+        [3, 3],
+        vec![0, 2, 5, 7],
+        vec![0, 1, 0, 1, 2, 1, 2],
+        [4.0_f64, -1., -1., 4., -1., -1., 4.]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let (plan, _) = analyze(
+        &a,
+        SparseOrderV1::Natural,
+        SparseSymbolicLimitsV1::default(),
+        &cancel,
+    )
+    .unwrap();
+    assert_eq!(plan.descriptor().f, 5);
+    assert_eq!(plan.descriptor().u, 2);
+    assert_ne!(plan.factor_pattern().1.len(), lengths[3]);
+    assert_eq!(ctx.snapshot().unwrap().live_owners, 0);
+}

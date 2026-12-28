@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const MAX_FILL: u64 = 300_000;
 const META: u64 = 4096;
-const SENT: u32 = u32::MAX;
 pub const ALGORITHM: &str = "sparse-llt-symbolic-csc-v1";
 pub const PATTERN_KIND: &str = "symmetric-full-canonical-nonzero-f64-v1";
 #[derive(Clone, Copy, Debug)]
@@ -643,6 +642,92 @@ impl<'a, 'b> Meter<'a, 'b> {
         Ok(())
     }
 }
+mod shared_kernel;
+use shared_kernel::{CoreMeter, Counter, Order as CoreOrder, Structure as CoreStructure};
+
+impl CoreMeter for Meter<'_, '_> {
+    type Error = SymbolicErrorV1;
+    type Total = u64;
+    type CountTicket = u64;
+    fn begin(&mut self, phase: Ph) -> S<()> {
+        Meter::begin(self, phase)
+    }
+    fn charge(&mut self, group: G, coords: Co) -> S<()> {
+        Meter::charge(self, group, coords)
+    }
+    fn identity(&self) -> SymbolicErrorV1 {
+        Meter::identity(self)
+    }
+    fn overflow(&self) -> SymbolicErrorV1 {
+        Meter::overflow(self)
+    }
+    fn err(&self, code: &'static str) -> SymbolicErrorV1 {
+        Meter::err(self, code)
+    }
+    fn bad_permutation(&mut self, raw: u64) -> SymbolicErrorV1 {
+        self.coords.row = Some(raw);
+        self.err("R_A04_SPS_PERMUTATION")
+    }
+    fn complete(&mut self, field: Counter) {
+        let count = match field {
+            Counter::Mirrors => &mut self.progress.mirrors_found,
+            Counter::Diagonals => &mut self.progress.diagonals_found,
+            Counter::PermutationWritten => &mut self.progress.permutation_words_written,
+            Counter::PermutationVerified => &mut self.progress.permutation_words_verified,
+            Counter::ParentVerified => &mut self.progress.parent_words_verified,
+            Counter::CountUnique => &mut self.progress.count_unique_completed,
+            Counter::EmitUnique => &mut self.progress.emit_unique_completed,
+            Counter::LRowsVerified => &mut self.progress.l_rows_verified,
+            Counter::IncCounts => &mut self.progress.incidence_counts_completed,
+            Counter::IncWrites => &mut self.progress.incidence_writes_completed,
+            Counter::IncPairsVerified => &mut self.progress.incidence_pairs_verified,
+        };
+        *count += 1;
+    }
+    fn completed(&self, field: Counter) -> u64 {
+        match field {
+            Counter::Mirrors => self.progress.mirrors_found,
+            Counter::Diagonals => self.progress.diagonals_found,
+            Counter::PermutationWritten => self.progress.permutation_words_written,
+            Counter::PermutationVerified => self.progress.permutation_words_verified,
+            Counter::ParentVerified => self.progress.parent_words_verified,
+            Counter::CountUnique => self.progress.count_unique_completed,
+            Counter::EmitUnique => self.progress.emit_unique_completed,
+            Counter::LRowsVerified => self.progress.l_rows_verified,
+            Counter::IncCounts => self.progress.incidence_counts_completed,
+            Counter::IncWrites => self.progress.incidence_writes_completed,
+            Counter::IncPairsVerified => self.progress.incidence_pairs_verified,
+        }
+    }
+    fn start_count(&mut self, n: u64) {
+        self.progress.counted_fill = n;
+    }
+    fn counted_fill(&self) -> u64 {
+        self.progress.counted_fill
+    }
+    fn prepare_count_unique(&mut self) -> S<u64> {
+        let next_fill = self
+            .progress
+            .counted_fill
+            .checked_add(1)
+            .ok_or_else(|| self.overflow())?;
+        if next_fill > self.limits.max_fill {
+            return Err(self.resource(
+                "R_A04_SPS_FILL_LIMIT",
+                Res::Fill,
+                next_fill,
+                self.limits.max_fill,
+                Some(1),
+            ));
+        }
+        Ok(next_fill)
+    }
+    fn commit_count_unique(&mut self, ticket: u64) {
+        self.progress.counted_fill = ticket;
+        self.complete(Counter::CountUnique);
+    }
+}
+
 struct Input<'a> {
     ptr: &'a [u64],
     rows: &'a [u64],
@@ -651,6 +736,12 @@ struct Input<'a> {
     quote: SymbolicInitialQuoteV1,
 }
 impl Input<'_> {
+    fn structure(&self) -> CoreStructure<'_> {
+        CoreStructure {
+            ptr: self.ptr,
+            rows: self.rows,
+        }
+    }
     fn range(&self, j: usize) -> std::ops::Range<usize> {
         self.ptr[j] as usize..self.ptr[j + 1] as usize
     }
@@ -797,268 +888,28 @@ fn ingress(input: &Input<'_>, c: &mut Meter<'_, '_>) -> S<()> {
         }
         c.progress.raw_words_checked += 1;
     }
-    c.begin(Ph::Symmetry)?;
-    for j in 0..n {
-        c.charge(G::SymCol, col(j))?;
-        let mut diag = false;
-        for s in input.range(j) {
-            // The original row is read only inside the paid SymEntry action.
-            c.charge(
-                G::SymEntry,
-                Co {
-                    col: Some(j as u64),
-                    slot: Some(s as u64),
-                    ..Co::default()
-                },
-            )?;
-            let i = input.rows[s] as usize;
-            if i == j {
-                diag = true;
-                continue;
-            }
-            let coords = co(j, i, s);
-            c.charge(G::MirrorSetup, coords)?;
-            let range = input.range(i);
-            let (mut lo, mut hi) = (range.start, range.end);
-            let mut found = false;
-            while lo < hi {
-                c.charge(G::MirrorCompare, coords)?;
-                let mid = lo + (hi - lo) / 2;
-                let v = input.rows[mid];
-                if v == j as u64 {
-                    found = true;
-                    break;
-                }
-                if v < j as u64 { lo = mid + 1 } else { hi = mid }
-            }
-            c.charge(G::MirrorFinish, coords)?;
-            if !found {
-                return Err(c.err("R_A04_SPS_PATTERN_ASYMMETRY"));
-            }
-            c.progress.mirrors_found += 1;
-        }
-        c.charge(G::DiagFinish, col(j))?;
-        if !diag {
-            return Err(c.err("R_A04_SPS_MISSING_DIAGONAL"));
-        }
-        c.progress.diagonals_found += 1;
-    }
-    Ok(())
-}
-fn init_words(c: &mut Meter<'_, '_>, v: &mut Vec<u32>, n: usize, value: u32) -> S<()> {
-    for i in 0..n {
-        c.charge(G::InitWord, word(i))?;
-        v.push(value)
-    }
-    Ok(())
-}
-fn reset_words(c: &mut Meter<'_, '_>, v: &mut [u32], value: u32) -> S<()> {
-    for (i, w) in v.iter_mut().enumerate() {
-        c.charge(G::InitWord, word(i))?;
-        *w = value
-    }
-    Ok(())
+    shared_kernel::symmetry(input.structure(), n, c)
 }
 fn permutation(input: &Input<'_>, c: &mut Meter<'_, '_>) -> S<(Vec<u32>, Vec<u32>)> {
     let n = input.quote.n as usize;
     c.begin(Ph::Permutation)?;
     let mut p = c.alloc::<u32>(Alloc::P, n)?;
     let mut q = c.alloc::<u32>(Alloc::Q, n)?;
-    init_words(c, &mut q, n, SENT)?;
-    for k in 0..n {
-        c.charge(G::Perm, word(k))?;
-        let old = match input.order {
-            SparseOrderV1::Natural => k as u32,
-            SparseOrderV1::Provided(v) => v[k],
-        };
-        if old as usize >= n || q[old as usize] != SENT {
-            c.coords.row = Some(old as u64);
-            return Err(c.err("R_A04_SPS_PERMUTATION"));
-        }
-        p.push(old);
-        q[old as usize] = k as u32;
-        c.progress.permutation_words_written += 1;
-    }
-    for k in 0..n {
-        c.charge(G::PermVerify, word(k))?;
-        if q[p[k] as usize] != k as u32 {
-            return Err(c.identity());
-        }
-        c.progress.permutation_words_verified += 1;
-    }
+    let order = match input.order {
+        SparseOrderV1::Natural => CoreOrder::Natural,
+        SparseOrderV1::Provided(v) => CoreOrder::U32(v),
+    };
+    shared_kernel::permutation(order, n, &mut p, &mut q, c)?;
     Ok((p, q))
-}
-fn path_coords(k: usize, i: u32, s: usize) -> Co {
-    Co {
-        col: Some(k as u64),
-        row: (i != SENT).then_some(i as u64),
-        slot: Some(s as u64),
-        word: None,
-    }
 }
 fn tree(input: &Input<'_>, p: &[u32], q: &[u32], c: &mut Meter<'_, '_>) -> S<Vec<u32>> {
     let n = p.len();
     c.begin(Ph::Tree)?;
     let mut parent = c.alloc::<u32>(Alloc::Parent, n)?;
     let mut ancestor = c.alloc::<u32>(Alloc::Ancestor, n)?;
-    init_words(c, &mut parent, n, SENT)?;
-    init_words(c, &mut ancestor, n, SENT)?;
-    for k in 0..n {
-        c.charge(G::TreeCol, col(k))?;
-        let old = p[k] as usize;
-        for s in input.range(old) {
-            c.charge(
-                G::TreeMap,
-                Co {
-                    col: Some(k as u64),
-                    slot: Some(s as u64),
-                    ..Co::default()
-                },
-            )?;
-            let mut i = q[input.rows[s] as usize];
-            if i as usize >= k {
-                continue;
-            }
-            loop {
-                let coords = path_coords(k, i, s);
-                c.charge(G::TreePathCheck, coords)?;
-                if i == SENT || i as usize >= k {
-                    break;
-                }
-                c.charge(G::TreePathStep, coords)?;
-                let idx = i as usize;
-                let next = ancestor[idx];
-                if next != SENT && (next <= i || next as usize > k) {
-                    return Err(c.identity());
-                }
-                ancestor[idx] = k as u32;
-                if next == SENT {
-                    parent[idx] = k as u32
-                }
-                i = next;
-            }
-        }
-    }
-    for i in 0..n {
-        c.charge(G::TreeVerify, word(i))?;
-        let par = parent[i];
-        if par != SENT && (par as usize <= i || par as usize >= n) {
-            return Err(c.identity());
-        }
-        c.progress.parent_words_verified += 1;
-    }
+    shared_kernel::tree(input.structure(), p, q, &mut parent, &mut ancestor, c)?;
     c.release(ancestor)?;
     Ok(parent)
-}
-enum ReachMode<'a> {
-    Count,
-    Emit {
-        lptr: &'a [u32],
-        lrows: &'a mut [u32],
-    },
-}
-#[allow(clippy::too_many_arguments)] // explicit borrowed symbolic arrays, no ownership wrapper
-fn reach(
-    input: &Input<'_>,
-    p: &[u32],
-    q: &[u32],
-    parent: &[u32],
-    mark: &mut [u32],
-    count: &mut [u32],
-    mut mode: ReachMode<'_>,
-    c: &mut Meter<'_, '_>,
-) -> S<()> {
-    let n = p.len();
-    let (col_group, map_group, check_group, step_group, unique_group) = match mode {
-        ReachMode::Count => (
-            G::ReachCountCol,
-            G::ReachCountMap,
-            G::ReachCountCheck,
-            G::ReachCountStep,
-            G::ReachCountUnique,
-        ),
-        ReachMode::Emit { .. } => (
-            G::ReachEmitCol,
-            G::ReachEmitMap,
-            G::ReachEmitCheck,
-            G::ReachEmitStep,
-            G::ReachEmitUnique,
-        ),
-    };
-    for k in 0..n {
-        c.charge(col_group, col(k))?;
-        let old = p[k] as usize;
-        for s in input.range(old) {
-            c.charge(
-                map_group,
-                Co {
-                    col: Some(k as u64),
-                    slot: Some(s as u64),
-                    ..Co::default()
-                },
-            )?;
-            let mut j = q[input.rows[s] as usize];
-            if j as usize >= k {
-                continue;
-            }
-            loop {
-                let coords = path_coords(k, j, s);
-                c.charge(check_group, coords)?;
-                if j as usize == k {
-                    break;
-                }
-                if j == SENT || j as usize > k {
-                    return Err(c.identity());
-                }
-                let idx = j as usize;
-                if mark[idx] == k as u32 {
-                    break;
-                }
-                c.charge(step_group, coords)?;
-                let next = parent[idx];
-                if next == SENT || next <= j || next as usize > k {
-                    return Err(c.identity());
-                }
-                c.charge(unique_group, coords)?;
-                match &mut mode {
-                    ReachMode::Count => {
-                        let next_fill = c
-                            .progress
-                            .counted_fill
-                            .checked_add(1)
-                            .ok_or_else(|| c.overflow())?;
-                        if next_fill > c.limits.max_fill {
-                            return Err(c.resource(
-                                "R_A04_SPS_FILL_LIMIT",
-                                Res::Fill,
-                                next_fill,
-                                c.limits.max_fill,
-                                Some(1),
-                            ));
-                        }
-                        let next_count = count[idx].checked_add(1).ok_or_else(|| c.overflow())?;
-                        mark[idx] = k as u32;
-                        count[idx] = next_count;
-                        c.progress.counted_fill = next_fill;
-                        c.progress.count_unique_completed += 1;
-                    }
-                    ReachMode::Emit { lptr, lrows } => {
-                        let dst = count[idx] as usize;
-                        if dst >= lptr[idx + 1] as usize || dst >= lrows.len() {
-                            return Err(c.identity());
-                        }
-                        let next_count = count[idx].checked_add(1).ok_or_else(|| c.overflow())?;
-                        mark[idx] = k as u32;
-                        lrows[dst] = k as u32;
-                        count[idx] = next_count;
-                        c.progress.emit_unique_completed += 1;
-                    }
-                }
-                j = next;
-            }
-        }
-    }
-    Ok(())
 }
 fn count_phase(
     input: &Input<'_>,
@@ -1071,34 +922,7 @@ fn count_phase(
     c.begin(Ph::Count)?;
     let mut mark = c.alloc::<u32>(Alloc::Mark, n)?;
     let mut count = c.alloc::<u32>(Alloc::Count, n)?;
-    init_words(c, &mut mark, n, SENT)?;
-    init_words(c, &mut count, n, 1)?;
-    c.progress.counted_fill = n as u64;
-    reach(
-        input,
-        p,
-        q,
-        parent,
-        &mut mark,
-        &mut count,
-        ReachMode::Count,
-        c,
-    )?;
-    let mut sum = 0u64;
-    let mut u = 0u64;
-    for j in 0..n {
-        c.charge(G::CountSumU, col(j))?;
-        let v = u64::from(count[j]);
-        if v == 0 {
-            return Err(c.identity());
-        }
-        sum = sum.checked_add(v).ok_or_else(|| c.overflow())?;
-        let t = v.checked_mul(v - 1).ok_or_else(|| c.overflow())? / 2;
-        u = u.checked_add(t).ok_or_else(|| c.overflow())?;
-    }
-    if sum != c.progress.counted_fill {
-        return Err(c.identity());
-    }
+    let u = shared_kernel::count(input.structure(), p, q, parent, &mut mark, &mut count, c)?;
     Ok((mark, count, u))
 }
 fn hash_work(words: u64, header: u64) -> u64 {
@@ -1204,30 +1028,7 @@ fn emit(
     let mut source_rows = c.alloc::<u32>(Alloc::SourceRows, input.quote.m as usize)?;
     let mut lptr = c.alloc::<u32>(Alloc::LPtr, n + 1)?;
     let mut lrows = c.alloc::<u32>(Alloc::LRows, f)?;
-    c.charge(G::PrefixInitial, word(0))?;
-    lptr.push(0);
-    for j in 0..n {
-        c.charge(G::LPrefix, col(j))?;
-        if count[j] == 0 {
-            return Err(c.identity());
-        }
-        let end = lptr[j].checked_add(count[j]).ok_or_else(|| c.overflow())?;
-        if end as usize > f {
-            return Err(c.identity());
-        }
-        lptr.push(end);
-    }
-    if lptr[n] as usize != f {
-        return Err(c.identity());
-    }
-    init_words(c, &mut lrows, f, SENT)?;
-    reset_words(c, mark, SENT)?;
-    for j in 0..n {
-        c.charge(G::CursorDiag, col(j))?;
-        let s = lptr[j] as usize;
-        count[j] = lptr[j].checked_add(1).ok_or_else(|| c.overflow())?;
-        lrows[s] = j as u32;
-    }
+    shared_kernel::emit_prefix_diag(n, f, &mut lptr, &mut lrows, mark, count, c)?;
     for j in 0..input.ptr.len() {
         c.charge(G::CopyWord, word(j))?;
         source_ptr.push(u32::try_from(input.ptr[j]).map_err(|_| c.identity())?);
@@ -1238,28 +1039,17 @@ fn emit(
         source_rows.push(u32::try_from(input.rows[j]).map_err(|_| c.identity())?);
         c.progress.copied_source_words += 1;
     }
-    reach(
-        input,
+    shared_kernel::emit_reach_finish(
+        input.structure(),
         p,
         q,
         parent,
         mark,
         count,
-        ReachMode::Emit {
-            lptr: &lptr,
-            lrows: &mut lrows,
-        },
+        &lptr,
+        &mut lrows,
         c,
     )?;
-    for j in 0..n {
-        c.charge(G::CursorCheck, col(j))?;
-        if count[j] != lptr[j + 1] {
-            return Err(c.identity());
-        }
-    }
-    if c.progress.emit_unique_completed != c.progress.count_unique_completed {
-        return Err(c.identity());
-    }
     Ok(Pattern {
         source_ptr,
         source_rows,
@@ -1268,32 +1058,7 @@ fn emit(
     })
 }
 fn l_verify(pat: &Pattern, n: usize, c: &mut Meter<'_, '_>) -> S<()> {
-    c.begin(Ph::LVerify)?;
-    for j in 0..n {
-        c.charge(G::LColVerify, col(j))?;
-        let (lo, hi) = (pat.lptr[j] as usize, pat.lptr[j + 1] as usize);
-        if lo >= hi || hi > pat.lrows.len() || pat.lrows[lo] != j as u32 {
-            return Err(c.identity());
-        }
-        let mut prior = None;
-        for s in lo..hi {
-            c.charge(
-                G::LRowVerify,
-                Co {
-                    col: Some(j as u64),
-                    slot: Some(s as u64),
-                    ..Co::default()
-                },
-            )?;
-            let row = pat.lrows[s] as usize;
-            if row < j || row >= n || prior.is_some_and(|v| v >= row) {
-                return Err(c.identity());
-            }
-            prior = Some(row);
-            c.progress.l_rows_verified += 1;
-        }
-    }
-    Ok(())
+    shared_kernel::l_verify(&pat.lptr, &pat.lrows, n, c)
 }
 fn incidence(
     pat: &Pattern,
@@ -1303,116 +1068,11 @@ fn incidence(
     let n = count.len();
     let off = pat.lrows.len() - n;
     c.begin(Ph::Incidence)?;
-    reset_words(c, count, 0)?;
-    for j in 0..n {
-        c.charge(G::IncCountCol, col(j))?;
-        for s in pat.lptr[j] as usize + 1..pat.lptr[j + 1] as usize {
-            c.charge(
-                G::IncCountSlot,
-                Co {
-                    col: Some(j as u64),
-                    slot: Some(s as u64),
-                    ..Co::default()
-                },
-            )?;
-            let i = pat.lrows[s] as usize;
-            if i <= j || i >= n {
-                return Err(c.identity());
-            }
-            count[i] = count[i].checked_add(1).ok_or_else(|| c.overflow())?;
-            c.progress.incidence_counts_completed += 1;
-        }
-    }
+    shared_kernel::incidence_count(&pat.lptr, &pat.lrows, count, c)?;
     let mut ptr = c.alloc::<u32>(Alloc::IncidentPtr, n + 1)?;
-    c.charge(G::PrefixInitial, word(0))?;
-    ptr.push(0);
-    for j in 0..n {
-        c.charge(G::IncPrefix, col(j))?;
-        let end = ptr[j].checked_add(count[j]).ok_or_else(|| c.overflow())?;
-        if end as usize > off {
-            return Err(c.identity());
-        }
-        ptr.push(end);
-    }
-    if ptr[n] as usize != off {
-        return Err(c.identity());
-    }
+    shared_kernel::incidence_prefix(&mut ptr, count, off, c)?;
     let mut pairs = c.alloc::<[u32; 2]>(Alloc::IncidentPairs, off)?;
-    for s in 0..off {
-        c.charge(G::InitPair, word(s))?;
-        pairs.push([SENT, SENT])
-    }
-    for j in 0..n {
-        c.charge(G::IncCursorReset, col(j))?;
-        count[j] = ptr[j]
-    }
-    for j in 0..n {
-        c.charge(G::IncEmitCol, col(j))?;
-        for s in pat.lptr[j] as usize + 1..pat.lptr[j + 1] as usize {
-            c.charge(
-                G::IncEmitSlot,
-                Co {
-                    col: Some(j as u64),
-                    slot: Some(s as u64),
-                    ..Co::default()
-                },
-            )?;
-            let i = pat.lrows[s] as usize;
-            if i <= j || i >= n {
-                return Err(c.identity());
-            }
-            let dst = count[i] as usize;
-            if dst >= ptr[i + 1] as usize || dst >= pairs.len() {
-                return Err(c.identity());
-            }
-            let next = count[i].checked_add(1).ok_or_else(|| c.overflow())?;
-            pairs[dst] = [j as u32, s as u32];
-            count[i] = next;
-            c.progress.incidence_writes_completed += 1;
-        }
-    }
-    for i in 0..n {
-        c.charge(
-            G::IncRowVerify,
-            Co {
-                row: Some(i as u64),
-                ..Co::default()
-            },
-        )?;
-        let (lo, hi) = (ptr[i] as usize, ptr[i + 1] as usize);
-        if lo > hi || hi > pairs.len() || count[i] as usize != hi {
-            return Err(c.identity());
-        }
-        let mut prior = None;
-        for s in lo..hi {
-            c.charge(
-                G::IncPairVerify,
-                Co {
-                    row: Some(i as u64),
-                    slot: Some(s as u64),
-                    ..Co::default()
-                },
-            )?;
-            let [j, k] = pairs[s];
-            let (j, k) = (j as usize, k as usize);
-            if j >= i
-                || prior.is_some_and(|v| v >= j)
-                || k <= pat.lptr[j] as usize
-                || k >= pat.lptr[j + 1] as usize
-                || pat.lrows[k] as usize != i
-            {
-                return Err(c.identity());
-            }
-            prior = Some(j);
-            c.progress.incidence_pairs_verified += 1;
-        }
-    }
-    if c.progress.incidence_counts_completed != off as u64
-        || c.progress.incidence_writes_completed != off as u64
-        || c.progress.incidence_pairs_verified != off as u64
-    {
-        return Err(c.identity());
-    }
+    shared_kernel::incidence_emit_verify(&pat.lptr, &pat.lrows, &ptr, &mut pairs, count, off, c)?;
     Ok((ptr, pairs))
 }
 struct HashStream {
@@ -1724,6 +1384,9 @@ const ROLE_BASE: usize = size_of::<Meter<'static, 'static>>()
     + 2 * size_of::<SymbolicEventV1>()
     + 256;
 const _: () = assert!(ROLE_BASE + size_of::<SymbolicErrorV1>() <= 4096);
+const _: () = assert!(
+    ROLE_BASE + shared_kernel::LEGACY_EXTRA_ROLE_BYTES + size_of::<SymbolicErrorV1>() <= 4096
+);
 const _: () = assert!(
     size_of::<Meter<'static, 'static>>()
         + size_of::<Input<'static>>()

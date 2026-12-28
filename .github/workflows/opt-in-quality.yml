@@ -613,8 +613,8 @@ jobs:
         run: |
           rustc -Vv
           rustc -Vv | tr -d '\r' | grep -Fx "host: ${RUSTUP_TOOLCHAIN#stable-}"
-          cargo clippy --locked --offline --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --all-targets -- -D warnings
-          cargo test --locked --offline --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental
+          cargo clippy --locked --offline --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --all-targets -- -D warnings
+          cargo test --locked --offline --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental
           python -I -B validation/runtime-f64-vector-v1-reference.py > f64-reference.rs
           cmp f64-reference.rs src/resource_context_v1/f64-reference-table.rs
           python -I -B tools/nv-res-01a3a0/generate_fixtures.py linux-fixtures.json
@@ -622,29 +622,32 @@ jobs:
           python -I -B tools/nv-res-01a3a0/render_child.py linux-fixtures.json linux-child.rs
           rustfmt --edition 2024 linux-child.rs
           cmp linux-child.rs src/resource_context_v1/linux_observation_v1/linux/independent_prereg.rs
-          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib public_f64_
-          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib f64_resource_public
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib public_f64_
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib f64_resource_public
           python -I -B validation/runtime-native-csc-v1-reference.py > csc-reference.rs
           cmp csc-reference.rs src/resource_context_v1/csc-reference-table.rs
           python -I -B validation/runtime-native-spmv-v1-reference.py > spmv-reference.rs
           cmp spmv-reference.rs src/resource_context_v1/spmv-reference-table.rs
-          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib u64_ingress_reference_tests
-          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib csc_reference_tests
-          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib spmv_reference_tests
-          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib u64_ingress_resource_public
-          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib csc_resource_public
-          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib spmv_resource_public
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib u64_ingress_reference_tests
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib csc_reference_tests
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib spmv_reference_tests
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib u64_ingress_resource_public
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib csc_resource_public
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib spmv_resource_public
           python -I -B validation/runtime-native-group-v1-reference.py > group-reference.rs
           cmp group-reference.rs src/resource_context_v1/ledger_v1/group-reference-table.rs
           python -I -B tools/nv-res-01a3a1/generate_fixtures.py hierarchy-fixtures.json
           cmp hierarchy-fixtures.json tools/nv-res-01a3a1/fixtures.json
           python -I -B tools/nv-res-01a3a1/render_cases.py hierarchy-fixtures.json hierarchy-cases.rs
           cmp hierarchy-cases.rs src/resource_context_v1/linux_observation_v1/linux/hierarchy_v1/cases.rs
-          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib group_reference_tests
-          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib group_resource_public
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib group_reference_tests
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib group_resource_public
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib symbolic_group
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib sparse_symbolic_v1
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib sparse_llt
           if [[ "${{ matrix.os }}" == ubuntu-latest ]]; then
-            cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib independent_43_literal_proc_cases
-            cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib independent_hierarchy
-            cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --test nv_res_01a3a1_hierarchy
+            cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib independent_43_literal_proc_cases
+            cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib independent_hierarchy
+            cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test nv_res_01a3a1_hierarchy
           fi
           cargo test --locked --offline --release --features runtime-linux-resource-observation-experimental --test nv_res_01a3a0_linux_probe

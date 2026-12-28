@@ -314,3 +314,12 @@ fn public_legacy_wire_explicit_zero_refuses_symbolic() {
         );
     }
 }
+
+#[test]
+fn independent_s2a_new_graph_corpus_legacy_adapter() {
+    let cases: &[Case] = include!("s2a_v_table.rs");
+    assert_eq!(cases.len(), 36);
+    for c in cases {
+        run(c);
+    }
+}
