@@ -1936,3 +1936,61 @@ impl Value {
         Ok((result, shape.logical(), copied, info.capacity))
     }
 }
+
+/// Private feature-only adoption observer: actual finite check remains inside Dense.
+#[cfg(feature = "runtime-sparse-llt-solve-experimental")]
+pub(super) enum MeteredDenseAdoptEventV1 {
+    BeforeMetadata,
+    BeforeWord { index: usize },
+    WordCompleted { index: usize },
+    BeforeBuild,
+}
+#[cfg(feature = "runtime-sparse-llt-solve-experimental")]
+pub(super) enum MeteredDenseAdoptErrorV1<E> {
+    Observer(E),
+    Metadata,
+    NonFinite { index: usize, raw_word: u64 },
+}
+#[cfg(feature = "runtime-sparse-llt-solve-experimental")]
+impl Dense {
+    pub(super) fn from_owned_f64_metered<E>(
+        axes: [u64; 2],
+        values: Vec<f64>,
+        p: Policy,
+        observe: &mut impl FnMut(MeteredDenseAdoptEventV1) -> std::result::Result<(), E>,
+    ) -> std::result::Result<Self, MeteredDenseAdoptErrorV1<E>> {
+        use MeteredDenseAdoptErrorV1 as Error;
+        use MeteredDenseAdoptEventV1 as Event;
+        observe(Event::BeforeMetadata).map_err(Error::Observer)?;
+        let shape = Shape::new(&axes, p).map_err(|_| Error::Metadata)?;
+        shape.checked_array(p).map_err(|_| Error::Metadata)?;
+        let quote = dense_quote(shape, DType::F64, p).map_err(|_| Error::Metadata)?;
+        let n = count(shape.logical()).map_err(|_| Error::Metadata)?;
+        if values.len() != n || values.capacity() != n {
+            return Err(Error::Metadata);
+        }
+        // Observer pays BEFORE the actual read. Finite check here is mandatory,
+        // and cannot be overridden by an approving observer.
+        let mut index = 0;
+        while index < n {
+            observe(Event::BeforeWord { index }).map_err(Error::Observer)?;
+            let v = values[index];
+            if !v.is_finite() {
+                return Err(Error::NonFinite {
+                    index,
+                    raw_word: v.to_bits(),
+                });
+            }
+            observe(Event::WordCompleted { index }).map_err(Error::Observer)?;
+            index += 1;
+        }
+        observe(Event::BeforeBuild).map_err(Error::Observer)?;
+        Ok(Self {
+            shape,
+            dtype: DType::F64,
+            storage: DenseStorage::F64(values),
+            float_policy: FloatPolicy::Finite,
+            quote,
+        })
+    }
+}

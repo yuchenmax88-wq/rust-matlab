@@ -1,5 +1,7 @@
 # Numveris — next-generation scientific computing architecture / 数理求真：新一代计算架构
 
+**2026-12-28 scale architecture update / 规模架构更新：** [Hardware-adaptive resource and scale architecture](NUMVERIS-ADAPTIVE-RESOURCE-ARCHITECTURE.md) makes shared dynamic resource admission an immediate cross-cutting design gate, not a postponed HPC feature.
+
 **Design target, updated 2026-12-26.** Numveris is an independent, offline-first scientific-computing and engineering platform, built around a Rust execution core. The long-term goal is to cover the documented engineering workflows of MATLAB, Simulink and Simscape and to outperform appropriate competing implementations where reproducible, equivalent-workload evidence supports that claim. These are research and engineering targets, not a statement of current feature parity or performance.
 
 **架构目标（2026-12-26 更新）**：Numveris 要建设以 Rust 执行内核为基础、离线优先、可扩展、可复现的自主科学计算与工程仿真平台。长期目标是覆盖 MATLAB、Simulink、Simscape 的明确工程工作负载，并在等精度、等输入、等输出的真实对照中，尽可能取得更好的执行效率、资源效率与工程可用性。没有完成或验证的能力不得写成现成功能；并不以一门语言、测试数量或版本号代替能力。

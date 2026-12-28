@@ -18,6 +18,7 @@ runtime-condition-experimental = ["runtime-factor-dispatch-experimental"]
 runtime-lu-condition-experimental = ["runtime-condition-experimental"]
 runtime-sparse-symbolic-experimental = ["runtime-qr-experimental"]
 runtime-sparse-llt-experimental = ["runtime-sparse-symbolic-experimental"]
+runtime-sparse-llt-solve-experimental = ["runtime-sparse-llt-experimental"]
 
 [dependencies]
 

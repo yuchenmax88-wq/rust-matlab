@@ -30,7 +30,9 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 可下载版本 | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，预发行，不是正式版。 |
-| 最近完整验收的 GitHub 检查点 | [`8d09d8b`](https://github.com/yuchenmax88-wq/rust-matlab/commit/8d09d8b10a95339740c82f265793bf6aeb5af588)：统一 CSC 稀疏符号计划，28/28 Linux/Windows CI 全绿，RC 不变。 |
+| 最近完整验收的 GitHub 检查点 | [`d866264`](https://github.com/yuchenmax88-wq/rust-matlab/commit/d8662644991ddc21c718618238b813773613c1f3)：可复用稀疏 LLᵀ 数值因子，30/30 Linux/Windows CI 全绿，RC 不变。 |
+| **可复用原生稀疏 LLᵀ 求解** | NV-A04-SPARSE-01c 正式独立数值 62/62、资源 4/4；两组真实 10 万阶对角单 RHS，逻辑峰值约 7.25 MiB。仅原生正定实验接口。[范围、证据与接口](docs/NV-A04-SPARSE-01C-SOLVE.md#中文说明) |
+| **硬件自适应规模架构** | 下一阶段：统一版本化资源账本、受检宽索引、按实际填充与计算量准入及流式运算；百万/千万阶为待实测目标。[详细中英文设计](docs/NUMVERIS-ADAPTIVE-RESOURCE-ARCHITECTURE.md#中文架构设计) |
 | **可复用稀疏数值 LLᵀ 因子** | NV-A04-SPARSE-01b 正式优化独立验证 69 组（27 成功、42 正确拒绝），真实两组 10 万阶稀疏对角矩阵数值分解；峰值逻辑容量约 6.87 MiB。仅正定稀疏分解，后续多 RHS。[说明](docs/NV-A04-SPARSE-01B-LLT.md#中文说明) |
 | **可复用 CSC 稀疏符号计划** | NV-A04-SPARSE-01a 正式优化独立验证 91 组，真实两组 10 万阶稀疏对角矩阵符号分析，21,805,082 工作额度、自然顺序逻辑峰值 5.72 MiB；4/4 资源验证。仅结构，不是数值分解。[说明](docs/NV-A04-SPARSE-01A-SYMBOLIC.md#中文说明) |
 | **通用 LU 一范数条件数估计** | A04-04c2 与 SPD 共用同一估计算法，独立正式优化验收 28 个成功估计、4 个明确拒绝、133 次逆作用与 2,619 次取消；资源 4/4。启发式非证书，C2 已公开提交跨平台 CI 26/26。[说明](docs/NV-A04-04C2-LU-CONDITION.md#中文说明) |

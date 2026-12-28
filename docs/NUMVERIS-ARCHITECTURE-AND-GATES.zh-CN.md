@@ -1,5 +1,7 @@
 # Numveris / RUAT · 完整工程替代架构与研发监管门禁
 
+**2026-12-28 规模架构更新。** [全平台硬件自适应资源架构](NUMVERIS-ADAPTIVE-RESOURCE-ARCHITECTURE.md#中文架构设计) 是后续优先承重层，取消无关的固定尺寸上限但保留数值、资源及兼容门禁。
+
 [English](NUMVERIS-ARCHITECTURE-AND-GATES.md) | 简体中文
 
 **独立复核版规划基线 1 · 2026-12-27 UTC · 仅限文档 · 不代表产品发布或能力验收**

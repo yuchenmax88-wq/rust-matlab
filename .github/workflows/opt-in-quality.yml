@@ -514,3 +514,37 @@ jobs:
           cmp sparse-llt-resource-reference.rs src/runtime_foundation/views_runtime/host/sparse_llt_v1/resource_regression_data.rs
           cargo test --locked --offline --release --features runtime-sparse-llt-experimental --lib public_tests::public_numerical_reference_cases
           cargo test --locked --offline --release --features runtime-sparse-llt-experimental --lib llt_resource_public_
+
+  sparse-llt-solve-experimental:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            toolchain: stable-x86_64-unknown-linux-gnu
+          - os: windows-latest
+            toolchain: stable-x86_64-pc-windows-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+      CARGO_TARGET_DIR: target/sparse-llt-solve-opt-in
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare Rust
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component rustfmt,clippy
+      - name: Reusable sparse LLT multi-RHS solve and independent proof
+        shell: bash
+        run: |
+          rustc -Vv
+          rustc -Vv | tr -d '\r' | grep -Fx "host: ${RUSTUP_TOOLCHAIN#stable-}"
+          cargo clippy --locked --offline --features runtime-sparse-llt-solve-experimental --all-targets -- -D warnings
+          cargo test --locked --offline --features runtime-sparse-llt-solve-experimental
+          { printf '&[\n'; python -I -B validation/sparse-llt-solve-reference/solve-reference.py | python -I -B validation/sparse-llt-solve-reference/render-public-test.py; printf ']\n'; } > sparse-solve-reference.rs
+          cmp sparse-solve-reference.rs src/runtime_foundation/views_runtime/host/sparse_llt_v1/sparse_llt_solve_v1_public_table.rs
+          python -I -B validation/runtime-sparse-llt-solve-v1-prepare-resource-table.py > sparse-solve-resource-reference.rs
+          cmp sparse-solve-resource-reference.rs src/runtime_foundation/views_runtime/host/sparse_llt_v1/solve/resource_regression_data.rs
+          cargo test --locked --offline --release --features runtime-sparse-llt-solve-experimental --lib public_tests::public_solve_numerical_reference_cases
+          cargo test --locked --offline --release --features runtime-sparse-llt-solve-experimental --lib solve_resource_public

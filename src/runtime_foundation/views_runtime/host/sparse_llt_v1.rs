@@ -1715,3 +1715,6 @@ mod resource_regression_tests;
 #[cfg(test)]
 #[path = "sparse_llt_v1_public_tests.rs"]
 mod public_tests;
+
+#[cfg(feature = "runtime-sparse-llt-solve-experimental")]
+pub mod solve;

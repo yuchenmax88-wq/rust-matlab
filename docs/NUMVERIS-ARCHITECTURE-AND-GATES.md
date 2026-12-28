@@ -1,5 +1,7 @@
 # Numveris / RUAT · Architecture and engineering gates for full workflow replacement
 
+**2026-12-28 scale architecture update.** [Hardware-adaptive resource and scale architecture](NUMVERIS-ADAPTIVE-RESOURCE-ARCHITECTURE.md) is the follow-on design for removing arbitrary historical size ceilings without weakening prior numerical and resource contracts.
+
 English | [简体中文](NUMVERIS-ARCHITECTURE-AND-GATES.zh-CN.md)
 
 **Independently reviewed planning baseline 1 · 2026-12-27 UTC · documentation only · not a product release or capability qualification**
