@@ -65,8 +65,18 @@ fn declared_nonzero_literals_cannot_become_passing_zero_results() {
     run(&["run", "catalog.tsv", "state.ruat", "new-output"], 2);
     run(&["run", "catalog.tsv", "expr.ruat", "new-output"], 2);
     for s in ["x=1e-400;", "x=[5e-324 -1e-400];", "x=1e-400i;"] {
+        // The legacy complex Workspace remains a mathematical consumer.
+        assert!(ruat::Workspace::default().eval(s).is_err());
         write("script.m", s);
-        run(&["calc", "script.m", "new-output"], 2);
+        let r = Command::new(env!("CARGO_BIN_EXE_ruat"))
+            .args(["calc", "script.m"])
+            .current_dir(&d.0)
+            .output()
+            .unwrap();
+        assert_eq!(r.status.code(), Some(2));
+        let out = String::from_utf8(r.stdout).unwrap();
+        assert!(out.contains(r#""code":"R_LEX_NUMBER""#), "{out}");
+        assert!(out.contains(r#""kernels_started":0"#), "{out}");
     }
     assert!(!d.0.join("new-output").exists());
     run(&["convert", "1e-400", "V", "V"], 2);

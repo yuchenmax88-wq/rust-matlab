@@ -25,12 +25,15 @@
 
 > **研发目标重置：当前 main 为唯一研发目标。** 旧 RC 仅保留历史记录，不再维护、不再兼容。Numveris（数理求真）为暂定名，核心底层完整验收后再正式改名。仓库与可执行程序 `ruat` 不变。[当前统一内核决议](docs/NUMVERIS-SINGLE-ENGINE-DECISION.md#中文决议)
 
+> **开发版脚本入口已迁移：** `ruat calc` 默认使用普通 F64 类型化运行时（schema 3，可选原生稀疏输入），不回退旧工作区。旧 calc 位置参数导出/CSV 及旧语言语法在此明确拒绝。详见[类型化计算](docs/TYPED-CALC.md#中文说明)和剩余迁移边界。
+
 ## 最新研发状态（2026-12-28）
 
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最近完整验收的 GitHub 检查点 | [`ad266d4`](https://github.com/yuchenmax88-wq/rust-matlab/commit/ad266d4637a1f597aeb8c4665c48415bf7f4ae74)：原生 U64、规范 CSC 与通用 SpMV，Linux/Windows 标准及可选 CI 全绿，RC 不变。 |
+| **新版默认类型化 calc 与工作台** | CLI 和工作台共用普通 F64 类型化内核，不回退旧解释器；56 项独立优化实测，默认 Linux811/0/2。完整语言及可扩展资源接入尚未完成。[范围](docs/TYPED-CALC.md#中文说明) |
 | **可复用原生稀疏 LLᵀ 求解** | NV-A04-SPARSE-01c 正式独立数值 62/62、资源 4/4；两组真实 10 万阶对角单 RHS，逻辑峰值约 7.25 MiB。仅原生正定实验接口。[范围、证据与接口](docs/NV-A04-SPARSE-01C-SOLVE.md#中文说明) |
 | **通用 CSC 千万阶矩阵–向量计算** | NV-RES-01b.1：真实百万/千万阶规范稀疏 A=2I 与非恒定 x 通用内核逐位匹配、残差0；千万逻辑峰值400MB、计算461.538ms，另有非对角验证。不是线性求解或 MATLAB 对比。[证据](docs/NV-RES-01B1-NATIVE-CSC-SPMV.md#中文说明) |
 | **原生 F64 千万元素实际计算** | NV-RES-01b.0a：真实百万、千万元素非恒定运算，独立流式逐位核对残差 0；千万逻辑峰值160MB，云端缩放35.141ms。不是 MATLAB 对比或千万阶求解。[证据](docs/NV-RES-01B0A-NATIVE-F64.md#中文说明) |
@@ -177,8 +180,8 @@ cargo run --locked --offline --example offline
 ### 3. 复算两个工程示例
 
 ```sh
-# 复数 RC 频率响应及工作区变量
-./target/release/ruat calc examples/frequency.m
+# 类型化稠密计算，选择结果 Y
+./target/release/ruat calc examples/typed-calc.rscript --result Y
 
 # 运行自包含 RC 工程及工程检查
 ./target/release/ruat project projects/filter.ruat

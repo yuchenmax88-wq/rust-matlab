@@ -1,4 +1,6 @@
-# 数学工作区 · 0.3
+# 历史数学工作区 · 0.3
+
+> 本文记录仍由工程、交换、恢复、REPL 与离线历史工作区使用的旧载体，不再是主脚本入口的规范。开发版 `ruat calc` 和原生工作台独立脚本运行已迁移至[类型化计算](TYPED-CALC.md#中文说明)，不回退旧解析器。旧批处理示例仅为历史接口说明，不能在当前主入口运行。
 
 ## 从拟合到 RC 仿真
 
@@ -7,16 +9,15 @@
 在工程根目录运行，输出目录名需要尚未使用。
 
 ```sh
-cargo run --locked --offline --release -- calc examples/fit.m fit-results
 cargo run --locked --offline --release -- run data/catalog.tsv projects/rc.ruat fitted-rc --bind examples/fit.m R1k Rfit
 ```
 
-第一条导出所有变量。第二条执行同一脚本，将标量 Rfit 以条目 R1k 的单位写入本次运行的内存副本，接着求解 RC 模型。参数表文件保持不变，结果来源标为 workspace/Rfit。工作区只有实数，无法自动推断输入单位，用户须保证标量采用目标条目对应的 SI 单位。模型内仍执行量纲检查。
+上述工程绑定命令仍由历史工作区执行脚本，将标量 Rfit 以条目 R1k 的单位写入本次运行的内存副本，接着求解 RC 模型。参数表文件保持不变，结果来源标为 workspace/Rfit。工作区只有实数，无法自动推断输入单位，用户须保证标量采用目标条目对应的 SI 单位。模型内仍执行量纲检查。
 
 ## 三种入口
 
 - 命令行交互用 `cargo run --offline -- repl`。逐行输入脚本，分号抑制回显，未赋名的结果保存在 ans。用 :vars 查看变量，:history 查看本次会话成功执行的命令，:clear 清空变量和历史，:quit 退出。历史上限 100 条及 256 KiB。某行计算失败会回滚该行内的所有赋值。
-- 批处理用 `ruat calc SCRIPT.m [NEW_OUTPUT_DIR [INPUT.csv]]`。指定无表头数值 CSV 时，脚本可用 data(:,1) 访问第一列。每次都新建工作区。成功时退出码 0，标准输出 JSON 的 status 为 computed，只表示完成了计算。失败时退出码 2，status 为 error。若给了输出目录，会为每个变量生成 CSV，索引前缀防止 Windows 大小写文件名冲突。每个导出的实部/虚部 CSV 都能按同一条命令的 4 MiB 输入限制重读：若原十进制文本能放下则逐字保留，否则用可逐位还原的科学计数法，不减少精度或采样点。workspace.json 中的 data 按行存储，脚本中的线性索引按列计算。
+- **历史批处理接口（已被主入口移除）**原用 `ruat calc SCRIPT.m [NEW_OUTPUT_DIR [INPUT.csv]]`。指定无表头数值 CSV 时，脚本可用 data(:,1) 访问第一列。每次都新建工作区。成功时退出码 0，标准输出 JSON 的 status 为 computed，只表示完成了计算。失败时退出码 2，status 为 error。若给了输出目录，会为每个变量生成 CSV，索引前缀防止 Windows 大小写文件名冲突。每个导出的实部/虚部 CSV 都能按同一条命令的 4 MiB 输入限制重读：若原十进制文本能放下则逐字保留，否则用可逐位还原的科学计数法，不减少精度或采样点。workspace.json 中的 data 按行存储，脚本中的线性索引按列计算。
 - 离线工作区由 Rust 内核编译到 WebAssembly，HTML、CSS 和 JavaScript 负责交互及绘图。运行下面两条命令后在浏览器打开 target/RUAT.html。首次安装目标平台需要可用的 Rust 下载源。生成后可离线复制使用，不依赖后台服务。也可在单独的设备上打开文件。
 
 ```sh

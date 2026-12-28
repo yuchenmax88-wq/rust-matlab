@@ -202,3 +202,69 @@ pub(super) fn execute(args: &[OsString]) -> u8 {
     }
     status
 }
+
+/// Primary product route. Options name the new typed contract; old positional
+/// export/CSV syntax is intentionally rejected rather than sent to Workspace.
+pub(super) fn calc_execute(args: &[OsString]) -> u8 {
+    use ruat::runtime_experimental::{CalcDiagnostic, calc_json};
+    let usage = || CalcDiagnostic::new("R_CLI_USAGE", "cli");
+    let run = || {
+        let (path, tail) = args.split_first().ok_or_else(usage)?;
+        let mut result = None;
+        let mut resident = None;
+        let mut input = None;
+        for pair in tail.chunks(2) {
+            let [flag, value] = pair else {
+                return Err(usage());
+            };
+            if flag == "--result" && result.is_none() {
+                result = Some(value.to_str().ok_or_else(usage)?);
+            } else if flag == "--resident-bytes" && resident.is_none() {
+                let s = value.to_str().ok_or_else(usage)?;
+                if s.is_empty()
+                    || !s.bytes().all(|b| b.is_ascii_digit())
+                    || s.len() > 1 && s.starts_with('0')
+                {
+                    return Err(usage());
+                }
+                resident = Some(
+                    s.parse::<u64>()
+                        .ok()
+                        .filter(|v| *v <= 8388608)
+                        .ok_or_else(usage)?,
+                );
+            } else if flag == "--input" && input.is_none() {
+                input = Some(Path::new(value));
+            } else {
+                return Err(usage());
+            }
+        }
+        let text = source(Path::new(path)).map_err(|e| CalcDiagnostic::new(e.code, "source"))?;
+        calc_json(
+            &text,
+            result,
+            input,
+            resident.unwrap_or(8388608),
+            2 * 1024 * 1024,
+            usize::MAX,
+            &AtomicBool::new(false),
+        )
+    };
+    emit_calc(run())
+}
+pub(super) fn emit_calc(result: Result<String, ruat::runtime_experimental::CalcDiagnostic>) -> u8 {
+    let (record, status) = match result {
+        Ok(json) => (json, 0),
+        Err(e) => (e.json(), 2),
+    };
+    let mut out = io::stdout().lock();
+    if out
+        .write_all(record.as_bytes())
+        .and_then(|_| out.write_all(b"\n"))
+        .and_then(|_| out.flush())
+        .is_err()
+    {
+        return 2;
+    }
+    status
+}

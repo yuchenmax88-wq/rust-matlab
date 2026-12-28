@@ -1052,6 +1052,42 @@ mod api {
         outcome.map_err(|_| bad())?;
         Ok(j.out)
     }
+    /// Primary one-case path: no dummy replay, parser duplication, or CSR fallback.
+    pub(in crate::runtime_foundation::views_runtime) fn run_primary_sparse(
+        source: &str,
+        result: Option<&str>,
+        path: &Path,
+        l: ViewLimits,
+        cancel: &AtomicBool,
+    ) -> O<(Session, ViewReceipt, [u8; 32])> {
+        if cancel.load(Ordering::Acquire) {
+            return Err(fail("R_CANCELLED", "cancel", 0, None, 0));
+        }
+        let mut carrier = Carrier::open(path, 1)?;
+        let t = Desc {
+            kind: Kind::CooF64,
+            shape: Shape::new(&[carrier.head.m, carrier.head.n], l.legacy.value)
+                .map_err(|_| fail("R_A02_INPUT_SHAPE", "header", 1, Some(8), 0))?,
+            nnz: carrier.head.k,
+        };
+        // Existing conservative bounded native sparse quote; one actual execution.
+        let budget = Budget::new(t, source.len(), l.legacy, l.resident)
+            .map_err(|f| mapped(f, "resource", 0, 0))?;
+        let p = compile_pair(source, t, l).map_err(|f| mapped(f, "compile", 0, 0))?;
+        if result.is_some_and(|name| {
+            name != "T" && name != "X" && !p.linear.binds.iter().any(|(n, _)| n == name)
+        }) {
+            return Err(fail("R5_RESULT_NAME", "compile", 0, None, 0));
+        }
+        carrier.hash_preflight()?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(fail("R_CANCELLED", "cancel", 0, None, 0));
+        }
+        let mut base = carrier.load(budget, l.legacy, 0)?;
+        let receipt =
+            execute_views(&p, &mut base, l, cancel).map_err(|f| mapped(f, "execute", 1, 0))?;
+        Ok((base, receipt, p.linear.source_digest))
+    }
     pub(crate) fn run_sparse(
         source: &str,
         result: &str,
@@ -1231,6 +1267,8 @@ mod api {
         fs::remove_file(path).unwrap();
     }
 }
+#[cfg(feature = "runtime-foundation-experimental")]
+pub(super) use api::run_primary_sparse;
 #[cfg(feature = "runtime-foundation-experimental")]
 pub(crate) use api::run_sparse;
 #[cfg(test)]

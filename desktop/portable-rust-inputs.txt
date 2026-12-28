@@ -227,6 +227,7 @@ src/runtime_foundation/views_runtime/host/sparse_symbolic_v1/width_tests.rs
 src/runtime_foundation/views_runtime/host/sparse_symbolic_v1_public_table.rs
 src/runtime_foundation/views_runtime/host/sparse_symbolic_v1_public_tests.rs
 src/runtime_foundation/views_runtime/native_branch.rs
+src/runtime_foundation/views_runtime/primary_calc.rs
 src/runtime_foundation/views_runtime/region_execution.rs
 src/runtime_foundation/views_runtime/sparse_runtime.rs
 src/signal.rs

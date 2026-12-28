@@ -1,12 +1,13 @@
 //! Native Workbench's bounded, standalone RUAT script source adapter.
 //! It never accepts a project, data path or executable as a run argument.
 use super::{request_body, save_new};
-use crate::console;
-use ruat::{Result, Workspace};
+use ruat::Result;
 use std::{ffi::OsString, path::Path};
 
 const SOURCE: usize = 128 * 1024;
+#[cfg(feature = "runtime-foundation-experimental")]
 const COMPONENTS: usize = 4096;
+#[cfg(feature = "runtime-foundation-experimental")]
 const REPLY: usize = 256 * 1024;
 
 fn script_source() -> Result<String> {
@@ -20,30 +21,29 @@ fn script_source() -> Result<String> {
 pub(super) fn execute(action: &str, tail: &[OsString]) -> Result<u8> {
     match (action, tail) {
         ("session-script-run", []) => {
-            let w = console::evaluate_script(Workspace::default(), &script_source()?)?;
-            // Bound even pathological decimal rendering before building the
-            // reply. General calc retains its existing larger output limits.
-            let vars = w.variables();
-            let components: usize = vars
-                .values()
-                .map(|v| {
-                    let (r, c) = v.dims();
-                    r * c * if v.imaginary().is_some() { 2 } else { 1 }
-                })
-                .sum();
-            let names: usize = vars.keys().map(String::len).sum();
-            if components > COMPONENTS || names > REPLY / 4 {
-                return Err("desktop script output exceeds its display budget; use ruat calc for larger results".into());
+            #[cfg(feature = "runtime-foundation-experimental")]
+            {
+                use ruat::runtime_experimental::{CalcDiagnostic, calc_json};
+                use std::sync::atomic::AtomicBool;
+                let result = script_source()
+                    .map_err(|_| CalcDiagnostic::new("R_CLI_SOURCE", "source"))
+                    .and_then(|text| {
+                        calc_json(
+                            &text,
+                            None,
+                            None,
+                            8388608,
+                            REPLY - 1,
+                            COMPONENTS,
+                            &AtomicBool::new(false),
+                        )
+                    });
+                Ok(crate::runtime_experimental_cli::emit_calc(result))
             }
-            let json = w.json();
-            if json.len() + 1 > REPLY {
-                return Err(
-                    "desktop script output exceeds 256 KiB; use ruat calc for larger results"
-                        .into(),
-                );
+            #[cfg(not(feature = "runtime-foundation-experimental"))]
+            {
+                Err("typed script calculation was disabled at build time".into())
             }
-            println!("{json}");
-            Ok(0)
         }
         ("session-script-save", [dest]) => {
             let dest = Path::new(dest);

@@ -8,7 +8,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "runtime-foundation-experimental")]
 pub mod host;
 mod native_branch;
+#[cfg(feature = "runtime-foundation-experimental")]
+mod primary_calc;
 mod region_execution;
+#[cfg(feature = "runtime-foundation-experimental")]
+pub(crate) use primary_calc::run_primary_calc;
 #[derive(Clone, Copy, Debug)]
 struct ViewLimits {
     legacy: Limits,
@@ -667,12 +671,12 @@ mod public_api {
     fn from_failure(f: Failure) -> Diagnostic {
         diag(f.kind, f.span, f.kernels_started)
     }
-    struct BoundedJson {
-        text: String,
+    pub(super) struct BoundedJson {
+        pub(super) text: String,
         bound: usize,
     }
     impl BoundedJson {
-        fn new(bound: usize, k: usize) -> Out<Self> {
+        pub(super) fn new(bound: usize, k: usize) -> Out<Self> {
             let fail = || diag("R5_RESPONSE_RESOURCE", ROOT, k);
             if bound > MAX_RESPONSE {
                 return Err(fail());

@@ -157,36 +157,16 @@ fn native_fft_shape_rollback_budget_shadow_and_serialization() {
 }
 
 #[test]
-fn native_fft_cli_exact_and_refusal() {
-    use std::{fs, process::Command};
-    let dir = std::env::temp_dir().join(format!(
-        "ruat-fft-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir(&dir).unwrap();
-    fs::write(dir.join("ok.m"), "Y=fft(complex([1 2 -3 4],[0 1 2 -1]));").unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ruat"))
-        .current_dir(&dir)
-        .args(["calc", "ok.m", "ok"])
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    let w = Workspace::parse(&fs::read_to_string(dir.join("ok/workspace.ruws")).unwrap()).unwrap();
+fn native_fft_workspace_exact_and_transactional_refusal() {
+    let mut w = Workspace::default();
+    w.eval("Y=fft(complex([1 2 -3 4],[0 1 2 -1]));").unwrap();
+    let w = Workspace::parse(&w.encode()).unwrap();
     assert_eq!(
         output(&w),
         [4., 2., 6., 0., -8., 2., 2., -4.].map(f64::to_bits)
     );
-    fs::write(dir.join("bad.m"), "a=17;Y=ifft([5e-324 0]);").unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ruat"))
-        .current_dir(&dir)
-        .args(["calc", "bad.m", "bad"])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    assert!(!dir.join("bad/workspace.ruws").exists());
-    fs::remove_dir_all(dir).unwrap();
+    let mut w = w;
+    let before = w.encode();
+    assert!(w.eval("a=17;Y=ifft([5e-324 0]);").is_err());
+    assert_eq!(w.encode(), before);
 }

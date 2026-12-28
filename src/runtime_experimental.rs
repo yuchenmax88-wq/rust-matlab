@@ -1,5 +1,6 @@
-//! Opt-in bounded experimental dense runtime. No file or network access.
-//! This is not the existing Workspace language or a certified result API.
+//! Shared typed calculation runtime and explicit engineering-plan adapters.
+//! Primary calc is ordinary finite F64; no legacy Workspace fallback.
+//! Only the explicitly supplied native sparse carrier is read by calc.
 use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,3 +96,65 @@ pub fn run_branch_json(
 
 /// Immutable typed host binding and bounded two-case composition.
 pub use crate::runtime_foundation::host;
+
+/// Product calculation protocol: real typed VM diagnostics with byte spans.
+/// No paths, source text, old-parser fallbacks or partial result records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalcDiagnostic {
+    pub code: &'static str,
+    pub stage: &'static str,
+    pub start: usize,
+    pub end: usize,
+    pub kernels_started: usize,
+    pub case: usize,
+    pub input_offset: Option<u64>,
+}
+impl CalcDiagnostic {
+    pub fn new(code: &'static str, stage: &'static str) -> Self {
+        Self {
+            code,
+            stage,
+            start: 0,
+            end: 0,
+            kernels_started: 0,
+            case: 0,
+            input_offset: None,
+        }
+    }
+    pub fn json(&self) -> String {
+        format!(
+            r#"{{"schema":3,"status":"error","scope":"typed-calc-v1","code":{},"stage":{},"start":{},"end":{},"kernels_started":{},"case":{},"input_offset":{}}}"#,
+            crate::report::quote(self.code),
+            crate::report::quote(self.stage),
+            self.start,
+            self.end,
+            self.kernels_started,
+            self.case,
+            self.input_offset
+                .map_or_else(|| "null".into(), |v| v.to_string())
+        )
+    }
+}
+/// Run a fresh ordinary-F64 typed calculation through the shared verified VM.
+/// With an NVCOO input the one actual native sparse plan receives T and X.
+/// Output consists only of complete selected/all immutable bindings. Response
+/// bounds are separate from the incumbent bounded numeric backing limit.
+pub fn calc_json(
+    source: &str,
+    result: Option<&str>,
+    sparse_input: Option<&std::path::Path>,
+    resident_bytes: u64,
+    response_bytes: usize,
+    max_components: usize,
+    cancel: &AtomicBool,
+) -> Result<String, CalcDiagnostic> {
+    crate::runtime_foundation::run_primary_calc(
+        source,
+        result,
+        sparse_input,
+        resident_bytes,
+        response_bytes,
+        max_components,
+        cancel,
+    )
+}

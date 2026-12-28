@@ -46,7 +46,7 @@ Need ($wd.Length -lt 88 -and !(Test-Path -LiteralPath $wd)) 'Use a fresh short l
 [void][IO.Directory]::CreateDirectory($wd)
 Write-Output "Script evidence: $wd"
 $original=Join-Path $wd 'First.m';$bad=Join-Path $wd 'Second.m';$copy=Join-Path $wd 'Edited.m'
-Write-Once $original ([IO.File]::ReadAllBytes((Join-Path $root 'examples/axes.m')))
+Write-Once $original ($utf.GetBytes("% Typed RC grid`nresistances=[500;1000;2000];`ncapacitances=[1e-6 2e-6];`ntau=gemm_f64(resistances,capacitances);`n"))
 $crlf=[char]13+[string][char]10
 Write-Once $bad ($bom.GetPreamble()+$utf.GetBytes(('% 误例𠮷'+$crlf+'x = missing(1);'+$crlf)))
 Write-Once (Join-Path $wd 'Model.graph') ([IO.File]::ReadAllBytes((Join-Path $root 'projects/minimal.graph')))
@@ -68,14 +68,15 @@ $c=Invoke-Fresh $cli @('calc',$copy)
 $badRun=Invoke-Fresh $cli @('calc',(Join-Path $wd 'InvalidCopy.m'))
 Need ($exercise.assertions -ge 25 -and $reopen.assertions -eq 2) 'Missing native lifecycle assertions.'
 Need ($c.Code -eq 0 -and $c.Out -ceq $exercise.dirty_run -and $c.Out -ceq $exercise.saved_run -and
-    $c.Out -ceq $reopen.reopened_run) 'Native output does not equal legacy same-binary calc output for the entire result.'
-Need ($badRun.Code -eq 2 -and $exercise.bad -ceq (($badRun.Out|ConvertFrom-Json).message) -and $exercise.bad.Contains('line 2')) 'B error does not equal the legacy CLI diagnostic.'
+    $c.Out -ceq $reopen.reopened_run) 'Native output does not equal primary typed same-binary calc output for the entire result.'
+$badDiagnostic=$badRun.Out|ConvertFrom-Json
+Need ($badRun.Code -eq 2 -and $badDiagnostic.scope -eq 'typed-calc-v1' -and $exercise.bad.Contains($badDiagnostic.code) -and $badDiagnostic.kernels_started -eq 0) 'B error does not equal the typed CLI diagnostic.'
 $matrix=($c.Out|ConvertFrom-Json).variables.tau
-$expected=@(0.0005,0.001,0.0011,0.0022,0.002,0.004)
-Need ($matrix.rows -eq 3 -and $matrix.cols -eq 2 -and $matrix.data.Count -eq $expected.Count) 'Incorrect size for tau.'
-for($i=0;$i -lt $expected.Count;$i++){Need ([Math]::Abs($matrix.data[$i]-$expected[$i]) -le 1e-17) 'Incorrect independent RC time constant.'}
+$expected=@(0.0005,0.0011,0.002,0.001,0.0022,0.004)
+Need ($matrix.shape[0] -eq 3 -and $matrix.shape[1] -eq 2 -and $matrix.bits.Count -eq $expected.Count) 'Incorrect size for tau.'
+for($i=0;$i -lt $expected.Count;$i++){ $raw=[Convert]::ToUInt64($matrix.bits[$i],16); $value=[BitConverter]::Int64BitsToDouble([BitConverter]::ToInt64([BitConverter]::GetBytes($raw),0)); Need ([Math]::Abs($value-$expected[$i]) -le 1e-17) 'Incorrect independent RC time constant.' }
 Need ((Hash $original) -ceq $aSha -and (Hash $bad) -ceq $bSha -and (Hash (Join-Path $wd 'InvalidCopy.m')) -ceq $bSha) 'Original or no-run copy mutated.'
 [pscustomobject]@{
     app_sha256=(Hash $app);cli_sha256=(Hash $cli);native_assertions=$exercise.assertions;fresh_process_assertions=$reopen.assertions
-    same_cli_full_result=$true;numeric_values=$matrix.data.Count;invalid_line=2;copy_sha256=(Hash $copy)
+    same_cli_full_result=$true;numeric_values=$matrix.bits.Count;invalid_code=$badDiagnostic.code;copy_sha256=(Hash $copy)
 }|ConvertTo-Json -Compress

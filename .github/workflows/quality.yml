@@ -27,4 +27,18 @@ jobs:
           RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
         run: |
           rustc -Vv
+          cargo check --locked --offline --no-default-features --bin ruat
           cargo run --locked --offline --example quality -- --full --no-bench
+      - name: Verify current typed calc with independent synthetic oracle
+        shell: bash
+        run: |
+          cd validation/new-calc
+          python -I -B numeric-source-reference.py > numeric-source-reference.check.json
+          cmp numeric-source-reference.check.json numeric-source-reference.json
+          python -I -B calc-cases.py > calc-cases.check.json
+          cmp calc-cases.check.json calc-cases.json
+          cd ../..
+          binary=target/release/ruat
+          if [[ "$RUNNER_OS" == "Windows" ]]; then binary=target/release/ruat.exe; fi
+          python -I -B validation/new-calc/run-calc.py "$binary"
+          python -I -B validation/new-calc/calc-cap-supplement.py "$binary"

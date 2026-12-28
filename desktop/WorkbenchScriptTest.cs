@@ -22,7 +22,9 @@ internal sealed partial class Workbench
     private static double[] ScriptArray(string report,string name)
     {
         var value=JsonView.Map(JsonView.Map(JsonView.Parse(report)["variables"])[name]);
-        return JsonView.List(value["data"]).Cast<object>().Select(x=>Convert.ToDouble(x,CultureInfo.InvariantCulture)).ToArray();
+        return JsonView.List(value["bits"]).Cast<object>().Select(x=>
+            BitConverter.Int64BitsToDouble(unchecked((long)UInt64.Parse(Convert.ToString(x,CultureInfo.InvariantCulture),
+                NumberStyles.HexNumber,CultureInfo.InvariantCulture)))).ToArray();
     }
 
     private static string ScriptTestRoot(string folder)
@@ -69,22 +71,22 @@ internal sealed partial class Workbench
                         "An invalid B draft saves byte-for-byte as a new file without evaluation, including BOM/CRLF.");
                     run.PerformClick();
                     await WaitForScriptUi();
-                    test(b.Console.Contains("line 2")&&!b.Console.Contains("\"computed\"")&&a.Console==ScriptKind,
-                        "Only explicit B run reports line 2; no partially assigned value reached either tab.");
+                    test(b.Console.Contains("R_SOURCE")&&!b.Console.Contains("\"computed\"")&&a.Console==ScriptKind,
+                        "Only explicit B run reports typed source refusal; no partially assigned value reached either tab.");
                     report["bad"]=b.Console;
                     documentTabs.SelectedTab=a.Page;
-                    ReplaceForTabTest(a,"500 1000 2000","500 1100 2000");
+                    ReplaceForTabTest(a,"500;1000;2000","500;1100;2000");
                     test(a.Dirty&&a.Editor.CanUndoSource&&run.Enabled&&a.Console==ScriptKind,"A multi-line edit enables an explicit run but does not run.");
                     undoTabButton.PerformClick();
                     test(!a.Dirty&&a.Editor.CanRedoSource&&!b.Editor.CanRedoSource,"Native Undo and Redo belong only to A.");
                     redoTabButton.PerformClick();
-                    test(a.Dirty&&a.Editor.Text.Contains("500 1100 2000"),"Native Redo restores the edited script.");
+                    test(a.Dirty&&a.Editor.Text.Contains("500;1100;2000"),"Native Redo restores the edited script.");
                     run.PerformClick();
                     await WaitForScriptUi();
                     test(a.Dirty&&a.Console.Contains("\"status\":\"computed\"")&&
-                        ScriptArray(a.Console,"tau").SequenceEqual(new[]{500*1e-6,500*2e-6,1100*1e-6,1100*2e-6,2000*1e-6,2000*2e-6}),
+                        ScriptArray(a.Console,"tau").SequenceEqual(new[]{500*1e-6,1100*1e-6,2000*1e-6,500*2e-6,1100*2e-6,2000*2e-6}),
                         "The actual Run button evaluates the frozen unsaved A source in a fresh workspace.");
-                    test(b.Console.Contains("line 2")&&output.Text.Contains("\"tau\"")&&a.View==null&&a.RunReport==null,
+                    test(b.Console.Contains("R_SOURCE")&&output.Text.Contains("\"tau\"")&&a.View==null&&a.RunReport==null,
                         "Native script output appears in the result view alone; B retains its own error.");
                     report["dirty_run"]=a.Console;
                     string frozen=a.Editor.Text;
@@ -93,7 +95,7 @@ internal sealed partial class Workbench
                     documentTabs.SelectedTab=b.Page;
                     documentTabs.SelectedTab=a.Page;
                     await WaitForScriptUi();
-                    test(a.Console==ScriptKind&&b.Console.Contains("line 2")&&a.Editor.Text==frozen,
+                    test(a.Console==ScriptKind&&b.Console.Contains("R_SOURCE")&&a.Editor.Text==frozen,
                         "Switch away and back cancels the exact request; no former output reappears.");
                     run.PerformClick();
                     test(pendingScript!=null&&cancelScript.Enabled,"An explicit Cancel control is available while running.");
@@ -103,7 +105,7 @@ internal sealed partial class Workbench
                         "The native Cancel button prevents late output publication.");
                     run.PerformClick();
                     test(pendingScript!=null,"A run is pending before edit.");
-                    ReplaceForTabTest(a,"500 1100 2000","500 1200 2000");
+                    ReplaceForTabTest(a,"500;1100;2000","500;1200;2000");
                     undoTabButton.PerformClick();
                     await WaitForScriptUi();
                     test(a.Console==ScriptKind&&a.Editor.Text==frozen,"Edit then Undo does not restore a stale result.");
@@ -111,11 +113,11 @@ internal sealed partial class Workbench
                     await OpenWorkbenchInput(first);
                     a=Active;
                     var recovered=drafts.List(a.DraftKey,a.DraftId).Entries.Single();
-                    test(!a.Dirty&&a.Console==ScriptKind&&a.Editor.Text.Contains("500 1000 2000"),"Ordinary reopen does not apply or run a private draft.");
+                    test(!a.Dirty&&a.Console==ScriptKind&&a.Editor.Text.Contains("500;1000;2000"),"Ordinary reopen does not apply or run a private draft.");
                     ApplyDraft(recovered,drafts.Read(a.DraftKey,recovered));
                     test(a.Dirty&&a.Console==ScriptKind&&a.Editor.Text==frozen&&a.Status.Contains("Not executed"),
                         "Explicitly recovered source is unevaluated.");
-                    ReplaceForTabTest(a,"500 1100 2000","500 1300 2000");
+                    ReplaceForTabTest(a,"500;1100;2000","500;1300;2000");
                     bool collided=false;
                     try{await SaveScriptAs(invalid);}catch(InvalidOperationException){collided=true;}
                     test(collided&&a.Dirty&&a.Editor.Text.Contains("1300"),"Open existing target never changes working source or the saved copy.");
@@ -123,7 +125,7 @@ internal sealed partial class Workbench
                     bool existingRejected=false;
                     try{await SaveScriptAs(existing);}catch(InvalidDataException){existingRejected=true;}
                     test(existingRejected&&File.ReadAllText(existing)=="% sentinel\n","Backend no-overwrite protects an existing path not open in any tab.");
-                    ReplaceForTabTest(a,"500 1300 2000","500 1100 2000");
+                    ReplaceForTabTest(a,"500;1300;2000","500;1100;2000");
                     var huge="%"+new string('x',ScriptSourceBytes)+"\nA=999;";
                     ReplaceForTabTest(a,a.Editor.Text,huge);
                     bool runBlocked=false,saveBlocked=false;
@@ -135,7 +137,7 @@ internal sealed partial class Workbench
                     test(a.Editor.Text==frozen,"The oversized native paste can be undone without losing the valid draft.");
                     await SaveScriptAs(copy);
                     test(a.Path==copy&&!a.Dirty&&a.Console==ScriptKind&&!a.Editor.CanUndoSource&&
-                        a.Status.Contains("without running")&&File.ReadAllText(copy).Contains("500 1100 2000"),
+                        a.Status.Contains("without running")&&File.ReadAllText(copy).Contains("500;1100;2000"),
                         "Save As publishes and reopens exact edited script text without evaluating it.");
                     run.PerformClick();
                     await WaitForScriptUi();
@@ -164,7 +166,7 @@ internal sealed partial class Workbench
                         "New Workbench process opens the saved copy without replaying history or running.");
                     run.PerformClick();
                     await WaitForScriptUi();
-                    test(ScriptArray(a.Console,"tau").SequenceEqual(new[]{500*1e-6,500*2e-6,1100*1e-6,1100*2e-6,2000*1e-6,2000*2e-6}),
+                    test(ScriptArray(a.Console,"tau").SequenceEqual(new[]{500*1e-6,1100*1e-6,2000*1e-6,500*2e-6,1100*2e-6,2000*2e-6}),
                         "Independent process explicitly recalculates the saved matrix values.");
                     report["reopened_run"]=a.Console;
                 }

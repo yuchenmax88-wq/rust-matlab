@@ -222,7 +222,8 @@ fn science_cli_scope_preserves_workbench_without_exposing_later_features() {
     }
     let script = status(cli(&["workbench", "session-script-run"], Some("A=2;")), 0);
     assert!(script.contains(r#""status":"computed""#));
-    assert!(script.contains(r#""data":[2]"#));
+    assert!(script.contains(r#""bits":["4000000000000000"]"#));
+    assert!(script.contains(r#""scope":"typed-calc-v1""#));
     assert!(!help.lines().any(|line| line.starts_with("ruat canvas ")));
     let body = status(cli(&["canvas"], None), 2);
     assert!(body.contains(r#""status":"error""#), "canvas: {body}");

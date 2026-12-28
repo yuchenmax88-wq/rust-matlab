@@ -1,0 +1,7 @@
+% Ordinary F64 primary typed calculation, column-major result words.
+A=[1,2;3,4];
+Saved=A;
+B=cow_set_f64(A,2,1,9);
+Y=gemm_f64(B,[2;3]);
+Flat=A(:);
+C=A(:,2);

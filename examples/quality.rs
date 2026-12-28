@@ -48,6 +48,10 @@ fn main() {
         ],
     );
     let binary = format!("target/release/ruat{}", std::env::consts::EXE_SUFFIX);
+    run(
+        &binary,
+        &["calc", "examples/typed-calc.rscript", "--result", "Y"],
+    );
     run(&binary, &["project", "projects/filter.ruat"]);
     let dir = PathBuf::from(format!("target/quality-{}", std::process::id()));
     // Never reuse or remove an existing directory. Keep failed artifacts for diagnosis.

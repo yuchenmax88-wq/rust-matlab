@@ -1281,7 +1281,7 @@ impl Compiler {
                             let rhs = self.lower(ex(args.next().unwrap())?)?;
                             self.emit(Op::Spmv { matrix, rhs }, s)
                         }
-                        ("gemm_f64", 2) if matches!(self.plan.version, 4 | 7) || cfg!(feature = "runtime-mixed-csc-experimental") && self.plan.version == 8 => {
+                        ("gemm_f64", 2) if matches!(self.plan.version, 4 | 5 | 7) || cfg!(feature = "runtime-mixed-csc-experimental") && self.plan.version == 8 => {
                             let left = self.lower(ex(args.next().unwrap())?)?;
                             let right = self.lower(ex(args.next().unwrap())?)?;
                             self.emit(
@@ -1430,9 +1430,10 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     if !(cfg!(feature = "runtime-mixed-csc-experimental") && version == 8 || cfg!(feature="runtime-mixed-array-experimental")&&version==9) && plan.inst.iter().any(|i| match &i.op {
         Op::NativeCoo(..) | Op::NativeSpmv(..) => version != 6,
         Op::CowSet(..) => !matches!(version, 5 | 7),
-        Op::GemmF64 { .. } => !matches!(version, 4 | 7),
+        Op::GemmF64 { .. } => !matches!(version, 4 | 5 | 7),
         Op::Input(_) => false,
         Op::Literal(_) | Op::Column(..) => version == 6,
+        Op::Flatten(_) | Op::Scalar(..) => matches!(version, 6 | 7),
         _ => matches!(version, 5..=7),
     }) {
         return Err(err("R_PLAN_PROFILE", ROOT));
@@ -1804,7 +1805,7 @@ struct Receipt {
                         right,
                         profile: GemmProfile::OrdinaryF64V1,
                     } => {
-                        if !(matches!(plan.version, 4 | 7) || cfg!(feature = "runtime-mixed-csc-experimental") && plan.version == 8 || cfg!(feature = "runtime-mixed-array-experimental") && plan.version==9) {
+                        if !(matches!(plan.version, 4 | 5 | 7) || cfg!(feature = "runtime-mixed-csc-experimental") && plan.version == 8 || cfg!(feature = "runtime-mixed-array-experimental") && plan.version==9) {
                             return Err(Failure {
                                 kind: "R_PLAN_PROFILE",
                                 span: s,
@@ -1897,7 +1898,9 @@ pub use views_runtime::host;
 #[cfg(feature = "runtime-foundation-experimental")]
 pub(crate) use views_runtime::sparse_runtime::run_sparse;
 #[cfg(feature = "runtime-foundation-experimental")]
-pub(crate) use views_runtime::{run_branch_result, run_cow_result, run_ordinary_result};
+pub(crate) use views_runtime::{
+    run_branch_result, run_cow_result, run_ordinary_result, run_primary_calc,
+};
 #[cfg(test)]
 mod tests {
     use super::*;

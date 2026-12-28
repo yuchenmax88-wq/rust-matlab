@@ -65,39 +65,109 @@ fn experimental_runtime_is_not_a_default_command() {
     assert!(!text.contains("dense-runtime-experimental"));
 }
 
+#[cfg(feature = "runtime-foundation-experimental")]
 #[test]
-fn legacy_calc_remains_unchanged_with_or_without_experimental_feature() {
+fn primary_calc_ordinary_typed_and_no_legacy_fallback() {
     let scratch = Scratch::new();
-    let old = scratch.write("legacy.m", b"A=[1 2;3 4];Y=A*A;");
+    let source = scratch.write(
+        "typed.rscript",
+        b"A=[1 2;3 4];Saved=A;B=cow_set_f64(A,2,1,9);Y=gemm_f64(B,[2;3]);F=A(:);Q=B(2,1);",
+    );
     let out = Command::new(env!("CARGO_BIN_EXE_ruat"))
         .arg("calc")
-        .arg(&old)
+        .arg(&source)
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert!(out.stderr.is_empty());
     let text = String::from_utf8(out.stdout).unwrap();
-    assert_eq!(text.lines().count(), 1);
-    assert!(text.contains("\"schema\":1"), "{text}");
-    assert!(text.contains("\"status\":\"computed\""), "{text}");
-    assert!(text.contains("\"layout\":\"row-major\""), "{text}");
-    assert!(
-        text.contains("\"Y\":{\"rows\":2,\"cols\":2,\"data\":[7,10,15,22]"),
-        "{text}"
-    );
-    assert!(!text.contains("dense-runtime-experimental"), "{text}");
-    let unsupported = scratch.write("legacy-gemm.m", b"A=[1 2;3 4];Y=gemm_f64(A,A);");
-    let out = Command::new(env!("CARGO_BIN_EXE_ruat"))
+    assert!(text.contains(r#""schema":3,"status":"computed","scope":"typed-calc-v1""#));
+    assert!(text.contains(r#""Y":{"kind":"dense","dtype":"f64","shape":[2,1],"encoding":"ieee754-binary64-hex-word","bits":["4020000000000000","403e000000000000"]}"#),"{text}");
+    assert!(text.contains(r#""Saved":{"kind":"dense","dtype":"f64","shape":[2,2],"encoding":"ieee754-binary64-hex-word","bits":["3ff0000000000000","4008000000000000","4000000000000000","4010000000000000"]}"#),"{text}");
+    let old = scratch.write("legacy.m", b"A=[1 2;3 4];Y=A*A;");
+    let denied = Command::new(env!("CARGO_BIN_EXE_ruat"))
         .arg("calc")
-        .arg(&unsupported)
+        .arg(&old)
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    assert!(out.stderr.is_empty());
+    assert_eq!(denied.status.code(), Some(2));
+    let error = String::from_utf8(denied.stdout).unwrap();
+    assert!(error.contains(r#""scope":"typed-calc-v1""#));
+    assert!(error.contains(r#""kernels_started":0"#));
+    assert!(!error.contains(r#""variables""#));
+}
+
+#[cfg(feature = "runtime-foundation-experimental")]
+#[test]
+fn primary_calc_native_sparse_single_carrier() {
+    let scratch = Scratch::new();
+    let script = scratch.write(
+        "sparse.rscript",
+        b"S=sparse_coo_f64(T);Alias=S;Y=spmv(Alias,X);",
+    );
+    let mut b = b"NVCOO1\0\0".to_vec();
+    for w in [
+        3u64,
+        2,
+        4,
+        2,
+        1,
+        1,
+        2.0f64.to_bits(),
+        2,
+        2,
+        4.0f64.to_bits(),
+        1,
+        1,
+        (-1.0f64).to_bits(),
+        3,
+        1,
+        0,
+        3.0f64.to_bits(),
+        7.0f64.to_bits(),
+    ] {
+        b.extend(w.to_le_bytes());
+    }
+    let carrier = scratch.write("input.nvcoo", &b);
+    let out = Command::new(env!("CARGO_BIN_EXE_ruat"))
+        .arg("calc")
+        .arg(&script)
+        .arg("--input")
+        .arg(&carrier)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
     let text = String::from_utf8(out.stdout).unwrap();
-    assert_eq!(text.lines().count(), 1);
-    assert!(text.contains("\"status\":\"error\""), "{text}");
-    assert!(!text.contains("dense-runtime-experimental"), "{text}");
+    assert!(text.contains(r#""plan":"sparse-v1""#));
+    assert!(text.contains(r#""S":{"kind":"csc","dtype":"f64","shape":[3,2],"encoding":"ieee754-binary64-hex-word","ptr":[0,1,2],"row":[0,1],"bits":["3ff0000000000000","4010000000000000"]}"#),"{text}");
+    assert!(text.contains(r#""Y":{"kind":"dense","dtype":"f64","shape":[3,1],"encoding":"ieee754-binary64-hex-word","bits":["4008000000000000","403c000000000000","0000000000000000"]}"#),"{text}");
+    assert!(text.contains(r#""kernels_started":2"#) && text.contains(r#""csr_adapter_builds":0"#));
+    let chosen = Command::new(env!("CARGO_BIN_EXE_ruat"))
+        .arg("calc")
+        .arg(&script)
+        .arg("--input")
+        .arg(&carrier)
+        .args(["--result", "T"])
+        .output()
+        .unwrap();
+    assert!(chosen.status.success());
+    let selected = String::from_utf8(chosen.stdout).unwrap();
+    assert!(selected.contains(r#""triples":[[1,1,"4000000000000000"]"#));
+    assert!(!selected.contains(r#""Y":{"kind""#));
+}
+
+#[cfg(not(feature = "runtime-foundation-experimental"))]
+#[test]
+fn disabled_typed_calc_does_not_fall_back() {
+    let scratch = Scratch::new();
+    let source = scratch.write("old.m", b"A=1;");
+    let denied = Command::new(env!("CARGO_BIN_EXE_ruat"))
+        .arg("calc")
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(denied.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&denied.stdout).contains("typed calc was disabled"));
 }
 
 #[cfg(feature = "runtime-foundation-experimental")]

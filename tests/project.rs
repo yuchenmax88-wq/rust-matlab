@@ -213,7 +213,13 @@ fn restore_and_continue_a_workspace_from_a_moved_project() {
         "A=[1 2;3 4]; % 结果 \\ 1\r\nb=[1;2]; x=3; v=[1000 2000];",
     )
     .unwrap();
-    let original = cli(&dir, &["calc", "start", "before"], 0);
+    let mut workspace = ruat::Workspace::default();
+    workspace
+        .eval(&fs::read_to_string(dir.join("start")).unwrap())
+        .unwrap();
+    fs::create_dir(dir.join("before")).unwrap();
+    fs::write(dir.join("before/workspace.ruws"), workspace.encode()).unwrap();
+    let original = workspace.json();
     assert!(
         original.contains(r#""kind":"matrix""#)
             && original.contains(r#""kind":"scalar""#)
@@ -225,7 +231,7 @@ fn restore_and_continue_a_workspace_from_a_moved_project() {
     let saved = fs::read_to_string(dir.join("before/workspace.ruws")).unwrap();
     fs::remove_dir_all(dir.join("before")).unwrap();
     fs::remove_file(dir.join("start")).unwrap();
-    assert_eq!(original, cli(&dir, &["resume", "locked"], 0));
+    assert_eq!(original, cli(&dir, &["resume", "locked"], 0).trim_end());
     fs::write(dir.join("continue"), "y=A*b*x").unwrap();
     let result = cli(&dir, &["resume", "locked", "continue", "after"], 0);
     assert!(result.contains("[15,33]"), "{result}");
@@ -264,7 +270,10 @@ fn grid_combines_device_fields_with_saved_vectors_in_stable_order() {
     let dir = devices("grid");
     cli(&dir, &["db", "import", "db", "batch", "audited"], 0);
     fs::write(dir.join("axes"), "r=[1000 2000];").unwrap();
-    cli(&dir, &["calc", "axes", "ws"], 0);
+    let mut workspace = ruat::Workspace::default();
+    workspace.eval("r=[1000 2000];").unwrap();
+    fs::create_dir(dir.join("ws")).unwrap();
+    fs::write(dir.join("ws/workspace.ruws"), workspace.encode()).unwrap();
     let mut args = DEVICE_PACK.to_vec();
     args.extend(["--workspace", "ws/workspace.ruws"]);
     cli(&dir, &args, 0);

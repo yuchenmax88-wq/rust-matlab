@@ -1,5 +1,5 @@
 use ruat::{Catalog, Matrix, Model, Workspace};
-use std::{fs, process::Command};
+use std::process::Command;
 
 fn ws(s: &str) -> Workspace {
     let mut w = Workspace::default();
@@ -141,37 +141,21 @@ fn csv_roundtrip() {
     }
 }
 #[test]
-fn command_line_roundtrip() {
-    let dir = std::env::temp_dir().join(format!(
-        "ruat-calc-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir(&dir).unwrap();
-    fs::write(dir.join("data.csv"), "1,4\n2,8\n3,12\n").unwrap();
-    fs::write(dir.join("read.m"), "x=data(:,1)\\data(:,2);").unwrap();
-    let cmd = || {
-        Command::new(env!("CARGO_BIN_EXE_ruat"))
-            .current_dir(&dir)
-            .args(["calc", "read.m", "res", "data.csv"])
-            .output()
-            .unwrap()
-    };
-    let first = cmd();
-    assert!(first.status.success());
-    assert_eq!(
-        String::from_utf8(first.stdout).unwrap().trim_end(),
-        fs::read_to_string(dir.join("res/workspace.json")).unwrap()
-    );
-    close(
-        &Matrix::from_csv(&fs::read_to_string(dir.join("res/001_x.csv")).unwrap()).unwrap(),
-        &[4.],
-    );
-    assert_eq!(cmd().status.code(), Some(2));
-    fs::remove_dir_all(dir).unwrap()
+fn historical_csv_workspace_roundtrip_and_retired_batch_refusal() {
+    let mut workspace = Workspace::default();
+    workspace
+        .insert("data", Matrix::from_csv("1,4\n2,8\n3,12\n").unwrap())
+        .unwrap();
+    workspace.eval("x=data(:,1)\\data(:,2);").unwrap();
+    let restored = Workspace::parse(&workspace.encode()).unwrap();
+    assert_eq!(restored.json(), workspace.json());
+    close(restored.get("x").unwrap(), &[4.]);
+    let out = Command::new(env!("CARGO_BIN_EXE_ruat"))
+        .args(["calc", "read.m", "res", "data.csv"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("R_CLI_USAGE"));
 }
 #[test]
 fn bind_cli_preserves_baseline() {

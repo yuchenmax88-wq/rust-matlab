@@ -69,18 +69,24 @@ fn refused(out: Output, part: &str) {
 }
 
 #[test]
-fn raw_native_matches_old_calc_for_real_and_complex_and_never_resumes() {
+fn raw_native_matches_primary_typed_calc_and_never_resumes() {
     let root = folder();
     let file = root.join("输入.m");
-    let text = "\u{feff}% 参数𠮷\r\nA=[1 2;3 4];\r\nB=A*[1;2];\r\nH=complex(B,-B);\r\n";
+    let text = "% typed\r\nA=[1 2;3 4];\r\nB=gemm_f64(A,[1;2]);\r\nH=cow_set_f64(B,2,1,-11);\r\n";
     fs::write(&file, text.as_bytes()).unwrap();
     let actual = computed(run(text.as_bytes()));
     assert_eq!(actual, computed(driver(&["calc"], b"", Some(&file))));
     let content = String::from_utf8_lossy(&actual);
-    assert!(content.contains(r#""data":[5,11]"#), "{content}");
-    assert!(content.contains(r#""imag":[-5,-11]"#), "{content}");
-    refused(run(b"x=B;"), "line 1");
-    refused(run(b"x=1;\nmissing(1);"), "line 2");
+    assert!(
+        content.contains(r#""bits":["4014000000000000","4026000000000000"]"#),
+        "{content}"
+    );
+    assert!(
+        content.contains(r#""bits":["4014000000000000","c026000000000000"]"#),
+        "{content}"
+    );
+    refused(run(b"x=B;"), "R_UNKNOWN_NAME");
+    refused(run(b"x=1;\nmissing(1);"), "R_PARSE");
     assert_eq!(computed(run(text.as_bytes())), actual);
 }
 
@@ -88,10 +94,13 @@ fn raw_native_matches_old_calc_for_real_and_complex_and_never_resumes() {
 fn byte_bound_nul_arity_and_output_budget_fail_closed() {
     let mut maximum = vec![b'%'; 128 * 1024];
     maximum[..6].copy_from_slice(b"x=1;\n%");
-    assert!(String::from_utf8_lossy(&computed(run(&maximum))).contains(r#""data":[1]"#));
-    refused(run(&[maximum, vec![b' ']].concat()), "byte limit");
-    refused(run(b"% comment\0\nx=1;"), "NUL");
-    refused(run(b"\xffx=1;"), "UTF-8");
+    assert!(
+        String::from_utf8_lossy(&computed(run(&maximum)))
+            .contains(r#""bits":["3ff0000000000000"]"#)
+    );
+    refused(run(&[maximum, vec![b' ']].concat()), "R_CLI_SOURCE");
+    refused(run(b"% comment\0\nx=1;"), "R_CLI_SOURCE");
+    refused(run(b"\xffx=1;"), "R_CLI_SOURCE");
     refused(
         driver(
             &["workbench", "session-script-run", "unexpected"],
@@ -100,9 +109,18 @@ fn byte_bound_nul_arity_and_output_budget_fail_closed() {
         ),
         "standalone RUAT script",
     );
-    computed(run(b"x=ones(1,4096);"));
-    refused(run(b"x=ones(1,4097);"), "display budget");
-    refused(run(b"x=ones(1,1024)*1e308;"), "256 KiB");
+    let literal = |n: usize| {
+        format!(
+            "x=[{}];",
+            std::iter::repeat_n("1", n).collect::<Vec<_>>().join(",")
+        )
+    };
+    // Aliases share backing but their displayed components count.
+    let mut maximum = literal(2048);
+    maximum.push_str("y=x;");
+    computed(run(maximum.as_bytes()));
+    maximum.push_str("z=1;");
+    refused(run(maximum.as_bytes()), "R5_RESPONSE_RESOURCE");
 }
 
 #[test]
@@ -114,7 +132,7 @@ fn draft_save_preserves_raw_m_syntax_and_refuses_overwrite() {
     assert_eq!(result.status.code(), Some(0), "{result:?}");
     assert!(String::from_utf8_lossy(&result.stdout).contains("script_saved"));
     assert_eq!(fs::read(&saved).unwrap(), invalid.as_bytes());
-    refused(run(invalid.as_bytes()), "line 2");
+    refused(run(invalid.as_bytes()), "R_SOURCE");
     refused(save(b"changed", &saved), "safe save refused");
     assert_eq!(fs::read(&saved).unwrap(), invalid.as_bytes());
     refused(save(b"no extension", &root.join("bad.ruaw")), "new .m path");

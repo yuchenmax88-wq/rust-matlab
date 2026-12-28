@@ -206,12 +206,21 @@ internal sealed partial class Workbench
             object details;
             if(map.TryGetValue("message",out details)&&details is string)
                 throw new InvalidDataException((string)details);
+            object code, start, end;
+            if(map.TryGetValue("code",out code)&&code is string)
+            {
+                map.TryGetValue("start",out start);
+                map.TryGetValue("end",out end);
+                throw new InvalidDataException("Typed calculation: "+code+" (source bytes "+start+"–"+end+").");
+            }
             throw new InvalidDataException("The script engine did not finish; no partial variables were applied.");
         }
-        object schema,status,layout,variables;
-        if(!map.TryGetValue("schema",out schema)||!(schema is int)||((int)schema!=1&&(int)schema!=2)||
+        object schema,status,layout,variables,scope,profile;
+        if(!map.TryGetValue("schema",out schema)||!(schema is int)||(int)schema!=3||
             !map.TryGetValue("status",out status)||!Object.Equals(status,"computed")||
-            !map.TryGetValue("layout",out layout)||!Object.Equals(layout,"row-major")||
+            !map.TryGetValue("layout",out layout)||!Object.Equals(layout,"column-major")||
+            !map.TryGetValue("scope",out scope)||!Object.Equals(scope,"typed-calc-v1")||
+            !map.TryGetValue("profile",out profile)||!Object.Equals(profile,"ordinary-f64-v1")||
             !map.TryGetValue("variables",out variables)||!(variables is IDictionary<string,object>))
             throw new InvalidDataException("Unexpected script result. Use the matching Workbench and CLI.");
     }

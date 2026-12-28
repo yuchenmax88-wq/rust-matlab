@@ -77,14 +77,6 @@ pub(crate) fn evaluate_script(mut workspace: Workspace, source: &str) -> Result<
     workspace.eval(source)?;
     Ok(workspace)
 }
-pub fn calc(args: &[OsString]) -> Result<u8> {
-    if !(2..=4).contains(&args.len()) {
-        return Err("calc SCRIPT.m [NEW_DIRECTORY [INPUT.csv]]".into());
-    }
-    let w = script(Path::new(&args[1]), args.get(3))?;
-    export(&w, args.get(2))
-}
-
 pub fn resume(args: &[OsString]) -> Result<u8> {
     if !(2..=4).contains(&args.len()) {
         return Err("resume FILE [SCRIPT [NEW_DIRECTORY]]".into());

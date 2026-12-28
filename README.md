@@ -25,12 +25,15 @@
 
 > **Development reset: current main is the only development target.** The old RC is historical and no longer maintained or targeted for compatibility. Numveris (数理求真) is a working name; the formal rename waits for full foundation acceptance. Repository and executable names remain unchanged. See the [current single-engine decision](docs/NUMVERIS-SINGLE-ENGINE-DECISION.md).
 
+> **Development script entrypoint changed:** `ruat calc` now uses the primary ordinary-F64 typed runtime (schema 3, native sparse input optional), with no old Workspace fallback. Old calc positional export/CSV and legacy language syntax are intentionally unsupported here. See [typed calculation](docs/TYPED-CALC.md) for the current scope and remaining migration boundaries.
+
 ## Development snapshot · 2026-12-28
 
 | Track | Verified status |
 | --- | --- |
 | Historical prerelease (unsupported) | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1), a historical prerelease, not maintained or a current compatibility target. |
 | Last fully qualified GitHub checkpoint | [`ad266d4`](https://github.com/yuchenmax88-wq/rust-matlab/commit/ad266d4637a1f597aeb8c4665c48415bf7f4ae74): native U64, canonical CSC and generic SpMV; standard and opt-in Linux/Windows CI green; RC unchanged. |
+| **Current primary typed calc and workbench** | Default CLI + workbench script entry share the ordinary F64 typed runtime, no old fallback. 56 independent optimized cases; current Linux default811/0/2; full language and scalable context migration incomplete. [Scope](docs/TYPED-CALC.md) |
 | **Reusable native sparse LLᵀ solve** | NV-A04-SPARSE-01c official numerical 62/62 and resource 4/4; two actual 100,000-order diagonal single RHS solves, 7.25 MiB logical peak. Experimental native SPD only. [Scope, proof and API](docs/NV-A04-SPARSE-01C-SOLVE.md) |
 | **Generic CSC sparse matrix–vector calculation** | NV-RES-01b.1: real 1M/10M-order canonical sparse A=2I with nonconstant x on generic path, all output bits exact/residual0. 10M logical peak400 MB, kernel461.538ms; arbitrary non-diagonal verified. Not a linear solve or MATLAB comparison. [Evidence](docs/NV-RES-01B1-NATIVE-CSC-SPMV.md) |
 | **Real scalable native F64 calculation** | NV-RES-01b.0a: actual 1M and 10M nonconstant native F64 elements, independent streaming exact bits/residual zero; 10M logical peak160MB, actual scale35.141ms in supervised cloud run. Not MATLAB parity or sparse-system scale. [Evidence](docs/NV-RES-01B0A-NATIVE-F64.md) |
@@ -177,8 +180,8 @@ Open `target/RUAT.html`. The built file can be used offline.
 ### 3. Try two reproducible examples
 
 ```sh
-# Complex RC frequency response and its workspace variables
-./target/release/ruat calc examples/frequency.m
+# Typed dense calculation, selected result Y
+./target/release/ruat calc examples/typed-calc.rscript --result Y
 
 # Run a packaged RC project with its engineering checks
 ./target/release/ruat project projects/filter.ruat

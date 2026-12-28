@@ -31,7 +31,16 @@ assert.equal(real.toString(),'-1,-1\n');assert.ok(snap.toString().includes('-0.0
 writeFileSync(path.join(dir,'direct.m'),'phase=angle(Z);\n');
 writeFileSync(path.join(dir,'from_csv.m'),'phase=angle(complex([-1,-1],data));\n');
 const direct=run(['resume','workspace.ruws','direct.m']).variables.phase.data.map(bits);
-const fromCsv=run(['calc','from_csv.m','reopened','Z_imag.csv']).variables.phase.data.map(bits);
+// Current primary calc uses a different typed VM. Reopen the downloaded
+// single CSV row through the historical workspace carrier for this legacy
+// offline comparison, preserving the original decimal words including -0.
+let fromCsv;
+if(phase==='old') fromCsv=run(['calc','from_csv.m','reopened','Z_imag.csv']).variables.phase.data.map(bits);
+else {
+ const raw=imag.toString().trimEnd();
+ writeFileSync(path.join(dir,'csv-input.ruws'),'ruat-workspace 1\nvar\tdata\t1\t2\t'+raw+'\n');
+ fromCsv=run(['resume','csv-input.ruws','from_csv.m']).variables.phase.data.map(bits);
+}
 const recorded=JSON.parse(json).workspace.variables,fromJson=recorded.Z.imag.map(bits);
 assert.deepEqual(direct,[bits(-Math.PI),bits(Math.PI)]);assert.equal(counts.net,0);assert.equal(counts.dl,5);
 const result={DOM:'simulated anchors/table/controls; actual Node URL/Blob and bytes written only to test directory',old_native_cli:legacy.split(path.sep).at(-1),source_bits:['8000000000000000','0000000000000000'],raw_real_csv:im.toString(),raw_imag_csv:imag.toString(),direct_phase_bits:direct,csv_phase_bits:fromCsv,json_imag_bits:fromJson,counts};
