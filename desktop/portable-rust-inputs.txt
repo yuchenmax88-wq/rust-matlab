@@ -80,6 +80,7 @@ src/matrix/f3_backend.rs
 src/matrix/f3_ordinary.rs
 src/matrix/factor_native.rs
 src/matrix/factor_v1.rs
+src/matrix/factor_v1/resource_regression_tests.rs
 src/matrix/guarded.rs
 src/matrix/projection.rs
 src/matrix/qr_v1.rs
@@ -142,6 +143,8 @@ src/runtime_foundation/views_runtime/host/condition_v1/resource_regression_tests
 src/runtime_foundation/views_runtime/host/decomposition_v1.rs
 src/runtime_foundation/views_runtime/host/factor_native.rs
 src/runtime_foundation/views_runtime/host/factor_v1.rs
+src/runtime_foundation/views_runtime/host/factor_v1/normalized_lu_public.rs
+src/runtime_foundation/views_runtime/host/factor_v1/normalized_lu_public_table.inc.rs
 src/runtime_foundation/views_runtime/host/factor_v1/public-table.inc.rs
 src/runtime_foundation/views_runtime/host/factor_v1/tests.rs
 src/runtime_foundation/views_runtime/host/functions.rs

@@ -879,7 +879,7 @@ impl Packed {
             && self.eps == 16.0 * f64::EPSILON * self.n as f64
     }
 }
-pub(crate) fn solve_kernel(
+#[rustfmt::skip] pub(crate) fn solve_kernel(
     f: &Packed,
     b: &Affine<'_>,
     q: &LuSolveQuoteV1,
@@ -922,103 +922,103 @@ pub(crate) fn solve_kernel(
     }
     for j in 0..p {
         let col = &mut x[j * n..(j + 1) * n];
-        for k in 0..n {
-            c.poll(
-                ForwardPivot,
-                Coords {
-                    rhs_col: Some(j as u64),
-                    pivot: Some(k as u64),
-                    ..Coords::default()
-                },
-                poll,
-            )?;
-            let pi = f.pivots[k];
-            if pi < k as u64 || pi >= n as u64 {
-                return Err(c.error(
-                    "R_A04_FACTOR_IDENTITY",
-                    ForwardPivot,
-                    rhs(k, j, Some(k), None),
-                    None,
-                    None,
-                ));
-            }
-            let pi = pi as usize;
-            if pi != k {
-                col.swap(k, pi);
-                c.s().forward_row_swaps += 1;
-            }
-            for i in k + 1..n {
-                let pos = rhs(i, j, Some(k), None);
-                c.s().forward_products += 1;
-                let z = finite(
-                    f.words[i * n + k] * col[k],
-                    c,
-                    ForwardPivot,
-                    pos,
-                    "rhs_product",
-                    "R_A04_FORWARD_NONFINITE",
-                )?;
-                c.s().forward_subtractions += 1;
-                col[i] = finite(
-                    col[i] - z,
-                    c,
-                    ForwardPivot,
-                    pos,
-                    "rhs_subtract",
-                    "R_A04_FORWARD_NONFINITE",
-                )?;
-            }
-            c.s().forward_pivots_completed += 1;
-        }
+        self::apply_lu_forward!(n,j,c,poll,i,k,pi,
+
+
+
+
+
+
+
+
+
+                     f.pivots[k],
+
+
+
+
+
+
+
+
+
+
+
+                col.swap(k, pi),
+
+
+
+
+
+
+                    f.words[i * n + k] , col[k],
+
+
+
+
+
+
+
+                col[i],
+                    col[i],
+
+
+
+
+
+
+
+
+        );
     }
     // All forward passes complete before any back substitution.
     for j in 0..p {
         let col = &mut x[j * n..(j + 1) * n];
-        for i in (0..n).rev() {
-            let pos = rhs(i, j, None, None);
-            c.poll(BackRow, pos, poll)?;
-            let mut z = -0.0_f64;
-            for k in i + 1..n {
-                let term = rhs(i, j, None, Some(k));
-                c.s().back_products += 1;
-                let product = finite(
-                    f.words[i * n + k] * col[k],
-                    c,
-                    BackRow,
-                    term,
-                    "back_product",
-                    "R_A04_BACK_NONFINITE",
-                )?;
-                c.s().back_adds += 1;
-                z = finite(
-                    z + product,
-                    c,
-                    BackRow,
-                    term,
-                    "back_sum",
-                    "R_A04_BACK_NONFINITE",
-                )?;
-            }
-            c.s().back_numerator_subtractions += 1;
-            let num = finite(
-                col[i] - z,
-                c,
-                BackRow,
-                pos,
-                "back_numerator",
-                "R_A04_BACK_NONFINITE",
-            )?;
-            c.s().back_divisions += 1;
-            col[i] = finite(
-                num / f.words[i * n + i],
-                c,
-                BackRow,
-                pos,
-                "back_divide",
-                "R_A04_BACK_NONFINITE",
-            )?;
-            c.s().back_rows_completed += 1;
-        }
+        self::apply_lu_back!(n,j,c,poll,i,k,
+
+
+
+
+
+
+
+                    f.words[i * n + k] , col[k],
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                col[i],
+
+
+
+
+
+
+
+            col[i],
+                      f.words[i * n + i],
+
+
+
+
+
+
+
+        );
     }
     if x.len() != n * p || x.capacity() as u64 * 8 != q.output_bytes {
         return Err(c.error("R_A04_CAPACITY", BeforeAdopt, Coords::default(), None, None));
@@ -1118,3 +1118,700 @@ fn normalized(
         c.error(code, phase, coords, Some("divide_scale"), Some(bits))
     })
 }
+
+// Shared LU arithmetic/guards; the call sites supply only storage accesses.
+macro_rules! apply_lu_forward {
+    ($n:ident, $j:ident, $c:ident, $poll:ident, $i:ident, $k:ident, $pi:ident, $pivot_operand:expr, $swap_operand:expr, $factor_term:expr, $rhs_term:expr, $target_operand:expr, $value_operand:expr,) => {{
+        for $k in 0..$n {
+            $c.poll(
+                ForwardPivot,
+                Coords {
+                    rhs_col: Some($j as u64),
+                    pivot: Some($k as u64),
+                    ..Coords::default()
+                },
+                $poll,
+            )?;
+            let $pi = $pivot_operand;
+            if $pi < $k as u64 || $pi >= $n as u64 {
+                return Err($c.error(
+                    "R_A04_FACTOR_IDENTITY",
+                    ForwardPivot,
+                    rhs($k, $j, Some($k), None),
+                    None,
+                    None,
+                ));
+            }
+            let $pi = $pi as usize;
+            if $pi != $k {
+                $swap_operand;
+                $c.s().forward_row_swaps += 1;
+            }
+            for $i in $k + 1..$n {
+                let pos = rhs($i, $j, Some($k), None);
+                $c.s().forward_products += 1;
+                let z = finite(
+                    $factor_term * $rhs_term,
+                    $c,
+                    ForwardPivot,
+                    pos,
+                    "rhs_product",
+                    "R_A04_FORWARD_NONFINITE",
+                )?;
+                $c.s().forward_subtractions += 1;
+                $target_operand = finite(
+                    $value_operand - z,
+                    $c,
+                    ForwardPivot,
+                    pos,
+                    "rhs_subtract",
+                    "R_A04_FORWARD_NONFINITE",
+                )?;
+            }
+            $c.s().forward_pivots_completed += 1;
+        }
+    }};
+}
+use apply_lu_forward;
+
+macro_rules! apply_lu_back {
+    ($n:ident, $j:ident, $c:ident, $poll:ident, $i:ident, $k:ident, $factor_term:expr, $rhs_term:expr, $value_operand:expr, $target_operand:expr, $diagonal_operand:expr,) => {{
+        for $i in (0..$n).rev() {
+            let pos = rhs($i, $j, None, None);
+            $c.poll(BackRow, pos, $poll)?;
+            let mut z = -0.0_f64;
+            for $k in $i + 1..$n {
+                let term = rhs($i, $j, None, Some($k));
+                $c.s().back_products += 1;
+                let product = finite(
+                    $factor_term * $rhs_term,
+                    $c,
+                    BackRow,
+                    term,
+                    "back_product",
+                    "R_A04_BACK_NONFINITE",
+                )?;
+                $c.s().back_adds += 1;
+                z = finite(
+                    z + product,
+                    $c,
+                    BackRow,
+                    term,
+                    "back_sum",
+                    "R_A04_BACK_NONFINITE",
+                )?;
+            }
+            $c.s().back_numerator_subtractions += 1;
+            let num = finite(
+                $value_operand - z,
+                $c,
+                BackRow,
+                pos,
+                "back_numerator",
+                "R_A04_BACK_NONFINITE",
+            )?;
+            $c.s().back_divisions += 1;
+            $target_operand = finite(
+                num / $diagonal_operand,
+                $c,
+                BackRow,
+                pos,
+                "back_divide",
+                "R_A04_BACK_NONFINITE",
+            )?;
+            $c.s().back_rows_completed += 1;
+        }
+    }};
+}
+use apply_lu_back;
+
+#[cfg(feature = "runtime-condition-experimental")]
+#[allow(dead_code)]
+mod normalized_lu_column {
+    use super::*;
+    use LuTransposePhaseV1 as T;
+    use NormalizedLuBoundaryPhaseV1 as B;
+    use NormalizedLuColumnEventV1 as E;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum NormalizedLuDirectionV1 {
+        Inverse,
+        TransposeInverse,
+    }
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum NormalizedLuBoundaryPhaseV1 {
+        Entry,
+        Admission,
+        Admitted,
+        InputChunk,
+        BeforeBody,
+    }
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum LuTransposePhaseV1 {
+        UpperTransposeRow,
+        ReverseHistoryPivot,
+    }
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum NormalizedLuColumnEventV1 {
+        Entry,
+        Admitted,
+        InputChunk {
+            start: u64,
+        },
+        BeforeBody,
+        InverseBody {
+            phase: LuPhaseV1,
+            coords: Coords,
+        },
+        TransposeBody {
+            phase: LuTransposePhaseV1,
+            coords: Coords,
+        },
+    }
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub(crate) struct NormalizedLuColumnProgressV1 {
+        pub checked_words: u64,
+        pub boundary_polls: u64,
+    }
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub(crate) struct LuTransposeCountsV1 {
+        pub upper_products: u64,
+        pub upper_adds: u64,
+        pub upper_numerator_subtractions: u64,
+        pub upper_divisions: u64,
+        pub upper_rows_completed: u64,
+        pub reverse_pivot_reads: u64,
+        pub history_products: u64,
+        pub history_subtractions: u64,
+        pub reverse_row_swaps: u64,
+        pub reverse_pivots_completed: u64,
+        pub polls: u64,
+    }
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) struct LuTransposeErrorV1 {
+        pub code: &'static str,
+        pub phase: LuTransposePhaseV1,
+        pub row: Option<u64>,
+        pub pivot: Option<u64>,
+        pub rhs_col: Option<u64>,
+        pub term: Option<u64>,
+        pub operation: Option<&'static str>,
+        pub raw_word: Option<u64>,
+        pub counts_prefix: LuTransposeCountsV1,
+    }
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) struct NormalizedLuBoundaryErrorV1 {
+        pub direction: NormalizedLuDirectionV1,
+        pub code: &'static str,
+        pub phase: NormalizedLuBoundaryPhaseV1,
+        pub word: Option<u64>,
+        pub raw_word: Option<u64>,
+        pub need: Option<u64>,
+        pub cap: Option<u64>,
+        pub progress: NormalizedLuColumnProgressV1,
+    }
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[allow(clippy::large_enum_variant)]
+    pub(crate) enum NormalizedLuColumnErrorV1 {
+        Boundary(NormalizedLuBoundaryErrorV1),
+        InverseBody {
+            error: LuErrorV1,
+            progress: NormalizedLuColumnProgressV1,
+        },
+        TransposeBody {
+            error: LuTransposeErrorV1,
+            progress: NormalizedLuColumnProgressV1,
+        },
+    }
+    impl From<NormalizedLuBoundaryErrorV1> for NormalizedLuColumnErrorV1 {
+        fn from(value: NormalizedLuBoundaryErrorV1) -> Self {
+            Self::Boundary(value)
+        }
+    }
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum NormalizedLuBodyCountsV1 {
+        Inverse(LuSolveCountsV1),
+        TransposeInverse(LuTransposeCountsV1),
+    }
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) struct NormalizedLuColumnQuoteV1 {
+        pub direction: NormalizedLuDirectionV1,
+        pub n: u64,
+        pub pivot_metadata: u64,
+        pub swap_max: u64,
+        pub history_math: u64,
+        pub history_access: u64,
+        pub upper_dot_math: u64,
+        pub upper_dot_access: u64,
+        pub upper_cell_math: u64,
+        pub upper_cell_access: u64,
+        pub index_setup: u64,
+        pub body_poll: u64,
+        pub finite_check: u64,
+        pub boundary_poll: u64,
+        pub metadata: u64,
+        pub work: u64,
+    }
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) struct NormalizedLuColumnReceiptV1 {
+        pub direction: NormalizedLuDirectionV1,
+        pub reserved_work: u64,
+        pub progress: NormalizedLuColumnProgressV1,
+        pub body_counts: NormalizedLuBodyCountsV1,
+    }
+
+    // Logical active metadata roles only; no native stack/RSS measurement.
+    const _: () = assert!(
+        std::mem::size_of::<NormalizedLuColumnQuoteV1>()
+            + std::mem::size_of::<Context>()
+            + std::mem::size_of::<LuTransposeCountsV1>()
+            + std::mem::size_of::<NormalizedLuColumnEventV1>()
+            + std::mem::size_of::<NormalizedLuColumnErrorV1>()
+            + std::mem::size_of::<NormalizedLuBoundaryErrorV1>()
+            + std::mem::size_of::<NormalizedLuColumnProgressV1>()
+            + std::mem::size_of::<NormalizedLuColumnReceiptV1>()
+            + std::mem::size_of::<Coords>()
+            + 256
+            <= 2048
+    );
+
+    type BoundaryResult<T> = Result<T, NormalizedLuBoundaryErrorV1>;
+    fn boundary(
+        direction: NormalizedLuDirectionV1,
+        code: &'static str,
+        phase: B,
+        progress: NormalizedLuColumnProgressV1,
+    ) -> NormalizedLuBoundaryErrorV1 {
+        NormalizedLuBoundaryErrorV1 {
+            direction,
+            code,
+            phase,
+            word: None,
+            raw_word: None,
+            need: None,
+            cap: None,
+            progress,
+        }
+    }
+    fn order(
+        f: &Packed,
+        direction: NormalizedLuDirectionV1,
+        progress: NormalizedLuColumnProgressV1,
+    ) -> BoundaryResult<u64> {
+        let error = |code| boundary(direction, code, B::Admission, progress);
+        if !f.identity_ok() {
+            return Err(error("R_A04_LU_NORMALIZED_IDENTITY"));
+        }
+        let n = u64::try_from(f.n).map_err(|_| error("R_A04_LU_NORMALIZED_RESOURCE_OVERFLOW"))?;
+        let square = n
+            .checked_mul(n)
+            .ok_or_else(|| error("R_A04_LU_NORMALIZED_RESOURCE_OVERFLOW"))?;
+        if square > 100_000 {
+            return Err(error("R_A04_LU_NORMALIZED_SHAPE"));
+        }
+        Ok(n)
+    }
+    fn quote_for_n(
+        n: u64,
+        direction: NormalizedLuDirectionV1,
+        progress: NormalizedLuColumnProgressV1,
+    ) -> BoundaryResult<NormalizedLuColumnQuoteV1> {
+        let overflow = || {
+            boundary(
+                direction,
+                "R_A04_LU_NORMALIZED_RESOURCE_OVERFLOW",
+                B::Admission,
+                progress,
+            )
+        };
+        let mul = |a: u64, b: u64| a.checked_mul(b).ok_or_else(overflow);
+        let add = |a: u64, b: u64| a.checked_add(b).ok_or_else(overflow);
+        let q = mul(n, n.checked_sub(1).ok_or_else(overflow)?)? / 2;
+        let chunks = add(n, 255)? / 256;
+        let mut quote = NormalizedLuColumnQuoteV1 {
+            direction,
+            n,
+            pivot_metadata: mul(8, n)?,
+            swap_max: mul(3, n)?,
+            history_math: mul(4, q)?,
+            history_access: mul(12, q)?,
+            upper_dot_math: mul(4, q)?,
+            upper_dot_access: mul(12, q)?,
+            upper_cell_math: mul(4, n)?,
+            upper_cell_access: mul(12, n)?,
+            index_setup: mul(8, n)?,
+            body_poll: mul(2, n)?,
+            finite_check: n,
+            boundary_poll: add(chunks, 3)?,
+            metadata: add(1024, mul(64, n)?)?,
+            work: 0,
+        };
+        for group in [
+            quote.pivot_metadata,
+            quote.swap_max,
+            quote.history_math,
+            quote.history_access,
+            quote.upper_dot_math,
+            quote.upper_dot_access,
+            quote.upper_cell_math,
+            quote.upper_cell_access,
+            quote.index_setup,
+            quote.body_poll,
+            quote.finite_check,
+            quote.boundary_poll,
+            quote.metadata,
+        ] {
+            quote.work = add(quote.work, group)?;
+        }
+        if quote.work > MAX_WORK {
+            return Err(NormalizedLuBoundaryErrorV1 {
+                need: Some(quote.work),
+                cap: Some(MAX_WORK),
+                ..boundary(
+                    direction,
+                    "R_A04_LU_NORMALIZED_WORK_LIMIT",
+                    B::Admission,
+                    progress,
+                )
+            });
+        }
+        Ok(quote)
+    }
+    pub(crate) fn normalized_lu_column_price(
+        f: &Packed,
+        direction: NormalizedLuDirectionV1,
+    ) -> BoundaryResult<NormalizedLuColumnQuoteV1> {
+        let progress = NormalizedLuColumnProgressV1::default();
+        quote_for_n(order(f, direction, progress)?, direction, progress)
+    }
+    fn poll_boundary(
+        direction: NormalizedLuDirectionV1,
+        event: E,
+        phase: B,
+        word: Option<u64>,
+        progress: &mut NormalizedLuColumnProgressV1,
+        poll: &mut impl FnMut(E) -> bool,
+    ) -> BoundaryResult<()> {
+        progress.boundary_polls += 1;
+        if poll(event) {
+            return Err(NormalizedLuBoundaryErrorV1 {
+                word,
+                ..boundary(direction, "R_CANCELLED", phase, *progress)
+            });
+        }
+        Ok(())
+    }
+    fn trans_error(
+        code: &'static str,
+        phase: T,
+        coords: Coords,
+        operation: Option<&'static str>,
+        raw_word: Option<u64>,
+        counts_prefix: LuTransposeCountsV1,
+    ) -> LuTransposeErrorV1 {
+        LuTransposeErrorV1 {
+            code,
+            phase,
+            row: coords.row,
+            pivot: coords.pivot,
+            rhs_col: coords.rhs_col,
+            term: coords.term,
+            operation,
+            raw_word,
+            counts_prefix,
+        }
+    }
+    fn trans_finite(
+        value: f64,
+        phase: T,
+        coords: Coords,
+        operation: &'static str,
+        counts: LuTransposeCountsV1,
+    ) -> Result<f64, LuTransposeErrorV1> {
+        if value.is_finite() {
+            Ok(value)
+        } else {
+            let code = match phase {
+                T::UpperTransposeRow => "R_A04_LU_TRANSPOSE_UPPER_NONFINITE",
+                T::ReverseHistoryPivot => "R_A04_LU_TRANSPOSE_HISTORY_NONFINITE",
+            };
+            Err(trans_error(
+                code,
+                phase,
+                coords,
+                Some(operation),
+                Some(value.to_bits()),
+                counts,
+            ))
+        }
+    }
+    #[allow(clippy::needless_range_loop)] // historical scratch order is an explicit contract
+    fn transpose(
+        f: &Packed,
+        col: &mut [f64],
+        poll: &mut impl FnMut(E) -> bool,
+    ) -> Result<LuTransposeCountsV1, LuTransposeErrorV1> {
+        let mut c = LuTransposeCountsV1::default();
+        let n = f.n;
+        // Solve U^T in ascending row order; do not traverse the row-major U as U.
+        for i in 0..n {
+            let phase = T::UpperTransposeRow;
+            let row = Coords {
+                row: Some(i as u64),
+                rhs_col: Some(0),
+                ..Coords::default()
+            };
+            c.polls += 1;
+            if poll(E::TransposeBody { phase, coords: row }) {
+                return Err(trans_error("R_CANCELLED", phase, row, None, None, c));
+            }
+            let mut z = -0.0f64;
+            for k in 0..i {
+                let coords = Coords {
+                    term: Some(k as u64),
+                    ..row
+                };
+                c.upper_products += 1;
+                let p = trans_finite(
+                    f.words[k * n + i] * col[k],
+                    phase,
+                    coords,
+                    "transpose_upper_product",
+                    c,
+                )?;
+                c.upper_adds += 1;
+                z = trans_finite(z + p, phase, coords, "transpose_upper_sum", c)?;
+            }
+            c.upper_numerator_subtractions += 1;
+            let numerator = trans_finite(col[i] - z, phase, row, "transpose_upper_numerator", c)?;
+            c.upper_divisions += 1;
+            let value = trans_finite(
+                numerator / f.words[i * n + i],
+                phase,
+                row,
+                "transpose_upper_divide",
+                c,
+            )?;
+            col[i] = value;
+            c.upper_rows_completed += 1;
+        }
+        // Reverse historical E_k^T then S_k, not a conventional L^T gather
+        // on factors whose earlier multiplier columns were never swapped.
+        for k in (0..n).rev() {
+            let phase = T::ReverseHistoryPivot;
+            let pivot = Coords {
+                pivot: Some(k as u64),
+                rhs_col: Some(0),
+                ..Coords::default()
+            };
+            c.polls += 1;
+            if poll(E::TransposeBody {
+                phase,
+                coords: pivot,
+            }) {
+                return Err(trans_error("R_CANCELLED", phase, pivot, None, None, c));
+            }
+            let row = Coords {
+                row: Some(k as u64),
+                ..pivot
+            };
+            c.reverse_pivot_reads += 1;
+            let raw = f.pivots[k];
+            if raw < k as u64 || raw >= n as u64 {
+                return Err(trans_error(
+                    "R_A04_FACTOR_IDENTITY",
+                    phase,
+                    row,
+                    None,
+                    None,
+                    c,
+                ));
+            }
+            let p = raw as usize;
+            for i in k + 1..n {
+                let coords = Coords {
+                    term: Some(i as u64),
+                    ..row
+                };
+                c.history_products += 1;
+                let term = trans_finite(
+                    f.words[i * n + k] * col[i],
+                    phase,
+                    coords,
+                    "transpose_history_product",
+                    c,
+                )?;
+                c.history_subtractions += 1;
+                let value = trans_finite(
+                    col[k] - term,
+                    phase,
+                    coords,
+                    "transpose_history_subtract",
+                    c,
+                )?;
+                col[k] = value;
+            }
+            if p != k {
+                col.swap(k, p);
+                c.reverse_row_swaps += 1;
+            }
+            c.reverse_pivots_completed += 1;
+        }
+        Ok(c)
+    }
+
+    pub(crate) fn apply_normalized_lu_column(
+        f: &Packed,
+        direction: NormalizedLuDirectionV1,
+        col: &mut [f64],
+        work_cap: u64,
+        poll: &mut impl FnMut(E) -> bool,
+    ) -> Result<NormalizedLuColumnReceiptV1, NormalizedLuColumnErrorV1> {
+        let mut progress = NormalizedLuColumnProgressV1::default();
+        poll_boundary(direction, E::Entry, B::Entry, None, &mut progress, poll)?;
+        let n = order(f, direction, progress)?;
+        if col.len() != f.n {
+            return Err(boundary(
+                direction,
+                "R_A04_LU_NORMALIZED_SHAPE",
+                B::Admission,
+                progress,
+            )
+            .into());
+        }
+        if work_cap > MAX_WORK {
+            return Err(NormalizedLuBoundaryErrorV1 {
+                need: Some(work_cap),
+                cap: Some(MAX_WORK),
+                ..boundary(
+                    direction,
+                    "R_A04_LU_NORMALIZED_WORK_CAPABILITY",
+                    B::Admission,
+                    progress,
+                )
+            }
+            .into());
+        }
+        let quote = quote_for_n(n, direction, progress)?;
+        if quote.work > work_cap {
+            return Err(NormalizedLuBoundaryErrorV1 {
+                need: Some(quote.work),
+                cap: Some(work_cap),
+                ..boundary(
+                    direction,
+                    "R_A04_LU_NORMALIZED_WORK_LIMIT",
+                    B::Admission,
+                    progress,
+                )
+            }
+            .into());
+        }
+        poll_boundary(
+            direction,
+            E::Admitted,
+            B::Admitted,
+            None,
+            &mut progress,
+            poll,
+        )?;
+        // No mutated scratch word before the entire finite scan and boundary.
+        for (chunk, words) in col.chunks(256).enumerate() {
+            let start = (chunk * 256) as u64;
+            poll_boundary(
+                direction,
+                E::InputChunk { start },
+                B::InputChunk,
+                Some(start),
+                &mut progress,
+                poll,
+            )?;
+            for &word in words {
+                let index = progress.checked_words;
+                progress.checked_words += 1;
+                if !word.is_finite() {
+                    return Err(NormalizedLuBoundaryErrorV1 {
+                        word: Some(index),
+                        raw_word: Some(word.to_bits()),
+                        ..boundary(
+                            direction,
+                            "R_A04_LU_NORMALIZED_INPUT_NONFINITE",
+                            B::InputChunk,
+                            progress,
+                        )
+                    }
+                    .into());
+                }
+            }
+        }
+        poll_boundary(
+            direction,
+            E::BeforeBody,
+            B::BeforeBody,
+            None,
+            &mut progress,
+            poll,
+        )?;
+        let body_counts = match direction {
+            NormalizedLuDirectionV1::Inverse => {
+                let mut context = Context::new(LuStageV1::Solve);
+                let native = (|| -> L<()> {
+                    use LuPhaseV1::*;
+                    let n = f.n;
+                    let j = 0usize;
+                    let c = &mut context;
+                    let poll = &mut |phase, coords| poll(E::InverseBody { phase, coords });
+                    super::apply_lu_forward!(
+                        n,
+                        j,
+                        c,
+                        poll,
+                        i,
+                        k,
+                        pi,
+                        f.pivots[k],
+                        col.swap(k, pi),
+                        f.words[i * n + k],
+                        col[k],
+                        col[i],
+                        col[i],
+                    );
+                    super::apply_lu_back!(
+                        n,
+                        j,
+                        c,
+                        poll,
+                        i,
+                        k,
+                        f.words[i * n + k],
+                        col[k],
+                        col[i],
+                        col[i],
+                        f.words[i * n + i],
+                    );
+                    Ok(())
+                })();
+                native
+                    .map_err(|error| NormalizedLuColumnErrorV1::InverseBody { error, progress })?;
+                NormalizedLuBodyCountsV1::Inverse(*context.s())
+            }
+            NormalizedLuDirectionV1::TransposeInverse => {
+                NormalizedLuBodyCountsV1::TransposeInverse(transpose(f, col, poll).map_err(
+                    |error| NormalizedLuColumnErrorV1::TransposeBody { error, progress },
+                )?)
+            }
+        };
+        Ok(NormalizedLuColumnReceiptV1 {
+            direction,
+            reserved_work: quote.work,
+            progress,
+            body_counts,
+        })
+    }
+}
+
+#[cfg(feature = "runtime-condition-experimental")]
+#[allow(unused_imports)]
+pub(crate) use normalized_lu_column::*;
+
+#[cfg(all(test, feature = "runtime-condition-experimental"))]
+mod resource_regression_tests;

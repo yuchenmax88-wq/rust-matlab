@@ -30,7 +30,8 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 可下载版本 | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，预发行，不是正式版。 |
-| 最近完整 GitHub 验收点 | [`36c34ac`](https://github.com/yuchenmax88-wq/rust-matlab/commit/36c34ac3a1267477959880996337786a5df8f743)：共享归一化三角作用，Linux/Windows 24 项 CI 全通过。[默认 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52256181896) · [可选 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52256181837)。 |
+| 最近完整 GitHub 验收点 | [`09d1811`](https://github.com/yuchenmax88-wq/rust-matlab/commit/09d18114ce29ba1245cab3fbb2b0859e53a62fee)：原生 SPD 条件数启发式估计，Linux/Windows 24 项 CI 全通过。[默认 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52262057578) · [可选 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52262057574)。 |
+| **统一 LU 逆与转置逆作用** | A04-04c1 可选私有基础层：共用旧 LU 算术，正确逆序重放后缀主元历史实现转置逆。102 次独立操作、510 准入控制、859 次取消，旧多 RHS 与原始因子完全一致。[证据与范围](docs/NV-A04-04C1-LU-ACTIONS.md#中文说明)。不宣称已完成通用条件数。 |
 | **原生 SPD 一范数条件数启发式估计** | A04-04b 可选显式 Cholesky 复用、规格化大小及标量视图，不构造逆矩阵或回退。25 成功、3 数值拒绝、142 次内核探针、3693 次取消。[证据与范围](docs/NV-A04-04B-CONDITION.md#中文说明)。并非严格认证。 |
 | **共享归一化三角作用** | A04-04a 私有可选条件估计基础层：复用唯一 Cholesky 三角内核、调用者原地工作向量及显式有限性/资源准入。97 组探针、956 次取消、38 项边界，55 个旧原始文件及 286 条记录完全一致。[证据及复跑](docs/NV-A04-04A-NORMALIZED-CHOLESKY.md#中文说明)。 |
 | **统一显式分解调度** | A04-03b 可选强类型 Rust 主机接口：LU、CPQR、Cholesky 共用显式选择、资源准入、不可变因子及带类型输出，无自动回退或重复数值工作。Linux 851/0/2；45 组分解、79 次求解、408 条原始后端记录完全一致，151 次真实取消检查；Windows 850/0/2，22 项 CI 全通过。[证据及复跑](docs/NV-A04-03B-DISPATCH.md#中文说明)。 |
@@ -180,7 +181,7 @@ Windows 原生命令行为 `target\release\ruat.exe`。也可参照[公开 RLC �
 | --- | --- |
 | **公开 RC：Linux x86-64** | 默认 623 项通过、0 失败、2 忽略；49/49 独立数值验收。独立可选 MAT5 配置 627/0/2。原同机搬移调用通过，22 项固定 Node/WASM 检查通过。 |
 | **公开 RC：Windows x64** | 原 12 套原生便携测试通过；同一主机两次独立冷构建及 ZIP 组装逐字节一致。实际 5 V RC 工作流显示 501 个样点、5 ms 末值约 4.96631 V；工作台点值检查通过，固定参考未核验。 |
-| **RC 后最新已核验代码（2026-12-28）** | [`36c34ac`](https://github.com/yuchenmax88-wq/rust-matlab/commit/36c34ac3a1267477959880996337786a5df8f743)：共享归一化三角作用，Linux/Windows 24 项 CI 全通过。[历史 C7c 实测](docs/NV-A03E0C-C7C-SCALE-AND-REUSE.md#中文说明)仍限定原始源码。 |
+| **RC 后最新已核验代码（2026-12-28）** | [`09d1811`](https://github.com/yuchenmax88-wq/rust-matlab/commit/09d18114ce29ba1245cab3fbb2b0859e53a62fee)：原生 SPD 条件数启发式估计，Linux/Windows 24 项 CI 全通过。[历史 C7c 实测](docs/NV-A03E0C-C7C-SCALE-AND-REUSE.md#中文说明)仍限定原始源码。 |
 
 [发行证据](docs/RELEASE-1.0.0-rc.1.md) · [验收准则](docs/ACCEPTANCE.md) · [研发进度](docs/PROGRESS.md) · [RC 后开发](docs/POST_RC_DEVELOPMENT.md)
 

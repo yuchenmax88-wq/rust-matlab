@@ -372,3 +372,24 @@ fn input<'a>(
         })
     })
 }
+
+#[cfg(feature = "runtime-condition-experimental")]
+#[allow(dead_code)]
+impl DenseLuFactorV1 {
+    pub(crate) fn normalized_lu_column_price(
+        &self,
+        direction: backend::NormalizedLuDirectionV1,
+    ) -> Result<backend::NormalizedLuColumnQuoteV1, backend::NormalizedLuBoundaryErrorV1> {
+        backend::normalized_lu_column_price(&self.0.packed, direction)
+    }
+
+    pub(crate) fn apply_normalized_lu_column(
+        &self,
+        direction: backend::NormalizedLuDirectionV1,
+        col: &mut [f64],
+        work_cap: u64,
+        poll: &mut impl FnMut(backend::NormalizedLuColumnEventV1) -> bool,
+    ) -> Result<backend::NormalizedLuColumnReceiptV1, backend::NormalizedLuColumnErrorV1> {
+        backend::apply_normalized_lu_column(&self.0.packed, direction, col, work_cap, poll)
+    }
+}

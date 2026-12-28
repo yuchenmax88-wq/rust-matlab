@@ -397,6 +397,10 @@ jobs:
           python -I -B validation/runtime-condition-v1-oracle.py validation --table > condition-reference.inc.rs
           cmp condition-reference.inc.rs tests/fixtures/runtime_condition_v1_public_table.inc.rs
           cargo test --locked --offline --release --features runtime-condition-experimental --test runtime_condition_v1_public
+          python -I -B validation/runtime-normalized-lu-v1-prepare-table.py validation > normalized-lu-reference.inc.rs
+          cmp normalized-lu-reference.inc.rs src/runtime_foundation/views_runtime/host/factor_v1/normalized_lu_public_table.inc.rs
+          cargo test --locked --offline --release --features runtime-condition-experimental --lib normalized_lu_
+          cargo test --locked --offline --release --features runtime-condition-experimental --lib public_lu_normalized
           mkdir -p dispatch-reference
           python -I -B validation/runtime-dispatch-v1-reference.py --suite public > dispatch-reference/public.json
           python -I -B validation/runtime-dispatch-v1-reference.py --suite mirror > dispatch-reference/mirror.json

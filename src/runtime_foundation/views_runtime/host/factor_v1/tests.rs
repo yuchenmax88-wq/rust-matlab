@@ -636,3 +636,7 @@ fn a04_native_producer_factor_reused_in_previous_typed_consumer() {
         b.array_f64_span().unwrap()
     );
 }
+
+#[cfg(feature = "runtime-condition-experimental")]
+#[path = "normalized_lu_public.rs"]
+mod normalized_lu_public;
