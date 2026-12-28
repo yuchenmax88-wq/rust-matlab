@@ -2679,3 +2679,6 @@ pub mod decomposition_v1;
 
 #[cfg(feature = "runtime-sparse-symbolic-experimental")]
 pub mod sparse_symbolic_v1;
+
+#[cfg(feature = "runtime-sparse-llt-experimental")]
+pub mod sparse_llt_v1;

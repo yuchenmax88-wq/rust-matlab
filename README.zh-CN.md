@@ -30,7 +30,8 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 可下载版本 | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，预发行，不是正式版。 |
-| 最近完整验收的 GitHub 检查点 | [`ae4fa79`](https://github.com/yuchenmax88-wq/rust-matlab/commit/ae4fa79e5313cf02ae5986587310a70dcfde8982)：通用 LU 条件数启发式估计，26/26 Linux/Windows CI 全绿，RC 不变。 |
+| 最近完整验收的 GitHub 检查点 | [`8d09d8b`](https://github.com/yuchenmax88-wq/rust-matlab/commit/8d09d8b10a95339740c82f265793bf6aeb5af588)：统一 CSC 稀疏符号计划，28/28 Linux/Windows CI 全绿，RC 不变。 |
+| **可复用稀疏数值 LLᵀ 因子** | NV-A04-SPARSE-01b 正式优化独立验证 69 组（27 成功、42 正确拒绝），真实两组 10 万阶稀疏对角矩阵数值分解；峰值逻辑容量约 6.87 MiB。仅正定稀疏分解，后续多 RHS。[说明](docs/NV-A04-SPARSE-01B-LLT.md#中文说明) |
 | **可复用 CSC 稀疏符号计划** | NV-A04-SPARSE-01a 正式优化独立验证 91 组，真实两组 10 万阶稀疏对角矩阵符号分析，21,805,082 工作额度、自然顺序逻辑峰值 5.72 MiB；4/4 资源验证。仅结构，不是数值分解。[说明](docs/NV-A04-SPARSE-01A-SYMBOLIC.md#中文说明) |
 | **通用 LU 一范数条件数估计** | A04-04c2 与 SPD 共用同一估计算法，独立正式优化验收 28 个成功估计、4 个明确拒绝、133 次逆作用与 2,619 次取消；资源 4/4。启发式非证书，C2 已公开提交跨平台 CI 26/26。[说明](docs/NV-A04-04C2-LU-CONDITION.md#中文说明) |
 | **统一 LU 逆与转置逆作用** | A04-04c1 可选私有基础层：共用旧 LU 算术，正确逆序重放后缀主元历史实现转置逆。102 次独立操作、510 准入控制、859 次取消，旧多 RHS 与原始因子完全一致。[证据与范围](docs/NV-A04-04C1-LU-ACTIONS.md#中文说明)。不宣称已完成通用条件数。 |

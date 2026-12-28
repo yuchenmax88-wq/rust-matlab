@@ -677,3 +677,5 @@ A04-04c2：[共用普通 LU 一范数条件估计算法](NV-A04-04C2-LU-CONDITIO
 后续 [规范 CSC/符号/数值/多 RHS/主元 MNA 研究](REFERENCE-SPARSE-DIRECT.md#中文说明)，参考 faer、SciRS2/OxiBLAS 和 SuiteSparse，不直接引入依赖。
 
 NV-A04-SPARSE-01a：[统一 CSC 稀疏符号分析](NV-A04-SPARSE-01A-SYMBOLIC.md#中文说明) 已在独立优化验证中完成 10 万阶对角结构，下一步数值 LLᵀ，不等于已完成数值分解。
+
+NV-A04-SPARSE-01b：[统一数值稀疏 LLᵀ](NV-A04-SPARSE-01B-LLT.md#中文说明) 在真实十万阶对角因子上独立验证，严格原始结构重绑定及显式资源门禁；下一阶段可复用多 RHS 求解。

@@ -677,3 +677,5 @@ A04-04c2: [shared ordinary LU one-norm condition heuristic](NV-A04-04C2-LU-CONDI
 Next [canonical CSC / symbolic / numeric / multi-RHS / pivoted MNA research](REFERENCE-SPARSE-DIRECT.md) draws architecture lessons from faer, SciRS2/OxiBLAS and SuiteSparse without adopting dependencies.
 
 NV-A04-SPARSE-01a: [reusable canonical CSC symbolic plan](NV-A04-SPARSE-01A-SYMBOLIC.md) has independent optimized 100,000-order diagonal structural evidence. Numeric LLT remains a separate stage.
+
+NV-A04-SPARSE-01b: [one reusable numeric sparse LLᵀ factor](NV-A04-SPARSE-01B-LLT.md) has independently verified real 100,000-order diagonal factors, strict original pattern rebinding and explicit work admission. Multi-RHS solve remains separate.

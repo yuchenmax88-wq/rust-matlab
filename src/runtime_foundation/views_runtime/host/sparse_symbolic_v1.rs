@@ -1750,3 +1750,44 @@ mod public_tests;
 
 #[cfg(test)]
 mod resource_regression_tests;
+
+#[cfg(feature = "runtime-sparse-llt-experimental")]
+pub(super) struct NumericPlanBorrowV1<'a> {
+    pub desc: SymbolicPlanDescriptorV1,
+    pub source_ptr: &'a [u32],
+    pub source_rows: &'a [u32],
+    pub p: &'a [u32],
+    pub q: &'a [u32],
+    pub lptr: &'a [u32],
+    pub lrows: &'a [u32],
+    pub incident_ptr: &'a [u32],
+    pub incident_pairs: &'a [[u32; 2]],
+    pub capacity_bytes: [u64; 8],
+}
+#[cfg(feature = "runtime-sparse-llt-experimental")]
+impl SparseSymbolicPlanV1 {
+    pub(super) fn numeric_authority(&self) -> NumericPlanBorrowV1<'_> {
+        let p = &self.0;
+        NumericPlanBorrowV1 {
+            desc: p.desc,
+            source_ptr: &p.source_ptr,
+            source_rows: &p.source_rows,
+            p: &p.p,
+            q: &p.q,
+            lptr: &p.lptr,
+            lrows: &p.lrows,
+            incident_ptr: &p.incident_ptr,
+            incident_pairs: &p.incident_pairs,
+            capacity_bytes: [
+                p.source_ptr.capacity() as u64 * 4,
+                p.source_rows.capacity() as u64 * 4,
+                p.p.capacity() as u64 * 4,
+                p.q.capacity() as u64 * 4,
+                p.lptr.capacity() as u64 * 4,
+                p.lrows.capacity() as u64 * 4,
+                p.incident_ptr.capacity() as u64 * 4,
+                p.incident_pairs.capacity() as u64 * 8,
+            ],
+        }
+    }
+}

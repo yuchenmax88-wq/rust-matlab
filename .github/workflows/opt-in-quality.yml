@@ -480,3 +480,37 @@ jobs:
           cmp sparse-resource-reference.rs src/runtime_foundation/views_runtime/host/sparse_symbolic_v1/resource_regression_data.rs
           cargo test --locked --offline --release --features runtime-sparse-symbolic-experimental --lib public_tests::public_
           cargo test --locked --offline --release --features runtime-sparse-symbolic-experimental --lib sparse_resource_regression
+
+  sparse-llt-experimental:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            toolchain: stable-x86_64-unknown-linux-gnu
+          - os: windows-latest
+            toolchain: stable-x86_64-pc-windows-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+      CARGO_TARGET_DIR: target/sparse-llt-opt-in
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare Rust
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component rustfmt,clippy
+      - name: Native sparse numeric LLT factor and independent proof
+        shell: bash
+        run: |
+          rustc -Vv
+          rustc -Vv | tr -d '\r' | grep -Fx "host: ${RUSTUP_TOOLCHAIN#stable-}"
+          cargo clippy --locked --offline --features runtime-sparse-llt-experimental --all-targets -- -D warnings
+          cargo test --locked --offline --features runtime-sparse-llt-experimental
+          { printf '&[\n'; python -I -B validation/sparse-llt-reference/numeric-reference.py | python -I -B validation/sparse-llt-reference/render-public-test.py; printf ']\n'; } > sparse-llt-reference.rs
+          cmp sparse-llt-reference.rs src/runtime_foundation/views_runtime/host/sparse_llt_v1_public_table.rs
+          python -I -B validation/runtime-sparse-llt-v1-prepare-resource-table.py > sparse-llt-resource-reference.rs
+          cmp sparse-llt-resource-reference.rs src/runtime_foundation/views_runtime/host/sparse_llt_v1/resource_regression_data.rs
+          cargo test --locked --offline --release --features runtime-sparse-llt-experimental --lib public_tests::public_numerical_reference_cases
+          cargo test --locked --offline --release --features runtime-sparse-llt-experimental --lib llt_resource_public_
