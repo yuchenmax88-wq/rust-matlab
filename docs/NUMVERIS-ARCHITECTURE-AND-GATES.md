@@ -1,5 +1,7 @@
 # Numveris / RUAT · Architecture and engineering gates for full workflow replacement
 
+**Current controlling decision · 2026-12-28 23:04 China time.** The historical release is abandoned as a support and compatibility target. The [single-engine replacement decision](NUMVERIS-SINGLE-ENGINE-DECISION.md) supersedes the older baseline instructions below about preserving legacy APIs, exact artifacts, tariffs, polling counts, or old behavior merely for compatibility. The current typed runtime, exposed through the real user entry points, efficient ordinary arithmetic as default, optional certified profiles, actual resource admission and one model/GUI protocol are targets, not claims of complete implementation. Historical evidence remains relevant only for mathematical, semantic and safety invariants that apply to the new architecture.
+
 **2026-12-28 scale architecture update.** [Hardware-adaptive resource and scale architecture](NUMVERIS-ADAPTIVE-RESOURCE-ARCHITECTURE.md) is the follow-on design for removing arbitrary historical size ceilings without weakening prior numerical and resource contracts.
 
 English | [简体中文](NUMVERIS-ARCHITECTURE-AND-GATES.zh-CN.md)

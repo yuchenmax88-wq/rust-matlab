@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> ·
-  <a href="https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1">Download RC</a> ·
+  <a href="https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1">Historical RC</a> ·
   <a href="docs/demo/README.md">Interactive demo</a> ·
   <a href="docs/ROADMAP.md">Roadmap</a> ·
   <a href="docs/NUMVERIS-ARCHITECTURE-AND-GATES.md">Architecture &amp; gates</a> ·
@@ -23,22 +23,23 @@
   <a href="https://github.com/yuchenmax88-wq/rust-matlab/actions/workflows/opt-in-quality.yml"><img src="https://github.com/yuchenmax88-wq/rust-matlab/actions/workflows/opt-in-quality.yml/badge.svg?branch=main" alt="Opt-in quality CI"></a>
 </p>
 
-> **Release candidate: v1.0.0-rc.1.** Numveris (数理求真) is the new project identity; the repository and executable name `ruat` remain unchanged. The distributed RC is not a stable release and is not the same as the continually updated `main` branch. New development features do not retroactively change the RC binaries.
+> **Development reset: current main is the only development target.** The old RC is historical and no longer maintained or targeted for compatibility. Numveris (数理求真) is a working name; the formal rename waits for full foundation acceptance. Repository and executable names remain unchanged. See the [current single-engine decision](docs/NUMVERIS-SINGLE-ENGINE-DECISION.md).
 
 ## Development snapshot · 2026-12-28
 
 | Track | Verified status |
 | --- | --- |
-| Downloadable release | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1), a prerelease, not a stable release. |
-| Last fully qualified GitHub checkpoint | [`3a6fd4a`](https://github.com/yuchenmax88-wq/rust-matlab/commit/3a6fd4a15bafb857ffbeaa318f4624551c6c5b19): protected copy and mock observation refresh; standard and opt-in Linux/Windows CI green; RC unchanged. |
+| Historical prerelease (unsupported) | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1), a historical prerelease, not maintained or a current compatibility target. |
+| Last fully qualified GitHub checkpoint | [`ad266d4`](https://github.com/yuchenmax88-wq/rust-matlab/commit/ad266d4637a1f597aeb8c4665c48415bf7f4ae74): native U64, canonical CSC and generic SpMV; standard and opt-in Linux/Windows CI green; RC unchanged. |
 | **Reusable native sparse LLᵀ solve** | NV-A04-SPARSE-01c official numerical 62/62 and resource 4/4; two actual 100,000-order diagonal single RHS solves, 7.25 MiB logical peak. Experimental native SPD only. [Scope, proof and API](docs/NV-A04-SPARSE-01C-SOLVE.md) |
 | **Generic CSC sparse matrix–vector calculation** | NV-RES-01b.1: real 1M/10M-order canonical sparse A=2I with nonconstant x on generic path, all output bits exact/residual0. 10M logical peak400 MB, kernel461.538ms; arbitrary non-diagonal verified. Not a linear solve or MATLAB comparison. [Evidence](docs/NV-RES-01B1-NATIVE-CSC-SPMV.md) |
 | **Real scalable native F64 calculation** | NV-RES-01b.0a: actual 1M and 10M nonconstant native F64 elements, independent streaming exact bits/residual zero; 10M logical peak160MB, actual scale35.141ms in supervised cloud run. Not MATLAB parity or sparse-system scale. [Evidence](docs/NV-RES-01B0A-NATIVE-F64.md) |
+| **Atomic native grouped allocation / Linux hierarchy** | NV-RES-01c.1a: private scratch plus two native owners commit atomically; independent actual V/R gates pass. 01a3a1: strict visible Linux cgroup-v2 hierarchy, 87 cases and 203 operation cancellation checks; actual host incomplete, no automatic hardware admission. [Scope and proof](docs/NV-RES-01C1A-GROUP-AND-HIERARCHY.md) |
 | **Actual Linux partial observation** | NV-RES-01a3a0: 43 synthetic parser cases and two real fixed-path tests; incomplete group/disk/worker facts remain explicitly Unknown. [Scope](docs/NV-RES-01A3A0-LINUX-PARTIAL-PROBE.md) |
 | **Protected copy and observation refresh** | NV-RES-01a2a/b: real nonzero immutable byte copy, exact prepaid chunks, mock quiescent resource refresh without double-counting retained owners; new public 5+6 and resource 7+6 groups independently passed. [Evidence and scope](docs/NV-RES-01A2-COPY-AND-OBSERVATION.md) |
 | **Shared resource lease ledger** | NV-RES-01a1: actual immutable byte allocation, deduplicated shared owners and bounded context/job leases; public 7+2 and independent optimized resource 8/8, 46+2 controls. Not yet numerical array migration or OS probing. [Evidence and scope](docs/NV-RES-01A1-RESOURCE-LEDGER.md) |
 | **Pure resource policy resolver** | NV-RES-01a0: opt-in typed finite project ceilings and independently observed additional headroom; 3,416 actual synthetic resolver calls independently checked, canonical LF reference. No OS probe or allocator claim. [API and scope](docs/NV-RES-01A0-POLICY-RESOLVER.md) |
-| **Hardware-adaptive scaling architecture** | Next development track: shared versioned resource budgets, checked wide indices, dynamic fill/work admission and streaming. Million- and ten-million-order scale are test targets, not current capabilities. [Detailed bilingual design](docs/NUMVERIS-ADAPTIVE-RESOURCE-ARCHITECTURE.md) |
+| **Hardware-adaptive scaling architecture** | Next development track: shared versioned resource budgets, checked wide indices, dynamic fill/work admission and streaming. Million- and ten-million-order generic CSC SpMV is measured; end-to-end solves at those orders remain test targets. [Detailed bilingual design](docs/NUMVERIS-ADAPTIVE-RESOURCE-ARCHITECTURE.md) |
 | **Reusable numerical sparse LLᵀ factor** | NV-A04-SPARSE-01b official independent 69 cases (27 successful factors, 42 correct refusals), two actual 100,000-order diagonal numeric factors with ~6.87 MiB logical peak. SPD factorization only, not solve. [Details](docs/NV-A04-SPARSE-01B-LLT.md) |
 | **Reusable CSC sparse symbolic plan** | NV-A04-SPARSE-01a independent optimized verification of 91 cases and two actual 100,000-order sparse diagonal structures: 21,805,082 logical work credits, ~5.72 MiB natural-order admitted capacity, 4/4 resource tests. Structure only, not numeric factorization. [Details](docs/NV-A04-SPARSE-01A-SYMBOLIC.md) |
 | **General LU one-norm condition heuristic** | A04-04c2 shares the SPD estimator, with explicit inverse/transpose actions. Independent optimized verification: 28 estimates, 4 explicit refusals, 133 raw actions, 2,619 cancellation cuts and 4/4 resource tests. Heuristic, not certification; 26/26 CI on the published C2 checkpoint. [Details](docs/NV-A04-04C2-LU-CONDITION.md) |

@@ -566,4 +566,29 @@ mod linux {
             _ => Err(Reason::Malformed),
         }
     }
+    pub(super) mod hierarchy_v1;
+}
+/// Observe fixed Linux proc facts plus a verified visible full-root cgroup v2
+/// domain hierarchy. All results remain independent advisory snapshots. Hidden
+/// or unsupported hierarchy yields Unknown; no fallback, reservation, or
+/// guaranteed allocation/thread capacity. The old partial probe is unchanged.
+pub fn probe_linux_observation_hierarchy_v1(
+    observation_id: u64,
+    workspace: &mut [u8],
+    cancel: &AtomicBool,
+) -> Result<LinuxObservationV1, LinuxProbeErrorV1> {
+    let report = probe_linux_observation_v1(observation_id, workspace, cancel)?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::hierarchy_v1::sample(
+            report,
+            &mut workspace[..LINUX_PROBE_WORKSPACE_BYTES_V1],
+            cancel,
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = report;
+        Err(probe_error(LinuxProbeErrorCodeV1::UnsupportedPlatform))
+    }
 }

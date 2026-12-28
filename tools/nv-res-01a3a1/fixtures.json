@@ -1,0 +1,2554 @@
+{
+  "schema": "nv-res-01a3a1-independent-prereg-v1",
+  "encoding": "Raw strings encoded latin1; phase A/B fixture maps; NotFound default for absent exact paths; no actual paths.",
+  "baseline": {
+    "nodes": {
+      "/": {
+        "kind": "dir",
+        "dev": "8:1",
+        "ino": 100
+      },
+      "/mock": {
+        "kind": "dir",
+        "dev": "8:1",
+        "ino": 101
+      },
+      "/mock/cg": {
+        "kind": "dir",
+        "dev": "0:42",
+        "ino": 102
+      },
+      "/mock/cg/cgroup.procs": {
+        "kind": "file",
+        "dev": "0:42",
+        "ino": 103
+      },
+      "/mock/cg/cgroup.controllers": {
+        "kind": "file",
+        "dev": "0:42",
+        "ino": 104,
+        "data": "memory cpu io\n"
+      },
+      "/mock/cg/cgroup.subtree_control": {
+        "kind": "file",
+        "dev": "0:42",
+        "ino": 105,
+        "data": "cpu memory\n"
+      },
+      "/mock/cg/outer": {
+        "kind": "dir",
+        "dev": "0:42",
+        "ino": 106
+      },
+      "/mock/cg/outer/cgroup.type": {
+        "kind": "file",
+        "dev": "0:42",
+        "ino": 107,
+        "data": "domain\n"
+      },
+      "/mock/cg/outer/cgroup.controllers": {
+        "kind": "file",
+        "dev": "0:42",
+        "ino": 108,
+        "data": "cpu memory\n"
+      },
+      "/mock/cg/outer/cgroup.subtree_control": {
+        "kind": "file",
+        "dev": "0:42",
+        "ino": 109,
+        "data": "memory cpu\n"
+      },
+      "/mock/cg/outer/memory.max": {
+        "kind": "file",
+        "dev": "0:42",
+        "ino": 110,
+        "data": "100\n"
+      },
+      "/mock/cg/outer/memory.current": {
+        "kind": "file",
+        "dev": "0:42",
+        "ino": 111,
+        "data": "80\n"
+      },
+      "/mock/cg/outer/cpu.max": {
+        "kind": "file",
+        "dev": "0:42",
+        "ino": 112,
+        "data": "550 100\n"
+      },
+      "/mock/cg/outer/leaf": {
+        "kind": "dir",
+        "dev": "0:42",
+        "ino": 113
+      },
+      "/mock/cg/outer/leaf/cgroup.type": {
+        "kind": "file",
+        "dev": "0:42",
+        "ino": 114,
+        "data": "domain\n"
+      },
+      "/mock/cg/outer/leaf/cgroup.controllers": {
+        "kind": "file",
+        "dev": "0:42",
+        "ino": 115,
+        "data": "cpu memory\n"
+      },
+      "/mock/cg/outer/leaf/cgroup.subtree_control": {
+        "kind": "file",
+        "dev": "0:42",
+        "ino": 116,
+        "data": ""
+      },
+      "/mock/cg/outer/leaf/memory.max": {
+        "kind": "file",
+        "dev": "0:42",
+        "ino": 117,
+        "data": "1000\n"
+      },
+      "/mock/cg/outer/leaf/memory.current": {
+        "kind": "file",
+        "dev": "0:42",
+        "ino": 118,
+        "data": "950\n"
+      },
+      "/mock/cg/outer/leaf/cpu.max": {
+        "kind": "file",
+        "dev": "0:42",
+        "ino": 119,
+        "data": "100 100\n"
+      }
+    },
+    "membership": "0::/outer/leaf\n",
+    "thread_membership": "0::/outer/leaf\n",
+    "mountinfo": "1 9 8:1 / / rw - ext4 /dev/mock rw\n2 1 0:42 / /mock/cg rw - cgroup2 cgroup rw\n",
+    "thread_status": "Cpus_allowed_list:\t0-5,8,10\n",
+    "hint": 6
+  },
+  "fixtures": [
+    {
+      "name": "finite_same_ancestor",
+      "mods": [],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "leaf_more_limiting",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/leaf/memory.current",
+          "data",
+          "999\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          1
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "outer_current_B",
+      "mods": [
+        [
+          "B",
+          "/mock/cg/outer/memory.current",
+          "data",
+          "99\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          1
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "leaf_current_B",
+      "mods": [
+        [
+          "B",
+          "/mock/cg/outer/leaf/memory.current",
+          "data",
+          "1010\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          0
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "zero_cap",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/memory.max",
+          "data",
+          "0"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          0
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "zero_current",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/memory.current",
+          "data",
+          "0"
+        ],
+        [
+          "both",
+          "/mock/cg/outer/leaf/memory.current",
+          "data",
+          "0"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          100
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "leaf_max",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/leaf/memory.max",
+          "data",
+          "max"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "outer_max",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/memory.max",
+          "data",
+          "max"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          50
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "both_max",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/memory.max",
+          "data",
+          "max"
+        ],
+        [
+          "both",
+          "/mock/cg/outer/leaf/memory.max",
+          "data",
+          "max"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "NotApplicable",
+          "ExplicitUnlimited"
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "numeric_max_finite",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/memory.max",
+          "data",
+          "18446744073709551615"
+        ],
+        [
+          "both",
+          "/mock/cg/outer/memory.current",
+          "data",
+          "18446744073709551614"
+        ],
+        [
+          "both",
+          "/mock/cg/outer/leaf/memory.max",
+          "data",
+          "max"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          1
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "limit_changed",
+      "mods": [
+        [
+          "B",
+          "/mock/cg/outer/memory.max",
+          "data",
+          "101"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Changed"
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "max_tag_changed",
+      "mods": [
+        [
+          "B",
+          "/mock/cg/outer/memory.max",
+          "data",
+          "max"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Changed"
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "malformed_memory",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/memory.max",
+          "data",
+          "+1"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Malformed"
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "memory_overflow",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/memory.max",
+          "data",
+          "18446744073709551616"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Overflow"
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "memory_malformed_before_overflow",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/memory.max",
+          "data",
+          "18446744073709551616 x"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Malformed"
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "memory_current_missing",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/memory.current",
+          "delete",
+          null
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Missing"
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "memory_current_permission",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/memory.current",
+          "read_error",
+          "PermissionDenied"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "PermissionDenied"
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "memory_current_io",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/memory.current",
+          "read_error",
+          "Io"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Io"
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "memory_earlier_failure_wins",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/memory.max",
+          "data",
+          "oops"
+        ],
+        [
+          "both",
+          "/mock/cg/outer/leaf/memory.current",
+          "read_error",
+          "PermissionDenied"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Malformed"
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "cpu_parent_tighter",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cpu.max",
+          "data",
+          "250 100"
+        ],
+        [
+          "both",
+          "/mock/cg/outer/leaf/cpu.max",
+          "data",
+          "max 100"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          2
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "cpu_fractional_floor1",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cpu.max",
+          "data",
+          "1 100"
+        ],
+        [
+          "both",
+          "/mock/cg/outer/leaf/cpu.max",
+          "data",
+          "max 100"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "cpu_max_all",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cpu.max",
+          "data",
+          "max 100"
+        ],
+        [
+          "both",
+          "/mock/cg/outer/leaf/cpu.max",
+          "data",
+          "max 100"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          6
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "cpu_hint_B_min",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cpu.max",
+          "data",
+          "max 100"
+        ],
+        [
+          "both",
+          "/mock/cg/outer/leaf/cpu.max",
+          "data",
+          "max 100"
+        ],
+        [
+          "B",
+          "hint",
+          null,
+          3
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          3
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          3
+        ]
+      }
+    },
+    {
+      "name": "cpu_affinity_min",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cpu.max",
+          "data",
+          "max 100"
+        ],
+        [
+          "both",
+          "/mock/cg/outer/leaf/cpu.max",
+          "data",
+          "max 100"
+        ],
+        [
+          "both",
+          "thread_status",
+          null,
+          "Cpus_allowed_list: 0-1\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          2
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "cpu_period_change",
+      "mods": [
+        [
+          "B",
+          "/mock/cg/outer/leaf/cpu.max",
+          "data",
+          "200 200"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "Changed"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "cpu_max_period_change",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cpu.max",
+          "data",
+          "max 100"
+        ],
+        [
+          "B",
+          "/mock/cg/outer/cpu.max",
+          "data",
+          "max 200"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "Changed"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "cpu_quota_zero",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cpu.max",
+          "data",
+          "0 100"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "Malformed"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "cpu_period_zero",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cpu.max",
+          "data",
+          "max 0"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "Malformed"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "cpu_quota_overflow",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cpu.max",
+          "data",
+          "18446744073709551616 1"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "Overflow"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "cpu_missing",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cpu.max",
+          "delete",
+          null
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "Missing"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "cpu_permission",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cpu.max",
+          "read_error",
+          "PermissionDenied"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "PermissionDenied"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "cpu_huge_valid",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cpu.max",
+          "data",
+          "18446744073709551615 1"
+        ],
+        [
+          "both",
+          "/mock/cg/outer/leaf/cpu.max",
+          "data",
+          "max 1"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          6
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "hint_unavailable",
+      "mods": [
+        [
+          "B",
+          "hint",
+          null,
+          "UnsupportedProvider"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "UnsupportedProvider"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Unknown",
+          "UnsupportedProvider"
+        ]
+      }
+    },
+    {
+      "name": "affinity_overlap",
+      "mods": [
+        [
+          "both",
+          "thread_status",
+          null,
+          "Cpus_allowed_list: 0-3,3-4\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "Malformed"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "affinity_descending",
+      "mods": [
+        [
+          "both",
+          "thread_status",
+          null,
+          "Cpus_allowed_list: 4-2\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "Malformed"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "affinity_duplicate",
+      "mods": [
+        [
+          "both",
+          "thread_status",
+          null,
+          "Cpus_allowed_list: 2,2\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "Malformed"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "affinity_empty",
+      "mods": [
+        [
+          "both",
+          "thread_status",
+          null,
+          "Cpus_allowed_list: \n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "Malformed"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "affinity_trailing",
+      "mods": [
+        [
+          "both",
+          "thread_status",
+          null,
+          "Cpus_allowed_list: 1,\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "Malformed"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "affinity_space",
+      "mods": [
+        [
+          "both",
+          "thread_status",
+          null,
+          "Cpus_allowed_list: 1, 2\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "Malformed"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "affinity_overflow",
+      "mods": [
+        [
+          "both",
+          "thread_status",
+          null,
+          "Cpus_allowed_list: 4294967296\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "Overflow"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "affinity_total_overflow",
+      "mods": [
+        [
+          "both",
+          "thread_status",
+          null,
+          "Cpus_allowed_list: 0-4294967295\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "Overflow"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "affinity_adjacent",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cpu.max",
+          "data",
+          "max 100"
+        ],
+        [
+          "both",
+          "/mock/cg/outer/leaf/cpu.max",
+          "data",
+          "max 100"
+        ],
+        [
+          "both",
+          "thread_status",
+          null,
+          "Cpus_allowed_list: 0-1,2,3-3\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          4
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "affinity_raw_change",
+      "mods": [
+        [
+          "B",
+          "thread_status",
+          null,
+          "Cpus_allowed_list: 1-6,8,10\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "Changed"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "affinity_duplicate_key",
+      "mods": [
+        [
+          "both",
+          "thread_status",
+          null,
+          "Cpus_allowed_list: 1\nCpus_allowed_list : 2\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Unknown",
+          "Ambiguous"
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "memory_child_off_parent_finite",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cgroup.subtree_control",
+          "data",
+          "cpu"
+        ],
+        [
+          "both",
+          "/mock/cg/outer/leaf/cgroup.controllers",
+          "data",
+          "cpu"
+        ],
+        [
+          "both",
+          "/mock/cg/outer/leaf/memory.max",
+          "delete",
+          null
+        ],
+        [
+          "both",
+          "/mock/cg/outer/leaf/memory.current",
+          "delete",
+          null
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "memory_child_off_unexpected_file",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cgroup.subtree_control",
+          "data",
+          "cpu"
+        ],
+        [
+          "both",
+          "/mock/cg/outer/leaf/cgroup.controllers",
+          "data",
+          "cpu"
+        ],
+        [
+          "both",
+          "/mock/cg/outer/leaf/memory.max",
+          "delete",
+          null
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Changed"
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "memory_controller_flag_mismatch",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/leaf/cgroup.controllers",
+          "data",
+          "cpu"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Changed"
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "memory_controller_order_irrelevant",
+      "mods": [
+        [
+          "B",
+          "/mock/cg/outer/cgroup.controllers",
+          "data",
+          "memory cpu"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "root_only",
+      "mods": [
+        [
+          "both",
+          "membership",
+          null,
+          "0::/\n"
+        ],
+        [
+          "both",
+          "thread_membership",
+          null,
+          "0::/\n"
+        ],
+        [
+          "both",
+          "/mock/cg/cgroup.subtree_control",
+          "data",
+          ""
+        ]
+      ],
+      "expected": {
+        "group": [
+          "NotApplicable",
+          "ControllerInactive"
+        ],
+        "workers": [
+          "Known",
+          6
+        ],
+        "full": true,
+        "ancestors": 1,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "root_nonroot_interface_exists",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/memory.max",
+          "add",
+          {
+            "kind": "file",
+            "dev": "0:42",
+            "ino": 999,
+            "data": "max"
+          }
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "workers": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "root_procs_permission",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/cgroup.procs",
+          "meta_error",
+          "PermissionDenied"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "PermissionDenied"
+        ],
+        "workers": [
+          "Unknown",
+          "PermissionDenied"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "root_controls_invalid",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/cgroup.controllers",
+          "data",
+          "memory memory"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Ambiguous"
+        ],
+        "workers": [
+          "Unknown",
+          "Ambiguous"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "child_controls_invalid",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cgroup.controllers",
+          "data",
+          "cpu @"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Malformed"
+        ],
+        "workers": [
+          "Unknown",
+          "Malformed"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "directory_symlink",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer",
+          "kind",
+          "symlink"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "workers": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "directory_device_wrong",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer",
+          "dev",
+          "0:43"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "workers": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "directory_inode_changed",
+      "mods": [
+        [
+          "B",
+          "/mock/cg/outer",
+          "ino",
+          999
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Changed"
+        ],
+        "workers": [
+          "Unknown",
+          "Changed"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "prefix_inode_changed",
+      "mods": [
+        [
+          "B",
+          "/mock",
+          "ino",
+          999
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Changed"
+        ],
+        "workers": [
+          "Unknown",
+          "Changed"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "thread_mismatch",
+      "mods": [
+        [
+          "both",
+          "thread_membership",
+          null,
+          "0::/outer\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Changed"
+        ],
+        "workers": [
+          "Unknown",
+          "Changed"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "membership_changed",
+      "mods": [
+        [
+          "B",
+          "membership",
+          null,
+          "0::/outer\n"
+        ],
+        [
+          "B",
+          "thread_membership",
+          null,
+          "0::/outer\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Changed"
+        ],
+        "workers": [
+          "Unknown",
+          "Changed"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "type_domain_threaded",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cgroup.type",
+          "data",
+          "domain threaded"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "UnsupportedHierarchy"
+        ],
+        "workers": [
+          "Unknown",
+          "UnsupportedHierarchy"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "type_threaded",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cgroup.type",
+          "data",
+          "threaded"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "UnsupportedHierarchy"
+        ],
+        "workers": [
+          "Unknown",
+          "UnsupportedHierarchy"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "type_invalid",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cgroup.type",
+          "data",
+          "domain invalid"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "UnsupportedHierarchy"
+        ],
+        "workers": [
+          "Unknown",
+          "UnsupportedHierarchy"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "type_unknown",
+      "mods": [
+        [
+          "both",
+          "/mock/cg/outer/cgroup.type",
+          "data",
+          "unknown"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Malformed"
+        ],
+        "workers": [
+          "Unknown",
+          "Malformed"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "legacy",
+      "mods": [
+        [
+          "both",
+          "membership",
+          null,
+          "2:memory:/outer/leaf\n0::/outer/leaf\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "UnsupportedHierarchy"
+        ],
+        "workers": [
+          "Unknown",
+          "UnsupportedHierarchy"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "duplicate_membership",
+      "mods": [
+        [
+          "both",
+          "membership",
+          null,
+          "0::/outer/leaf\n0::/outer/leaf\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Ambiguous"
+        ],
+        "workers": [
+          "Unknown",
+          "Ambiguous"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "membership_projection",
+      "mods": [
+        [
+          "both",
+          "membership",
+          null,
+          "0::/../outer\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "workers": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "membership_double_slash",
+      "mods": [
+        [
+          "both",
+          "membership",
+          null,
+          "0::/outer//leaf\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Malformed"
+        ],
+        "workers": [
+          "Unknown",
+          "Malformed"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "membership_trailing_slash",
+      "mods": [
+        [
+          "both",
+          "membership",
+          null,
+          "0::/outer/leaf/\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Malformed"
+        ],
+        "workers": [
+          "Unknown",
+          "Malformed"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "membership_nul",
+      "mods": [
+        [
+          "both",
+          "membership",
+          null,
+          "0::/outer/leaf\u0000\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Malformed"
+        ],
+        "workers": [
+          "Unknown",
+          "Malformed"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "no_cgroup_mount",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "workers": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "delegated_root",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n2 1 0:42 /outer /mock/cg rw - cgroup2 cgroup rw\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "workers": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "two_full_root_mounts",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n2 1 0:42 / /mock/cg rw - cgroup2 cgroup rw\n3 1 0:42 / /cg2 rw - cgroup2 cgroup rw\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Ambiguous"
+        ],
+        "workers": [
+          "Unknown",
+          "Ambiguous"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "duplicate_mount_id",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n2 1 0:42 / /mock/cg rw - cgroup2 cgroup rw\n2 1 8:1 / /else rw - ext4 fake rw\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Ambiguous"
+        ],
+        "workers": [
+          "Unknown",
+          "Ambiguous"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "mount_id_overflow",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n18446744073709551616 1 0:42 / /mock/cg rw - cgroup2 cgroup rw\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Overflow"
+        ],
+        "workers": [
+          "Unknown",
+          "Overflow"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "mount_device_overflow",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n2 1 0:4294967296 / /mock/cg rw - cgroup2 cgroup rw\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Overflow"
+        ],
+        "workers": [
+          "Unknown",
+          "Overflow"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "mount_repeated_space",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n2  1 0:42 / /mock/cg rw - cgroup2 cgroup rw\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Malformed"
+        ],
+        "workers": [
+          "Unknown",
+          "Malformed"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "mount_unknown_escape",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n2 1 0:42 / /mock/cg\\777 rw - cgroup2 cgroup rw\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Malformed"
+        ],
+        "workers": [
+          "Unknown",
+          "Malformed"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "mount_file_overmount",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n2 1 0:42 / /mock/cg rw - cgroup2 cgroup rw\n3 2 8:1 / /mock/cg/outer/cpu.max rw - ext4 fake rw\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "workers": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "mount_unvisited_descendant",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n2 1 0:42 / /mock/cg rw - cgroup2 cgroup rw\n3 2 8:1 / /mock/cg/other rw - ext4 fake rw\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "workers": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "mount_stacked_prefix",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n2 1 0:42 / /mock/cg rw - cgroup2 cgroup rw\n3 1 8:1 / /mock rw - ext4 fake rw\n4 1 8:1 / /mock rw - ext4 fake rw\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "workers": [
+          "Unknown",
+          "IncompleteHierarchy"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "mount_raw_change",
+      "mods": [
+        [
+          "B",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n2 1 0:42 / /mock/cg rw - cgroup2 cgroup rw\n3 1 8:1 / /else rw - ext4 fake rw\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Unknown",
+          "Changed"
+        ],
+        "workers": [
+          "Unknown",
+          "Changed"
+        ],
+        "full": false,
+        "ancestors": 0,
+        "hint": null
+      }
+    },
+    {
+      "name": "mount_component_boundary",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n2 1 0:42 / /mock/cg rw - cgroup2 cgroup rw\n3 1 8:1 / /mock/cgish rw - ext4 fake rw\n"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "mount_escape_space",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n2 1 0:42 / /mock/cg\\040x rw - cgroup2 cgroup rw\n"
+        ],
+        [
+          "both",
+          "/mock/cg",
+          "rename_prefix",
+          "/mock/cg x"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "mount_escape_tab",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n2 1 0:42 / /mock/cg\\011x rw - cgroup2 cgroup rw\n"
+        ],
+        [
+          "both",
+          "/mock/cg",
+          "rename_prefix",
+          "/mock/cg\tx"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "mount_escape_lf",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n2 1 0:42 / /mock/cg\\012x rw - cgroup2 cgroup rw\n"
+        ],
+        [
+          "both",
+          "/mock/cg",
+          "rename_prefix",
+          "/mock/cg\nx"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "mount_escape_backslash",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n2 1 0:42 / /mock/cg\\134x rw - cgroup2 cgroup rw\n"
+        ],
+        [
+          "both",
+          "/mock/cg",
+          "rename_prefix",
+          "/mock/cg\\x"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    },
+    {
+      "name": "mount_non_utf8",
+      "mods": [
+        [
+          "both",
+          "mountinfo",
+          null,
+          "1 9 8:1 / / rw - ext4 /dev/mock rw\n2 1 0:42 / /mock/cg\u00ff rw - cgroup2 cgroup rw\n"
+        ],
+        [
+          "both",
+          "/mock/cg",
+          "rename_prefix",
+          "/mock/cg\u00ff"
+        ]
+      ],
+      "expected": {
+        "group": [
+          "Known",
+          20
+        ],
+        "workers": [
+          "Known",
+          1
+        ],
+        "full": true,
+        "ancestors": 3,
+        "hint": [
+          "Known",
+          6
+        ]
+      }
+    }
+  ]
+}

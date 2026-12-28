@@ -135,6 +135,10 @@ src/resource_context_v1/ledger_v1/csc_native.rs
 src/resource_context_v1/ledger_v1/csc_resource.rs
 src/resource_context_v1/ledger_v1/f64_native.rs
 src/resource_context_v1/ledger_v1/f64_resource.rs
+src/resource_context_v1/ledger_v1/group-reference-table.rs
+src/resource_context_v1/ledger_v1/group-reference-tests.rs
+src/resource_context_v1/ledger_v1/group_native.rs
+src/resource_context_v1/ledger_v1/group_resource.rs
 src/resource_context_v1/ledger_v1/refresh_resource.rs
 src/resource_context_v1/ledger_v1/resource_overlay.rs
 src/resource_context_v1/ledger_v1/spmv_native.rs
@@ -142,6 +146,9 @@ src/resource_context_v1/ledger_v1/spmv_resource.rs
 src/resource_context_v1/ledger_v1/u64_ingress_resource.rs
 src/resource_context_v1/ledger_v1/u64_native.rs
 src/resource_context_v1/linux_observation_v1.rs
+src/resource_context_v1/linux_observation_v1/linux/hierarchy_v1.rs
+src/resource_context_v1/linux_observation_v1/linux/hierarchy_v1/cases.rs
+src/resource_context_v1/linux_observation_v1/linux/hierarchy_v1/independent_hierarchy.rs
 src/resource_context_v1/linux_observation_v1/linux/independent_prereg.rs
 src/resource_context_v1/spmv-reference-table.rs
 src/resource_context_v1/spmv-reference-tests.rs

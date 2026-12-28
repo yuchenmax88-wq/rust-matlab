@@ -283,6 +283,10 @@ impl NativeElement for u64 {
     const IS_BYTE: bool = false;
     const IS_U64: bool = true;
 }
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeElement for u32 {
+    const IS_BYTE: bool = false;
+} // fixed private raw scratch only
 
 trait NativeInitializer {
     type Element: NativeElement;
@@ -395,22 +399,40 @@ impl<T> Slot<T> {
     }
 }
 fn choose<T>(slots: &[Slot<T>], dim: D) -> R<Key> {
+    Ok(choose_many::<T, 1>(slots, dim)?[0])
+}
+// All selected keys are provisional: no generation/entry changes until the
+// complete caller transaction passes every capacity and resource check.
+fn choose_many<T, const N: usize>(slots: &[Slot<T>], dim: D) -> R<[Key; N]> {
+    let mut keys = [Key {
+        slot: 0,
+        generation: 0,
+    }; N];
+    if N == 0 {
+        return Ok(keys);
+    }
+    let mut found = 0;
     let mut unavailable = 0_u128;
     for (index, slot) in slots.iter().enumerate() {
         if slot.entry.is_none() && !slot.retired {
             let generation = slot.generation.checked_add(1).ok_or_else(invariant)?;
-            return Ok(Key {
+            keys[found] = Key {
                 slot: index as u32,
                 generation,
-            });
+            };
+            found += 1;
+            if found == N {
+                return Ok(keys);
+            }
+        } else {
+            unavailable += 1;
         }
-        unavailable += 1;
     }
     Err(limit(
         C::MetadataLimit,
         dim,
         Some(L::Metadata),
-        unavailable + 1,
+        unavailable + N as u128,
         slots.len() as u128,
     ))
 }
@@ -476,6 +498,12 @@ enum ReservationEntry {
     Disk {
         job: Key,
         bytes: u64,
+    },
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    Scratch {
+        job: Key,
+        requested: u64,
+        actual: Option<u64>,
     },
 }
 #[derive(Clone, Copy)]
@@ -2021,7 +2049,10 @@ impl Reservation<'_> {
     // reservation already paid the shell pending amount; no new cap charge.
     fn prepare_owner(&self, cancel: &AtomicBool) -> R<Key> {
         let mut s = self.job.ctx.admission(cancel)?;
-        let (owner, pin, requested, actual, shell_materialized) = self.entry(&s)?;
+        self.prepare_owner_locked(&mut s)
+    }
+    fn prepare_owner_locked(&self, s: &mut LedgerState) -> R<Key> {
+        let (owner, pin, requested, actual, shell_materialized) = self.entry(s)?;
         if actual.is_none() || shell_materialized {
             s.health = H::InvariantUnavailable;
             return Err(invariant());
@@ -2051,6 +2082,9 @@ impl Reservation<'_> {
     fn before_allocate(&self, cancel: &AtomicBool) -> R<()> {
         let mut s = self.job.ctx.admission(cancel)?;
         self.entry(&s)?;
+        Self::record_attempt(&mut s)
+    }
+    fn record_attempt(s: &mut LedgerState) -> R<()> {
         if s.pressure_unknown {
             return Err(pressure());
         }
@@ -2061,6 +2095,15 @@ impl Reservation<'_> {
         Ok(())
     }
     fn inspect_actual(&self, n: u64, reported: u128) -> R<()> {
+        self.inspect_actual_role(n, reported, false, false)
+    }
+    fn inspect_actual_role(
+        &self,
+        n: u64,
+        reported: u128,
+        scratch: bool,
+        strict_group: bool,
+    ) -> R<()> {
         let ctx = &self.job.ctx;
         let mut s = ctx.cleanup();
         let adaptive = s.active_policy.adaptive.is_some();
@@ -2087,10 +2130,43 @@ impl Reservation<'_> {
             if actual < n {
                 return Err(situated(C::Capacity, Some(D::ResidentBytes), None));
             }
-            let (owner, pin, requested, old, shell_materialized) = self.entry(&s)?;
-            if requested != n || old.is_some() || shell_materialized {
-                return Err(invariant());
-            }
+            let host = if scratch {
+                #[cfg(feature = "runtime-scalable-value-experimental")]
+                {
+                    match item(&s.reservations, self.key).copied() {
+                        Some(ReservationEntry::Scratch {
+                            job,
+                            requested,
+                            actual: None,
+                        }) if job == self.job.key && requested == n => None,
+                        _ => return Err(invariant()),
+                    }
+                }
+                #[cfg(not(feature = "runtime-scalable-value-experimental"))]
+                {
+                    return Err(invariant());
+                }
+            } else {
+                let (owner, pin, requested, old, shell_materialized) = self.entry(&s)?;
+                if requested != n || old.is_some() || shell_materialized {
+                    return Err(invariant());
+                }
+                if strict_group {
+                    let valid_owner =
+                        item(&s.owners, owner).is_some_and(|o| !o.committed && o.capacity == n);
+                    let valid_pin = item(&s.pins, pin).is_some_and(|p| {
+                        !p.live
+                            && p.ref_count == 0
+                            && p.capacity == n
+                            && p.owner == owner
+                            && p.job == self.job.key
+                    });
+                    if !valid_owner || !valid_pin {
+                        return Err(invariant());
+                    }
+                }
+                Some((owner, pin))
+            };
             let job = s.job(self.job.key)?;
             let delta = actual - n;
             let policy = s.active_policy;
@@ -2114,9 +2190,9 @@ impl Reservation<'_> {
             } else {
                 0
             };
-            if item(&s.owners, owner).is_none()
-                || item(&s.pins, pin).is_none()
-                || item(&s.jobs, self.job.key).is_none()
+            if host.is_some_and(|(owner, pin)| {
+                item(&s.owners, owner).is_none() || item(&s.pins, pin).is_none()
+            }) || item(&s.jobs, self.job.key).is_none()
             {
                 return Err(invariant());
             }
@@ -2132,25 +2208,37 @@ impl Reservation<'_> {
                 .stats;
             j.pending_bytes += delta;
             j.peak_resident_bytes = j.peak_resident_bytes.max(local_peak);
-            s.owners[owner.slot as usize].entry = Some(OwnerEntry {
-                capacity: actual,
-                committed: false,
-            });
-            s.pins[pin.slot as usize].entry = Some(PinEntry {
-                job: self.job.key,
-                owner,
-                ref_count: 0,
-                capacity: actual,
-                live: false,
-            });
-            s.reservations[self.key.slot as usize].entry = Some(ReservationEntry::Host {
-                job: self.job.key,
-                owner,
-                pin,
-                requested: n,
-                actual: Some(actual),
-                shell_materialized: false,
-            });
+            if let Some((owner, pin)) = host {
+                s.owners[owner.slot as usize].entry = Some(OwnerEntry {
+                    capacity: actual,
+                    committed: false,
+                });
+                s.pins[pin.slot as usize].entry = Some(PinEntry {
+                    job: self.job.key,
+                    owner,
+                    ref_count: 0,
+                    capacity: actual,
+                    live: false,
+                });
+                s.reservations[self.key.slot as usize].entry = Some(ReservationEntry::Host {
+                    job: self.job.key,
+                    owner,
+                    pin,
+                    requested: n,
+                    actual: Some(actual),
+                    shell_materialized: false,
+                });
+            } else {
+                #[cfg(feature = "runtime-scalable-value-experimental")]
+                {
+                    s.reservations[self.key.slot as usize].entry =
+                        Some(ReservationEntry::Scratch {
+                            job: self.job.key,
+                            requested: n,
+                            actual: Some(actual),
+                        });
+                }
+            }
             Ok(())
         })();
         if let Err(e) = result {
@@ -2531,6 +2619,80 @@ enum CscScanPhase {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupActualWrite {
+        role: group_native::GroupRoleV1,
+        offset: u64,
+        elements: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupAfterReservation,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupBeforeNative {
+        role: GroupRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupAfterNative {
+        role: GroupRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupAfterMaterialization {
+        role: GroupRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupBeforeChunk {
+        role: GroupRoleV1,
+        offset: u64,
+        elements: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupBeforeData {
+        role: GroupRoleV1,
+        offset: u64,
+        elements: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupAfterChunk {
+        role: GroupRoleV1,
+        offset: u64,
+        elements: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupBeforeScratchDrop,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupAfterScratchDrop,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupAfterScratchRelease,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupBeforeShell {
+        role: GroupRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupAfterShell {
+        role: GroupRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupBeforeCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupAfterCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupAfterVecDrop {
+        role: GroupRoleV1,
+        prepared: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GroupAfterRollback,
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     ActualSpmvInit {
         start: u64,
@@ -3029,3 +3191,8 @@ mod u64_ingress_reference_tests;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[path = "index-csc-reference-model.rs"]
 mod index_csc_reference_model;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+mod group_native;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+use group_native::GroupRoleV1;

@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> ·
-  <a href="https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1">下载 RC</a> ·
+  <a href="https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1">历史 RC</a> ·
   <a href="docs/demo/README.md">演示</a> ·
   <a href="docs/ROADMAP.md">研发路线图</a> ·
   <a href="docs/NUMVERIS-ARCHITECTURE-AND-GATES.zh-CN.md">完整技术规划</a> ·
@@ -23,22 +23,23 @@
   <a href="https://github.com/yuchenmax88-wq/rust-matlab/actions/workflows/opt-in-quality.yml"><img src="https://github.com/yuchenmax88-wq/rust-matlab/actions/workflows/opt-in-quality.yml/badge.svg?branch=main" alt="Opt-in quality CI"></a>
 </p>
 
-> **当前发布候选版：v1.0.0-rc.1。** Numveris（数理求真）为新项目名称，仓库名与可执行程序 `ruat` 保持不变。公开 RC 不是稳定正式版，也不等同于持续更新的 `main` 开发源码。后续开发功能不会自动进入已经分发的 RC 下载包。
+> **研发目标重置：当前 main 为唯一研发目标。** 旧 RC 仅保留历史记录，不再维护、不再兼容。Numveris（数理求真）为暂定名，核心底层完整验收后再正式改名。仓库与可执行程序 `ruat` 不变。[当前统一内核决议](docs/NUMVERIS-SINGLE-ENGINE-DECISION.md#中文决议)
 
 ## 最新研发状态（2026-12-28）
 
 | 事项 | 已核验的情况 |
 | --- | --- |
-| 可下载版本 | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，预发行，不是正式版。 |
-| 最近完整验收的 GitHub 检查点 | [`3a6fd4a`](https://github.com/yuchenmax88-wq/rust-matlab/commit/3a6fd4a15bafb857ffbeaa318f4624551c6c5b19)：受保护复制和观察刷新，Linux/Windows 标准及可选 CI 全绿，RC 不变。 |
+| 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
+| 最近完整验收的 GitHub 检查点 | [`ad266d4`](https://github.com/yuchenmax88-wq/rust-matlab/commit/ad266d4637a1f597aeb8c4665c48415bf7f4ae74)：原生 U64、规范 CSC 与通用 SpMV，Linux/Windows 标准及可选 CI 全绿，RC 不变。 |
 | **可复用原生稀疏 LLᵀ 求解** | NV-A04-SPARSE-01c 正式独立数值 62/62、资源 4/4；两组真实 10 万阶对角单 RHS，逻辑峰值约 7.25 MiB。仅原生正定实验接口。[范围、证据与接口](docs/NV-A04-SPARSE-01C-SOLVE.md#中文说明) |
 | **通用 CSC 千万阶矩阵–向量计算** | NV-RES-01b.1：真实百万/千万阶规范稀疏 A=2I 与非恒定 x 通用内核逐位匹配、残差0；千万逻辑峰值400MB、计算461.538ms，另有非对角验证。不是线性求解或 MATLAB 对比。[证据](docs/NV-RES-01B1-NATIVE-CSC-SPMV.md#中文说明) |
 | **原生 F64 千万元素实际计算** | NV-RES-01b.0a：真实百万、千万元素非恒定运算，独立流式逐位核对残差 0；千万逻辑峰值160MB，云端缩放35.141ms。不是 MATLAB 对比或千万阶求解。[证据](docs/NV-RES-01B0A-NATIVE-F64.md#中文说明) |
+| **原子原生内存组及 Linux 层级探测** | NV-RES-01c.1a：真实临时缓冲及双所有者原子提交，独立 V/R 验证。01a3a1：87个可见完整层级合成用例及203个读取取消点；云端实际层级不完整，无自动硬件准入结论。[范围及证据](docs/NV-RES-01C1A-GROUP-AND-HIERARCHY.md#中文说明) |
 | **Linux 实际部分资源观察** | NV-RES-01a3a0：43项模拟解析、2项实际只读探测通过，未完成的组/磁盘/线程事实明确 Unknown。[范围](docs/NV-RES-01A3A0-LINUX-PARTIAL-PROBE.md#中文说明) |
 | **受保护复制与资源观察刷新** | NV-RES-01a2a/b：真实非零字节复制、逐块精确计价、静止状态模拟资源刷新不重复扣减已有所有者；新增公开 5+6、资源 7+6 组独立通过。[证据与范围](docs/NV-RES-01A2-COPY-AND-OBSERVATION.md#中文说明) |
 | **共享资源租约账本** | NV-RES-01a1：真实不可变字节分配、共享所有者去重与任务预算；公开 7+2 组、独立优化资源 8/8，46+2 组控制。尚非数值载体迁移或硬件探测。[证据与范围](docs/NV-RES-01A1-RESOURCE-LEDGER.md#中文说明) |
 | **统一资源策略解析器** | NV-RES-01a0：可选类型化有限项目总预算与额外资源余量独立；3,416 次真实解析调用独立核对，无硬件探测或分配声明。[接口及证据](docs/NV-RES-01A0-POLICY-RESOLVER.md#中文说明) |
-| **硬件自适应规模架构** | 下一阶段：统一版本化资源账本、受检宽索引、按实际填充与计算量准入及流式运算；百万/千万阶为待实测目标。[详细中英文设计](docs/NUMVERIS-ADAPTIVE-RESOURCE-ARCHITECTURE.md#中文架构设计) |
+| **硬件自适应规模架构** | 下一阶段：统一版本化资源账本、受检宽索引、按实际填充与计算量准入及流式运算；百万/千万阶通用线性求解为待实测目标，通用 CSC 乘法已实测。[详细中英文设计](docs/NUMVERIS-ADAPTIVE-RESOURCE-ARCHITECTURE.md#中文架构设计) |
 | **可复用稀疏数值 LLᵀ 因子** | NV-A04-SPARSE-01b 正式优化独立验证 69 组（27 成功、42 正确拒绝），真实两组 10 万阶稀疏对角矩阵数值分解；峰值逻辑容量约 6.87 MiB。仅正定稀疏分解，后续多 RHS。[说明](docs/NV-A04-SPARSE-01B-LLT.md#中文说明) |
 | **可复用 CSC 稀疏符号计划** | NV-A04-SPARSE-01a 正式优化独立验证 91 组，真实两组 10 万阶稀疏对角矩阵符号分析，21,805,082 工作额度、自然顺序逻辑峰值 5.72 MiB；4/4 资源验证。仅结构，不是数值分解。[说明](docs/NV-A04-SPARSE-01A-SYMBOLIC.md#中文说明) |
 | **通用 LU 一范数条件数估计** | A04-04c2 与 SPD 共用同一估计算法，独立正式优化验收 28 个成功估计、4 个明确拒绝、133 次逆作用与 2,619 次取消；资源 4/4。启发式非证书，C2 已公开提交跨平台 CI 26/26。[说明](docs/NV-A04-04C2-LU-CONDITION.md#中文说明) |

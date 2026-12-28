@@ -608,7 +608,7 @@ jobs:
           persist-credentials: false
       - name: Prepare Rust
         run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component rustfmt,clippy
-      - name: Native finite F64 carrier and partial Linux observation
+      - name: Native scalable carriers, grouped transaction and Linux observation
         shell: bash
         run: |
           rustc -Vv
@@ -634,7 +634,17 @@ jobs:
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib u64_ingress_resource_public
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib csc_resource_public
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib spmv_resource_public
+          python -I -B validation/runtime-native-group-v1-reference.py > group-reference.rs
+          cmp group-reference.rs src/resource_context_v1/ledger_v1/group-reference-table.rs
+          python -I -B tools/nv-res-01a3a1/generate_fixtures.py hierarchy-fixtures.json
+          cmp hierarchy-fixtures.json tools/nv-res-01a3a1/fixtures.json
+          python -I -B tools/nv-res-01a3a1/render_cases.py hierarchy-fixtures.json hierarchy-cases.rs
+          cmp hierarchy-cases.rs src/resource_context_v1/linux_observation_v1/linux/hierarchy_v1/cases.rs
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib group_reference_tests
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib group_resource_public
           if [[ "${{ matrix.os }}" == ubuntu-latest ]]; then
             cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib independent_43_literal_proc_cases
+            cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --lib independent_hierarchy
+            cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental --test nv_res_01a3a1_hierarchy
           fi
           cargo test --locked --offline --release --features runtime-linux-resource-observation-experimental --test nv_res_01a3a0_linux_probe
