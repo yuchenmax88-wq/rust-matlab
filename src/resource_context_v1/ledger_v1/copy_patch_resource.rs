@@ -877,7 +877,7 @@ fn copy_patch_resource_public_adaptive() {
     let m = quote_resource_context_v1(ResourceRequestV1::ExplicitV1(l), slots())
         .unwrap()
         .metadata;
-    let base = m.table_bytes + 4096;
+    let base = m.table_bytes + SHELL_BYTES;
     assert_eq!(m.metadata_bytes, base + 512);
     let case = &CASES[5];
     for stage in 0..3 {

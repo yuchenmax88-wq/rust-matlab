@@ -21,7 +21,7 @@ runtime-sparse-symbolic-experimental = ["runtime-qr-experimental"]
 runtime-sparse-llt-experimental = ["runtime-sparse-symbolic-experimental"]
 runtime-sparse-llt-solve-experimental = ["runtime-sparse-llt-experimental"]
 runtime-resource-context-experimental = []
-runtime-scalable-value-experimental = ["runtime-resource-context-experimental"]
+runtime-scalable-value-experimental = ["runtime-resource-context-experimental", "runtime-sparse-symbolic-experimental"]
 runtime-linux-resource-observation-experimental = ["runtime-resource-context-experimental"]
 
 [dependencies]
@@ -94,3 +94,23 @@ required-features = ["runtime-factor-dispatch-experimental"]
 [[test]]
 name = "runtime_condition_v1_public"
 required-features = ["runtime-condition-experimental"]
+
+[[example]]
+name = "context_symbolic_smoke"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[example]]
+name = "native_dense_bridge"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "context_symbolic_v"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "context_symbolic_large_v"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "native_dense_independent_v"
+required-features = ["runtime-scalable-value-experimental"]

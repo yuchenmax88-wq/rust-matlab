@@ -11,7 +11,7 @@ mod sealed {
     impl Total for u64 {}
     impl Total for u128 {}
 }
-pub(super) trait IndexWord: sealed::Index + Copy + Eq + Ord {
+pub(crate) trait IndexWord: sealed::Index + Copy + Eq + Ord {
     const ZERO: Self;
     const ONE: Self;
     const SENT: Self;
@@ -39,7 +39,7 @@ macro_rules! impl_index {
 }
 impl_index!(u32);
 impl_index!(u64);
-pub(super) trait CountTotal: sealed::Total + Copy + Eq {
+pub(crate) trait CountTotal: sealed::Total + Copy + Eq {
     const ZERO: Self;
     fn from_u64(value: u64) -> Self;
     fn checked_add(self, rhs: Self) -> Option<Self>;
@@ -69,7 +69,7 @@ impl_total!(u64);
 impl_total!(u128);
 
 #[derive(Clone, Copy)]
-pub(super) struct Structure<'a> {
+pub(crate) struct Structure<'a> {
     pub ptr: &'a [u64],
     pub rows: &'a [u64],
 }
@@ -81,14 +81,14 @@ impl Structure<'_> {
     }
 }
 #[derive(Clone, Copy)]
-pub(super) enum Order<'a> {
+pub(crate) enum Order<'a> {
     Natural,
     U32(&'a [u32]),
     #[allow(dead_code)] // test-only wide instantiation now; later typed context order
     U64(&'a [u64]),
 }
 #[derive(Clone, Copy)]
-pub(super) enum Counter {
+pub(crate) enum Counter {
     Mirrors,
     Diagonals,
     PermutationWritten,
@@ -101,7 +101,7 @@ pub(super) enum Counter {
     IncWrites,
     IncPairsVerified,
 }
-pub(super) trait CoreMeter {
+pub(crate) trait CoreMeter {
     type Error;
     type Total: CountTotal;
     type CountTicket;
@@ -127,7 +127,7 @@ pub(super) trait CoreMeter {
 }
 /// Private views of already-reserved storage. The future context writer bounds
 /// append by its admitted length; legacy Vec has an exact prior reservation.
-pub(super) trait AppendWords<W: IndexWord> {
+pub(crate) trait AppendWords<W: IndexWord> {
     fn words(&self) -> &[W];
     fn words_mut(&mut self) -> &mut [W];
     fn append(&mut self, value: W) -> bool;
@@ -144,7 +144,7 @@ impl<W: IndexWord> AppendWords<W> for Vec<W> {
         true
     }
 }
-pub(super) trait PairStore<W: IndexWord> {
+pub(crate) trait PairStore<W: IndexWord> {
     fn len_pairs(&self) -> usize;
     fn append_pair(&mut self, pair: [W; 2]) -> bool;
     fn set_pair(&mut self, index: usize, pair: [W; 2]);
@@ -216,7 +216,7 @@ fn reset_words<W: IndexWord, M: CoreMeter>(
     Ok(())
 }
 
-pub(super) fn symmetry<M: CoreMeter>(
+pub(crate) fn symmetry<M: CoreMeter>(
     input: Structure<'_>,
     n: usize,
     c: &mut M,
@@ -268,7 +268,7 @@ pub(super) fn symmetry<M: CoreMeter>(
     }
     Ok(())
 }
-pub(super) fn permutation<W: IndexWord, M: CoreMeter>(
+pub(crate) fn permutation<W: IndexWord, M: CoreMeter>(
     order: Order<'_>,
     n: usize,
     p: &mut impl AppendWords<W>,
@@ -315,7 +315,7 @@ fn path_coords<W: IndexWord>(k: usize, i: W, s: usize) -> Co {
         word: None,
     }
 }
-pub(super) fn tree<W: IndexWord, M: CoreMeter>(
+pub(crate) fn tree<W: IndexWord, M: CoreMeter>(
     input: Structure<'_>,
     p: &[W],
     q: &[W],
@@ -473,7 +473,7 @@ fn reach<W: IndexWord, M: CoreMeter>(
     Ok(())
 }
 #[allow(clippy::too_many_arguments)]
-pub(super) fn count<W: IndexWord, M: CoreMeter>(
+pub(crate) fn count<W: IndexWord, M: CoreMeter>(
     input: Structure<'_>,
     p: &[W],
     q: &[W],
@@ -510,7 +510,7 @@ pub(super) fn count<W: IndexWord, M: CoreMeter>(
     }
     Ok(u)
 }
-pub(super) fn emit_prefix_diag<W: IndexWord, M: CoreMeter>(
+pub(crate) fn emit_prefix_diag<W: IndexWord, M: CoreMeter>(
     n: usize,
     f: usize,
     lptr: &mut impl AppendWords<W>,
@@ -550,7 +550,7 @@ pub(super) fn emit_prefix_diag<W: IndexWord, M: CoreMeter>(
     Ok(())
 }
 #[allow(clippy::too_many_arguments)]
-pub(super) fn emit_reach_finish<W: IndexWord, M: CoreMeter>(
+pub(crate) fn emit_reach_finish<W: IndexWord, M: CoreMeter>(
     input: Structure<'_>,
     p: &[W],
     q: &[W],
@@ -582,7 +582,7 @@ pub(super) fn emit_reach_finish<W: IndexWord, M: CoreMeter>(
     }
     Ok(())
 }
-pub(super) fn l_verify<W: IndexWord, M: CoreMeter>(
+pub(crate) fn l_verify<W: IndexWord, M: CoreMeter>(
     lptr: &[W],
     lrows: &[W],
     n: usize,
@@ -615,7 +615,7 @@ pub(super) fn l_verify<W: IndexWord, M: CoreMeter>(
     }
     Ok(())
 }
-pub(super) fn incidence_count<W: IndexWord, M: CoreMeter>(
+pub(crate) fn incidence_count<W: IndexWord, M: CoreMeter>(
     lptr: &[W],
     lrows: &[W],
     count: &mut [W],
@@ -644,7 +644,7 @@ pub(super) fn incidence_count<W: IndexWord, M: CoreMeter>(
     }
     Ok(())
 }
-pub(super) fn incidence_prefix<W: IndexWord, M: CoreMeter>(
+pub(crate) fn incidence_prefix<W: IndexWord, M: CoreMeter>(
     ptr: &mut impl AppendWords<W>,
     count: &[W],
     off: usize,
@@ -668,7 +668,7 @@ pub(super) fn incidence_prefix<W: IndexWord, M: CoreMeter>(
     }
     Ok(())
 }
-pub(super) fn incidence_emit_verify<W: IndexWord, M: CoreMeter>(
+pub(crate) fn incidence_emit_verify<W: IndexWord, M: CoreMeter>(
     lptr: &[W],
     lrows: &[W],
     ptr: &[W],
@@ -760,7 +760,7 @@ pub(super) fn incidence_emit_verify<W: IndexWord, M: CoreMeter>(
 
 // Additional fixed logical role proof: the generic borrowed source/order,
 // mode, count ticket and accumulator now coexist with the old wrappers.
-pub(super) const LEGACY_EXTRA_ROLE_BYTES: usize = std::mem::size_of::<Structure<'static>>()
+pub(crate) const LEGACY_EXTRA_ROLE_BYTES: usize = std::mem::size_of::<Structure<'static>>()
     + std::mem::size_of::<Order<'static>>()
     + std::mem::size_of::<ReachMode<'static, u32>>()
     + 3 * std::mem::size_of::<u64>()

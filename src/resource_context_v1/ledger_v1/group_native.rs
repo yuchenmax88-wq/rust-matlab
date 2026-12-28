@@ -64,7 +64,7 @@ pub(super) struct GroupRequestV1 {
     pub work_floor: u128,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum GroupPhaseV1 {
+pub enum GroupPhaseV1 {
     Entry,
     Admission,
     Native,
@@ -934,7 +934,7 @@ impl<'j> GroupDraft<'j> {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SymbolicRoleV1 {
+pub enum SymbolicRoleV1 {
     P,
     Q,
     Parent,
@@ -961,7 +961,7 @@ impl SymbolicRoleV1 {
     ];
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SymbolicStageV1 {
+pub enum SymbolicStageV1 {
     Tree,
     Count,
     Emit,
@@ -1490,7 +1490,7 @@ const _: () = assert!(
 // Fixed symbolic-shaped storage rehearsal. These are synthetic role lengths
 // and per-role constants, NOT a sparse symbolic algorithm or source authority.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SymbolicGroupWidthV1 {
+pub enum SymbolicGroupWidthV1 {
     CompactU32,
     WideU64,
 }
@@ -1537,7 +1537,7 @@ fn stage_elements(stage: Stage) -> u128 {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct SymbolicGroupErrorV1 {
+pub struct SymbolicGroupErrorV1 {
     pub stage: SymbolicStageV1,
     pub phase: GroupPhaseV1,
     pub role: Option<SymbolicRoleV1>,
@@ -1585,9 +1585,9 @@ pub(super) trait IndexWord: NativeElement + From<u32> {}
 impl IndexWord for u32 {}
 impl IndexWord for u64 {}
 pub(super) struct SymbolicPinnedOwner<'j, T: IndexWord> {
-    job: &'j JobBudgetV1,
-    key: Key,
-    owner: Arc<OwnerInner<T>>,
+    pub(super) job: &'j JobBudgetV1,
+    pub(super) key: Key,
+    pub(super) owner: Arc<OwnerInner<T>>,
 }
 impl<T: IndexWord> SymbolicPinnedOwner<'_, T> {
     pub(super) fn as_slice(&self) -> &[T] {
@@ -1754,6 +1754,10 @@ impl<'j, W: IndexWord> SymbolicDraft<'j, W> {
             final_owner_ids: ids,
             work_credits: 29,
         };
+        let owners = self.commit_owners(cancel).map_err(commit_error)?;
+        Ok(SymbolicBundle { owners, receipt })
+    }
+    fn commit_owners(&mut self, cancel: &AtomicBool) -> R<[SymbolicPinnedOwner<'j, W>; 6]> {
         fn unique<T: NativeElement>(
             p: &mut Option<Arc<OwnerInner<T>>>,
         ) -> Option<&mut OwnerInner<T>> {
@@ -1768,7 +1772,7 @@ impl<'j, W: IndexWord> SymbolicDraft<'j, W> {
             unique(ip),
             unique(ir),
         ) else {
-            return Err(commit_error(latch_invariant(self.core.job)));
+            return Err(latch_invariant(self.core.job));
         };
         let members = [
             PendingCommitMember::from_unique(0, p),
@@ -1778,10 +1782,7 @@ impl<'j, W: IndexWord> SymbolicDraft<'j, W> {
             PendingCommitMember::from_unique(8, ip),
             PendingCommitMember::from_unique(9, ir),
         ];
-        let pins = self
-            .core
-            .commit_set(members, cancel)
-            .map_err(commit_error)?;
+        let pins = self.core.commit_set(members, cancel)?;
         #[cfg(test)]
         checkpoint(TestPoint::SymbolicAfterCommit);
         let owners = std::array::from_fn(|i| SymbolicPinnedOwner {
@@ -1789,7 +1790,7 @@ impl<'j, W: IndexWord> SymbolicDraft<'j, W> {
             key: pins[i],
             owner: self.pending[i].take().expect("committed owner"),
         });
-        Ok(SymbolicBundle { owners, receipt })
+        Ok(owners)
     }
 }
 impl<W: IndexWord> Drop for SymbolicDraft<'_, W> {
@@ -1816,7 +1817,7 @@ impl<W: IndexWord> Drop for SymbolicDraft<'_, W> {
 // native buffers and pending Arc headers are included in the full draft.
 // Numeric payload and each persistent OwnerInner shell are independently
 // charged by the ledger. No claim of physical stack/RSS or S2 future fit.
-const fn symbolic_roles<W: IndexWord>() -> [usize; 5] {
+pub(super) const fn symbolic_roles<W: IndexWord>() -> [usize; 5] {
     // Incremental stage admission while the whole earlier draft exists.
     let admission = size_of::<ContextInner>()
         + size_of::<SymbolicDraft<'static, W>>()
@@ -2016,3 +2017,6 @@ fn combined_symbolic_role_shape_and_authority_boundary() {
     assert_ne!(plan.factor_pattern().1.len(), lengths[3]);
     assert_eq!(ctx.snapshot().unwrap().live_owners, 0);
 }
+
+mod context_analyze;
+pub use context_analyze::*;

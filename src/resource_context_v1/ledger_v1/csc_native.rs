@@ -32,6 +32,8 @@ pub struct CanonicalCscViewV1<'a> {
     pub(super) ptr: &'a [u64],
     pub(super) rows: &'a [u64],
     pub(super) values: &'a [f64],
+    pub(super) ptr_pin: &'a PinnedU64V1<'a>,
+    pub(super) row_pin: &'a PinnedU64V1<'a>,
 }
 impl CanonicalCscViewV1<'_> {
     pub fn descriptor(&self) -> NativeCscDescriptorV1 {
@@ -301,6 +303,8 @@ impl JobBudgetV1 {
             ptr: ptr_words,
             rows: row_words,
             values: value_words,
+            ptr_pin: ptr,
+            row_pin: rows,
         })
     }
 }

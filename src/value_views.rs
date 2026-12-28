@@ -135,6 +135,13 @@ fn ownership(views: &[&View]) -> VResult<Ownership> {
 impl View {
     #[cfg(test)]
     fn from_dense(d: Dense, b: ViewBudget) -> VResult<Self> {
+        #[cfg(all(
+            feature = "runtime-scalable-value-experimental",
+            feature = "runtime-foundation-experimental"
+        ))]
+        if matches!(&d.storage, DenseStorage::TrackedF64(_)) {
+            return Err(Reject::LegacyType.into());
+        }
         let shape = d.shape;
         let q = dense_quote(shape, d.dtype, b.value)?;
         if d.storage.len_bytes()? != raw_bytes(shape, d.dtype)? || d.quote != q {
@@ -357,6 +364,8 @@ impl View {
                 }
                 DenseStorage::F64(values)
             }
+            #[cfg(all(feature = "runtime-scalable-value-experimental", feature = "runtime-foundation-experimental"))]
+            DenseStorage::TrackedF64(_) => return Err(Reject::LegacyType.into()),
             DenseStorage::Wire(_) => {
                 let mut raw = reserve_dense(count(needed)?)?;
                 for plane in 0..dtype.planes() {
@@ -464,6 +473,13 @@ impl ViewReject {
 }
 impl View {
     pub(crate) fn from_shared(backing: Arc<Dense>, b: ViewBudget) -> VResult<Self> {
+        #[cfg(all(
+            feature = "runtime-scalable-value-experimental",
+            feature = "runtime-foundation-experimental"
+        ))]
+        if matches!(&backing.storage, DenseStorage::TrackedF64(_)) {
+            return Err(Reject::LegacyType.into());
+        }
         let shape = backing.shape;
         let quote = dense_quote(shape, backing.dtype, b.value)?;
         if backing.storage.len_bytes()? != raw_bytes(shape, backing.dtype)?
@@ -583,6 +599,11 @@ impl View {
                     .collect())
             }
             DenseStorage::Wire(_) => Ok(self.canonical_plane_span(plane, b)?.to_vec()),
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            DenseStorage::TrackedF64(_) => Err(Reject::LegacyType.into()),
         }
     }
     #[cfg(test)]
@@ -620,6 +641,11 @@ impl View {
             DenseStorage::F64(_) => {
                 self.canonical_f64_span(b)?;
             }
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            DenseStorage::TrackedF64(_) => return Err(Reject::LegacyType.into()),
             DenseStorage::Wire(_) => {
                 for plane in 0..self.dtype().planes() {
                     validate_words(
@@ -646,6 +672,11 @@ impl View {
                         }
                     }
                 }
+                #[cfg(all(
+                    feature = "runtime-scalable-value-experimental",
+                    feature = "runtime-foundation-experimental"
+                ))]
+                DenseStorage::TrackedF64(_) => return Err(Reject::LegacyType.into()),
                 DenseStorage::Wire(_) => {
                     let raw = self.canonical_plane_span(plane, b)?;
                     for i in 0..r {

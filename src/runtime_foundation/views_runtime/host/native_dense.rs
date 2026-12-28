@@ -1,0 +1,317 @@
+//! First resource-context-backed finite F64 Dense value in the typed host.
+//! Shape metadata reuses the existing Dense/Shape model. The native owner
+//! remains in the shared resource ledger; there is no shadow legacy Vec,
+//! public unpinned read, or second numerical interpreter.
+#![allow(clippy::result_large_err)] // exact allocation-free native errors
+use super::*;
+use crate::resource_context_v1::ledger_v1::{
+    F64AllocationReceiptV1, F64ErrorV1, JobBudgetV1, PinnedF64V1, ResourceLedgerErrorV1,
+    ResourceOwnerIdV1, TrackedF64V1,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeDenseErrorV1 {
+    ZeroAxis { axis: u8 },
+    Extent { need: u128, cap: u128 },
+    Length { need: u128, cap: u128 },
+    Index { axis: u8, index: u64, extent: u64 },
+    Ledger(ResourceLedgerErrorV1),
+    Arithmetic(F64ErrorV1),
+    Invariant,
+}
+impl fmt::Display for NativeDenseErrorV1 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "native dense: {self:?}")
+    }
+}
+impl std::error::Error for NativeDenseErrorV1 {}
+type R<T> = std::result::Result<T, NativeDenseErrorV1>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeDenseDescriptorV1 {
+    pub shape: [u64; 2],
+    pub logical_elements: u64,
+    pub owner: ResourceOwnerIdV1,
+    pub backing_bytes: u64,
+}
+
+/// Fixed by-value metadata wrapping the existing Dense. The only numeric
+/// owner is already tracked in the resource ledger; cloning this handle does
+/// not clone its numerical backing or allocate a composite owner.
+#[derive(Clone)]
+pub struct NativeDenseHandleV1(Dense);
+impl fmt::Debug for NativeDenseHandleV1 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NativeDenseHandleV1")
+            .field("descriptor", &self.descriptor())
+            .finish()
+    }
+}
+
+/// Genuine live job pin plus the same checked rank-two shape metadata.
+/// The immutable numerical span cannot outlive this guard.
+pub struct PinnedNativeDenseV1<'j> {
+    shape: Shape,
+    pin: PinnedF64V1<'j>,
+}
+impl fmt::Debug for PinnedNativeDenseV1<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PinnedNativeDenseV1")
+            .field("descriptor", &self.descriptor())
+            .finish()
+    }
+}
+
+fn checked_shape(axes: [u64; 2], len: u64, capacity: u64) -> R<Shape> {
+    for (i, axis) in axes.into_iter().enumerate() {
+        if axis == 0 {
+            return Err(NativeDenseErrorV1::ZeroAxis {
+                axis: (i + 1) as u8,
+            });
+        }
+    }
+    // Product of two u64 extents fits u128. The actual owner is native and
+    // addressable, so first prove matching count before converting bytes.
+    let logical = u128::from(axes[0]) * u128::from(axes[1]);
+    if logical > u128::from(u64::MAX) {
+        return Err(NativeDenseErrorV1::Extent {
+            need: logical,
+            cap: u128::from(u64::MAX),
+        });
+    }
+    if logical != u128::from(len) {
+        return Err(NativeDenseErrorV1::Length {
+            need: logical,
+            cap: u128::from(len),
+        });
+    }
+    let bytes = logical * 8;
+    let cap = (isize::MAX as u128)
+        .min(usize::MAX as u128)
+        .min(u64::MAX as u128);
+    if bytes > cap {
+        return Err(NativeDenseErrorV1::Extent { need: bytes, cap });
+    }
+    if u128::from(capacity) < bytes || !capacity.is_multiple_of(8) {
+        return Err(NativeDenseErrorV1::Invariant);
+    }
+    // The same Shape type checks the represented extents. Physical limits
+    // come from the true native owner, not the historical bounded policy.
+    Shape::new(
+        &axes,
+        Policy {
+            max_axis: u64::MAX,
+            max_logical: u64::MAX,
+            max_dense: u64::MAX,
+            max_nnz: u64::MAX,
+            max_payload: u64::MAX,
+            max_validation: u64::MAX,
+        },
+    )
+    .map_err(|_| NativeDenseErrorV1::Invariant)
+}
+
+fn shape_axes(shape: Shape) -> [u64; 2] {
+    let [r, c] = shape.axes() else {
+        unreachable!("native rank-two shape proof")
+    };
+    [*r, *c]
+}
+fn descriptor(
+    shape: Shape,
+    owner: ResourceOwnerIdV1,
+    backing_bytes: u64,
+) -> NativeDenseDescriptorV1 {
+    NativeDenseDescriptorV1 {
+        shape: shape_axes(shape),
+        logical_elements: shape.logical(),
+        owner,
+        backing_bytes,
+    }
+}
+
+impl NativeDenseHandleV1 {
+    /// Retain a genuine already-validated native owner; no read/copy or new
+    /// numerical allocation. The supplied job pin is not retained.
+    pub fn from_pinned(axes: [u64; 2], pin: &PinnedF64V1<'_>) -> R<Self> {
+        let shape = checked_shape(axes, pin.len(), pin.capacity_bytes())?;
+        Ok(Self(Dense::from_proven_tracked_f64(shape, pin.share())))
+    }
+    fn owner(&self) -> &TrackedF64V1 {
+        self.0
+            .tracked_f64_owner()
+            .expect("native Dense backed by a tracked F64 owner")
+    }
+    pub fn descriptor(&self) -> NativeDenseDescriptorV1 {
+        descriptor(
+            self.0.shape(),
+            self.owner().owner_id(),
+            self.owner().capacity_bytes(),
+        )
+    }
+    /// Reshape the full canonical column-major span, at identical count.
+    /// No permutation or numerical data move.
+    pub fn reshape(&self, axes: [u64; 2]) -> R<Self> {
+        let shape = checked_shape(axes, self.owner().len(), self.owner().capacity_bytes())?;
+        Ok(Self(Dense::from_proven_tracked_f64(
+            shape,
+            self.owner().clone(),
+        )))
+    }
+    pub fn same_backing(&self, other: &Self) -> bool {
+        self.owner().same_owner(other.owner())
+    }
+    /// Pin through the real resource context. Another job in the same context
+    /// is permitted; equal numeric owner IDs in another context are not.
+    pub fn pin<'j>(&self, job: &'j JobBudgetV1, cancel: &AtomicBool) -> R<PinnedNativeDenseV1<'j>> {
+        let pin = job
+            .pin_f64(self.owner(), cancel)
+            .map_err(NativeDenseErrorV1::Ledger)?;
+        Ok(PinnedNativeDenseV1 {
+            shape: self.0.shape(),
+            pin,
+        })
+    }
+    /// Ordinary finite F64 multiplication of every native element by one
+    /// scalar. Delegates to the existing resource-context kernel (one output
+    /// owner, no materialization). Only success produces a new Dense handle.
+    pub fn scale(
+        &self,
+        job: &JobBudgetV1,
+        alpha: f64,
+        cancel: &AtomicBool,
+    ) -> R<(Self, F64AllocationReceiptV1)> {
+        let input = self.pin(job, cancel)?;
+        let (output, receipt) = job
+            .scale_f64(&input.pin, alpha, cancel)
+            .map_err(NativeDenseErrorV1::Arithmetic)?;
+        // Native scale's successful result has the exact same initialized
+        // count, proved by its allocation transaction. No fallible new scan
+        // or cancellation check after it commits the output owner.
+        let result = Self(Dense::from_proven_tracked_f64(input.shape, output.share()));
+        Ok((result, receipt))
+    }
+}
+impl PinnedNativeDenseV1<'_> {
+    pub fn descriptor(&self) -> NativeDenseDescriptorV1 {
+        descriptor(self.shape, self.pin.owner_id(), self.pin.capacity_bytes())
+    }
+    pub fn as_f64(&self) -> &[f64] {
+        self.pin.as_slice()
+    }
+    /// One-based coordinate, reusing Shape's checked column-major indexing.
+    pub fn at(&self, row: u64, col: u64) -> R<f64> {
+        let axes = shape_axes(self.shape);
+        for (i, index) in [row, col].into_iter().enumerate() {
+            if index == 0 || index > axes[i] {
+                return Err(NativeDenseErrorV1::Index {
+                    axis: (i + 1) as u8,
+                    index,
+                    extent: axes[i],
+                });
+            }
+        }
+        let off = self
+            .shape
+            .column_offset(&[row - 1, col - 1])
+            .map_err(|_| NativeDenseErrorV1::Invariant)?;
+        self.pin
+            .as_slice()
+            .get(usize::try_from(off).map_err(|_| NativeDenseErrorV1::Invariant)?)
+            .copied()
+            .ok_or(NativeDenseErrorV1::Invariant)
+    }
+}
+
+// Caller-owned fixed metadata only, not a second persistent Arc or an opaque
+// allocation outside the ledger. The existing native owner's shell is charged
+// once by the resource context. The full resource kernel separately proves
+// its own allocation/temporary role; here bound the additional wrapper role.
+const _: () = assert!(
+    std::mem::size_of::<NativeDenseHandleV1>()
+        + std::mem::size_of::<PinnedNativeDenseV1<'static>>() * 2
+        + std::mem::size_of::<NativeDenseDescriptorV1>() * 2
+        + std::mem::size_of::<NativeDenseErrorV1>() * 2
+        + std::mem::size_of::<F64AllocationReceiptV1>()
+        <= 1024
+);
+
+// During scale the existing native role already includes actual pinned owner
+// guards, source strategy, result receipt and native diagnostics. The host
+// borrows its fixed Dense handle and adds only the Shape in its pinned guard,
+// borrowed references and alpha. Output Dense metadata/error wrapping are
+// created after the native allocation call returns, not during its role.
+const _: () = assert!(
+    crate::resource_context_v1::ledger_v1::F64_NATIVE_ROLE_BYTES_V1
+        + std::mem::size_of::<NativeDenseHandleV1>()
+        + std::mem::size_of::<Shape>()
+        + std::mem::size_of::<[usize; 4]>()
+        + std::mem::size_of::<f64>()
+        <= 4096
+);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resource_context_v1::ledger_v1::{LedgerSlotsV1, create_resource_context_v1};
+    use crate::resource_context_v1::{ResourceLimitsV1, ResourceRequestV1};
+    #[test]
+    fn tracked_dense_stops_legacy_paths_before_numeric_copy() {
+        let cancel = AtomicBool::new(false);
+        let limits = ResourceLimitsV1 {
+            resident_bytes: 1024,
+            work_credits: 1000,
+            payload_bytes: 1024,
+            disk_bytes: 0,
+            workers: 1,
+        };
+        let context = create_resource_context_v1(
+            ResourceRequestV1::ExplicitV1(limits),
+            LedgerSlotsV1 {
+                jobs: 1,
+                owners: 2,
+                reservations: 2,
+                pins: 2,
+                metadata_bytes: 65536,
+            },
+            &cancel,
+        )
+        .unwrap();
+        let job = context.open_job(limits, &cancel).unwrap();
+        let (pin, _) = job.import_f64(&[1.0, 2.0, 3.0, 4.0], &cancel).unwrap();
+        let h = NativeDenseHandleV1::from_pinned([2, 2], &pin).unwrap();
+        let before = context.snapshot().unwrap();
+        let p = Policy::default();
+        assert_eq!(
+            h.0.to_legacy_numeric(p).unwrap_err(),
+            crate::value_foundation::Reject::LegacyType
+        );
+        assert_eq!(
+            h.0.copy_with_shape(h.0.shape(), p).unwrap_err(),
+            crate::value_foundation::Reject::LegacyType
+        );
+        assert_eq!(
+            h.0.column(0, p).unwrap_err(),
+            crate::value_foundation::Reject::LegacyType
+        );
+        // Even if internal code wraps this Dense in the old Value shell, the
+        // unpinned legacy paths refuse instead of silently reading/adopting it.
+        let old = Value::dense(h.0.clone());
+        assert!(old.dense_canonical_f64(p, 32).is_err());
+        assert!(old.view_column(0, p, 32).is_err());
+        assert!(old.dense_f64_at(&[0, 0]).is_err());
+        assert_eq!(context.snapshot().unwrap(), before);
+        println!(
+            "native_dense_metadata handle={} shape={} pin_guard={} diagnostic={} scale_live_role={}",
+            std::mem::size_of::<NativeDenseHandleV1>(),
+            std::mem::size_of::<Shape>(),
+            std::mem::size_of::<PinnedNativeDenseV1<'static>>(),
+            std::mem::size_of::<NativeDenseErrorV1>(),
+            crate::resource_context_v1::ledger_v1::F64_NATIVE_ROLE_BYTES_V1
+                + std::mem::size_of::<NativeDenseHandleV1>()
+                + std::mem::size_of::<Shape>()
+                + std::mem::size_of::<[usize; 4]>()
+                + std::mem::size_of::<f64>()
+        );
+    }
+}

@@ -224,10 +224,10 @@ fn public_ledger_quote_and_policy_precedence() {
     let l = limits(0, 0, 0, 0, 0);
     let req = ResourceRequestV1::ExplicitV1(l);
     let q0 = ok(quote_resource_context_v1(req, slots(0, 0, 0, 0)));
-    assert_eq!(q0.metadata.shell_bytes, 4096);
+    assert_eq!(q0.metadata.shell_bytes, SHELL_BYTES);
     assert_eq!(q0.metadata.table_bytes, 0);
     assert_eq!(q0.metadata.owner_shell_bytes, 0);
-    assert_eq!(q0.metadata.metadata_bytes, 4096);
+    assert_eq!(q0.metadata.metadata_bytes, SHELL_BYTES);
     let q1 = ok(quote_resource_context_v1(req, slots(1, 1, 1, 1)));
     let q2 = ok(quote_resource_context_v1(req, slots(2, 3, 4, 5)));
     let a = [
@@ -253,7 +253,10 @@ fn public_ledger_quote_and_policy_precedence() {
             m.jobs_bytes + m.owners_bytes + m.reservations_bytes + m.pins_bytes
         );
         assert_eq!(m.owner_shell_bytes, u64::from(q.slots.owners) * 256);
-        assert_eq!(m.metadata_bytes, m.table_bytes + 4096 + m.owner_shell_bytes);
+        assert_eq!(
+            m.metadata_bytes,
+            m.table_bytes + SHELL_BYTES + m.owner_shell_bytes
+        );
         assert_eq!(q.policy.project_limits, l);
     }
     let s = LedgerSlotsV1 {

@@ -645,6 +645,19 @@ jobs:
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib symbolic_group
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib sparse_symbolic_v1
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib sparse_llt
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib plan_resource_public
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib work_prepay
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib s2b_resource_public
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test context_symbolic_v
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test native_dense_independent_v
+          python -I -B validation/context-symbolic-v1/context-symbolic-reference.py > context-symbolic-reference.check.json
+          cmp context-symbolic-reference.check.json validation/context-symbolic-v1/context-symbolic-reference.json
+          python -I -B validation/context-symbolic-v1/prepare-table.py < validation/context-symbolic-v1/context-symbolic-reference.json > context-symbolic-table.check.rs
+          cmp context-symbolic-table.check.rs tests/fixtures/context-symbolic-v1/context-symbolic-table.rs
+          python -I -B validation/context-symbolic-v1/prepare-large-table.py < validation/context-symbolic-v1/context-symbolic-reference.json > context-symbolic-large-table.check.rs
+          cmp context-symbolic-large-table.check.rs tests/fixtures/context-symbolic-v1/context-symbolic-large-table.rs
+          python -I -B validation/native-dense-v1/reference.py > native-dense-reference.check.json
+          cmp native-dense-reference.check.json validation/native-dense-v1/reference.json
           if [[ "${{ matrix.os }}" == ubuntu-latest ]]; then
             cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib independent_43_literal_proc_cases
             cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib independent_hierarchy

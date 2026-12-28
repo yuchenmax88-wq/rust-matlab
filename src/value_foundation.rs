@@ -330,10 +330,31 @@ impl Word {
         &self.bytes[..self.width]
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 enum DenseStorage {
     F64(Vec<f64>),
     Wire(Vec<u8>),
+    #[cfg(all(
+        feature = "runtime-scalable-value-experimental",
+        feature = "runtime-foundation-experimental"
+    ))]
+    TrackedF64(crate::resource_context_v1::ledger_v1::TrackedF64V1),
+}
+impl std::fmt::Debug for DenseStorage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::F64(v) => f.debug_tuple("F64").field(v).finish(),
+            Self::Wire(v) => f.debug_tuple("Wire").field(v).finish(),
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            Self::TrackedF64(v) => f
+                .debug_struct("TrackedF64")
+                .field("descriptor", &v.descriptor())
+                .finish(),
+        }
+    }
 }
 impl PartialEq for DenseStorage {
     fn eq(&self, other: &Self) -> bool {
@@ -342,6 +363,12 @@ impl PartialEq for DenseStorage {
                 a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
             }
             (Self::Wire(a), Self::Wire(b)) => a == b,
+            // No implicit numerical read: tracked storage equality is owner identity.
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            (Self::TrackedF64(a), Self::TrackedF64(b)) => a.same_owner(b),
             _ => false,
         }
     }
@@ -362,6 +389,11 @@ impl DenseStorage {
                 8,
             ),
             Self::Wire(v) => u64::try_from(v.capacity()).map_err(|_| Reject::PayloadOverflow),
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            Self::TrackedF64(v) => Ok(v.capacity_bytes()),
         }
     }
     fn len_bytes(&self) -> R<u64> {
@@ -371,18 +403,33 @@ impl DenseStorage {
                 8,
             ),
             Self::Wire(v) => u64::try_from(v.len()).map_err(|_| Reject::PayloadOverflow),
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            Self::TrackedF64(v) => times(v.len(), 8),
         }
     }
     fn zero_copy_f64(&self) -> R<&[f64]> {
         match self {
             Self::F64(v) => Ok(v),
             Self::Wire(_) => Err(Reject::LegacyType),
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            Self::TrackedF64(_) => Err(Reject::LegacyType),
         }
     }
     fn wire_bytes(&self) -> R<&[u8]> {
         match self {
             Self::Wire(v) => Ok(v),
             Self::F64(_) => Err(Reject::LegacyType),
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            Self::TrackedF64(_) => Err(Reject::LegacyType),
         }
     }
     fn word(&self, words: u64, width: u64) -> R<Word> {
@@ -397,6 +444,11 @@ impl DenseStorage {
                     width: 8,
                 })
             }
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            Self::TrackedF64(_) => Err(Reject::LegacyType),
             Self::Wire(v) => {
                 let a = count(times(words, width)?)?;
                 let b = a
@@ -420,6 +472,11 @@ impl DenseStorage {
                 *v.get_mut(count(words)?).ok_or(Reject::Index)? =
                     f64::from_le_bytes(word.try_into().map_err(|_| Reject::Length)?);
             }
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            Self::TrackedF64(_) => return Err(Reject::LegacyType),
             Self::Wire(v) => {
                 let a = count(times(words, width)?)?;
                 let b = a
@@ -462,6 +519,51 @@ impl Dense {
             float_policy: FloatPolicy::Finite,
             quote,
         })
+    }
+    /// Transfer a genuine tracked finite owner into existing Dense metadata.
+    /// The host establishes the rank-two shape/length proof before invoking
+    /// this path; the resource kernel preserves that count on successful output.
+    #[cfg(all(
+        feature = "runtime-scalable-value-experimental",
+        feature = "runtime-foundation-experimental"
+    ))]
+    pub(crate) fn from_proven_tracked_f64(
+        shape: Shape,
+        owner: crate::resource_context_v1::ledger_v1::TrackedF64V1,
+    ) -> Self {
+        assert_eq!(shape.axes().len(), 2, "tracked dense rank proof");
+        assert_eq!(shape.logical(), owner.len(), "tracked dense length proof");
+        let payload_bytes = shape
+            .logical()
+            .checked_mul(8)
+            .expect("tracked dense byte proof");
+        assert!(
+            owner.capacity_bytes() >= payload_bytes,
+            "tracked dense capacity proof"
+        );
+        Self {
+            shape,
+            dtype: DType::F64,
+            storage: DenseStorage::TrackedF64(owner),
+            float_policy: FloatPolicy::Finite,
+            // Native ingress already paid validation; no second scan.
+            quote: Quote {
+                payload_bytes,
+                validation_words: 0,
+            },
+        }
+    }
+    #[cfg(all(
+        feature = "runtime-scalable-value-experimental",
+        feature = "runtime-foundation-experimental"
+    ))]
+    pub(crate) fn tracked_f64_owner(
+        &self,
+    ) -> Option<&crate::resource_context_v1::ledger_v1::TrackedF64V1> {
+        match &self.storage {
+            DenseStorage::TrackedF64(owner) => Some(owner),
+            _ => None,
+        }
     }
     #[cfg(test)]
     pub fn from_wire(
@@ -512,6 +614,13 @@ impl Dense {
         match &self.storage {
             DenseStorage::F64(v) => v.iter().flat_map(|x| x.to_bits().to_le_bytes()).collect(),
             DenseStorage::Wire(v) => v.clone(),
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            DenseStorage::TrackedF64(_) => {
+                panic!("tracked numeric storage requires a genuine job pin")
+            }
         }
     }
     pub fn quote(&self) -> Quote {
@@ -553,6 +662,13 @@ impl Dense {
         })
     }
     pub fn copy_with_shape(&self, shape: Shape, p: Policy) -> R<Self> {
+        #[cfg(all(
+            feature = "runtime-scalable-value-experimental",
+            feature = "runtime-foundation-experimental"
+        ))]
+        if matches!(&self.storage, DenseStorage::TrackedF64(_)) {
+            return Err(Reject::LegacyType);
+        }
         if shape.logical() != self.shape.logical() {
             return Err(Reject::LegacyShape);
         }
@@ -563,6 +679,11 @@ impl Dense {
                 out.extend_from_slice(v);
                 DenseStorage::F64(out)
             }
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            DenseStorage::TrackedF64(_) => return Err(Reject::LegacyType),
             DenseStorage::Wire(v) => {
                 let mut out = reserve_dense(v.len())?;
                 out.extend_from_slice(v);
@@ -578,6 +699,13 @@ impl Dense {
         })
     }
     pub fn column(&self, col: u64, p: Policy) -> R<Self> {
+        #[cfg(all(
+            feature = "runtime-scalable-value-experimental",
+            feature = "runtime-foundation-experimental"
+        ))]
+        if matches!(&self.storage, DenseStorage::TrackedF64(_)) {
+            return Err(Reject::LegacyType);
+        }
         let [nr, nc] = self.shape.axes() else {
             return Err(Reject::LegacyShape);
         };
@@ -595,6 +723,11 @@ impl Dense {
                 out.extend_from_slice(v.get(count(a)?..count(z)?).ok_or(Reject::Length)?);
                 DenseStorage::F64(out)
             }
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            DenseStorage::TrackedF64(_) => return Err(Reject::LegacyType),
             DenseStorage::Wire(v) => {
                 let bytes = times(times(nr, self.dtype.planes())?, self.dtype.width())?;
                 let mut out = reserve_dense(count(bytes)?)?;
@@ -665,6 +798,13 @@ impl Dense {
         })
     }
     pub fn to_legacy_numeric(&self, p: Policy) -> R<Numeric> {
+        #[cfg(all(
+            feature = "runtime-scalable-value-experimental",
+            feature = "runtime-foundation-experimental"
+        ))]
+        if matches!(&self.storage, DenseStorage::TrackedF64(_)) {
+            return Err(Reject::LegacyType);
+        }
         if !matches!(self.dtype, DType::F64 | DType::C64) {
             return Err(Reject::LegacyType);
         }
@@ -689,6 +829,11 @@ impl Dense {
                         }
                     }
                 }
+                #[cfg(all(
+                    feature = "runtime-scalable-value-experimental",
+                    feature = "runtime-foundation-experimental"
+                ))]
+                DenseStorage::TrackedF64(_) => return Err(Reject::LegacyType),
                 DenseStorage::Wire(_) => {
                     for i in 0..r {
                         for j in 0..c {

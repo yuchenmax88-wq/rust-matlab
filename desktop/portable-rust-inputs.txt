@@ -138,8 +138,14 @@ src/resource_context_v1/ledger_v1/f64_resource.rs
 src/resource_context_v1/ledger_v1/group-reference-table.rs
 src/resource_context_v1/ledger_v1/group-reference-tests.rs
 src/resource_context_v1/ledger_v1/group_native.rs
+src/resource_context_v1/ledger_v1/group_native/case-table.rs
+src/resource_context_v1/ledger_v1/group_native/context_analyze.rs
+src/resource_context_v1/ledger_v1/group_native/context_resource_r.rs
 src/resource_context_v1/ledger_v1/group_native/symbolic_group_reference_tests.rs
 src/resource_context_v1/ledger_v1/group_resource.rs
+src/resource_context_v1/ledger_v1/plan_native.rs
+src/resource_context_v1/ledger_v1/plan_native/plan_reference_tests.rs
+src/resource_context_v1/ledger_v1/plan_resource.rs
 src/resource_context_v1/ledger_v1/refresh_resource.rs
 src/resource_context_v1/ledger_v1/resource_overlay.rs
 src/resource_context_v1/ledger_v1/spmv_native.rs
@@ -147,6 +153,8 @@ src/resource_context_v1/ledger_v1/spmv_resource.rs
 src/resource_context_v1/ledger_v1/symbolic_group_resource.rs
 src/resource_context_v1/ledger_v1/u64_ingress_resource.rs
 src/resource_context_v1/ledger_v1/u64_native.rs
+src/resource_context_v1/ledger_v1/work_prepay.rs
+src/resource_context_v1/ledger_v1/work_prepay_tests.rs
 src/resource_context_v1/linux_observation_v1.rs
 src/resource_context_v1/linux_observation_v1/linux/hierarchy_v1.rs
 src/resource_context_v1/linux_observation_v1/linux/hierarchy_v1/cases.rs
@@ -202,6 +210,7 @@ src/runtime_foundation/views_runtime/host/mixed/runtime/observation.rs
 src/runtime_foundation/views_runtime/host/mixed/runtime/observation_tests.rs
 src/runtime_foundation/views_runtime/host/mixed/sealed.rs
 src/runtime_foundation/views_runtime/host/mixed/sealed/tests.rs
+src/runtime_foundation/views_runtime/host/native_dense.rs
 src/runtime_foundation/views_runtime/host/qr_v1.rs
 src/runtime_foundation/views_runtime/host/qr_v1/public_reference_table.inc.rs
 src/runtime_foundation/views_runtime/host/qr_v1/public_reference_tests.rs
@@ -218,6 +227,8 @@ src/runtime_foundation/views_runtime/host/sparse_llt_v1/sparse_llt_solve_v1_publ
 src/runtime_foundation/views_runtime/host/sparse_llt_v1_public_table.rs
 src/runtime_foundation/views_runtime/host/sparse_llt_v1_public_tests.rs
 src/runtime_foundation/views_runtime/host/sparse_symbolic_v1.rs
+src/runtime_foundation/views_runtime/host/sparse_symbolic_v1/context_prepay_meter.rs
+src/runtime_foundation/views_runtime/host/sparse_symbolic_v1/context_prepay_meter_tests.rs
 src/runtime_foundation/views_runtime/host/sparse_symbolic_v1/resource_regression_data.rs
 src/runtime_foundation/views_runtime/host/sparse_symbolic_v1/resource_regression_tests.rs
 src/runtime_foundation/views_runtime/host/sparse_symbolic_v1/s2a_v_wide_table.rs

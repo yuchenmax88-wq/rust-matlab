@@ -228,9 +228,9 @@ fn ledger_resource_public_metadata() {
         expected
     );
     assert_eq!(m.table_bytes, expected.into_iter().sum::<u64>());
-    assert_eq!(m.shell_bytes, 4096);
+    assert_eq!(m.shell_bytes, SHELL_BYTES);
     assert_eq!(m.owner_shell_bytes, 512);
-    assert_eq!(m.metadata_bytes, m.table_bytes + 4096 + 512);
+    assert_eq!(m.metadata_bytes, m.table_bytes + SHELL_BYTES + 512);
     let owner_shell =
         size_of::<OwnerInner>() + 2 * size_of::<usize>() + std::mem::align_of::<OwnerInner>();
     assert!(owner_shell <= 256);

@@ -568,34 +568,32 @@ const _: () = assert!(
 // reservation and pending owner, native Vec headers, strategy and validated
 // source descriptor copies, input/error/receipt/result and bounded scalar
 // operations; no numeric payload is present in this role.
-const _: () = assert!(
-    size_of::<ContextInner>()
-        + size_of::<ResolvedResourcePolicyV1>() * 2
-        + size_of::<JobEntry>() * 2
-        + size_of::<ReservationEntry>() * 2
-        + size_of::<PinEntry>() * 2
-        + size_of::<OwnerEntry>() * 2
-        + size_of::<OwnerInner<f64>>()
-        + size_of::<JobBudgetV1>()
-        + size_of::<Reservation<'static>>()
-        + size_of::<NativeBuffer<f64>>()
-        + size_of::<Vec<f64>>() * 4
-        + size_of::<F64Strategy<'static>>() * 2
-        + size_of::<PreparedCopyPatch<'static, f64>>() * 2
-        + size_of::<F64ElementRangeV1>()
-        + size_of::<ScalarF64PatchV1>()
-        + size_of::<F64VectorDescriptorV1>()
-        + size_of::<E>() * 3
-        + size_of::<F64ErrorV1>() * 2
-        + size_of::<SourceBindingError>()
-        + size_of::<AllocationReceiptV1>()
-        + size_of::<F64AllocationReceiptV1>()
-        + size_of::<NativeAllocation<f64>>()
-        + size_of::<PinnedF64V1<'static>>() * 2
-        + size_of::<[u128; 8]>()
-        + size_of::<[usize; 24]>()
-        <= SHELL_BYTES as usize
-);
+pub(crate) const F64_NATIVE_ROLE_BYTES_V1: usize = size_of::<ContextInner>()
+    + size_of::<ResolvedResourcePolicyV1>() * 2
+    + size_of::<JobEntry>() * 2
+    + size_of::<ReservationEntry>() * 2
+    + size_of::<PinEntry>() * 2
+    + size_of::<OwnerEntry>() * 2
+    + size_of::<OwnerInner<f64>>()
+    + size_of::<JobBudgetV1>()
+    + size_of::<Reservation<'static>>()
+    + size_of::<NativeBuffer<f64>>()
+    + size_of::<Vec<f64>>() * 4
+    + size_of::<F64Strategy<'static>>() * 2
+    + size_of::<PreparedCopyPatch<'static, f64>>() * 2
+    + size_of::<F64ElementRangeV1>()
+    + size_of::<ScalarF64PatchV1>()
+    + size_of::<F64VectorDescriptorV1>()
+    + size_of::<E>() * 3
+    + size_of::<F64ErrorV1>() * 2
+    + size_of::<SourceBindingError>()
+    + size_of::<AllocationReceiptV1>()
+    + size_of::<F64AllocationReceiptV1>()
+    + size_of::<NativeAllocation<f64>>()
+    + size_of::<PinnedF64V1<'static>>() * 2
+    + size_of::<[u128; 8]>()
+    + size_of::<[usize; 24]>();
+const _: () = assert!(F64_NATIVE_ROLE_BYTES_V1 <= SHELL_BYTES as usize);
 
 #[cfg(test)]
 pub(super) fn resource_actual_typed_roles() -> (usize, usize) {

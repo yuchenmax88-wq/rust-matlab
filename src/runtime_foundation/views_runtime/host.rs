@@ -2682,3 +2682,7 @@ pub mod sparse_symbolic_v1;
 
 #[cfg(feature = "runtime-sparse-llt-experimental")]
 pub mod sparse_llt_v1;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[path = "host/native_dense.rs"]
+pub mod native_dense_v1;

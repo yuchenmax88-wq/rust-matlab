@@ -642,7 +642,9 @@ impl<'a, 'b> Meter<'a, 'b> {
         Ok(())
     }
 }
-mod shared_kernel;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) mod context_prepay_meter;
+pub(crate) mod shared_kernel;
 use shared_kernel::{CoreMeter, Counter, Order as CoreOrder, Structure as CoreStructure};
 
 impl CoreMeter for Meter<'_, '_> {

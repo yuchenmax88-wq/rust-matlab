@@ -601,6 +601,13 @@ struct Reservation<'j> {
     active: bool,
 }
 
+// V2 scalable context includes staged symbolic metadata. The fixed shell is
+// quoted once at creation and included in observed materialized metadata.
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub const SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2: u64 = 8192;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+const SHELL_BYTES: u64 = SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2;
+#[cfg(not(feature = "runtime-scalable-value-experimental"))]
 const SHELL_BYTES: u64 = 4096;
 const OWNER_SHELL_BYTES: u64 = 256;
 const _: () = assert!(
@@ -2645,6 +2652,38 @@ enum CscScanPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextSymbolicBeforeCoreCharge {
+        phase: crate::runtime_foundation::host::sparse_symbolic_v1::SymbolicPhaseV1,
+        group: crate::runtime_foundation::host::sparse_symbolic_v1::WorkGroupV1,
+        coords: crate::runtime_foundation::host::sparse_symbolic_v1::SymbolicCoordsV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextSymbolicAfterCoreCharge {
+        phase: crate::runtime_foundation::host::sparse_symbolic_v1::SymbolicPhaseV1,
+        group: crate::runtime_foundation::host::sparse_symbolic_v1::WorkGroupV1,
+        coords: crate::runtime_foundation::host::sparse_symbolic_v1::SymbolicCoordsV1,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextSymbolicBeforeAppend {
+        role: SymbolicRoleV1,
+        index: u64,
+        elements: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextSymbolicAfterAppend {
+        role: SymbolicRoleV1,
+        index: u64,
+        elements: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextSymbolicBeforeHashWord {
+        phase: crate::runtime_foundation::host::sparse_symbolic_v1::SymbolicPhaseV1,
+        index: u64,
+    },
+
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     GroupActualWrite {
         role: group_native::GroupRoleV1,
         offset: u64,
@@ -2659,6 +2698,14 @@ enum TestPoint {
         elements: u64,
         ptr: usize,
     },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    PlanRetainBeforeLock,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    PlanRetainAfterSuccess,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    PlanPinBeforeLock,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    PlanPinAfterCommit,
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     SymbolicAfterStageReservation {
         stage: SymbolicStageV1,
@@ -3158,6 +3205,10 @@ thread_local! {
     static TEST_PROBE:std::cell::RefCell<TestProbe> = const {std::cell::RefCell::new(None)};
     static TEST_RESERVE_EXTRA:std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
     static TEST_METADATA_EXTRA:std::cell::Cell<(Option<TableKind>,usize)> = const {std::cell::Cell::new((None,0))};
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    static TEST_PLAN_PIN_CANCEL_BEFORE_COMMIT:std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    static TEST_PLAN_RETAIN_CANCEL_BEFORE_SHARE:std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     static TEST_REFRESH_CANCEL_BEFORE_COMMIT:std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
 }
 #[cfg(test)]
@@ -3312,4 +3363,52 @@ mod index_csc_reference_model;
 #[cfg(feature = "runtime-scalable-value-experimental")]
 mod group_native;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
-use group_native::{GroupRoleV1, SymbolicRoleV1, SymbolicStageV1};
+use group_native::GroupRoleV1;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+mod plan_native;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) mod work_prepay;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    CONTEXT_SYMBOLIC_METADATA_ROLES_V2, ContextSparseArraysV1, ContextSparseIndexWidthV1,
+    ContextSparseIngressCodeV1, ContextSparseOrderKindV1, ContextSparseOrderV1,
+    ContextSparseSymbolicDescriptorV1, ContextSparseSymbolicErrorV1,
+    ContextSparseSymbolicReceiptV1, PinnedSparseSymbolicPlanV1, TrackedSparseSymbolicPlanV1,
+};
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use crate::runtime_foundation::host::sparse_symbolic_v1::context_prepay_meter::{
+    ContextMeterCodeV1, ContextMeterErrorV1,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{GroupPhaseV1, SymbolicGroupErrorV1, SymbolicRoleV1, SymbolicStageV1};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use plan_native::{PinPlanErrorV1, PinRoleV1, PlanAuthorityCodeV1, PlanAuthorityErrorV1};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use work_prepay::WorkPrepayReceiptV1;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+pub(crate) fn context_symbolic_core_observe(
+    phase: crate::runtime_foundation::host::sparse_symbolic_v1::SymbolicPhaseV1,
+    group: crate::runtime_foundation::host::sparse_symbolic_v1::WorkGroupV1,
+    coords: crate::runtime_foundation::host::sparse_symbolic_v1::SymbolicCoordsV1,
+    receipt: Option<WorkPrepayReceiptV1>,
+) {
+    match receipt {
+        None => checkpoint(TestPoint::ContextSymbolicBeforeCoreCharge {
+            phase,
+            group,
+            coords,
+        }),
+        Some(r) => checkpoint(TestPoint::ContextSymbolicAfterCoreCharge {
+            phase,
+            group,
+            coords,
+            authorized: r.authorized,
+            prepaid: r.prepaid,
+        }),
+    }
+}
