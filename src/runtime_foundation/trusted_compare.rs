@@ -126,6 +126,8 @@ fn compare_op(
         Op::ArrayTransform { source, transform } => {
             operands!(Op::ArrayTransform{source:a,transform:b}=>source==a&&transform==b)
         }
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::ScaleF64(i, bits) => operands!(Op::ScaleF64(j,b)=>i==j&&bits==b),
         Op::CowSet(i, edit) => {
             operands!(Op::CowSet(j,other) => i==j && edit.row==other.row && edit.col==other.col && edit.bits==other.bits)
         }

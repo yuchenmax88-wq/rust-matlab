@@ -61,7 +61,7 @@ pub(super) struct RegionOutcome<C> {
                 Ok(())
             }
         },
-        Some(state), #[cfg(feature = "runtime-mixed-csc-experimental")] csc, #[cfg(feature = "runtime-mixed-array-experimental")] array,
+        Some(state), #[cfg(feature = "runtime-mixed-csc-experimental")] csc, #[cfg(feature = "runtime-mixed-array-experimental")] array, #[cfg(feature="runtime-scalable-value-experimental")] None,
     )
     .map_err(|mut f| {
         f.kernels_started += prior;

@@ -550,6 +550,8 @@ impl CowEdit {
 }
 #[derive(Clone, Debug)]
 #[rustfmt::skip] enum Op { #[cfg(feature="runtime-mixed-array-experimental")] ArrayTransform{source:usize,transform:array_static::ArrayTransform},
+    #[cfg(feature="runtime-scalable-value-experimental")]
+    ScaleF64(usize, u64),
     CowSet(usize, CowEdit),
     NativeCoo(usize),
     NativeSpmv(usize, usize),
@@ -733,6 +735,13 @@ fn gemm_quote(a: Desc, b: Desc, p: Policy, s: Span) -> R<(Desc, ordinary::Ordina
     s: Span,
 ) -> R<(Desc, Cost)> {
     let (d, scratch, work, output) = match op { #[cfg(feature="runtime-mixed-array-experimental")] Op::ArrayTransform{source,transform}=>return array_static::infer_array(*source,transform,prior,p,s),
+        #[cfg(feature="runtime-scalable-value-experimental")]
+        Op::ScaleF64(source,bits) => {
+            let d=reg(prior,*source,s)?.desc;
+            if d.kind!=Kind::DenseF64 || !f64::from_bits(*bits).is_finite(){return Err(err("R_PLAN_PROFILE",s));}
+            let bytes=checked_mul(d.shape.logical(),8,s)?;
+            (d,0,checked_mul(d.shape.logical(),4,s)?,bytes)
+        }
         Op::Input(i) => {
             let d = inputs.get(*i).ok_or(err("R_IR_INPUT", s))?.1;
             (d, 0, 0, 0)
@@ -1010,6 +1019,8 @@ fn seal_step(state: &mut [u8; 32], tag: u8, index: u64, r: &SealRecord) {
         r.uint(ins.span.start as u64);
         r.uint(ins.span.end as u64);
         match &ins.op { #[cfg(feature="runtime-mixed-array-experimental")] Op::ArrayTransform{source,transform}=>array_static::seal_transform(&mut r,*source,transform),
+            #[cfg(feature="runtime-scalable-value-experimental")]
+            Op::ScaleF64(i,bits) => {r.tag(42);r.uint(*i as u64);r.uint(*bits);}
             Op::NativeCoo(i) => {
                 r.tag(10);
                 r.uint(*i as u64);
@@ -1115,6 +1126,20 @@ impl Compiler {
         #[cfg(test)]
         COMPILER_LOWERS.with(|n| n.set(n.get() + 1));
         #[cfg(feature="runtime-mixed-array-experimental")] if self.plan.version==9{return array_static::lower(self,e);} let s = e.span;
+        #[cfg(feature="runtime-scalable-value-experimental")]
+        if self.plan.version==10 {
+            match e.kind {
+                ExprKind::Name(name) => return self.env.get(&name).copied().ok_or(err("R_UNKNOWN_NAME",s)),
+                ExprKind::Apply(name,args) if name=="scale_f64" && args.len()==2 => {
+                    let mut args=args.into_iter();
+                    let Arg::Expr(source)=args.next().unwrap() else{return Err(err("R_PLAN_PROFILE",s));};
+                    let Arg::Expr(Expr{kind:ExprKind::Number(alpha),..})=args.next().unwrap() else{return Err(err("R_PLAN_PROFILE",s));};
+                    let source=self.lower(source)?;
+                    return self.emit(Op::ScaleF64(source,alpha.to_bits()),s);
+                }
+                _=>return Err(err("R_PLAN_PROFILE",s)),
+            }
+        }
         if self.plan.version == 6
             && matches!(e.kind, ExprKind::Number(_) | ExprKind::Literal { .. })
         {
@@ -1377,6 +1402,10 @@ fn compile_ast_version(
         c.env.insert(name, r);
     }
     for stmt in ast {
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        if version == 10 && stmt.name == "A" {
+            return Err(err("R_PLAN_PROFILE", stmt.expr.span));
+        }
         if version == 6
             && (matches!(stmt.name.as_str(), "T" | "X") || c.env.contains_key(&stmt.name))
         {
@@ -1408,7 +1437,7 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     l: Limits,
     version: u32,
  ) -> R<Estimate> { #[cfg(feature="runtime-mixed-array-experimental")] if version==9{array_static::shallow_plan(plan,l.value)?;for (_,d)in actual{array_static::array_desc(*d,l.value,ROOT)?;}}else if plan.inst.iter().any(|i|matches!(i.op,Op::ArrayTransform{..})){return Err(err("R_PLAN_PROFILE",ROOT));}
-    if !(matches!(version, 1 | 4 | 5 | 6 | 7) || cfg!(feature = "runtime-mixed-csc-experimental") && version == 8 || cfg!(feature="runtime-mixed-array-experimental") && version==9)
+    if !(matches!(version, 1 | 4 | 5 | 6 | 7) || cfg!(feature = "runtime-mixed-csc-experimental") && version == 8 || cfg!(feature="runtime-mixed-array-experimental") && version==9 || cfg!(feature="runtime-scalable-value-experimental") && version==10)
         || plan.version != version
         || plan.source.len() > 128 * 1024
         || !plan.source.is_ascii()
@@ -1427,14 +1456,17 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     if plan.seal != fingerprint(plan) {
         return Err(err("R_PLAN_IDENTITY", ROOT));
     }
+    #[cfg(feature="runtime-scalable-value-experimental")]
+    if version==10 && (plan.inputs.len()!=1 || plan.inputs[0].0!="A" || plan.inputs[0].1.kind!=Kind::DenseF64 || plan.binds.iter().any(|(n,_)|n=="A") || plan.inst.iter().any(|i|!matches!(i.op,Op::Input(0)|Op::ScaleF64(..)))) {return Err(err("R_PLAN_PROFILE",ROOT));}
     if !(cfg!(feature = "runtime-mixed-csc-experimental") && version == 8 || cfg!(feature="runtime-mixed-array-experimental")&&version==9) && plan.inst.iter().any(|i| match &i.op {
+        #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)=>version!=10,
         Op::NativeCoo(..) | Op::NativeSpmv(..) => version != 6,
         Op::CowSet(..) => !matches!(version, 5 | 7),
         Op::GemmF64 { .. } => !matches!(version, 4 | 5 | 7),
         Op::Input(_) => false,
         Op::Literal(_) | Op::Column(..) => version == 6,
         Op::Flatten(_) | Op::Scalar(..) => matches!(version, 6 | 7),
-        _ => matches!(version, 5..=7),
+        _ => matches!(version, 5..=7) || version==10,
     }) {
         return Err(err("R_PLAN_PROFILE", ROOT));
     }
@@ -1494,7 +1526,7 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     // all register payloads until commit; no whole-workspace value clone.
     for (_, r) in &plan.binds {
         let d = reg(&plan.inst, *r, ROOT)?.desc;
-        payload = checked_add(payload, d.quote(l.value, ROOT)?.payload_bytes, ROOT)?;
+        if version!=10 {payload = checked_add(payload, d.quote(l.value, ROOT)?.payload_bytes, ROOT)?;}
     }
     payload = checked_add(payload, scratch, ROOT)?;
     if work > l.work {
@@ -1600,16 +1632,16 @@ struct Receipt {
     estimate: Estimate,
     cancel: &mut impl FnMut(Span, usize) -> R<()>,
 ) -> R<(Vec<Arc<Value>>, Receipt)> {
-    eval_verified_mode(plan, base, l, estimate, cancel, None, #[cfg(feature = "runtime-mixed-csc-experimental")] None, #[cfg(feature = "runtime-mixed-array-experimental")] None)
+    eval_verified_mode(plan, base, l, estimate, cancel, None, #[cfg(feature = "runtime-mixed-csc-experimental")] None, #[cfg(feature = "runtime-mixed-array-experimental")] None, #[cfg(feature="runtime-scalable-value-experimental")] None)
 }
-#[cfg_attr(feature="runtime-mixed-array-experimental",expect(clippy::too_many_arguments,reason="optional array provenance travels through the existing VM execution carrier"))] #[cfg_attr(any(all(test, feature = "runtime-mixed-csc-experimental"),feature="runtime-mixed-array-experimental"),rustfmt::skip)] fn eval_verified_mode(
+#[allow(clippy::too_many_arguments)] #[cfg_attr(any(all(test, feature = "runtime-mixed-csc-experimental"),feature="runtime-mixed-array-experimental"),rustfmt::skip)] fn eval_verified_mode(
     plan: &Plan,
     base: &Session,
     l: Limits,
     estimate: Estimate,
     cancel: &mut impl FnMut(Span, usize) -> R<()>,
-    mut view: Option<&mut views_runtime::EvalState>, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:Option<&views_runtime::csc_proof::CscExecution<'_>>, #[cfg(feature = "runtime-mixed-array-experimental")] array:Option<&views_runtime::array_proof::ArrayExecution>,
- ) -> R<(Vec<Arc<Value>>, Receipt)> { #[cfg(feature="runtime-mixed-array-experimental")] if (plan.version==9)!=array.is_some() || array.is_some()&&view.is_none(){return Err(err("R_PLAN_PROFILE",ROOT));} #[cfg(feature = "runtime-mixed-csc-experimental")] if (plan.version == 8) != csc.is_some() || csc.is_some() && view.is_none() { return Err(err("R_PLAN_PROFILE", ROOT)); }
+    mut view: Option<&mut views_runtime::EvalState>, #[cfg(feature = "runtime-mixed-csc-experimental")] csc:Option<&views_runtime::csc_proof::CscExecution<'_>>, #[cfg(feature = "runtime-mixed-array-experimental")] array:Option<&views_runtime::array_proof::ArrayExecution>, #[cfg(feature="runtime-scalable-value-experimental")] mut native:Option<&mut views_runtime::native_calc::NativeExecution<'_>>,
+ ) -> R<(Vec<Arc<Value>>, Receipt)> { #[cfg(feature="runtime-scalable-value-experimental")] if (plan.version==10)!=native.is_some() || native.is_some()&&view.is_some(){return Err(err("R_PLAN_PROFILE",ROOT));} #[cfg(feature="runtime-mixed-array-experimental")] if (plan.version==9)!=array.is_some() || array.is_some()&&view.is_none(){return Err(err("R_PLAN_PROFILE",ROOT));} #[cfg(feature = "runtime-mixed-csc-experimental")] if (plan.version == 8) != csc.is_some() || csc.is_some() && view.is_none() { return Err(err("R_PLAN_PROFILE", ROOT)); }
     #[cfg(test)]
     COMPILER_EVAL_ENTRIES.with(|n| n.set(n.get() + 1));
     let mut receipt = Receipt {
@@ -1640,6 +1672,8 @@ struct Receipt {
             op => {
                 receipt.kernels += 1;
                 let value = match op { #[cfg(feature="runtime-mixed-array-experimental")] Op::ArrayTransform{source,transform}=>view.as_deref_mut().ok_or(Failure{kind:"R_PLAN_PROFILE",span:s,kernels_started:receipt.kernels})?.array_transform((at,*source),*transform,&regs[*source],plan.inst[*source].desc,array.ok_or(Failure{kind:"R_PLAN_PROFILE",span:s,kernels_started:receipt.kernels})?,(s,l)).map_err(|mut f|{f.kernels_started=receipt.kernels;f})?,
+                    #[cfg(feature="runtime-scalable-value-experimental")]
+                    Op::ScaleF64(src,bits)=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.scale(&regs[*src],f64::from_bits(*bits),s,receipt.kernels)?,
                     Op::Literal(_) => unreachable!(),
                     Op::Flatten(i) => {
                         if let Some(v) = view.as_deref_mut() {
@@ -2415,3 +2449,6 @@ fn csc_static_op(op: &Op, prior: &[Inst], inputs: &[(String, Desc)], s: Span) ->
 
 #[cfg(feature = "runtime-mixed-array-experimental")]
 mod array_static;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) use views_runtime::native_calc::run as run_native_calc;

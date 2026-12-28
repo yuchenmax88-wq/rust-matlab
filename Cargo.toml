@@ -4,7 +4,7 @@ version = "1.0.0"
 edition = "2024"
 
 [features]
-default = ["runtime-foundation-experimental"]
+default = ["runtime-foundation-experimental", "runtime-scalable-value-experimental"]
 mat5-mxdouble-experimental = []
 mat5-typed-experimental = []
 runtime-foundation-experimental = []
@@ -21,7 +21,7 @@ runtime-sparse-symbolic-experimental = ["runtime-qr-experimental"]
 runtime-sparse-llt-experimental = ["runtime-sparse-symbolic-experimental"]
 runtime-sparse-llt-solve-experimental = ["runtime-sparse-llt-experimental"]
 runtime-resource-context-experimental = []
-runtime-scalable-value-experimental = ["runtime-resource-context-experimental", "runtime-sparse-symbolic-experimental"]
+runtime-scalable-value-experimental = ["runtime-resource-context-experimental", "runtime-sparse-llt-solve-experimental"]
 runtime-linux-resource-observation-experimental = ["runtime-resource-context-experimental"]
 
 [dependencies]
@@ -113,4 +113,32 @@ required-features = ["runtime-scalable-value-experimental"]
 
 [[test]]
 name = "native_dense_independent_v"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[example]]
+name = "context_llt_smoke"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "context_llt_independent_v"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "context_llt_large_v"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "native_calc_cli"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "context_sparse_llt_solve"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "context_llt_solve_independent_v"
+required-features = ["runtime-scalable-value-experimental"]
+
+[[test]]
+name = "context_llt_solve_large_v"
 required-features = ["runtime-scalable-value-experimental"]

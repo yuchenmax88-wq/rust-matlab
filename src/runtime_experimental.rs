@@ -108,6 +108,8 @@ pub struct CalcDiagnostic {
     pub kernels_started: usize,
     pub case: usize,
     pub input_offset: Option<u64>,
+    pub element_index: Option<u64>,
+    pub raw_bits: Option<u64>,
 }
 impl CalcDiagnostic {
     pub fn new(code: &'static str, stage: &'static str) -> Self {
@@ -119,10 +121,12 @@ impl CalcDiagnostic {
             kernels_started: 0,
             case: 0,
             input_offset: None,
+            element_index: None,
+            raw_bits: None,
         }
     }
     pub fn json(&self) -> String {
-        format!(
+        let mut json = format!(
             r#"{{"schema":3,"status":"error","scope":"typed-calc-v1","code":{},"stage":{},"start":{},"end":{},"kernels_started":{},"case":{},"input_offset":{}}}"#,
             crate::report::quote(self.code),
             crate::report::quote(self.stage),
@@ -132,8 +136,28 @@ impl CalcDiagnostic {
             self.case,
             self.input_offset
                 .map_or_else(|| "null".into(), |v| v.to_string())
-        )
+        );
+        if let (Some(index), Some(bits)) = (self.element_index, self.raw_bits) {
+            use std::fmt::Write;
+            json.pop();
+            write!(
+                &mut json,
+                ",\"element_index\":{index},\"raw_bits\":\"{bits:016x}\"}}"
+            )
+            .expect("String write");
+        }
+        json
     }
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub fn calc_native_json(
+    source: &str,
+    result: Option<&str>,
+    input: &std::path::Path,
+    limits: crate::resource_context_v1::ResourceLimitsV1,
+    cancel: &AtomicBool,
+) -> Result<String, CalcDiagnostic> {
+    crate::runtime_foundation::run_native_calc(source, result, input, limits, cancel)
 }
 /// Run a fresh ordinary-F64 typed calculation through the shared verified VM.
 /// With an NVCOO input the one actual native sparse plan receives T and X.

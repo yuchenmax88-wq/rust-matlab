@@ -973,6 +973,7 @@ use SymbolicStageV1 as Stage;
 enum Lane {
     Prototype,
     Symbolic(Stage),
+    Numeric,
 }
 #[derive(Clone, Copy)]
 struct RoleOp {
@@ -992,6 +993,12 @@ impl RoleOp {
             role,
         }
     }
+    fn numeric(role: usize) -> Self {
+        Self {
+            lane: Lane::Numeric,
+            role,
+        }
+    }
     #[cfg(test)]
     fn before_native(self, requested_elements: u64, requested_bytes: u64) {
         match self.lane {
@@ -1003,6 +1010,11 @@ impl RoleOp {
             Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicBeforeNative {
                 stage,
                 role: SymbolicRoleV1::ALL[self.role],
+                requested_elements,
+                requested_bytes,
+            }),
+            Lane::Numeric => checkpoint(TestPoint::ContextLltBeforeNative {
+                role: self.role,
                 requested_elements,
                 requested_bytes,
             }),
@@ -1035,6 +1047,14 @@ impl RoleOp {
                 actual_capacity_bytes,
                 ptr,
             }),
+            Lane::Numeric => checkpoint(TestPoint::ContextLltAfterNative {
+                role: self.role,
+                requested_elements,
+                requested_bytes,
+                actual_capacity_elements,
+                actual_capacity_bytes,
+                ptr,
+            }),
         }
     }
     #[cfg(test)]
@@ -1047,6 +1067,9 @@ impl RoleOp {
                 stage,
                 role: SymbolicRoleV1::ALL[self.role],
             }),
+            Lane::Numeric => {
+                checkpoint(TestPoint::ContextLltAfterMaterialization { role: self.role })
+            }
         }
     }
     #[cfg(test)]
@@ -1061,6 +1084,12 @@ impl RoleOp {
             Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicBeforeChunk {
                 stage,
                 role: SymbolicRoleV1::ALL[self.role],
+                offset,
+                elements,
+                work,
+            }),
+            Lane::Numeric => checkpoint(TestPoint::ContextLltBeforeWrite {
+                role: self.role,
                 offset,
                 elements,
                 work,
@@ -1083,6 +1112,12 @@ impl RoleOp {
                 elements,
                 work,
             }),
+            Lane::Numeric => checkpoint(TestPoint::ContextLltBeforeWrite {
+                role: self.role,
+                offset,
+                elements,
+                work,
+            }),
         }
     }
     #[cfg(test)]
@@ -1101,6 +1136,12 @@ impl RoleOp {
                 elements,
                 work,
             }),
+            Lane::Numeric => checkpoint(TestPoint::ContextLltAfterWrite {
+                role: self.role,
+                offset,
+                elements,
+                work,
+            }),
         }
     }
     #[cfg(test)]
@@ -1111,6 +1152,7 @@ impl RoleOp {
                 stage,
                 role: SymbolicRoleV1::ALL[self.role],
             }),
+            Lane::Numeric => checkpoint(TestPoint::ContextLltBeforeScratchDrop { role: self.role }),
         }
     }
     #[cfg(test)]
@@ -1121,6 +1163,7 @@ impl RoleOp {
                 stage,
                 role: SymbolicRoleV1::ALL[self.role],
             }),
+            Lane::Numeric => checkpoint(TestPoint::ContextLltAfterScratchDrop { role: self.role }),
         }
     }
     #[cfg(test)]
@@ -1131,6 +1174,9 @@ impl RoleOp {
                 stage,
                 role: SymbolicRoleV1::ALL[self.role],
             }),
+            Lane::Numeric => {
+                checkpoint(TestPoint::ContextLltAfterScratchRelease { role: self.role })
+            }
         }
     }
     #[cfg(test)]
@@ -1142,6 +1188,7 @@ impl RoleOp {
             Lane::Symbolic(_) => checkpoint(TestPoint::SymbolicBeforeShell {
                 role: SymbolicRoleV1::ALL[self.role],
             }),
+            Lane::Numeric => checkpoint(TestPoint::ContextLltBeforeShell { role: self.role }),
         }
     }
     #[cfg(test)]
@@ -1153,6 +1200,7 @@ impl RoleOp {
             Lane::Symbolic(_) => checkpoint(TestPoint::SymbolicAfterShell {
                 role: SymbolicRoleV1::ALL[self.role],
             }),
+            Lane::Numeric => checkpoint(TestPoint::ContextLltAfterShell { role: self.role }),
         }
     }
     #[cfg(test)]
@@ -1164,6 +1212,10 @@ impl RoleOp {
             }),
             Lane::Symbolic(_) => checkpoint(TestPoint::SymbolicAfterVecDrop {
                 role: SymbolicRoleV1::ALL[self.role],
+                prepared,
+            }),
+            Lane::Numeric => checkpoint(TestPoint::ContextLltAfterVecDrop {
+                role: self.role,
                 prepared,
             }),
         }
@@ -1257,6 +1309,7 @@ fn fill_shared<T: NativeElement, const N: usize>(
                 elements,
                 ptr: buffer.as_ptr() as usize,
             }),
+            Lane::Numeric => unreachable!("numeric uses shared paid initialization"),
             Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicActualWrite {
                 stage,
                 role: SymbolicRoleV1::ALL[op.role],
@@ -2020,3 +2073,6 @@ fn combined_symbolic_role_shape_and_authority_boundary() {
 
 mod context_analyze;
 pub use context_analyze::*;
+
+mod context_factor;
+pub use context_factor::*;

@@ -2651,6 +2651,118 @@ enum CscScanPhase {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
+    #[cfg(all(
+        test,
+        feature = "runtime-scalable-value-experimental",
+        feature = "runtime-sparse-llt-solve-experimental"
+    ))]
+    ContextSolveBeforeCoreCharge {
+        phase: crate::runtime_foundation::host::sparse_llt_v1::solve::LltSolvePhaseV1,
+        group: crate::runtime_foundation::host::sparse_llt_v1::solve::LltSolveWorkGroupV1,
+        coords: crate::runtime_foundation::host::sparse_llt_v1::solve::LltSolveCoordsV1,
+    },
+    #[cfg(all(
+        test,
+        feature = "runtime-scalable-value-experimental",
+        feature = "runtime-sparse-llt-solve-experimental"
+    ))]
+    ContextSolveAfterCoreCharge {
+        phase: crate::runtime_foundation::host::sparse_llt_v1::solve::LltSolvePhaseV1,
+        group: crate::runtime_foundation::host::sparse_llt_v1::solve::LltSolveWorkGroupV1,
+        coords: crate::runtime_foundation::host::sparse_llt_v1::solve::LltSolveCoordsV1,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(
+        test,
+        feature = "runtime-scalable-value-experimental",
+        feature = "runtime-sparse-llt-solve-experimental"
+    ))]
+    ContextSolveAfterCoreWrite {
+        phase: crate::runtime_foundation::host::sparse_llt_v1::solve::LltSolvePhaseV1,
+        coords: crate::runtime_foundation::host::sparse_llt_v1::solve::LltSolveCoordsV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltAfterReservation,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltBeforeNative {
+        role: usize,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltAfterNative {
+        role: usize,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltAfterMaterialization {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltBeforeWrite {
+        role: usize,
+        offset: u64,
+        elements: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltAfterWrite {
+        role: usize,
+        offset: u64,
+        elements: u64,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltBeforeScratchDrop {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltAfterScratchDrop {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltAfterScratchRelease {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltBeforeShell {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltAfterShell {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltAfterVecDrop {
+        role: usize,
+        prepared: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltAfterRollback,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltBeforeCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltAfterCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltBeforeCoreCharge {
+        phase: crate::runtime_foundation::host::sparse_llt_v1::LltPhaseV1,
+        group: crate::runtime_foundation::host::sparse_llt_v1::LltWorkGroupV1,
+        coords: crate::runtime_foundation::host::sparse_llt_v1::LltCoordsV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    ContextLltAfterCoreCharge {
+        phase: crate::runtime_foundation::host::sparse_llt_v1::LltPhaseV1,
+        group: crate::runtime_foundation::host::sparse_llt_v1::LltWorkGroupV1,
+        coords: crate::runtime_foundation::host::sparse_llt_v1::LltCoordsV1,
+        authorized: u128,
+        prepaid: u128,
+    },
+
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     ContextSymbolicBeforeCoreCharge {
         phase: crate::runtime_foundation::host::sparse_symbolic_v1::SymbolicPhaseV1,
@@ -3249,6 +3361,10 @@ mod copy_patch_reference_tests;
 mod f64_native;
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use f64_native::*;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+mod f64_file;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) use f64_file::FileF64Error;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod f64_resource;
@@ -3412,3 +3528,22 @@ pub(crate) fn context_symbolic_core_observe(
         }),
     }
 }
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    CONTEXT_LLT_METADATA_ROLES_V2, ContextLltCoreCodeV1, ContextLltCoreErrorV1,
+    ContextLltIngressCodeV1, ContextLltNativeErrorV1, ContextSparseLltDescriptorV1,
+    ContextSparseLltErrorV1, ContextSparseLltReceiptV1, NUMERIC_COUNTER_COUNT, NumericCounterV1,
+    PinnedContextSparseLltFactorV1, TrackedContextSparseLltFactorV1,
+};
+
+#[cfg(all(
+    feature = "runtime-scalable-value-experimental",
+    feature = "runtime-sparse-llt-solve-experimental"
+))]
+mod context_solve;
+#[cfg(all(
+    feature = "runtime-scalable-value-experimental",
+    feature = "runtime-sparse-llt-solve-experimental"
+))]
+pub use context_solve::*;

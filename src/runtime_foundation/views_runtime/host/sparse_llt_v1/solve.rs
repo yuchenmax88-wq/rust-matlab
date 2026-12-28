@@ -12,7 +12,7 @@ use super::super::{
 };
 use super::{ALGORITHM, PROFILE, SparseLltDescriptorV1, SparseLltFactorV1};
 use crate::matrix::{
-    factor_native::{NativeAffine, NormError, ReserveError, exact_reserve, normalize},
+    factor_native::{NativeAffine, NormError, ReserveError, exact_reserve},
     factor_v1::{MAX_PAYLOAD, MAX_RESIDENT, MAX_WORK},
 };
 use crate::value_foundation::{MeteredDenseAdoptErrorV1, MeteredDenseAdoptEventV1};
@@ -822,13 +822,8 @@ fn scan_rhs(b: &Binding<'_>, c: &mut Meter<'_, '_>) -> S<()> {
     }
     Ok(())
 }
-fn finite(v: f64, c: &Meter<'_, '_>, op: &'static str) -> S<f64> {
-    if !v.is_finite() {
-        Err(c.arithmetic(op, v.to_bits()))
-    } else {
-        Ok(v)
-    }
-}
+pub(crate) mod shared_solve;
+use shared_solve::{Direction, SolveMeter, SolvePairs, SolvePlan, Step};
 fn factor_identity(c: &Meter<'_, '_>) -> SparseLltSolveErrorV1 {
     let mut e = c.identity();
     e.operation = Some("factor_identity");
@@ -839,79 +834,71 @@ fn phase_rhs(c: &mut Meter<'_, '_>, phase: Ph, r: usize) -> S<()> {
     c.group = None;
     c.poll(Kind::Begin, rhs_col(r))
 }
+impl SolveMeter for Meter<'_, '_> {
+    type Error = SparseLltSolveErrorV1;
+    fn charge(&mut self, g: G, coords: Co) -> S<()> {
+        Meter::charge(self, g, coords)
+    }
+    fn coords_mut(&mut self) -> &mut Co {
+        &mut self.coords
+    }
+    fn bump(&mut self, dir: Direction, step: Step) {
+        let p = match dir {
+            Direction::Forward => &mut self.progress.forward,
+            Direction::Backward => &mut self.progress.backward,
+        };
+        let x = match step {
+            Step::RowSetup => &mut p.row_setups_completed,
+            Step::ProductAttempt => &mut p.product_attempts,
+            Step::ProductComplete => &mut p.products_completed,
+            Step::AddAttempt => &mut p.add_attempts,
+            Step::AddComplete => &mut p.adds_completed,
+            Step::TermComplete => &mut p.terms_completed,
+            Step::SubtractAttempt => &mut p.subtract_attempts,
+            Step::SubtractComplete => &mut p.subtracts_completed,
+            Step::DivideAttempt => &mut p.divide_attempts,
+            Step::DivideComplete => &mut p.divides_completed,
+            Step::Store => &mut p.stores,
+            Step::RowComplete => &mut p.rows_completed,
+        };
+        *x += 1;
+    }
+    fn normalization_attempt(&mut self) {
+        self.progress.normalization_attempts += 1;
+    }
+    fn normalization_complete(&mut self) {
+        self.progress.normalization_completed += 1;
+        self.progress.output_initialized += 1;
+    }
+    fn identity(&self) -> Self::Error {
+        factor_identity(self)
+    }
+    fn layout(&self) -> Self::Error {
+        self.err("R_A04_SPLLTS_LAYOUT")
+    }
+    fn arithmetic(&self, op: &'static str, raw: u64) -> Self::Error {
+        Meter::arithmetic(self, op, raw)
+    }
+    fn normalization_error(&self, err: NormError, original: u64) -> Self::Error {
+        let mut e = match err {
+            NormError::Erasure(raw) => self.guard(
+                "R_A04_SPLLTS_B_NORMALIZATION_ERASURE",
+                "rhs_normalization_erasure",
+                raw,
+            ),
+            NormError::NonFinite(raw) => self.guard(
+                "R_A04_SPLLTS_B_NORMALIZATION_NONFINITE",
+                "rhs_normalization_nonfinite",
+                raw,
+            ),
+        };
+        e.original_raw_word = Some(original);
+        e
+    }
+}
 fn norm_column(b: &Binding<'_>, r: usize, out: &mut Vec<f64>, c: &mut Meter<'_, '_>) -> S<()> {
     phase_rhs(c, Ph::NormalizeColumn, r)?;
-    let n = b.quote.n as usize;
-    for i in 0..n {
-        c.charge(
-            G::NormalizeWord,
-            Co {
-                rhs: Some(r as u64),
-                original_row: Some(i as u64),
-                ..Co::default()
-            },
-        )?;
-        let v = b
-            .rhs
-            .read(i, r)
-            .ok_or_else(|| c.err("R_A04_SPLLTS_LAYOUT"))?;
-        c.progress.normalization_attempts += 1;
-        let z = normalize(v, b.scale).map_err(|err| {
-            let mut e = match err {
-                NormError::Erasure(raw) => c.guard(
-                    "R_A04_SPLLTS_B_NORMALIZATION_ERASURE",
-                    "rhs_normalization_erasure",
-                    raw,
-                ),
-                NormError::NonFinite(raw) => c.guard(
-                    "R_A04_SPLLTS_B_NORMALIZATION_NONFINITE",
-                    "rhs_normalization_nonfinite",
-                    raw,
-                ),
-            };
-            e.original_raw_word = Some(v.to_bits());
-            e
-        })?;
-        out.push(z);
-        c.progress.normalization_completed += 1;
-        c.progress.output_initialized += 1;
-    }
-    Ok(())
-}
-#[derive(Clone, Copy)]
-enum Direction {
-    Forward,
-    Backward,
-}
-impl Direction {
-    fn progress<'a>(self, c: &'a mut Meter<'_, '_>) -> &'a mut LltSolveDirectionProgressV1 {
-        match self {
-            Self::Forward => &mut c.progress.forward,
-            Self::Backward => &mut c.progress.backward,
-        }
-    }
-    fn groups(self) -> (G, G, G) {
-        match self {
-            Self::Forward => (G::ForwardRowSetup, G::ForwardTerm, G::ForwardCell),
-            Self::Backward => (G::BackwardRowSetup, G::BackwardTerm, G::BackwardCell),
-        }
-    }
-    fn operations(self) -> (&'static str, &'static str, &'static str, &'static str) {
-        match self {
-            Self::Forward => (
-                "forward_product",
-                "forward_add",
-                "forward_subtract",
-                "forward_divide",
-            ),
-            Self::Backward => (
-                "backward_product",
-                "backward_add",
-                "backward_subtract",
-                "backward_divide",
-            ),
-        }
-    }
+    shared_solve::normalize_column(b.quote.n as usize, r, b.scale, out, |i| b.rhs.read(i, r), c)
 }
 fn triangular_row(
     b: &Binding<'_>,
@@ -921,101 +908,16 @@ fn triangular_row(
     dir: Direction,
     c: &mut Meter<'_, '_>,
 ) -> S<()> {
-    let (setup, term, cell) = dir.groups();
-    let (product_op, add_op, subtract_op, divide_op) = dir.operations();
-    let plan = &b.plan;
-    let n = x.len();
-    let mut coords = perm_row(r, j);
-    c.charge(setup, coords)?;
-    let old = plan.p[j] as usize;
-    coords.original_row = Some(old as u64);
-    c.coords = coords;
-    if old >= n {
-        return Err(factor_identity(c));
-    }
-    let (diag, end) = (plan.lptr[j] as usize, plan.lptr[j + 1] as usize);
-    if diag >= end || end > b.values.len() || plan.lrows[diag] as usize != j {
-        return Err(factor_identity(c));
-    }
-    let diagonal = b.values[diag];
-    if !diagonal.is_finite() || diagonal <= 0.0 {
-        return Err(factor_identity(c));
-    }
-    let (start, stop) = match dir {
-        Direction::Forward => {
-            let lo = plan.incident_ptr[j] as usize;
-            let hi = plan.incident_ptr[j + 1] as usize;
-            if lo > hi || hi > plan.incident_pairs.len() {
-                return Err(factor_identity(c));
-            }
-            (lo, hi)
-        }
-        Direction::Backward => (diag + 1, end),
+    let p = &b.plan;
+    let plan = SolvePlan {
+        p: p.p,
+        lptr: p.lptr,
+        lrows: p.lrows,
+        incptr: p.incident_ptr,
+        pairs: SolvePairs::Pairs(p.incident_pairs),
+        values: b.values,
     };
-    dir.progress(c).row_setups_completed += 1;
-    let mut accum = -0.0_f64;
-    let mut previous = None;
-    for t in start..stop {
-        let term_coords = Co {
-            term_slot: Some(t as u64),
-            ..coords
-        };
-        c.charge(term, term_coords)?;
-        let (k, s) = match dir {
-            Direction::Forward => {
-                let [k, s] = plan.incident_pairs[t];
-                let (k, s) = (k as usize, s as usize);
-                if k >= j || previous.is_some_and(|v| v >= k) {
-                    return Err(factor_identity(c));
-                }
-                let (a, z) = (plan.lptr[k] as usize, plan.lptr[k + 1] as usize);
-                if s <= a || s >= z || z > b.values.len() || plan.lrows[s] as usize != j {
-                    return Err(factor_identity(c));
-                }
-                (k, s)
-            }
-            Direction::Backward => {
-                let k = plan.lrows[t] as usize;
-                if k <= j || k >= n || previous.is_some_and(|v| v >= k) {
-                    return Err(factor_identity(c));
-                }
-                (k, t)
-            }
-        };
-        previous = Some(k);
-        c.coords.prior_row = Some(k as u64);
-        c.coords.csc_slot = Some(s as u64);
-        let oldk = plan.p[k] as usize;
-        if oldk >= n {
-            return Err(factor_identity(c));
-        }
-        let a = b.values[s];
-        let v = x[oldk];
-        if !a.is_finite() || !v.is_finite() {
-            return Err(factor_identity(c));
-        }
-        dir.progress(c).product_attempts += 1;
-        let z = finite(a * v, c, product_op)?;
-        dir.progress(c).products_completed += 1;
-        dir.progress(c).add_attempts += 1;
-        accum = finite(accum + z, c, add_op)?;
-        let progress = dir.progress(c);
-        progress.adds_completed += 1;
-        progress.terms_completed += 1;
-    }
-    coords.csc_slot = Some(diag as u64);
-    c.charge(cell, coords)?;
-    dir.progress(c).subtract_attempts += 1;
-    let numerator = finite(x[old] - accum, c, subtract_op)?;
-    dir.progress(c).subtracts_completed += 1;
-    dir.progress(c).divide_attempts += 1;
-    let value = finite(numerator / diagonal, c, divide_op)?;
-    dir.progress(c).divides_completed += 1;
-    x[old] = value;
-    let progress = dir.progress(c);
-    progress.stores += 1;
-    progress.rows_completed += 1;
-    Ok(())
+    shared_solve::triangular_row(&plan, x, r, j, dir, c)
 }
 fn complete_direction(p: &LltSolveDirectionProgressV1, q: u64, dp: u64) -> bool {
     p.row_setups_completed == q

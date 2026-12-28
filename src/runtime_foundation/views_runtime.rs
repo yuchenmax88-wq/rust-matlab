@@ -227,6 +227,7 @@ fn finish_view_plan(version: u32, linear: Plan, guards: Vec<InputGuard>) -> View
                 n
             }
             Op::MakeCsc { .. } => 0,
+            #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)=>return Err(err("R_PLAN_PROFILE",s)),
             Op::NativeCoo(..) | Op::NativeSpmv(..) => return Err(err("R_PLAN_PROFILE", s)), #[cfg(feature = "runtime-mixed-array-experimental")] Op::ArrayTransform { .. } => return Err(err("R_PLAN_PROFILE", s)),
         };
         match &ins.op {
@@ -630,7 +631,7 @@ fn execute_views_with_probe_retained(
                 Ok(())
             }
         },
-        Some(&mut state), #[cfg(feature = "runtime-mixed-csc-experimental")] None, #[cfg(feature = "runtime-mixed-array-experimental")] None,
+        Some(&mut state), #[cfg(feature = "runtime-mixed-csc-experimental")] None, #[cfg(feature = "runtime-mixed-array-experimental")] None, #[cfg(feature="runtime-scalable-value-experimental")] None,
     )?;
     if probe(Point::BeforeCommit, legacy.kernels) {
         return Err(failure("R_CANCELLED", ROOT, legacy.kernels));
@@ -2282,3 +2283,6 @@ pub(super) mod array_proof;
 
 #[cfg(feature = "runtime-mixed-array-experimental")]
 mod array_runtime;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(super) mod native_calc;

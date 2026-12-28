@@ -113,6 +113,57 @@ MATLAB 脚本不兼容，明确拒绝。项目/交换/恢复/REPL/离线历史�
 
 ## Current acceptance evidence
 
-Actual Linux release binary independently verified 53/53 black-box command/workbench invocations plus three backing-cap boundaries (0/7 reject scalar, 8 bytes accepts). See [reproducible independent runner](../validation/new-calc/README.md). The 53+3 frozen expected cases passed both development and optimized builds with identical actual records, including selected/all bindings, native COO→CSC→SpMV, structured errors, and explicit no fallback. Current merged default source 811 passed / 0 failed / 2 ignored, strict Clippy and format. The implementation also passed 49/49 retained mathematical acceptance checks, no-default refusal 2/2, fresh actual WASM and offline download tests (network0). Windows desktop schema source updated but GUI not physically tested; cross-platform CI is a separate gate. The primary calc profile remains bounded and does NOT automatically use the new scalable resource ledger; arbitrary .m, complete language/loops/functions and toolbox coverage are not claimed.
+Actual Linux release binary independently verified 53/53 black-box command/workbench invocations plus three backing-cap boundaries (0/7 reject scalar, 8 bytes accepts). See [reproducible independent runner](../validation/new-calc/README.md). The 53+3 frozen expected cases passed both development and optimized builds with identical actual records, including selected/all bindings, native COO→CSC→SpMV, structured errors, and explicit no fallback. Current merged default source 811 passed / 0 failed / 2 ignored, strict Clippy and format. The implementation also passed 49/49 retained mathematical acceptance checks, no-default refusal 2/2, fresh actual WASM and offline download tests (network0). Windows desktop schema source updated but GUI not physically tested; cross-platform CI is a separate gate. The initial typed calc profile was bounded and did not use the scalable ledger. The explicit native Dense mode below now uses that ledger; ordinary profile remains bounded. Arbitrary .m, complete language/loops/functions and toolbox coverage are not claimed.
 
-**中文验收记录：** 当前 Linux 优化可执行程序独立 CLI/工作台 53/53 与实际资源边界3/3，全量默认811/0/2，严格格式及 Clippy，独立数学49/49、无默认功能拒绝2/2、实际 WASM 离线验证（网络0）。开发与优化记录完全一致。Windows GUI 源协议已迁移，尚未实体实测；跨平台 CI 单独确认。当前主入口仍是有限类型化子集，未接入全新的可扩展硬件资源账本，不声称完整 MATLAB 语法或无上限规模。
+**中文验收记录：** 当前 Linux 优化可执行程序独立 CLI/工作台 53/53 与实际资源边界3/3，全量默认811/0/2，严格格式及 Clippy，独立数学49/49、无默认功能拒绝2/2、实际 WASM 离线验证（网络0）。开发与优化记录完全一致。Windows GUI 源协议已迁移，尚未实体实测；跨平台 CI 单独确认。此前主入口为有限类型化子集；下文新增显式原生 Dense 模式接入可扩展账本，普通模式仍受限。不声称完整 MATLAB 语法或无上限规模。
+
+## Native dense calculation (explicit resource context)
+
+The default build also admits one genuinely resource-backed finite binary64
+dense carrier through the same syntax parser, checked register IR and VM.
+No legacy backing conversion occurs. The scale_f64 operator delegates the
+shared native ordinary finite F64 kernel. Source aliases share the same
+native owner.
+
+    ruat calc script.rscript --native-input input.nvdense --resident-bytes 1600032 --work-credits 800016 --payload-bytes 800016 --result Y
+
+The versioned independent carrier is exactly 8 ASCII bytes NVDENSE1, two
+little-endian u64 positive extents (rows, columns), then exactly rows×columns
+finite little-endian binary64 words in column-major order. It binds name A.
+Example source: Alias=A;Y=scale_f64(Alias,-2);. This native profile supports
+only names, aliases, and scale calls with literal finite F64 scalar arguments
+(including nesting); A cannot be rebound. Calculations can explicitly rebind
+other names. Existing ordinary dense and sparse source profiles remain bounded.
+No automatic fallback or claim of hardware adaptive admission.
+
+All three numeric budget flags are required; the selected result is optional
+(all bindings including A are returned if omitted). Resident is logical
+native owner capacity, work is 3N input + 4N per scale + N per emitted dense
+binding, payload is 8N actual numeric ingress. Header and EOF sentinel are
+fixed format metadata. The engine preflights conservative distinct owner
+capacity before reading numerical data; actual allocation capacity is charged.
+The explicitly quoted resource-context metadata is separate from numeric
+resident bytes, as is bounded JSON response allocation. This is not total
+process RSS or an OS resource guarantee. File reading is chunk-prepaid and
+direct into one native allocation; incomplete/extra/nonfinite input and
+nonfinite arithmetic reject without delivering partial results. The file is
+checked for regular type and exact length; concurrent hostile replacement is
+not a supported snapshot/authentication guarantee.
+
+JSON uses the existing schema 3 and plan native-dense-v1, with actual
+scale_calls, accepted_allocations, resident_peak_bytes, work_spent,
+payload_spent, response_bound_bytes, and metadata_bytes receipt. A finite
+2 MiB presentation cap is checked before numerical input; it is not an array
+engine size cap. For larger numerical results, streaming file output is a
+distinct future capability, not an implicit truncation. The presently
+supported user entry point is therefore limited by selected JSON
+presentation, not the old 100,000-element native backing limit.
+
+### 中文：原生稠密计算
+
+默认构建使用同一套词法、语法、验证 IR 与 VM，允许 --native-input
+载入严格的 NVDENSE1 文件：8 字节标记、两个小端 u64 行列数、按列
+主序存放有限 binary64。本功能仅支持 A 输入、别名和原生标量乘法
+scale_f64(A,-2)；别名不复制底层数据。三项资源预算必须显式指定，
+不伪造硬件自动探测，不回退旧解释器。2 MiB JSON 展示上限独立于计算
+内核容量；更大型结果的流式存储尚待实现。

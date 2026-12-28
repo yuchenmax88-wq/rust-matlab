@@ -54,6 +54,8 @@ pub(crate) fn run_primary_calc(
             kernels_started: e.kernels_started,
             case: e.case,
             input_offset: e.input_offset,
+            element_index: None,
+            raw_bits: None,
         })?;
         (session, receipt, digest, "sparse-v1")
     } else {

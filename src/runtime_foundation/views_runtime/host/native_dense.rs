@@ -131,6 +131,16 @@ fn descriptor(
 }
 
 impl NativeDenseHandleV1 {
+    pub(in crate::runtime_foundation) fn from_value(value: &Value) -> R<Self> {
+        match value {
+            Value::Dense(d) if d.tracked_f64_owner().is_some() => Ok(Self((**d).clone())),
+            _ => Err(NativeDenseErrorV1::Invariant),
+        }
+    }
+    pub(in crate::runtime_foundation) fn into_value(self) -> Value {
+        Value::dense(self.0)
+    }
+
     /// Retain a genuine already-validated native owner; no read/copy or new
     /// numerical allocation. The supplied job pin is not retained.
     pub fn from_pinned(axes: [u64; 2], pin: &PinnedF64V1<'_>) -> R<Self> {
@@ -249,6 +259,48 @@ const _: () = assert!(
         + std::mem::size_of::<f64>()
         <= 4096
 );
+
+#[cfg(feature = "runtime-sparse-llt-solve-experimental")]
+impl PinnedNativeDenseV1<'_> {
+    /// Solve using a genuine same-job retained context LLT factor; this pinned
+    /// Dense is the native column-major RHS. Result is a tracked Dense value.
+    pub fn solve_sparse_llt(
+        &self,
+        job: &JobBudgetV1,
+        factor: &crate::resource_context_v1::ledger_v1::PinnedContextSparseLltFactorV1<'_>,
+        cancel: &AtomicBool,
+    ) -> std::result::Result<
+        (
+            NativeDenseHandleV1,
+            crate::resource_context_v1::ledger_v1::ContextSparseLltSolveReceiptV1,
+        ),
+        crate::resource_context_v1::ledger_v1::ContextSparseLltSolveErrorV1,
+    > {
+        let (out, receipt) =
+            job.solve_sparse_llt(factor, &self.pin, shape_axes(self.shape), cancel)?;
+        Ok((
+            NativeDenseHandleV1(Dense::from_proven_tracked_f64(self.shape, out.share())),
+            receipt,
+        ))
+    }
+}
+
+#[cfg(feature = "runtime-sparse-llt-solve-experimental")]
+const _: () = {
+    let roles = crate::resource_context_v1::ledger_v1::CONTEXT_SOLVE_METADATA_ROLES_V2;
+    let mut i = 0;
+    while i < roles.len() {
+        assert!(
+            roles[i]
+                + std::mem::size_of::<PinnedNativeDenseV1<'static>>()
+                + std::mem::size_of::<NativeDenseHandleV1>()
+                + std::mem::size_of::<[usize; 4]>()
+                <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2
+                    as usize
+        );
+        i += 1;
+    }
+};
 
 #[cfg(test)]
 mod tests {

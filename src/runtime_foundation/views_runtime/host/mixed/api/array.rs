@@ -496,6 +496,8 @@ mod tests {
             None,
             None,
             None,
+            #[cfg(feature = "runtime-scalable-value-experimental")]
+            None,
         )
         .unwrap_err();
         assert_eq!(e.kind, "R_PLAN_PROFILE");

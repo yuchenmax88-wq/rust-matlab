@@ -17,8 +17,12 @@ pub enum PinRoleV1 {
     LRows,
     IncPtr,
     IncPairs,
+    CurrentPtr,
+    CurrentRows,
+    CurrentValues,
+    FactorValues,
 }
-const ROLES: [PinRoleV1; 8] = [
+pub(super) const ROLES: [PinRoleV1; 8] = [
     PinRoleV1::SourcePtr,
     PinRoleV1::SourceRows,
     PinRoleV1::P,
@@ -189,9 +193,16 @@ impl JobBudgetV1 {
         plan: &TrackedPlanStorageV1,
         cancel: &AtomicBool,
     ) -> Result<PinnedPlanStorageV1<'j>, PinPlanErrorV1> {
-        let keys = self.pin_fixed8(plan.members(), cancel)?;
+        let keys = self.pin_fixed(plan.members(), ROLES, cancel)?;
         #[cfg(test)]
         checkpoint(TestPoint::PlanPinAfterCommit);
+        Ok(self.materialize_plan_pins(plan, keys))
+    }
+    pub(super) fn materialize_plan_pins<'j>(
+        &'j self,
+        plan: &TrackedPlanStorageV1,
+        keys: [Key; 8],
+    ) -> PinnedPlanStorageV1<'j> {
         // Input borrow guarantees all owners survive until actual guards exist.
         let source = [
             PinnedU64V1 {
@@ -221,36 +232,40 @@ impl JobBudgetV1 {
                 }))
             }
         };
-        Ok(PinnedPlanStorageV1 {
+        PinnedPlanStorageV1 {
             shape: plan.source.shape,
             nnz: plan.source.nnz,
             source,
             owners,
-        })
+        }
     }
 }
 #[derive(Clone, Copy)]
-enum PinSetMember<'s> {
+pub(super) enum PinSetMember<'s> {
     U32(&'s Arc<OwnerInner<u32>>),
     U64(&'s Arc<OwnerInner<u64>>),
+    F64(&'s Arc<OwnerInner<f64>>),
 }
 impl PinSetMember<'_> {
-    fn id(self) -> Key {
+    pub(super) fn id(self) -> Key {
         match self {
             Self::U32(a) => a.id,
             Self::U64(a) => a.id,
+            Self::F64(a) => a.id,
         }
     }
-    fn capacity(self) -> u64 {
+    pub(super) fn capacity(self) -> u64 {
         match self {
             Self::U32(a) => a.capacity,
             Self::U64(a) => a.capacity,
+            Self::F64(a) => a.capacity,
         }
     }
-    fn same(self, b: Self) -> bool {
+    pub(super) fn same(self, b: Self) -> bool {
         match (self, b) {
             (Self::U32(a), Self::U32(b)) => Arc::ptr_eq(a, b),
             (Self::U64(a), Self::U64(b)) => Arc::ptr_eq(a, b),
+            (Self::F64(a), Self::F64(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -263,6 +278,7 @@ impl PinSetMember<'_> {
         match self {
             Self::U32(a) => validate_owner(a, ctx, s, role),
             Self::U64(a) => validate_owner(a, ctx, s, role),
+            Self::F64(a) => validate_owner(a, ctx, s, role),
         }
     }
 }
@@ -291,7 +307,7 @@ fn validate_owner<T: NativeElement>(
     Ok(())
 }
 impl TrackedPlanStorageV1 {
-    fn members(&self) -> [PinSetMember<'_>; 8] {
+    pub(super) fn members(&self) -> [PinSetMember<'_>; 8] {
         let mut result = [PinSetMember::U64(&self.source.ptr.inner); 8];
         result[1] = PinSetMember::U64(&self.source.rows.inner);
         match &self.owners {
@@ -345,8 +361,8 @@ const EMPTY: UniquePin = UniquePin {
     multiplicity: 0,
     existing: false,
 };
-fn select_pin_keys8(slots: &[Slot<PinEntry>], n: usize) -> R<[Key; 8]> {
-    let mut keys = [ZERO_KEY; 8];
+fn select_pin_keys12(slots: &[Slot<PinEntry>], n: usize) -> R<[Key; 12]> {
+    let mut keys = [ZERO_KEY; 12];
     macro_rules! select {
         ($n:literal) => {
             keys[..$n].copy_from_slice(&choose_many::<_, $n>(slots, D::PinSlots)?)
@@ -362,30 +378,35 @@ fn select_pin_keys8(slots: &[Slot<PinEntry>], n: usize) -> R<[Key; 8]> {
         6 => select!(6),
         7 => select!(7),
         8 => select!(8),
+        9 => select!(9),
+        10 => select!(10),
+        11 => select!(11),
+        12 => select!(12),
         _ => return Err(invariant()),
     }
     Ok(keys)
 }
 impl JobBudgetV1 {
-    fn pin_fixed8(
+    pub(super) fn pin_fixed<const N: usize>(
         &self,
-        members: [PinSetMember<'_>; 8],
+        members: [PinSetMember<'_>; N],
+        roles: [PinRoleV1; N],
         cancel: &AtomicBool,
-    ) -> Result<[Key; 8], PinPlanErrorV1> {
+    ) -> Result<[Key; N], PinPlanErrorV1> {
         let ledger = |e| pin_error(None, e);
         #[cfg(test)]
         checkpoint(TestPoint::PlanPinBeforeLock);
         let mut s = self.ctx.admission(cancel).map_err(ledger)?;
         let job = s.job(self.key).map_err(ledger)?;
-        let mut unique = [EMPTY; 8];
+        let mut unique = [EMPTY; N];
         let mut count = 0;
-        let mut mapping = [0_u8; 8];
+        let mut mapping = [0_u8; N];
         // Authority of every role is resolved before any refcount/cap admission.
         for (i, m) in members.iter().copied().enumerate() {
-            m.validate(&self.ctx, &mut s, ROLES[i])?;
+            m.validate(&self.ctx, &mut s, roles[i])?;
             if let Some(k) = unique[..count].iter().position(|u| u.owner == m.id()) {
                 if !m.same(members[unique[k].first_role as usize]) {
-                    return Err(pin_invariant(&mut s, Some(ROLES[i])));
+                    return Err(pin_invariant(&mut s, Some(roles[i])));
                 }
                 unique[k].multiplicity += 1;
                 mapping[i] = k as u8;
@@ -404,7 +425,7 @@ impl JobBudgetV1 {
         let mut extra = 0_u128;
         let mut new_count = 0_usize;
         for u in &mut unique[..count] {
-            let role = Some(ROLES[u.first_role as usize]);
+            let role = Some(roles[u.first_role as usize]);
             let mut existing = None;
             for (index, slot) in s.pins.iter().enumerate() {
                 if let Some(p) = slot
@@ -440,7 +461,7 @@ impl JobBudgetV1 {
             }
         }
         let delta = u64::try_from(extra).map_err(|_| pin_invariant(&mut s, None))?;
-        let selected = LedgerState::select(select_pin_keys8(&s.pins, new_count), &mut s.health)
+        let selected = LedgerState::select(select_pin_keys12(&s.pins, new_count), &mut s.health)
             .map_err(ledger)?;
         let mut next = 0;
         for u in &mut unique[..count] {
@@ -598,3 +619,21 @@ mod plan_reference_tests;
 #[cfg(test)]
 #[path = "plan_resource.rs"]
 mod plan_resource;
+const _: () = assert!(
+    size_of::<ContextInner>()
+        + size_of::<JobBudgetV1>()
+        + 2 * size_of::<JobEntry>()
+        + size_of::<[PinSetMember<'static>; 12]>()
+        + size_of::<[UniquePin; 12]>()
+        + size_of::<[u8; 12]>()
+        + 3 * size_of::<[Key; 12]>()
+        + size_of::<OwnerEntry>()
+        + 2 * size_of::<PinEntry>()
+        + 2 * size_of::<PinPlanErrorV1>()
+        + 2 * size_of::<E>()
+        + size_of::<[u128; 4]>()
+        + size_of::<[usize; 24]>()
+        + size_of::<super::group_native::TrackedContextSparseLltFactorV1>()
+        + size_of::<super::group_native::PinnedContextSparseLltFactorV1<'static>>()
+        <= SHELL_BYTES as usize
+);

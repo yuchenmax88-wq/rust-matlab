@@ -715,11 +715,7 @@ struct Binding<'a> {
     raw: &'a [u8],
     quote: SparseLltQuoteV1,
 }
-impl Binding<'_> {
-    fn range(&self, j: usize) -> std::ops::Range<usize> {
-        self.ptr[j] as usize..self.ptr[j + 1] as usize
-    }
-}
+
 fn checked_add(c: &Meter<'_, '_>, a: u64, b: u64) -> S<u64> {
     a.checked_add(b).ok_or_else(|| c.overflow())
 }
@@ -1002,125 +998,113 @@ pub fn factor_quote(plan: &SparseSymbolicPlanV1, a: &Handle) -> S<SparseLltQuote
     admit(&c, &b.quote)?;
     Ok(b.quote)
 }
-fn raw_word(raw: &[u8], i: usize) -> u64 {
-    // Exact metadata established len=8M and all slot bounds before access.
-    u64::from_le_bytes(raw.as_chunks::<8>().0[i])
+pub(crate) mod shared_numeric;
+use shared_numeric::{
+    NumericBinding, NumericCounterV1, NumericMeter, NumericPlan, OriginalIndices, PairRead,
+    RawWords,
+};
+impl Binding<'_> {
+    fn shared(&self) -> NumericBinding<'_, u32> {
+        NumericBinding {
+            plan: NumericPlan {
+                source_ptr: OriginalIndices::U32(self.plan.source_ptr),
+                source_rows: OriginalIndices::U32(self.plan.source_rows),
+                p: self.plan.p,
+                q: self.plan.q,
+                lptr: self.plan.lptr,
+                lrows: self.plan.lrows,
+                incident_ptr: self.plan.incident_ptr,
+                incident_pairs: PairRead::Pairs(self.plan.incident_pairs),
+            },
+            ptr: self.ptr,
+            rows: self.rows,
+            raw: RawWords::Bytes(self.raw),
+            n: self.quote.n as usize,
+            f: self.quote.f as usize,
+        }
+    }
+}
+impl NumericMeter for Meter<'_, '_> {
+    type Error = SparseLltErrorV1;
+    fn begin(&mut self, p: Ph) -> S<()> {
+        Meter::begin(self, p)
+    }
+    fn charge(&mut self, g: G, co: Co) -> S<()> {
+        Meter::charge(self, g, co)
+    }
+    fn coords(&self) -> Co {
+        self.coords
+    }
+    fn coords_mut(&mut self) -> &mut Co {
+        &mut self.coords
+    }
+    fn bump(&mut self, c: NumericCounterV1) {
+        match c {
+            NumericCounterV1::RebindPtrCompleted => self.progress.rebind_ptr_completed += 1,
+            NumericCounterV1::RebindRowCompleted => self.progress.rebind_row_completed += 1,
+            NumericCounterV1::RawWordsChecked => self.progress.raw_words_checked += 1,
+            NumericCounterV1::OriginalDiagonalsChecked => {
+                self.progress.original_diagonals_checked += 1
+            }
+            NumericCounterV1::MirrorSteps => self.progress.mirror_steps += 1,
+            NumericCounterV1::MirrorComparisonsCompleted => {
+                self.progress.mirror_comparisons_completed += 1
+            }
+            NumericCounterV1::ScaleWordsCompleted => self.progress.scale_words_completed += 1,
+            NumericCounterV1::SlotsPrepared => self.progress.slots_prepared += 1,
+            NumericCounterV1::SourceMapsCompleted => self.progress.source_maps_completed += 1,
+            NumericCounterV1::NormalizationAttempts => self.progress.normalization_attempts += 1,
+            NumericCounterV1::NormalizationCompleted => self.progress.normalization_completed += 1,
+            NumericCounterV1::IncidentReadsCompleted => self.progress.incident_reads_completed += 1,
+            NumericCounterV1::ProductAttempts => self.progress.product_attempts += 1,
+            NumericCounterV1::ProductsCompleted => self.progress.products_completed += 1,
+            NumericCounterV1::DotAddAttempts => self.progress.dot_add_attempts += 1,
+            NumericCounterV1::DotAddsCompleted => self.progress.dot_adds_completed += 1,
+            NumericCounterV1::UpdatesCompleted => self.progress.updates_completed += 1,
+            NumericCounterV1::SubtractAttempts => self.progress.subtract_attempts += 1,
+            NumericCounterV1::SubtractsCompleted => self.progress.subtracts_completed += 1,
+            NumericCounterV1::DiagonalChecks => self.progress.diagonal_checks += 1,
+            NumericCounterV1::RatioAttempts => self.progress.ratio_attempts += 1,
+            NumericCounterV1::RatiosCompleted => self.progress.ratios_completed += 1,
+            NumericCounterV1::SqrtAttempts => self.progress.sqrt_attempts += 1,
+            NumericCounterV1::SqrtsCompleted => self.progress.sqrts_completed += 1,
+            NumericCounterV1::PivotsCompleted => self.progress.pivots_completed += 1,
+            NumericCounterV1::DivideAttempts => self.progress.divide_attempts += 1,
+            NumericCounterV1::DividesCompleted => self.progress.divides_completed += 1,
+            NumericCounterV1::SlotsWritten => self.progress.slots_written += 1,
+            NumericCounterV1::ColumnsCompleted => self.progress.columns_completed += 1,
+        }
+    }
+    fn set_scale(&mut self, s: u64, t: u64) {
+        self.progress.scale_bits = Some(s);
+        self.progress.threshold_bits = Some(t);
+    }
+    fn identity(&self) -> Self::Error {
+        Meter::identity(self)
+    }
+    fn guard(&self, code: &'static str, op: &'static str, raw: u64) -> Self::Error {
+        Meter::guard(self, code, op, raw)
+    }
+    fn arithmetic(&self, op: &'static str, raw: u64) -> Self::Error {
+        Meter::arithmetic(self, op, raw)
+    }
+    fn mismatch(&self, expected: u64, actual: u64) -> Self::Error {
+        Meter::mismatch(self, expected, actual)
+    }
+    fn with_mirror(mut e: Self::Error, raw: u64) -> Self::Error {
+        e.mirror_raw_word = Some(raw);
+        e
+    }
+    fn with_original(mut e: Self::Error, raw: u64) -> Self::Error {
+        e.original_raw_word = Some(raw);
+        e
+    }
 }
 fn rebind(b: &Binding<'_>, c: &mut Meter<'_, '_>) -> S<()> {
-    c.begin(Ph::RebindPointers)?;
-    for i in 0..b.ptr.len() {
-        c.charge(G::RebindPtr, word(i))?;
-        let (expected, actual) = (u64::from(b.plan.source_ptr[i]), b.ptr[i]);
-        if actual != expected {
-            return Err(c.mismatch(expected, actual));
-        }
-        c.progress.rebind_ptr_completed += 1;
-    }
-    c.begin(Ph::RebindRows)?;
-    for i in 0..b.rows.len() {
-        c.charge(
-            G::RebindRow,
-            Co {
-                original_slot: Some(i as u64),
-                ..Co::default()
-            },
-        )?;
-        let (expected, actual) = (u64::from(b.plan.source_rows[i]), b.rows[i]);
-        if actual != expected {
-            return Err(c.mismatch(expected, actual));
-        }
-        c.progress.rebind_row_completed += 1;
-    }
-    c.begin(Ph::Raw)?;
-    for i in 0..b.rows.len() {
-        c.charge(
-            G::RawWord,
-            Co {
-                original_slot: Some(i as u64),
-                ..Co::default()
-            },
-        )?;
-        let bits = raw_word(b.raw, i);
-        let v = f64::from_bits(bits);
-        if !v.is_finite() {
-            return Err(c.guard("R_A04_SPLLT_NONFINITE", "source_nonfinite", bits));
-        }
-        if v == 0.0 {
-            return Err(c.guard("R_A04_SPLLT_EXPLICIT_ZERO", "source_explicit_zero", bits));
-        }
-        c.progress.raw_words_checked += 1;
-    }
-    Ok(())
+    shared_numeric::rebind(&b.shared(), c)
 }
 fn original_symmetry(b: &Binding<'_>, c: &mut Meter<'_, '_>) -> S<(f64, f64)> {
-    let n = b.quote.n as usize;
-    let mut scale = 0.0_f64;
-    c.begin(Ph::OriginalSymmetry)?;
-    for j in 0..n {
-        c.charge(G::OriginalSymCol, original_col(j))?;
-        for s in b.range(j) {
-            let mut coords = original_slot(j, s);
-            c.charge(G::OriginalEntry, coords)?;
-            let i = b.rows[s] as usize;
-            let bits = raw_word(b.raw, s);
-            let v = f64::from_bits(bits);
-            coords.original_row = Some(i as u64);
-            c.coords = coords;
-            if i == j {
-                if v <= 0.0 {
-                    return Err(c.guard(
-                        "R_A04_SPLLT_DIAGONAL_NONPOSITIVE",
-                        "original_diagonal_nonpositive",
-                        bits,
-                    ));
-                }
-                c.progress.original_diagonals_checked += 1;
-            } else if i > j {
-                c.charge(G::MirrorSetup, coords)?;
-                let r = b.range(i);
-                let (mut lo, mut hi) = (r.start, r.end);
-                let mut found = None;
-                while lo < hi {
-                    c.charge(G::MirrorCompare, coords)?;
-                    let mid = lo + (hi - lo) / 2;
-                    let row = b.rows[mid];
-                    c.progress.mirror_steps += 1;
-                    if row == j as u64 {
-                        found = Some(mid);
-                        break;
-                    }
-                    if row < j as u64 {
-                        lo = mid + 1
-                    } else {
-                        hi = mid
-                    }
-                }
-                c.charge(G::MirrorValueCompare, coords)?;
-                let s = found.ok_or_else(|| c.identity())?;
-                c.coords.mirror_slot = Some(s as u64);
-                let mirror = raw_word(b.raw, s);
-                if bits != mirror {
-                    let mut e = c.guard(
-                        "R_A04_SPLLT_NOT_SYMMETRIC",
-                        "original_pair_not_symmetric",
-                        bits,
-                    );
-                    e.mirror_raw_word = Some(mirror);
-                    return Err(e);
-                }
-                c.progress.mirror_comparisons_completed += 1;
-            }
-            scale = scale.max(v.abs());
-            c.progress.scale_words_completed += 1;
-        }
-    }
-    let threshold = (32.0 * f64::EPSILON) * n as f64;
-    if !scale.is_finite() || scale <= 0.0 || !threshold.is_finite() || threshold <= 0.0 {
-        return Err(c.identity());
-    }
-    c.progress.scale_bits = Some(scale.to_bits());
-    c.progress.threshold_bits = Some(threshold.to_bits());
-    Ok((scale, threshold))
+    shared_numeric::original_symmetry(&b.shared(), c)
 }
 struct HashStream {
     h: StreamSha,
@@ -1243,33 +1227,6 @@ fn hash_factor(
     h.factor_words(c, values)?;
     h.finish(c, expected)
 }
-fn lrange(p: &NumericPlanBorrowV1<'_>, j: usize) -> std::ops::Range<usize> {
-    p.lptr[j] as usize..p.lptr[j + 1] as usize
-}
-fn target_slot(
-    p: &NumericPlanBorrowV1<'_>,
-    marks: &[u32],
-    row: usize,
-    lo: usize,
-    hi: usize,
-    c: &Meter<'_, '_>,
-) -> S<usize> {
-    if row >= marks.len() {
-        return Err(c.identity());
-    }
-    let s = marks[row] as usize;
-    if s < lo || s >= hi || s >= p.lrows.len() || p.lrows[s] as usize != row {
-        return Err(c.identity());
-    }
-    Ok(s)
-}
-fn finite(v: f64, c: &Meter<'_, '_>, op: &'static str) -> S<f64> {
-    if !v.is_finite() {
-        Err(c.arithmetic(op, v.to_bits()))
-    } else {
-        Ok(v)
-    }
-}
 fn complete_counts(p: &LltProgressV1, q: &SparseLltQuoteV1) -> bool {
     p.init_values == q.f
         && p.init_dot == q.n
@@ -1298,7 +1255,6 @@ fn complete_counts(p: &LltProgressV1, q: &SparseLltQuoteV1) -> bool {
         && p.columns_completed == q.n
 }
 fn numeric(b: &Binding<'_>, scale: f64, eps: f64, c: &mut Meter<'_, '_>) -> S<Vec<f64>> {
-    let p = &b.plan;
     let n = b.quote.n as usize;
     let f = b.quote.f as usize;
     c.begin(Ph::Numeric)?;
@@ -1320,188 +1276,7 @@ fn numeric(b: &Binding<'_>, scale: f64, eps: f64, c: &mut Meter<'_, '_>) -> S<Ve
         mark.push(SENT);
         c.progress.init_mark += 1
     }
-    for j in 0..n {
-        c.charge(G::FactorCol, col(j))?;
-        let r = lrange(p, j);
-        let (lo, hi) = (r.start, r.end);
-        let old = p.p[j] as usize;
-        if lo >= hi || hi > f || old >= n {
-            return Err(c.identity());
-        }
-        for s in lo..hi {
-            c.charge(G::SlotPrepare, target(j, s))?;
-            let i = p.lrows[s] as usize;
-            c.coords.row = Some(i as u64);
-            if i < j || i >= n || (s == lo && i != j) {
-                return Err(c.identity());
-            }
-            mark[i] = s as u32;
-            dot[i] = 0.0;
-            c.progress.slots_prepared += 1;
-        }
-        for s in b.range(old) {
-            let mut coords = Co {
-                col: Some(j as u64),
-                original_col: Some(old as u64),
-                original_slot: Some(s as u64),
-                ..Co::default()
-            };
-            c.charge(G::SourceMap, coords)?;
-            let oldrow = b.rows[s] as usize;
-            if oldrow >= n {
-                return Err(c.identity());
-            }
-            let i = p.q[oldrow] as usize;
-            if i >= n {
-                return Err(c.identity());
-            }
-            coords.row = Some(i as u64);
-            coords.original_row = Some(oldrow as u64);
-            c.progress.source_maps_completed += 1;
-            if i < j {
-                continue;
-            }
-            c.charge(G::NormalizeScatter, coords)?;
-            let dst = target_slot(p, &mark, i, lo, hi, c)?;
-            c.coords.target_slot = Some(dst as u64);
-            if values[dst].to_bits() != 0 {
-                return Err(c.identity());
-            }
-            let bits = raw_word(b.raw, s);
-            let v = f64::from_bits(bits);
-            c.progress.normalization_attempts += 1;
-            let z = normalize(v, scale).map_err(|err| {
-                let mut e = match err {
-                    NormError::Erasure(raw) => c.guard(
-                        "R_A04_SPLLT_NORMALIZATION_ERASURE",
-                        "normalize_erasure",
-                        raw,
-                    ),
-                    NormError::NonFinite(raw) => c.arithmetic("normalize_nonfinite", raw),
-                };
-                e.original_raw_word = Some(bits);
-                e
-            })?;
-            values[dst] = z;
-            c.progress.normalization_completed += 1;
-        }
-        let (ia, ib) = (p.incident_ptr[j] as usize, p.incident_ptr[j + 1] as usize);
-        if ia > ib || ib > p.incident_pairs.len() {
-            return Err(c.identity());
-        }
-        let mut previous = None;
-        for ix in ia..ib {
-            // No prefetch of the prior pair before its metered entry.
-            c.charge(
-                G::IncidentEntry,
-                Co {
-                    col: Some(j as u64),
-                    row: Some(j as u64),
-                    word: Some(ix as u64),
-                    ..Co::default()
-                },
-            )?;
-            let [k, s] = p.incident_pairs[ix];
-            let (k, s) = (k as usize, s as usize);
-            c.coords.prior_col = Some(k as u64);
-            c.coords.prior_slot = Some(s as u64);
-            if k >= j || previous.is_some_and(|x| x >= k) {
-                return Err(c.identity());
-            }
-            previous = Some(k);
-            let r = lrange(p, k);
-            if s <= r.start || s >= r.end || r.end > f || p.lrows[s] as usize != j {
-                return Err(c.identity());
-            }
-            let lj = values[s];
-            if !lj.is_finite() {
-                return Err(c.identity());
-            }
-            c.progress.incident_reads_completed += 1;
-            for t in s..r.end {
-                let coords = Co {
-                    col: Some(j as u64),
-                    prior_col: Some(k as u64),
-                    prior_slot: Some(t as u64),
-                    ..Co::default()
-                };
-                c.charge(G::Update, coords)?;
-                let i = p.lrows[t] as usize;
-                c.coords.row = Some(i as u64);
-                if i < j {
-                    return Err(c.identity());
-                }
-                let dst = target_slot(p, &mark, i, lo, hi, c)?;
-                c.coords.target_slot = Some(dst as u64);
-                c.progress.product_attempts += 1;
-                let product = finite(values[t] * lj, c, "dot_product")?;
-                c.progress.products_completed += 1;
-                c.progress.dot_add_attempts += 1;
-                let sum = finite(dot[i] + product, c, "dot_add")?;
-                c.progress.dot_adds_completed += 1;
-                dot[i] = sum;
-                c.progress.updates_completed += 1;
-            }
-        }
-        let mut cached_diag = 0.0_f64;
-        for s in lo..hi {
-            c.charge(G::FinalCell, target(j, s))?;
-            let i = p.lrows[s] as usize;
-            c.coords.row = Some(i as u64);
-            if target_slot(p, &mark, i, lo, hi, c)? != s {
-                return Err(c.identity());
-            }
-            let original = values[s];
-            let sum = dot[i];
-            c.progress.subtract_attempts += 1;
-            let d = finite(original - sum, c, "cell_subtract")?;
-            c.progress.subtracts_completed += 1;
-            let coords = c.coords;
-            let z = if s == lo {
-                c.charge(G::DiagGuardSqrt, coords)?;
-                c.progress.diagonal_checks += 1;
-                if d <= 0.0 {
-                    return Err(c.guard(
-                        "R_A04_SPLLT_NOT_SPD",
-                        "schur_diag_nonpositive",
-                        d.to_bits(),
-                    ));
-                }
-                let denom = original.abs().max(sum);
-                if !denom.is_finite() || denom <= 0.0 {
-                    return Err(c.identity());
-                }
-                c.progress.ratio_attempts += 1;
-                let ratio = finite(d / denom, c, "diag_ratio")?;
-                c.progress.ratios_completed += 1;
-                if ratio <= eps {
-                    return Err(c.guard(
-                        "R_A04_SPLLT_NEAR_PIVOT",
-                        "diag_ratio_le_threshold",
-                        ratio.to_bits(),
-                    ));
-                }
-                c.progress.sqrt_attempts += 1;
-                let z = finite(d.sqrt(), c, "diag_sqrt")?;
-                c.progress.sqrts_completed += 1;
-                if z <= 0.0 {
-                    return Err(c.identity());
-                }
-                cached_diag = z;
-                c.progress.pivots_completed += 1;
-                z
-            } else {
-                c.charge(G::OffdiagDivide, coords)?;
-                c.progress.divide_attempts += 1;
-                let z = finite(d / cached_diag, c, "offdiag_divide")?;
-                c.progress.divides_completed += 1;
-                z
-            };
-            values[s] = z;
-            c.progress.slots_written += 1;
-        }
-        c.progress.columns_completed += 1;
-    }
+    shared_numeric::columns(&b.shared(), scale, eps, &mut values, &mut dot, &mut mark, c)?;
     if !complete_counts(&c.progress, &b.quote)
         || values.len() != f
         || values.capacity() != f

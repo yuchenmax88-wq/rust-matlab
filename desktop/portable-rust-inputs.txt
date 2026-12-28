@@ -129,10 +129,14 @@ src/resource_context_v1/f64-reference-tests.rs
 src/resource_context_v1/index-csc-reference-model.rs
 src/resource_context_v1/ledger-reference-tests.rs
 src/resource_context_v1/ledger_v1.rs
+src/resource_context_v1/ledger_v1/case-table.rs
+src/resource_context_v1/ledger_v1/context_solve.rs
+src/resource_context_v1/ledger_v1/context_solve_resource_r.rs
 src/resource_context_v1/ledger_v1/copy_patch_resource.rs
 src/resource_context_v1/ledger_v1/copy_patch_resource_data.rs
 src/resource_context_v1/ledger_v1/csc_native.rs
 src/resource_context_v1/ledger_v1/csc_resource.rs
+src/resource_context_v1/ledger_v1/f64_file.rs
 src/resource_context_v1/ledger_v1/f64_native.rs
 src/resource_context_v1/ledger_v1/f64_resource.rs
 src/resource_context_v1/ledger_v1/group-reference-table.rs
@@ -140,6 +144,8 @@ src/resource_context_v1/ledger_v1/group-reference-tests.rs
 src/resource_context_v1/ledger_v1/group_native.rs
 src/resource_context_v1/ledger_v1/group_native/case-table.rs
 src/resource_context_v1/ledger_v1/group_native/context_analyze.rs
+src/resource_context_v1/ledger_v1/group_native/context_factor.rs
+src/resource_context_v1/ledger_v1/group_native/context_factor_resource_r.rs
 src/resource_context_v1/ledger_v1/group_native/context_resource_r.rs
 src/resource_context_v1/ledger_v1/group_native/symbolic_group_reference_tests.rs
 src/resource_context_v1/ledger_v1/group_resource.rs
@@ -148,6 +154,7 @@ src/resource_context_v1/ledger_v1/plan_native/plan_reference_tests.rs
 src/resource_context_v1/ledger_v1/plan_resource.rs
 src/resource_context_v1/ledger_v1/refresh_resource.rs
 src/resource_context_v1/ledger_v1/resource_overlay.rs
+src/resource_context_v1/ledger_v1/rhs-table.rs
 src/resource_context_v1/ledger_v1/spmv_native.rs
 src/resource_context_v1/ledger_v1/spmv_resource.rs
 src/resource_context_v1/ledger_v1/symbolic_group_resource.rs
@@ -219,9 +226,11 @@ src/runtime_foundation/views_runtime/host/s2a_v_table.rs
 src/runtime_foundation/views_runtime/host/sparse_llt_v1.rs
 src/runtime_foundation/views_runtime/host/sparse_llt_v1/resource_regression_data.rs
 src/runtime_foundation/views_runtime/host/sparse_llt_v1/resource_regression_tests.rs
+src/runtime_foundation/views_runtime/host/sparse_llt_v1/shared_numeric.rs
 src/runtime_foundation/views_runtime/host/sparse_llt_v1/solve.rs
 src/runtime_foundation/views_runtime/host/sparse_llt_v1/solve/resource_regression_data.rs
 src/runtime_foundation/views_runtime/host/sparse_llt_v1/solve/resource_regression_tests.rs
+src/runtime_foundation/views_runtime/host/sparse_llt_v1/solve/shared_solve.rs
 src/runtime_foundation/views_runtime/host/sparse_llt_v1/sparse_llt_solve_v1_public_table.rs
 src/runtime_foundation/views_runtime/host/sparse_llt_v1/sparse_llt_solve_v1_public_tests.rs
 src/runtime_foundation/views_runtime/host/sparse_llt_v1_public_table.rs
@@ -238,6 +247,7 @@ src/runtime_foundation/views_runtime/host/sparse_symbolic_v1/width_tests.rs
 src/runtime_foundation/views_runtime/host/sparse_symbolic_v1_public_table.rs
 src/runtime_foundation/views_runtime/host/sparse_symbolic_v1_public_tests.rs
 src/runtime_foundation/views_runtime/native_branch.rs
+src/runtime_foundation/views_runtime/native_calc.rs
 src/runtime_foundation/views_runtime/primary_calc.rs
 src/runtime_foundation/views_runtime/region_execution.rs
 src/runtime_foundation/views_runtime/sparse_runtime.rs

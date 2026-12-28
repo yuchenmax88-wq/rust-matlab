@@ -63,12 +63,12 @@ pub struct ContextSparseSymbolicReceiptV1 {
 }
 #[derive(Clone)]
 pub struct TrackedSparseSymbolicPlanV1 {
-    storage: TrackedPlanStorageV1,
-    descriptor: ContextSparseSymbolicDescriptorV1,
+    pub(super) storage: TrackedPlanStorageV1,
+    pub(super) descriptor: ContextSparseSymbolicDescriptorV1,
 }
 pub struct PinnedSparseSymbolicPlanV1<'j> {
-    storage: PinnedPlanStorageV1<'j>,
-    descriptor: ContextSparseSymbolicDescriptorV1,
+    pub(super) storage: PinnedPlanStorageV1<'j>,
+    pub(super) descriptor: ContextSparseSymbolicDescriptorV1,
 }
 pub enum ContextSparseArraysV1<'a> {
     Compact {

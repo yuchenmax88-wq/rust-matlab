@@ -658,6 +658,28 @@ jobs:
           cmp context-symbolic-large-table.check.rs tests/fixtures/context-symbolic-v1/context-symbolic-large-table.rs
           python -I -B validation/native-dense-v1/reference.py > native-dense-reference.check.json
           cmp native-dense-reference.check.json validation/native-dense-v1/reference.json
+          python -I -B validation/context-llt-v1/reference.py > context-llt-reference.check.json
+          cmp context-llt-reference.check.json validation/context-llt-v1/reference.json
+          python -I -B validation/context-llt-v1/large-reference.py > context-llt-large-reference.check.json
+          cmp context-llt-large-reference.check.json validation/context-llt-v1/large-reference.json
+          python -I -B validation/context-llt-v1/prepare-table.py < context-llt-reference.check.json > context-llt-table.check.rs
+          cmp context-llt-table.check.rs tests/fixtures/context-sparse-llt-v1/context-llt-v-table.rs
+          python -I -B validation/context-llt-v1/prepare-large.py < context-llt-large-reference.check.json > context-llt-large-table.check.rs
+          cmp context-llt-large-table.check.rs tests/fixtures/context-sparse-llt-v1/context-llt-v-large-table.rs
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib s3_resource_public
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test context_llt_independent_v -- --nocapture > context-llt-actual.log
+          python -I -B validation/context-llt-v1/score.py context-llt-actual.log
+          python -I -B validation/context-llt-solve-v1/reference.py > context-llt-solve-reference.check.json
+          cmp context-llt-solve-reference.check.json validation/context-llt-solve-v1/reference.json
+          python -I -B validation/context-llt-solve-v1/prepare-large.py > context-llt-solve-large.check.json
+          cmp context-llt-solve-large.check.json validation/context-llt-solve-v1/large-reference.json
+          python -I -B validation/context-llt-solve-v1/prepare-table.py < context-llt-solve-reference.check.json > context-llt-solve-small-table.check.rs
+          cmp context-llt-solve-small-table.check.rs tests/fixtures/context-sparse-llt-solve-v1/small-table.rs
+          python -I -B validation/context-llt-solve-v1/render-large.py < context-llt-solve-large.check.json > context-llt-solve-large-table.check.rs
+          cmp context-llt-solve-large-table.check.rs tests/fixtures/context-sparse-llt-solve-v1/large-table.rs
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib s4_resource_public
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test context_llt_solve_independent_v -- --nocapture > context-llt-solve-actual.log
+          python -I -B validation/context-llt-solve-v1/score.py context-llt-solve-actual.log
           if [[ "${{ matrix.os }}" == ubuntu-latest ]]; then
             cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib independent_43_literal_proc_cases
             cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib independent_hierarchy
