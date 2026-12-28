@@ -30,8 +30,9 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 可下载版本 | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，预发行，不是正式版。 |
-| 最近完整验收的 GitHub 检查点 | [`8752e7b`](https://github.com/yuchenmax88-wq/rust-matlab/commit/8752e7b26dc6697df26f04c2f2addde1a039324c)：可复用稀疏 LLᵀ 多 RHS，32/32 Linux/Windows CI 全绿，RC 不变。 |
+| 最近完整验收的 GitHub 检查点 | [`e2ec58e`](https://github.com/yuchenmax88-wq/rust-matlab/commit/e2ec58e8a056d00ff85e32f7007a6562be191df8)：有限资源策略解析器，Linux/Windows 标准及可选 CI 全绿，RC 不变。 |
 | **可复用原生稀疏 LLᵀ 求解** | NV-A04-SPARSE-01c 正式独立数值 62/62、资源 4/4；两组真实 10 万阶对角单 RHS，逻辑峰值约 7.25 MiB。仅原生正定实验接口。[范围、证据与接口](docs/NV-A04-SPARSE-01C-SOLVE.md#中文说明) |
+| **共享资源租约账本** | NV-RES-01a1：真实不可变字节分配、共享所有者去重与任务预算；公开 7+2 组、独立优化资源 8/8，46+2 组控制。尚非数值载体迁移或硬件探测。[证据与范围](docs/NV-RES-01A1-RESOURCE-LEDGER.md#中文说明) |
 | **统一资源策略解析器** | NV-RES-01a0：可选类型化有限项目总预算与额外资源余量独立；3,416 次真实解析调用独立核对，无硬件探测或分配声明。[接口及证据](docs/NV-RES-01A0-POLICY-RESOLVER.md#中文说明) |
 | **硬件自适应规模架构** | 下一阶段：统一版本化资源账本、受检宽索引、按实际填充与计算量准入及流式运算；百万/千万阶为待实测目标。[详细中英文设计](docs/NUMVERIS-ADAPTIVE-RESOURCE-ARCHITECTURE.md#中文架构设计) |
 | **可复用稀疏数值 LLᵀ 因子** | NV-A04-SPARSE-01b 正式优化独立验证 69 组（27 成功、42 正确拒绝），真实两组 10 万阶稀疏对角矩阵数值分解；峰值逻辑容量约 6.87 MiB。仅正定稀疏分解，后续多 RHS。[说明](docs/NV-A04-SPARSE-01B-LLT.md#中文说明) |

@@ -256,3 +256,5 @@ pub fn resolve_resource_policy_v1(
 #[cfg(test)]
 #[path = "policy-reference-tests.rs"]
 mod policy_reference_tests;
+
+pub mod ledger_v1;

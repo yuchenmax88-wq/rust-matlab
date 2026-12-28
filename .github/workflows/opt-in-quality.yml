@@ -579,3 +579,5 @@ jobs:
           python -I -B validation/runtime-resource-policy-v1-reference.py > resource-policy-reference.rs
           cmp resource-policy-reference.rs src/policy-reference-table.rs
           cargo test --locked --offline --release --features runtime-resource-context-experimental --lib public_policy_independent_
+          cargo test --locked --offline --release --features runtime-resource-context-experimental --lib public_ledger_
+          cargo test --locked --offline --release --features runtime-resource-context-experimental --lib ledger_resource_public
