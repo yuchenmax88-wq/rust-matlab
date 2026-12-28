@@ -115,11 +115,11 @@ fn nonfinite(
     })
 }
 
-struct SpmvStrategy<'a> {
-    ptr: &'a [u64],
-    rows: &'a [u64],
-    values: &'a [f64],
-    x: &'a [f64],
+pub(super) struct SpmvStrategy<'a> {
+    pub(super) ptr: &'a [u64],
+    pub(super) rows: &'a [u64],
+    pub(super) values: &'a [f64],
+    pub(super) x: &'a [f64],
 }
 impl NativeInitializer for SpmvStrategy<'_> {
     type Element = f64;
@@ -171,6 +171,21 @@ fn multiply(
     actual: u64,
     cancel: &AtomicBool,
 ) -> Result<(), SpmvErrorV1> {
+    multiply_paid(job, dest, source, n, actual, |work| {
+        job.debit_work(work, cancel)
+    })
+}
+/// The single canonical CSC RN product/add traversal. The caller supplies
+/// a real paid authorization for each bounded group; the destination must
+/// already be initialized to +0.0. No allocation, no numerical copy.
+pub(super) fn multiply_paid(
+    job: &JobBudgetV1,
+    dest: &mut [f64],
+    source: SpmvStrategy<'_>,
+    n: u64,
+    actual: u64,
+    mut pay: impl FnMut(u128) -> R<()>,
+) -> Result<(), SpmvErrorV1> {
     // Output request was representable before native allocation.
     let requested_bytes = n * 8;
     let nnz = source.rows.len() as u64;
@@ -179,7 +194,7 @@ fn multiply(
         let work = 2_u128;
         #[cfg(test)]
         checkpoint(TestPoint::SpmvBeforeColumn { column, work });
-        job.debit_work(work, cancel).map_err(SpmvErrorV1::Ledger)?;
+        pay(work).map_err(SpmvErrorV1::Ledger)?;
         #[cfg(test)]
         checkpoint(TestPoint::SpmvBeforeColumnData { column, work });
         // Exact actual reads after charge; no ptr[0] reread, even empty columns.
@@ -212,7 +227,7 @@ fn multiply(
                 entries,
                 work,
             });
-            job.debit_work(work, cancel).map_err(SpmvErrorV1::Ledger)?;
+            pay(work).map_err(SpmvErrorV1::Ledger)?;
             #[cfg(test)]
             checkpoint(TestPoint::SpmvBeforeEntriesData {
                 column,
@@ -284,7 +299,7 @@ fn multiply(
 
 // Metadata-only consistency checks of the already validated opaque authority.
 // No pointer, row, value, or x word is read during preflight.
-fn matrix_consistent(s: &LedgerState, matrix: &CanonicalCscViewV1<'_>) -> bool {
+pub(super) fn matrix_consistent(s: &LedgerState, matrix: &CanonicalCscViewV1<'_>) -> bool {
     let d = matrix.descriptor;
     let ptr_count = d.shape.cols as u128 + 1;
     if matrix.ptr.len() as u128 != ptr_count

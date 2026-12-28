@@ -1,0 +1,25 @@
+name: Native GMRES supervised scale
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  scale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build one optimized test executable
+        shell: bash
+        run: |
+          export CARGO_BUILD_JOBS=1
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental --test native_gmres_large_v --no-run --message-format=json > gmres-build.jsonl
+          python -I -B -c 'import json; from pathlib import Path; rows=[json.loads(s) for s in Path("gmres-build.jsonl").read_text().splitlines()]; exes=[r["executable"] for r in rows if r.get("reason")=="compiler-artifact" and r.get("target",{}).get("name")=="native_gmres_large_v" and r.get("executable")]; assert len(exes)==1,exes; Path("gmres-executable.txt").write_text(exes[0])'
+      - name: Run supervised cases serially
+        shell: bash
+        run: |
+          binary="$(cat gmres-executable.txt)"
+          python -I -B validation/native-gmres-v1/supervise.py "$binary" gmres_band_100003
+          python -I -B validation/native-gmres-v1/supervise.py "$binary" gmres_diagonal_1m
+          python -I -B validation/native-gmres-v1/supervise.py "$binary" gmres_diagonal_10m

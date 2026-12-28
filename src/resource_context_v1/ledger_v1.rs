@@ -2698,6 +2698,72 @@ enum CscScanPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresBeforeNative {
+        role: usize,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresAfterNative {
+        role: usize,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresAfterMaterialization {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresBeforeScratchDrop {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresAfterScratchDrop {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresAfterScratchRelease {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresBeforeShell {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresAfterShell {
+        role: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresAfterVecDrop {
+        role: usize,
+        prepared: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresAfterReservation,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresBeforeCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresAfterCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresAfterRollback,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresBeforeAction {
+        operation: &'static str,
+        index: Option<u64>,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresAfterAction {
+        operation: &'static str,
+        index: Option<u64>,
+        cost: u64,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     GemmBeforeSpan {
         span: crate::matrix::f3_ordinary::core::GemmCoreSpanV1,
     },
@@ -3613,3 +3679,9 @@ pub use context_solve::*;
 mod gemm_native;
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use gemm_native::*;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    GMRES_METADATA_ROLES_V2, GmresErrorV1, GmresInputCodeV1, GmresNumericalCodeV1, GmresOperandV1,
+    GmresPolicyFieldV1, GmresPolicyV1, GmresProgressV1, GmresReceiptV1,
+};

@@ -690,6 +690,16 @@ jobs:
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib gemm_r2_resource_public
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib gemm_r3_resource_public
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib stream_resource_public
+          mkdir -p gmres-reference-check
+          cp validation/native-gmres-v1/math-reference.py validation/native-gmres-v1/render.py gmres-reference-check/
+          python -I -B gmres-reference-check/math-reference.py
+          cmp gmres-reference-check/math-reference.json validation/native-gmres-v1/math-reference.json
+          python -I -B gmres-reference-check/render.py
+          cmp gmres-reference-check/table.rs tests/fixtures/native-gmres-v1/table.rs
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib gmres_resource_public
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test context_gmres
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test native_gmres_independent_v -- --nocapture > native-gmres-actual.log
+          python -I -B validation/native-gmres-v1/score.py native-gmres-actual.log
           if [[ "${{ matrix.os }}" == ubuntu-latest ]]; then
             cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib independent_43_literal_proc_cases
             cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib independent_hierarchy
