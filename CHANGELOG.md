@@ -8,6 +8,8 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- D3c：专用资源上下文及 permit 的有界原生 MNA 迭代，初始容差检查、同一审计方向多次阻尼试步、最终表示容差优先或严格下降继续、类型化限制及实际计费；失败不返回中间候选。[说明](docs/NV-NATIVE-MNA-CONTROLLER.md)。
+
 - D3b：统一原生 MNA 候选方向应用，真实 Owned/Borrowed lease、原方向早释放或保留、实际 origin job/context/owner 认证，既有 D2 公开行为不变；无公开多试步控制器。[说明](docs/NV-NATIVE-MNA-DIRECTION-LEASE.md)。
 
 - D3a：原生 MNA 评价真实结果 Parts 与短借用 View 分离，认证所有者校验、原数值/付费/错误/释放行为及公开接口保持，作为后续共享方向 lease/多试步控制器底座。[说明](docs/NV-NATIVE-MNA-OWNERSHIP.md)。

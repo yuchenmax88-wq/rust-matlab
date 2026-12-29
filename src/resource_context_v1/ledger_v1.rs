@@ -3210,6 +3210,58 @@ enum TestPoint {
         new_error_bits: u64,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaNonlinearBeforeAction {
+        stage: NativeMnaNonlinearStageV1,
+        index: Option<u64>,
+        cost: u64,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaNonlinearAfterAction {
+        stage: NativeMnaNonlinearStageV1,
+        index: Option<u64>,
+        cost: u64,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaNonlinearInitialRow {
+        row: u64,
+        center_bits: u64,
+        error_bits: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaNonlinearDecisionRow {
+        row: u64,
+        old_center_bits: u64,
+        old_error_bits: u64,
+        new_center_bits: u64,
+        new_error_bits: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaNonlinearInitialBeforeSeal,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaNonlinearInitialAfterSeal,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaNonlinearBeforeDecisionSeal,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaNonlinearAfterDecisionSeal {
+        candidate_owner_id: ResourceOwnerIdV1,
+        outcome: NativeMnaNonlinearDecisionOutcomeV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaNonlinearBeforeDirection {
+        direction_index: u64,
+        current_x_owner_id: ResourceOwnerIdV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaNonlinearBeforeTrial {
+        trial_index: u64,
+        delta_owner_id: ResourceOwnerIdV1,
+        damping_bits: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaCorrectionBeforeVerifySeal,
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaCorrectionAfterVerifySeal,
@@ -4642,20 +4694,27 @@ mod dc1_resource_r;
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
     MNA_CORRECTION_METADATA_ROLES_V1, MNA_EVALUATION_METADATA_ROLES_V1,
-    MNA_STRUCTURE_METADATA_ROLES_V1, NativeMnaCoordinateStorageV1, NativeMnaCorrectionAcceptanceV1,
-    NativeMnaCorrectionAuditErrorV1, NativeMnaCorrectionAuditReceiptV1, NativeMnaCorrectionCauseV1,
-    NativeMnaCorrectionCodeV1, NativeMnaCorrectionErrorV1, NativeMnaCorrectionOperandV1,
-    NativeMnaCorrectionPaidV1, NativeMnaCorrectionPolicyV1, NativeMnaCorrectionReceiptV1,
-    NativeMnaCorrectionRoleV1, NativeMnaCorrectionSolverPrefixV1, NativeMnaCorrectionStageV1,
-    NativeMnaCorrectionToleranceV1, NativeMnaCorrectionVerifyReceiptV1, NativeMnaDampingReceiptV1,
-    NativeMnaErrorV1, NativeMnaEvaluationDescriptorV1, NativeMnaEvaluationPhysicsCodeV1,
+    MNA_STRUCTURE_METADATA_ROLES_V1, NATIVE_MNA_NONLINEAR_METADATA_ROLES_V1,
+    NATIVE_MNA_NONLINEAR_METADATA_SHELL_BYTES_V1, NativeMnaCoordinateStorageV1,
+    NativeMnaCorrectionAcceptanceV1, NativeMnaCorrectionAuditErrorV1,
+    NativeMnaCorrectionAuditReceiptV1, NativeMnaCorrectionCauseV1, NativeMnaCorrectionCodeV1,
+    NativeMnaCorrectionErrorV1, NativeMnaCorrectionOperandV1, NativeMnaCorrectionPaidV1,
+    NativeMnaCorrectionPolicyV1, NativeMnaCorrectionReceiptV1, NativeMnaCorrectionRoleV1,
+    NativeMnaCorrectionSolverPrefixV1, NativeMnaCorrectionStageV1, NativeMnaCorrectionToleranceV1,
+    NativeMnaCorrectionVerifyReceiptV1, NativeMnaDampingReceiptV1, NativeMnaErrorV1,
+    NativeMnaEvaluationDescriptorV1, NativeMnaEvaluationPhysicsCodeV1,
     NativeMnaEvaluationReceiptV1, NativeMnaEvaluationRoleV1, NativeMnaEvaluationV1,
-    NativeMnaInputCodeV1, NativeMnaInvariantCodeV1, NativeMnaMeritBoundsV1,
-    NativeMnaMeritReceiptV1, NativeMnaMeritScaleV1, NativeMnaMeritSideV1,
-    NativeMnaNormalizationReceiptV1, NativeMnaOperandV1, NativeMnaPhaseV1,
-    NativeMnaSourceDescriptorV1, NativeMnaSourceReceiptV1, NativeMnaSourceV1, NativeMnaStageV1,
-    NativeMnaStructureFamilyV1, NativeMnaStructureReceiptV1, NativeMnaStructureRoleV1,
-    NativeMnaStructureV1, NativeMnaTrialAcceptanceReceiptV1,
+    NativeMnaInitialCheckReceiptV1, NativeMnaInputCodeV1, NativeMnaInvariantCodeV1,
+    NativeMnaMeritBoundsV1, NativeMnaMeritReceiptV1, NativeMnaMeritScaleV1, NativeMnaMeritSideV1,
+    NativeMnaNonlinearCauseV1, NativeMnaNonlinearCountsV1, NativeMnaNonlinearDecisionOutcomeV1,
+    NativeMnaNonlinearDecisionReceiptV1, NativeMnaNonlinearErrorV1,
+    NativeMnaNonlinearInputOperandV1, NativeMnaNonlinearLimitCodeV1, NativeMnaNonlinearOutcomeV1,
+    NativeMnaNonlinearPermitV1, NativeMnaNonlinearPolicyV1, NativeMnaNonlinearReceiptV1,
+    NativeMnaNonlinearStageV1, NativeMnaNonlinearWorkV1, NativeMnaNormalizationReceiptV1,
+    NativeMnaOperandV1, NativeMnaPhaseV1, NativeMnaSourceDescriptorV1, NativeMnaSourceReceiptV1,
+    NativeMnaSourceV1, NativeMnaStageV1, NativeMnaStructureFamilyV1, NativeMnaStructureReceiptV1,
+    NativeMnaStructureRoleV1, NativeMnaStructureV1, NativeMnaTrialAcceptanceReceiptV1,
+    create_native_mna_nonlinear_context_v1, quote_native_mna_nonlinear_context_v1,
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{

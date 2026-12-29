@@ -1050,6 +1050,37 @@ fn classify_merit(
         },
     )
 }
+#[derive(Default)]
+struct MeritAccumulator {
+    old_lower: [f64; 2],
+    old_upper: [f64; 2],
+    new_lower: [f64; 2],
+    new_upper: [f64; 2],
+}
+impl MeritAccumulator {
+    fn record(
+        &mut self,
+        g: usize,
+        old: (f64, f64),
+        new: (f64, f64),
+    ) -> Result<f64, NativeMnaMeritSideV1> {
+        let (l, h) = merit_abs_interval(old.0, old.1).ok_or(NativeMnaMeritSideV1::Old)?;
+        self.old_lower[g] = self.old_lower[g].max(l);
+        self.old_upper[g] = self.old_upper[g].max(h);
+        let (l, h) = merit_abs_interval(new.0, new.1).ok_or(NativeMnaMeritSideV1::New)?;
+        self.new_lower[g] = self.new_lower[g].max(l);
+        self.new_upper[g] = self.new_upper[g].max(h);
+        Ok(h)
+    }
+    fn bounds(&self) -> NativeMnaMeritBoundsV1 {
+        NativeMnaMeritBoundsV1 {
+            old_lower_bits: self.old_lower.map(f64::to_bits),
+            old_upper_bits: self.old_upper.map(f64::to_bits),
+            new_lower_bits: self.new_lower.map(f64::to_bits),
+            new_upper_bits: self.new_upper.map(f64::to_bits),
+        }
+    }
+}
 fn verify_merit(
     job: &JobBudgetV1,
     old: NativeMnaEvaluationView<'_, '_>,
@@ -1069,10 +1100,7 @@ fn verify_merit(
     };
     m.barrier(floor)
         .map_err(|e| wrap(St::Verify, m.ledger(None, e)))?;
-    let mut ol = [0f64; 2];
-    let mut ou = ol;
-    let mut nl = ol;
-    let mut nu = ol;
+    let mut accumulator = MeritAccumulator::default();
     let of = old.residual().as_slice();
     let oe = old.residual_sum_error().as_slice();
     let nf = new.residual().as_slice();
@@ -1101,25 +1129,18 @@ fn verify_merit(
                 },
             )
         };
-        let (l, h) =
-            merit_abs_interval(a, b).ok_or_else(|| fail(NativeMnaMeritSideV1::Old, a, b))?;
         let g = usize::from(row >= desc.nodes as usize);
-        ol[g] = ol[g].max(l);
-        ou[g] = ou[g].max(h);
-        let (l, h) =
-            merit_abs_interval(c, d).ok_or_else(|| fail(NativeMnaMeritSideV1::New, c, d))?;
-        nl[g] = nl[g].max(l);
-        nu[g] = nu[g].max(h);
+        accumulator
+            .record(g, (a, b), (c, d))
+            .map_err(|side| match side {
+                NativeMnaMeritSideV1::Old => fail(side, a, b),
+                NativeMnaMeritSideV1::New => fail(side, c, d),
+            })?;
     }
     m.pay(None, 128)
         .map_err(|e| wrap(St::Verify, m.ledger(None, e)))?;
     check_cancel(cancel).map_err(|e| wrap(St::Verify, m.ledger(None, e)))?;
-    let bounds = NativeMnaMeritBoundsV1 {
-        old_lower_bits: ol.map(f64::to_bits),
-        old_upper_bits: ou.map(f64::to_bits),
-        new_lower_bits: nl.map(f64::to_bits),
-        new_upper_bits: nu.map(f64::to_bits),
-    };
+    let bounds = accumulator.bounds();
     let classification = classify_merit(bounds, scales).ok_or_else(|| {
         wrap(
             St::Verify,
@@ -1205,8 +1226,6 @@ impl SolvedReceiptPrefix<'_> {
 /// No extra pin or Arc is acquired for the borrowed variant.
 enum DirectionLease<'a, 'j> {
     Owned(PinnedF64V1<'j>),
-    // Used by the retained-direction control and the forthcoming controller.
-    #[cfg_attr(not(test), allow(dead_code))]
     Borrowed(&'a PinnedF64V1<'j>),
 }
 impl<'j> DirectionLease<'_, 'j> {
@@ -1222,14 +1241,12 @@ impl JobBudgetV1 {
     // private trial and its original audit end in this scoped function.
     // The temporary pins, policy, source descriptor copy and partial paid
     // summary do not cross its return into a new evaluator transaction.
-    fn correct_mna_solve_prefix<'j>(
-        &'j self,
-        evaluation: NativeMnaEvaluationView<'_, 'j>,
-        policy: GmresPolicyV1,
-        trial_policy: &NativeMnaCorrectionPolicyV1,
-        cancel: &AtomicBool,
-    ) -> A<(PinnedF64V1<'j>, SolvedReceiptPrefix<'j>)> {
-        let mut completed = NativeMnaCorrectionPaidV1::default();
+    fn authenticate_mna_evaluation(
+        &self,
+        evaluation: NativeMnaEvaluationView<'_, '_>,
+        mut state: MutexGuard<'_, LedgerState>,
+    ) -> A<NativeMnaEvaluationDescriptorV1> {
+        let completed = NativeMnaCorrectionPaidV1::default();
         macro_rules! wrap {
             ($stage:expr,$cause:expr) => {
                 NativeMnaCorrectionErrorV1 {
@@ -1239,18 +1256,6 @@ impl JobBudgetV1 {
                 }
             };
         }
-        let entry = |error| Cause::Ledger {
-            index: None,
-            error,
-            work: WorkPrepayReceiptV1::default(),
-        };
-        let mut state = self
-            .ctx
-            .admission(cancel)
-            .map_err(|e| wrap!(St::Entry, entry(e)))?;
-        state
-            .job(self.key)
-            .map_err(|e| wrap!(St::Entry, entry(e)))?;
         let structure = evaluation.structure();
         macro_rules! authenticate {
             ($pin:expr,$operand:expr) => {{
@@ -1312,6 +1317,40 @@ impl JobBudgetV1 {
                 input(Op::Evaluation, Code::WrongSource, None, None, None)
             ));
         }
+        Ok(input_desc)
+    }
+    fn correct_mna_solve_prefix<'j>(
+        &'j self,
+        evaluation: NativeMnaEvaluationView<'_, 'j>,
+        policy: GmresPolicyV1,
+        trial_policy: &NativeMnaCorrectionPolicyV1,
+        cancel: &AtomicBool,
+    ) -> A<(PinnedF64V1<'j>, SolvedReceiptPrefix<'j>)> {
+        let entry = |error| NativeMnaCorrectionErrorV1 {
+            stage: St::Entry,
+            completed: NativeMnaCorrectionPaidV1::default(),
+            cause: Cause::Ledger {
+                index: None,
+                error,
+                work: WorkPrepayReceiptV1::default(),
+            },
+        };
+        let state = self.ctx.admission(cancel).map_err(entry)?;
+        state.job(self.key).map_err(entry)?;
+        // The shared authority helper owns its own zero paid prefix.
+        // Do not retain a second completed table until it returns.
+        let input_desc = self.authenticate_mna_evaluation(evaluation, state)?;
+        let mut completed = NativeMnaCorrectionPaidV1::default();
+        macro_rules! wrap {
+            ($stage:expr,$cause:expr) => {
+                NativeMnaCorrectionErrorV1 {
+                    stage: $stage,
+                    completed,
+                    cause: $cause,
+                }
+            };
+        }
+        let n = input_desc.source.unknowns;
         if !(trial_policy.damping > 0. && trial_policy.damping <= 1.) {
             return Err(wrap!(
                 St::Validate,
@@ -1971,9 +2010,1189 @@ const _: () = {
     }
 };
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaNonlinearPolicyV1 {
+    pub tolerance: NativeMnaCorrectionToleranceV1,
+    pub scales: NativeMnaMeritScaleV1,
+    pub initial_damping: f64,
+    pub minimum_damping: f64,
+    pub max_accepted_iterations: u64,
+    pub max_backtracks_per_direction: u64,
+}
+pub struct NativeMnaNonlinearPermitV1 {
+    context: Arc<ContextInner>,
+}
+impl std::fmt::Debug for NativeMnaNonlinearPermitV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeMnaNonlinearPermitV1")
+            .finish_non_exhaustive()
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NativeMnaNonlinearCountsV1 {
+    pub directions_issued: u64,
+    pub directions_completed: u64,
+    pub trials_issued: u64,
+    pub trials_completed: u64,
+    pub accepted_iterations: u64,
+    pub rejected_trials: u64,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NativeMnaNonlinearWorkV1 {
+    pub validate: u128,
+    pub initial_check: u128,
+    pub direction_schedule: u128,
+    pub original_csc: u128,
+    pub negative_rhs: u128,
+    pub normalization: u128,
+    pub normalized_csc: u128,
+    pub solver: u128,
+    pub original_audit: u128,
+    pub trial_schedule: u128,
+    pub candidate_scale: u128,
+    pub candidate_add: u128,
+    pub reevaluation: u128,
+    pub decision: u128,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaInitialCheckReceiptV1 {
+    pub checked_rows: u64,
+    pub max_kcl_upper_bits: u64,
+    pub max_branch_upper_bits: u64,
+    pub within_tolerance: bool,
+    pub work: WorkPrepayReceiptV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaNonlinearDecisionOutcomeV1 {
+    WithinRepresentedTolerance,
+    AcceptedForContinuation,
+    MeritNotDecreased,
+    MeritUncertain,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaNonlinearDecisionReceiptV1 {
+    pub checked_rows: u64,
+    pub bounds: NativeMnaMeritBoundsV1,
+    pub outcome: NativeMnaNonlinearDecisionOutcomeV1,
+    pub work: WorkPrepayReceiptV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaNonlinearReceiptV1 {
+    pub source: NativeMnaSourceDescriptorV1,
+    pub structure_owner_ids: [ResourceOwnerIdV1; 2],
+    pub initial_x_owner_id: ResourceOwnerIdV1,
+    pub final_x_owner_id: ResourceOwnerIdV1,
+    pub policy: NativeMnaNonlinearPolicyV1,
+    pub counts: NativeMnaNonlinearCountsV1,
+    pub work: NativeMnaNonlinearWorkV1,
+    pub initial_check: NativeMnaInitialCheckReceiptV1,
+    pub final_decision: Option<NativeMnaNonlinearDecisionReceiptV1>,
+    pub final_eval_descriptor: NativeMnaEvaluationDescriptorV1,
+}
+pub enum NativeMnaNonlinearOutcomeV1<'j> {
+    InitialWithinRepresentedTolerance {
+        receipt: NativeMnaNonlinearReceiptV1,
+    },
+    WithinRepresentedTolerance {
+        iterate: PinnedF64V1<'j>,
+        receipt: NativeMnaNonlinearReceiptV1,
+    },
+}
+impl std::fmt::Debug for NativeMnaNonlinearOutcomeV1<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InitialWithinRepresentedTolerance { receipt } => f
+                .debug_struct("InitialWithinRepresentedTolerance")
+                .field("receipt", receipt)
+                .finish(),
+            Self::WithinRepresentedTolerance { iterate, receipt } => f
+                .debug_struct("WithinRepresentedTolerance")
+                .field("owner_id", &iterate.owner_id())
+                .field("receipt", receipt)
+                .finish(),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaNonlinearStageV1 {
+    Entry,
+    Bind,
+    Validate,
+    InitialCheck,
+    DirectionSchedule,
+    Direction,
+    TrialSchedule,
+    Candidate,
+    Reevaluate,
+    Decision,
+    Seal,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaNonlinearLimitCodeV1 {
+    IterationLimit,
+    BacktrackLimit,
+    DampingExhausted,
+    CounterOverflow,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaNonlinearInputOperandV1 {
+    InitialDamping,
+    MinimumDamping,
+    KclTolerance,
+    BranchTolerance,
+    KclMeritScale,
+    BranchMeritScale,
+}
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeMnaNonlinearCauseV1 {
+    WrongPermitContext,
+    Input {
+        operand: NativeMnaNonlinearInputOperandV1,
+        raw_word: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    GmresPolicy {
+        error: GmresErrorV1,
+        work: WorkPrepayReceiptV1,
+    },
+    Ledger {
+        index: Option<u64>,
+        error: E,
+        work: WorkPrepayReceiptV1,
+    },
+    Correction(NativeMnaCorrectionErrorV1),
+    Evaluation(NativeMnaErrorV1),
+    RowArithmetic {
+        side: NativeMnaMeritSideV1,
+        row: u64,
+        center_bits: u64,
+        error_bits: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    Limit {
+        code: NativeMnaNonlinearLimitCodeV1,
+        lambda_bits: Option<u64>,
+        work: Option<WorkPrepayReceiptV1>,
+    },
+    Invariant,
+}
+#[derive(Debug, PartialEq)]
+pub struct NativeMnaNonlinearErrorV1 {
+    pub stage: NativeMnaNonlinearStageV1,
+    pub counts: NativeMnaNonlinearCountsV1,
+    pub work: NativeMnaNonlinearWorkV1,
+    pub initial_check: Option<NativeMnaInitialCheckReceiptV1>,
+    pub last_completed_decision: Option<NativeMnaNonlinearDecisionReceiptV1>,
+    pub cause: NativeMnaNonlinearCauseV1,
+}
+use NativeMnaNonlinearCauseV1 as NCause;
+use NativeMnaNonlinearDecisionOutcomeV1 as NDecision;
+use NativeMnaNonlinearInputOperandV1 as NInput;
+use NativeMnaNonlinearLimitCodeV1 as NLimit;
+use NativeMnaNonlinearStageV1 as NSt;
+type NA<T> = Result<T, NativeMnaNonlinearErrorV1>;
+#[derive(Default)]
+struct NonlinearProgress {
+    counts: NativeMnaNonlinearCountsV1,
+    work: NativeMnaNonlinearWorkV1,
+    initial_check: Option<NativeMnaInitialCheckReceiptV1>,
+    last_completed_decision: Option<NativeMnaNonlinearDecisionReceiptV1>,
+}
+impl NonlinearProgress {
+    fn fail(&self, stage: NSt, cause: NCause) -> NativeMnaNonlinearErrorV1 {
+        NativeMnaNonlinearErrorV1 {
+            stage,
+            counts: self.counts,
+            work: self.work,
+            initial_check: self.initial_check,
+            last_completed_decision: self.last_completed_decision,
+            cause,
+        }
+    }
+    fn limit(
+        &self,
+        stage: NSt,
+        code: NLimit,
+        lambda: Option<f64>,
+        work: Option<WorkPrepayReceiptV1>,
+    ) -> NativeMnaNonlinearErrorV1 {
+        self.fail(
+            stage,
+            NCause::Limit {
+                code,
+                lambda_bits: lambda.map(f64::to_bits),
+                work,
+            },
+        )
+    }
+    fn add(&self, stage: NSt, prior: u128, value: u128) -> NA<u128> {
+        prior
+            .checked_add(value)
+            .ok_or_else(|| self.fail(stage, NCause::Invariant))
+    }
+    fn final_receipt(
+        &self,
+        initial: NativeMnaEvaluationDescriptorV1,
+        final_eval: NativeMnaEvaluationDescriptorV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        initial_check: NativeMnaInitialCheckReceiptV1,
+        final_decision: Option<NativeMnaNonlinearDecisionReceiptV1>,
+    ) -> NativeMnaNonlinearReceiptV1 {
+        NativeMnaNonlinearReceiptV1 {
+            source: initial.source,
+            structure_owner_ids: initial.structure_owner_ids,
+            initial_x_owner_id: initial.x_owner_id,
+            final_x_owner_id: final_eval.x_owner_id,
+            policy,
+            counts: self.counts,
+            work: self.work,
+            initial_check,
+            final_decision,
+            final_eval_descriptor: final_eval,
+        }
+    }
+}
+struct NonlinearMeter<'j, 'c> {
+    stage: NSt,
+    work: WorkPrepayV1<'j, 'c>,
+    cancel: &'c AtomicBool,
+}
+impl<'j, 'c> NonlinearMeter<'j, 'c> {
+    fn new(
+        job: &'j JobBudgetV1,
+        cancel: &'c AtomicBool,
+        stage: NSt,
+        floor: u128,
+        p: &NonlinearProgress,
+    ) -> NA<Self> {
+        let mut m = Self {
+            stage,
+            work: WorkPrepayV1::with_ceiling(job, cancel, floor),
+            cancel,
+        };
+        m.work
+            .barrier(floor)
+            .map_err(|e| m.error(p, stage, None, e))?;
+        Ok(m)
+    }
+    fn receipt(&self) -> WorkPrepayReceiptV1 {
+        self.work.receipt()
+    }
+    fn error(
+        &self,
+        p: &NonlinearProgress,
+        stage: NSt,
+        index: Option<u64>,
+        error: E,
+    ) -> NativeMnaNonlinearErrorV1 {
+        p.fail(
+            stage,
+            NCause::Ledger {
+                index,
+                error,
+                work: self.receipt(),
+            },
+        )
+    }
+    fn pay(&mut self, p: &NonlinearProgress, index: Option<u64>, cost: u64) -> NA<()> {
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaNonlinearBeforeAction {
+            stage: self.stage,
+            index,
+            cost,
+            authorized: self.receipt().authorized,
+            prepaid: self.receipt().prepaid,
+        });
+        self.work
+            .charge(cost)
+            .map_err(|e| self.error(p, self.stage, index, e))?;
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaNonlinearAfterAction {
+            stage: self.stage,
+            index,
+            cost,
+            authorized: self.receipt().authorized,
+            prepaid: self.receipt().prepaid,
+        });
+        check_cancel(self.cancel).map_err(|e| self.error(p, self.stage, index, e))
+    }
+    fn seal(self, p: &NonlinearProgress) -> NA<WorkPrepayReceiptV1> {
+        let work = self.receipt();
+        self.work.seal().map_err(|error| {
+            p.fail(
+                NSt::Seal,
+                NCause::Ledger {
+                    index: None,
+                    error,
+                    work,
+                },
+            )
+        })
+    }
+}
+fn nonlinear_policy(
+    job: &JobBudgetV1,
+    n: u64,
+    policy: NativeMnaNonlinearPolicyV1,
+    gmres: GmresPolicyV1,
+    cancel: &AtomicBool,
+    p: &mut NonlinearProgress,
+) -> NA<()> {
+    let mut m = NonlinearMeter::new(job, cancel, NSt::Validate, 128, p)?;
+    m.pay(p, None, 128)?;
+    let invalid = |operand, raw: f64| {
+        p.fail(
+            NSt::Validate,
+            NCause::Input {
+                operand,
+                raw_word: raw.to_bits(),
+                work: m.receipt(),
+            },
+        )
+    };
+    if !(policy.initial_damping > 0. && policy.initial_damping <= 1.) {
+        return Err(invalid(NInput::InitialDamping, policy.initial_damping));
+    }
+    if !(policy.minimum_damping > 0. && policy.minimum_damping <= policy.initial_damping) {
+        return Err(invalid(NInput::MinimumDamping, policy.minimum_damping));
+    }
+    for (operand, value, strict) in [
+        (NInput::KclTolerance, policy.tolerance.kcl_absolute_a, false),
+        (
+            NInput::BranchTolerance,
+            policy.tolerance.branch_absolute_v,
+            false,
+        ),
+        (NInput::KclMeritScale, policy.scales.kcl_a, true),
+        (NInput::BranchMeritScale, policy.scales.branch_v, true),
+    ] {
+        if !value.is_finite() || value < 0. || (strict && value == 0.) {
+            return Err(invalid(operand, value));
+        }
+    }
+    gmres_policy(n, gmres).map_err(|error| {
+        p.fail(
+            NSt::Validate,
+            NCause::GmresPolicy {
+                error,
+                work: m.receipt(),
+            },
+        )
+    })?;
+    let total = p.add(NSt::Validate, p.work.validate, m.receipt().prepaid)?;
+    m.seal(p)?;
+    p.work.validate = total;
+    Ok(())
+}
+fn nonlinear_initial(
+    job: &JobBudgetV1,
+    view: NativeMnaEvaluationView<'_, '_>,
+    tolerance: NativeMnaCorrectionToleranceV1,
+    cancel: &AtomicBool,
+    p: &mut NonlinearProgress,
+) -> NA<NativeMnaInitialCheckReceiptV1> {
+    let desc = view.receipt().descriptor.source;
+    let n = desc.unknowns;
+    let mut m = NonlinearMeter::new(job, cancel, NSt::InitialCheck, 16 * u128::from(n), p)?;
+    let f = view.residual().as_slice();
+    let e = view.residual_sum_error().as_slice();
+    let mut maxima = [0f64; 2];
+    let mut within = true;
+    for row in 0..n as usize {
+        m.pay(p, Some(row as u64), 16)?;
+        let (center, error) = (f[row], e[row]);
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaNonlinearInitialRow {
+            row: row as u64,
+            center_bits: center.to_bits(),
+            error_bits: error.to_bits(),
+        });
+        let bound = final_bound(center, error).ok_or_else(|| {
+            p.fail(
+                NSt::InitialCheck,
+                NCause::RowArithmetic {
+                    side: NativeMnaMeritSideV1::Old,
+                    row: row as u64,
+                    center_bits: center.to_bits(),
+                    error_bits: error.to_bits(),
+                    work: m.receipt(),
+                },
+            )
+        })?;
+        let g = usize::from(row >= desc.nodes as usize);
+        maxima[g] = maxima[g].max(bound);
+        let tol = if g == 0 {
+            tolerance.kcl_absolute_a
+        } else {
+            tolerance.branch_absolute_v
+        };
+        within &= bound <= tol;
+    }
+    let total = p.add(NSt::InitialCheck, p.work.initial_check, m.receipt().prepaid)?;
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaNonlinearInitialBeforeSeal);
+    let work = m.seal(p)?;
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaNonlinearInitialAfterSeal);
+    let receipt = NativeMnaInitialCheckReceiptV1 {
+        checked_rows: n,
+        max_kcl_upper_bits: maxima[0].to_bits(),
+        max_branch_upper_bits: maxima[1].to_bits(),
+        within_tolerance: within,
+        work,
+    };
+    p.work.initial_check = total;
+    p.initial_check = Some(receipt);
+    Ok(receipt)
+}
+fn nonlinear_direction_schedule(
+    job: &JobBudgetV1,
+    cancel: &AtomicBool,
+    p: &mut NonlinearProgress,
+) -> NA<u64> {
+    let mut m = NonlinearMeter::new(job, cancel, NSt::DirectionSchedule, 64, p)?;
+    m.pay(p, None, 64)?;
+    let index = p.counts.directions_issued;
+    let next = index.checked_add(1).ok_or_else(|| {
+        p.limit(
+            NSt::DirectionSchedule,
+            NLimit::CounterOverflow,
+            None,
+            Some(m.receipt()),
+        )
+    })?;
+    let total = p.add(
+        NSt::DirectionSchedule,
+        p.work.direction_schedule,
+        m.receipt().prepaid,
+    )?;
+    m.seal(p)?;
+    p.work.direction_schedule = total;
+    p.counts.directions_issued = next;
+    Ok(index)
+}
+fn nonlinear_trial_schedule(
+    job: &JobBudgetV1,
+    policy: NativeMnaNonlinearPolicyV1,
+    previous: Option<f64>,
+    backtracks: u64,
+    cancel: &AtomicBool,
+    p: &mut NonlinearProgress,
+) -> NA<(u64, f64, u64)> {
+    let mut m = NonlinearMeter::new(job, cancel, NSt::TrialSchedule, 128, p)?;
+    m.pay(p, None, 128)?;
+    let lambda = previous.map_or(policy.initial_damping, |old| {
+        (old * 0.5).max(policy.minimum_damping)
+    });
+    let total = p.add(
+        NSt::TrialSchedule,
+        p.work.trial_schedule,
+        m.receipt().prepaid,
+    )?;
+    if previous.is_some_and(|old| !(lambda > 0. && lambda < old)) {
+        let work = m.seal(p)?;
+        p.work.trial_schedule = total;
+        return Err(p.limit(
+            NSt::TrialSchedule,
+            NLimit::DampingExhausted,
+            previous,
+            Some(work),
+        ));
+    }
+    let index = p.counts.trials_issued;
+    let next = index.checked_add(1).ok_or_else(|| {
+        p.limit(
+            NSt::TrialSchedule,
+            NLimit::CounterOverflow,
+            Some(lambda),
+            Some(m.receipt()),
+        )
+    })?;
+    let backtracks = if previous.is_some() {
+        backtracks.checked_add(1).ok_or_else(|| {
+            p.limit(
+                NSt::TrialSchedule,
+                NLimit::CounterOverflow,
+                Some(lambda),
+                Some(m.receipt()),
+            )
+        })?
+    } else {
+        0
+    };
+    m.seal(p)?;
+    p.work.trial_schedule = total;
+    p.counts.trials_issued = next;
+    Ok((index, lambda, backtracks))
+}
+fn nonlinear_direction_completed(
+    prefix: &SolvedReceiptPrefix<'_>,
+    p: &mut NonlinearProgress,
+) -> NA<()> {
+    let stage = NSt::Direction;
+    let prior = p.work;
+    let work = NativeMnaNonlinearWorkV1 {
+        original_csc: p.add(stage, prior.original_csc, prefix.original_csc_prepaid)?,
+        negative_rhs: p.add(stage, prior.negative_rhs, prefix.negative_rhs.work_credits)?,
+        normalization: p.add(
+            stage,
+            prior.normalization,
+            prefix.normalization.work.prepaid,
+        )?,
+        normalized_csc: p.add(stage, prior.normalized_csc, prefix.normalized_csc_prepaid)?,
+        solver: p.add(stage, prior.solver, prefix.solver.work.prepaid)?,
+        original_audit: p.add(
+            stage,
+            prior.original_audit,
+            prefix.original_audit.work.prepaid,
+        )?,
+        ..prior
+    };
+    let count = p
+        .counts
+        .directions_completed
+        .checked_add(1)
+        .ok_or_else(|| p.fail(stage, NCause::Invariant))?;
+    p.work = work;
+    p.counts.directions_completed = count;
+    Ok(())
+}
+fn nonlinear_application_completed(
+    scale: Option<NativeMnaDampingReceiptV1>,
+    add: F64AllocationReceiptV1,
+    p: &mut NonlinearProgress,
+) -> NA<()> {
+    let prior = p.work;
+    p.work = NativeMnaNonlinearWorkV1 {
+        candidate_scale: p.add(
+            NSt::Candidate,
+            prior.candidate_scale,
+            scale.map_or(0, |v| v.prepaid),
+        )?,
+        candidate_add: p.add(NSt::Candidate, prior.candidate_add, add.work_credits)?,
+        ..prior
+    };
+    Ok(())
+}
+fn nonlinear_decision(
+    job: &JobBudgetV1,
+    old: NativeMnaEvaluationView<'_, '_>,
+    new: NativeMnaEvaluationView<'_, '_>,
+    policy: NativeMnaNonlinearPolicyV1,
+    cancel: &AtomicBool,
+    p: &mut NonlinearProgress,
+) -> NA<NativeMnaNonlinearDecisionReceiptV1> {
+    let desc = old.receipt().descriptor.source;
+    let n = desc.unknowns;
+    let mut m = NonlinearMeter::new(job, cancel, NSt::Decision, 40 * u128::from(n) + 128, p)?;
+    let of = old.residual().as_slice();
+    let oe = old.residual_sum_error().as_slice();
+    let nf = new.residual().as_slice();
+    let ne = new.residual_sum_error().as_slice();
+    let mut accumulator = MeritAccumulator::default();
+    let mut within = true;
+    for row in 0..n as usize {
+        m.pay(p, Some(row as u64), 40)?;
+        let (a, b, c, d) = (of[row], oe[row], nf[row], ne[row]);
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaNonlinearDecisionRow {
+            row: row as u64,
+            old_center_bits: a.to_bits(),
+            old_error_bits: b.to_bits(),
+            new_center_bits: c.to_bits(),
+            new_error_bits: d.to_bits(),
+        });
+        let fail = |side, center: f64, error: f64| {
+            p.fail(
+                NSt::Decision,
+                NCause::RowArithmetic {
+                    side,
+                    row: row as u64,
+                    center_bits: center.to_bits(),
+                    error_bits: error.to_bits(),
+                    work: m.receipt(),
+                },
+            )
+        };
+        let g = usize::from(row >= desc.nodes as usize);
+        let h = accumulator
+            .record(g, (a, b), (c, d))
+            .map_err(|side| match side {
+                NativeMnaMeritSideV1::Old => fail(side, a, b),
+                NativeMnaMeritSideV1::New => fail(side, c, d),
+            })?;
+        within &= h
+            <= if g == 0 {
+                policy.tolerance.kcl_absolute_a
+            } else {
+                policy.tolerance.branch_absolute_v
+            };
+    }
+    m.pay(p, None, 128)?;
+    let bounds = accumulator.bounds();
+    let outcome = if within {
+        NDecision::WithinRepresentedTolerance
+    } else {
+        match classify_merit(bounds, policy.scales)
+            .ok_or_else(|| p.fail(NSt::Decision, NCause::Invariant))?
+        {
+            MeritClassification::AcceptedForContinuation => NDecision::AcceptedForContinuation,
+            MeritClassification::MeritNotDecreased => NDecision::MeritNotDecreased,
+            MeritClassification::MeritUncertain => NDecision::MeritUncertain,
+        }
+    };
+    let mut counts = p.counts;
+    counts.trials_completed = counts
+        .trials_completed
+        .checked_add(1)
+        .ok_or_else(|| p.fail(NSt::Decision, NCause::Invariant))?;
+    if matches!(
+        outcome,
+        NDecision::WithinRepresentedTolerance | NDecision::AcceptedForContinuation
+    ) {
+        counts.accepted_iterations = counts
+            .accepted_iterations
+            .checked_add(1)
+            .ok_or_else(|| p.fail(NSt::Decision, NCause::Invariant))?;
+    } else {
+        counts.rejected_trials = counts
+            .rejected_trials
+            .checked_add(1)
+            .ok_or_else(|| p.fail(NSt::Decision, NCause::Invariant))?;
+    }
+    let total = p.add(NSt::Decision, p.work.decision, m.receipt().prepaid)?;
+    #[cfg(test)]
+    let candidate_owner_id = new.iterate().owner_id();
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaNonlinearBeforeDecisionSeal);
+    let work = m.seal(p)?;
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaNonlinearAfterDecisionSeal {
+        candidate_owner_id,
+        outcome,
+    });
+    let receipt = NativeMnaNonlinearDecisionReceiptV1 {
+        checked_rows: n,
+        bounds,
+        outcome,
+        work,
+    };
+    p.counts = counts;
+    p.work.decision = total;
+    p.last_completed_decision = Some(receipt);
+    Ok(receipt)
+}
+struct OwnedCurrent<'j> {
+    parts: NativeMnaEvaluationParts<'j>,
+    x: PinnedF64V1<'j>,
+}
+#[allow(clippy::large_enum_variant)] // Inline genuine owned state, no invisible heap.
+enum Current<'a, 'j> {
+    Initial(NativeMnaEvaluationView<'a, 'j>),
+    Owned(OwnedCurrent<'j>),
+}
+impl<'a, 'j> Current<'a, 'j> {
+    fn view<'b>(
+        &'b self,
+        structure: &'b NativeMnaStructureV1<'j>,
+    ) -> NativeMnaEvaluationView<'b, 'j> {
+        match self {
+            Self::Initial(view) => *view,
+            Self::Owned(current) => current.parts.view(structure, &current.x),
+        }
+    }
+}
+impl JobBudgetV1 {
+    pub fn solve_native_mna_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaNonlinearPermitV1,
+        initial: &NativeMnaEvaluationV1<'j>,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> NA<NativeMnaNonlinearOutcomeV1<'j>> {
+        let mut p = NonlinearProgress::default();
+        let entry = |error| {
+            p.fail(
+                NSt::Entry,
+                NCause::Ledger {
+                    index: None,
+                    error,
+                    work: WorkPrepayReceiptV1::default(),
+                },
+            )
+        };
+        let state = self.ctx.admission(cancel).map_err(entry)?;
+        state.job(self.key).map_err(entry)?;
+        if !Arc::ptr_eq(&self.ctx, &permit.context) {
+            return Err(p.fail(NSt::Entry, NCause::WrongPermitContext));
+        }
+        let desc = self
+            .authenticate_mna_evaluation(initial.view(), state)
+            .map_err(|e| {
+                p.fail(
+                    if e.stage == St::Bind {
+                        NSt::Bind
+                    } else {
+                        NSt::Validate
+                    },
+                    NCause::Correction(e),
+                )
+            })?;
+        let structure = initial.view().structure();
+        nonlinear_policy(self, desc.source.unknowns, policy, gmres, cancel, &mut p)?;
+        let initial_check =
+            nonlinear_initial(self, initial.view(), policy.tolerance, cancel, &mut p)?;
+        if initial_check.within_tolerance {
+            return Ok(
+                NativeMnaNonlinearOutcomeV1::InitialWithinRepresentedTolerance {
+                    receipt: p.final_receipt(desc, desc, policy, initial_check, None),
+                },
+            );
+        }
+        let mut current = Current::Initial(initial.view());
+        loop {
+            if p.counts.accepted_iterations >= policy.max_accepted_iterations {
+                return Err(p.limit(NSt::DirectionSchedule, NLimit::IterationLimit, None, None));
+            }
+            let index = nonlinear_direction_schedule(self, cancel, &mut p)?;
+            let trial_policy = NativeMnaCorrectionPolicyV1 {
+                damping: policy.initial_damping,
+                acceptance: NativeMnaCorrectionAcceptanceV1::RepresentedTolerance(policy.tolerance),
+            };
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaNonlinearBeforeDirection {
+                direction_index: index,
+                current_x_owner_id: current.view(structure).iterate().owner_id(),
+            });
+            #[cfg(not(test))]
+            let _ = index;
+            let (delta, prefix) = self
+                .correct_mna_solve_prefix(current.view(structure), gmres, &trial_policy, cancel)
+                .map_err(|e| p.fail(NSt::Direction, NCause::Correction(e)))?;
+            nonlinear_direction_completed(&prefix, &mut p)?;
+            let mut previous = None;
+            let mut backtracks = 0;
+            loop {
+                if let Some(old) = previous {
+                    if backtracks >= policy.max_backtracks_per_direction {
+                        return Err(p.limit(
+                            NSt::TrialSchedule,
+                            NLimit::BacktrackLimit,
+                            Some(old),
+                            None,
+                        ));
+                    }
+                    if old <= policy.minimum_damping {
+                        return Err(p.limit(
+                            NSt::TrialSchedule,
+                            NLimit::DampingExhausted,
+                            Some(old),
+                            None,
+                        ));
+                    }
+                }
+                let (index, lambda, next_backtracks) =
+                    nonlinear_trial_schedule(self, policy, previous, backtracks, cancel, &mut p)?;
+                backtracks = next_backtracks;
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaNonlinearBeforeTrial {
+                    trial_index: index,
+                    delta_owner_id: delta.owner_id(),
+                    damping_bits: lambda.to_bits(),
+                });
+                #[cfg(not(test))]
+                let _ = index;
+                let (candidate, scale, add) = self
+                    .apply_direction(
+                        current.view(structure),
+                        DirectionLease::Borrowed(&delta),
+                        lambda,
+                        &prefix,
+                        cancel,
+                    )
+                    .map_err(|e| p.fail(NSt::Candidate, NCause::Correction(e)))?;
+                nonlinear_application_completed(scale, add, &mut p)?;
+                let parts = self
+                    .evaluate_parts(structure, &candidate, cancel)
+                    .map_err(|e| p.fail(NSt::Reevaluate, NCause::Evaluation(e)))?;
+                let new = parts.view(structure, &candidate);
+                let final_desc = new.receipt().descriptor;
+                p.work.reevaluation = p.add(
+                    NSt::Reevaluate,
+                    p.work.reevaluation,
+                    new.receipt().work.prepaid,
+                )?;
+                let decision =
+                    nonlinear_decision(self, current.view(structure), new, policy, cancel, &mut p)?;
+                match decision.outcome {
+                    NDecision::WithinRepresentedTolerance => {
+                        drop(delta);
+                        drop(current);
+                        drop(parts);
+                        return Ok(NativeMnaNonlinearOutcomeV1::WithinRepresentedTolerance {
+                            iterate: candidate,
+                            receipt: p.final_receipt(
+                                desc,
+                                final_desc,
+                                policy,
+                                initial_check,
+                                Some(decision),
+                            ),
+                        });
+                    }
+                    NDecision::AcceptedForContinuation => {
+                        drop(delta);
+                        current = Current::Owned(OwnedCurrent {
+                            parts,
+                            x: candidate,
+                        });
+                        break;
+                    }
+                    NDecision::MeritNotDecreased | NDecision::MeritUncertain => {
+                        drop(parts);
+                        drop(candidate);
+                        previous = Some(lambda);
+                    }
+                }
+            }
+        }
+    }
+}
+pub fn quote_native_mna_nonlinear_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> Result<ResourceContextQuoteV1, E> {
+    quote_context_with_shell(request, slots, NATIVE_MNA_NONLINEAR_METADATA_SHELL_BYTES_V1)
+}
+pub fn create_native_mna_nonlinear_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<(ResourceContextV1, NativeMnaNonlinearPermitV1), E> {
+    let context = create_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_NONLINEAR_METADATA_SHELL_BYTES_V1,
+    )?;
+    let permit = NativeMnaNonlinearPermitV1 {
+        context: Arc::clone(&context.inner),
+    };
+    Ok((context, permit))
+}
+// Actual dedicated controller shell. Each phase includes retained state,
+// only its actual simultaneous core role, and real sequential cleanup.
+const NONLINEAR_COMMON: usize = size_of::<NonlinearProgress>()
+    + size_of::<Current>()
+    + size_of::<NativeMnaNonlinearPolicyV1>()
+    + size_of::<GmresPolicyV1>()
+    + size_of::<NativeMnaEvaluationDescriptorV1>()
+    + size_of::<NativeMnaInitialCheckReceiptV1>()
+    + size_of::<&mut NativeMnaNonlinearPermitV1>()
+    + size_of::<&NativeMnaEvaluationV1>()
+    + size_of::<&NativeMnaStructureV1>()
+    + size_of::<&JobBudgetV1>()
+    + size_of::<&AtomicBool>()
+    + size_of::<[usize; 16]>();
+// WorkPrepay's real refill/charge/seal subframes. NonlinearMeter already
+// contains the actual WorkPrepay; add only its active nested role, including
+// copied jobs, receipt/error temporaries and checked ledger scalar operands
+// (same explicit sizing as the shared work_prepay.rs role).
+const NONLINEAR_METER_BASE: usize = size_of::<NonlinearMeter>();
+const NONLINEAR_METER_LOCK: usize = size_of::<ContextInner>()
+    + size_of::<MutexGuard<'static, LedgerState>>()
+    + 2 * size_of::<JobEntry>()
+    + size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<WorkPrepayReceiptV1>()
+    + 2 * size_of::<E>()
+    + size_of::<[u128; 12]>()
+    + size_of::<[usize; 16]>();
+const NONLINEAR_METER_ACTIVE: usize = NONLINEAR_METER_BASE + NONLINEAR_METER_LOCK;
+// Paid local scheduling arithmetic and true meter release are disjoint
+// subphases. Actual policy copies / previously computed counters survive
+// until seal; domain error forms only when the lower call has returned.
+const NONLINEAR_VALIDATE_LOCALS: usize = size_of::<NativeMnaNonlinearPolicyV1>()
+    + size_of::<GmresPolicyV1>()
+    + size_of::<[(NativeMnaNonlinearInputOperandV1, f64, bool); 4]>()
+    + size_of::<u64>()
+    + size_of::<u128>()
+    + size_of::<[usize; 8]>();
+const NONLINEAR_VALIDATE: usize = max_role(
+    NONLINEAR_VALIDATE_LOCALS + NONLINEAR_METER_ACTIVE,
+    NONLINEAR_VALIDATE_LOCALS + NONLINEAR_METER_BASE + size_of::<NativeMnaNonlinearErrorV1>(),
+);
+const NONLINEAR_INITIAL_ROW_STATE: usize = size_of::<NativeMnaEvaluationView>()
+    + size_of::<NativeMnaSourceDescriptorV1>()
+    + size_of::<NativeMnaCorrectionToleranceV1>()
+    + size_of::<[&[f64]; 2]>()
+    + size_of::<[f64; 2]>()
+    + size_of::<bool>()
+    + size_of::<[usize; 8]>();
+const NONLINEAR_INITIAL_ROW: usize = NONLINEAR_INITIAL_ROW_STATE
+    + max_role(
+        NONLINEAR_METER_ACTIVE,
+        NONLINEAR_METER_BASE + size_of::<[f64; 4]>() + size_of::<[usize; 8]>(),
+    );
+const NONLINEAR_INITIAL_SEAL: usize = NONLINEAR_METER_ACTIVE
+    + size_of::<NativeMnaSourceDescriptorV1>()
+    + size_of::<[f64; 2]>()
+    + size_of::<bool>()
+    + size_of::<u128>()
+    + size_of::<u64>();
+const NONLINEAR_INITIAL_RETURN: usize = max_role(
+    size_of::<NativeMnaInitialCheckReceiptV1>()
+        + size_of::<WorkPrepayReceiptV1>()
+        + size_of::<u128>(),
+    NONLINEAR_INITIAL_ROW_STATE + NONLINEAR_METER_BASE + size_of::<NativeMnaNonlinearErrorV1>(),
+);
+const NONLINEAR_INITIAL: usize = max_role(
+    NONLINEAR_INITIAL_ROW,
+    max_role(NONLINEAR_INITIAL_SEAL, NONLINEAR_INITIAL_RETURN),
+);
+const NONLINEAR_SCHEDULE_LOCALS: usize = size_of::<NativeMnaNonlinearPolicyV1>()
+    + size_of::<Option<f64>>()
+    + size_of::<[u64; 4]>()
+    + size_of::<u128>()
+    + size_of::<[usize; 8]>();
+const NONLINEAR_SCHEDULE: usize = max_role(
+    NONLINEAR_SCHEDULE_LOCALS + NONLINEAR_METER_ACTIVE,
+    NONLINEAR_SCHEDULE_LOCALS
+        + max_role(
+            size_of::<NativeMnaNonlinearErrorV1>() + NONLINEAR_METER_BASE,
+            size_of::<WorkPrepayReceiptV1>() + size_of::<(u64, f64, u64)>(),
+        ),
+);
+const NONLINEAR_DIRECTION_RETAINED: usize = size_of::<PinnedF64V1>()
+    + size_of::<SolvedReceiptPrefix>()
+    + size_of::<[u64; 4]>()
+    + size_of::<Option<f64>>();
+const NONLINEAR_CANDIDATE_RETAINED: usize = size_of::<PinnedF64V1>()
+    + size_of::<NativeMnaEvaluationParts>()
+    + size_of::<NativeMnaEvaluationDescriptorV1>();
+// The four borrowed word slices, accumulator and descriptor survive
+// through genuine row pay/refill. Interval arithmetic occurs only after
+// the lower ledger call returned and the real cancellation check passed.
+const NONLINEAR_DECISION_ROW_STATE: usize = 2 * size_of::<NativeMnaEvaluationView>()
+    + size_of::<NativeMnaSourceDescriptorV1>()
+    + size_of::<NativeMnaNonlinearPolicyV1>()
+    + size_of::<[&[f64]; 4]>()
+    + size_of::<MeritAccumulator>()
+    + size_of::<bool>()
+    + size_of::<[usize; 12]>();
+const NONLINEAR_DECISION_ROW: usize = NONLINEAR_DECISION_ROW_STATE
+    + max_role(
+        NONLINEAR_METER_ACTIVE,
+        NONLINEAR_METER_BASE + size_of::<[f64; 8]>() + size_of::<[usize; 8]>(),
+    );
+// Final exact classification uses the actual four unitful bound arrays
+// and scales, small dyadic products/shifts and selected indices. No
+// receipt has been formed and no ledger lock is held while comparing.
+const NONLINEAR_DECISION_CLASSIFY: usize = NONLINEAR_METER_BASE
+    + size_of::<MeritAccumulator>()
+    + size_of::<NativeMnaMeritBoundsV1>()
+    + size_of::<[[f64; 2]; 5]>()
+    + size_of::<[u128; 4]>()
+    + size_of::<[usize; 12]>()
+    + size_of::<NativeMnaNonlinearDecisionOutcomeV1>()
+    + size_of::<NativeMnaNonlinearPolicyV1>();
+// Complete counts and disjoint aggregate are computed before seal. The
+// actual final bounds/decision/candidate ID survive that no-debit lock.
+const NONLINEAR_DECISION_SEAL: usize = NONLINEAR_METER_ACTIVE
+    + size_of::<NativeMnaNonlinearCountsV1>()
+    + size_of::<u128>()
+    + size_of::<NativeMnaMeritBoundsV1>()
+    + size_of::<NativeMnaNonlinearDecisionOutcomeV1>()
+    + size_of::<ResourceOwnerIdV1>()
+    + size_of::<u64>()
+    + size_of::<[usize; 8]>();
+// The returned actual receipt (or typed mapped error) forms only after
+// the relevant inner lock returned; never price it as a formed result
+// simultaneously with the refill/seal frame.
+const NONLINEAR_DECISION_RETURN: usize = max_role(
+    size_of::<NativeMnaNonlinearDecisionReceiptV1>()
+        + size_of::<NativeMnaNonlinearCountsV1>()
+        + size_of::<u128>()
+        + size_of::<WorkPrepayReceiptV1>(),
+    NONLINEAR_DECISION_ROW_STATE + NONLINEAR_METER_BASE + size_of::<NativeMnaNonlinearErrorV1>(),
+);
+const NONLINEAR_DECISION: usize = max_role(
+    NONLINEAR_DECISION_ROW,
+    max_role(
+        NONLINEAR_DECISION_CLASSIFY,
+        max_role(NONLINEAR_DECISION_SEAL, NONLINEAR_DECISION_RETURN),
+    ),
+);
+pub const NATIVE_MNA_NONLINEAR_METADATA_ROLES_V1: [usize; 9] = [
+    NONLINEAR_COMMON
+        + MNA_CORRECTION_METADATA_ROLES_V1[0]
+        + size_of::<NativeMnaNonlinearPermitV1>(),
+    NONLINEAR_COMMON + max_role(NONLINEAR_VALIDATE, NONLINEAR_INITIAL),
+    NONLINEAR_COMMON
+        + max_role(
+            MNA_CORRECTION_METADATA_ROLES_V1[0],
+            max_role(
+                MNA_CORRECTION_METADATA_ROLES_V1[1],
+                max_role(
+                    MNA_CORRECTION_METADATA_ROLES_V1[2],
+                    max_role(
+                        MNA_CORRECTION_METADATA_ROLES_V1[3],
+                        MNA_CORRECTION_METADATA_ROLES_V1[4],
+                    ),
+                ),
+            ),
+        ),
+    NONLINEAR_COMMON + NONLINEAR_DIRECTION_RETAINED + NONLINEAR_SCHEDULE,
+    // D3b application role already prices actual prefix and borrowed δ.
+    NONLINEAR_COMMON + MNA_CORRECTION_METADATA_ROLES_V1[5] + size_of::<[u64; 4]>(),
+    NONLINEAR_COMMON
+        + NONLINEAR_DIRECTION_RETAINED
+        + size_of::<PinnedF64V1>()
+        + max4(MNA_EVALUATION_METADATA_ROLES_V1),
+    NONLINEAR_COMMON
+        + NONLINEAR_DIRECTION_RETAINED
+        + NONLINEAR_CANDIDATE_RETAINED
+        + NONLINEAR_DECISION,
+    // A mapped terminal error and final successful receipt never coexist.
+    // Private states/delta/candidate may still be releasing on either
+    // terminal path; the successful receipt itself forms only afterward.
+    max_role(
+        NONLINEAR_COMMON
+            + NONLINEAR_DIRECTION_RETAINED
+            + NONLINEAR_CANDIDATE_RETAINED
+            + size_of::<NativeMnaNonlinearErrorV1>()
+            + size_of::<ContextInner>()
+            + NORMAL_PIN_CLEANUP
+            + size_of::<[usize; 16]>(),
+        max_role(
+            NONLINEAR_COMMON
+                + NONLINEAR_DIRECTION_RETAINED
+                + NONLINEAR_CANDIDATE_RETAINED
+                + size_of::<NativeMnaNonlinearDecisionReceiptV1>()
+                + size_of::<ContextInner>()
+                + NORMAL_PIN_CLEANUP
+                + size_of::<[usize; 16]>(),
+            NONLINEAR_COMMON
+                + size_of::<NativeMnaNonlinearOutcomeV1>()
+                + size_of::<NativeMnaEvaluationDescriptorV1>()
+                + size_of::<[usize; 8]>(),
+        ),
+    ),
+    size_of::<ResourceContextV1>()
+        + size_of::<NativeMnaNonlinearPermitV1>()
+        + size_of::<ResourceContextQuoteV1>()
+        + size_of::<[usize; 16]>(),
+];
+const fn nonlinear_shell() -> u64 {
+    let roles = NATIVE_MNA_NONLINEAR_METADATA_ROLES_V1;
+    let mut i = 0;
+    let mut max = SHELL_BYTES as usize;
+    while i < roles.len() {
+        if roles[i] > max {
+            max = roles[i];
+        }
+        i += 1;
+    }
+    assert!(max as u128 <= u64::MAX as u128);
+    max as u64
+}
+pub const NATIVE_MNA_NONLINEAR_METADATA_SHELL_BYTES_V1: u64 = nonlinear_shell();
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_mna_nonlinear_public_scope_smoke() {
+        let cancel = AtomicBool::new(false);
+        let limits = ResourceLimitsV1 {
+            resident_bytes: 1_000_000,
+            work_credits: 1_000_000,
+            payload_bytes: 1_000_000,
+            disk_bytes: 0,
+            workers: 1,
+        };
+        let request = ResourceRequestV1::ExplicitV1(limits);
+        let slots = LedgerSlotsV1 {
+            jobs: 2,
+            owners: 64,
+            reservations: 24,
+            pins: 64,
+            metadata_bytes: 1_000_000,
+        };
+        let (ctx, mut permit) =
+            create_native_mna_nonlinear_context_v1(request, slots, &cancel).unwrap();
+        let job = ctx.open_job(limits, &cancel).unwrap();
+        let na = u64::MAX;
+        let (r, _) = job
+            .import_u64(&[0, 0, 1, na, na, 2, 0, 1, na, na], &cancel)
+            .unwrap();
+        let (p, _) = job.import_f64(&[1., -2.], &cancel).unwrap();
+        let (x, _) = job.import_f64(&[0.], &cancel).unwrap();
+        let src = job.bind_native_mna_source_v1(1, &r, &p, &cancel).unwrap();
+        let st = job.compile_native_mna_structure_v1(&src, &cancel).unwrap();
+        let ev = job.evaluate_native_mna_v1(&st, &x, &cancel).unwrap();
+        let gmres = GmresPolicyV1 {
+            restart: 1,
+            max_iterations: 2,
+            relative_tolerance: 2e-14,
+            absolute_tolerance: 0.,
+            orthogonality_tolerance: 1e-10,
+            breakdown_tolerance: 1e-14,
+            pivot_tolerance: 1e-14,
+        };
+        let policy = NativeMnaNonlinearPolicyV1 {
+            tolerance: NativeMnaCorrectionToleranceV1 {
+                kcl_absolute_a: 0.5,
+                branch_absolute_v: 0.,
+            },
+            scales: NativeMnaMeritScaleV1 {
+                kcl_a: 1.,
+                branch_v: 1.,
+            },
+            initial_damping: 0.5,
+            minimum_damping: 0.125,
+            max_accepted_iterations: 2,
+            max_backtracks_per_direction: 0,
+        };
+        let before = ctx.snapshot().unwrap();
+        let outcome = job
+            .solve_native_mna_v1(&mut permit, &ev, gmres, policy, &cancel)
+            .unwrap();
+        let NativeMnaNonlinearOutcomeV1::WithinRepresentedTolerance { iterate, receipt } = outcome
+        else {
+            panic!("expected actual corrected state")
+        };
+        assert_eq!(iterate.as_slice(), &[1.5]);
+        assert_eq!(receipt.counts.directions_completed, 2);
+        assert_eq!(receipt.counts.accepted_iterations, 2);
+        assert_eq!(receipt.counts.trials_completed, 2);
+        assert_eq!(receipt.work.candidate_scale, 8);
+        assert_eq!(receipt.work.candidate_add, 14);
+        assert_eq!(
+            receipt.final_decision.unwrap().outcome,
+            NativeMnaNonlinearDecisionOutcomeV1::WithinRepresentedTolerance
+        );
+        assert_eq!(x.as_slice(), &[0.]);
+        drop(iterate);
+        assert_eq!(
+            ctx.snapshot().unwrap().committed_bytes,
+            before.committed_bytes
+        );
+        let (solved, _) = job.import_f64(&[2.], &cancel).unwrap();
+        let ev2 = job.evaluate_native_mna_v1(&st, &solved, &cancel).unwrap();
+        let result = job
+            .solve_native_mna_v1(&mut permit, &ev2, gmres, policy, &cancel)
+            .unwrap();
+        let NativeMnaNonlinearOutcomeV1::InitialWithinRepresentedTolerance { receipt } = result
+        else {
+            panic!("expected zero direction")
+        };
+        assert_eq!(receipt.counts, NativeMnaNonlinearCountsV1::default());
+        assert_eq!(receipt.final_x_owner_id, solved.owner_id());
+        assert_eq!(receipt.work.initial_check, 16);
+    }
+
     #[test]
     fn native_mna_correction_public_smoke() {
         let cancel = AtomicBool::new(false);

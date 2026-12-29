@@ -2,6 +2,10 @@
 
 [English](#scope) · [简体中文](#中文说明) · [D3a ownership](NV-NATIVE-MNA-OWNERSHIP.md) · [D2 damped trial](NV-NATIVE-MNA-DAMPED-TRIAL.md)
 
+**Current extension D3c:** the public bounded nonlinear controller now uses this retained-direction foundation. The evidence below describes the D3b stage. [D3c API and scope](NV-NATIVE-MNA-CONTROLLER.md).
+
+**当前 D3c 扩展：**公开有界非线性控制器已复用这套保留方向底座，下文为 D3b 阶段证据。[D3c 接口与范围](NV-NATIVE-MNA-CONTROLLER.md#中文说明)。
+
 ## Scope
 
 D3b factors the actual candidate application from the existing single-trial correction into one private `apply_direction` operation. It uses the already solved, original-equation-audited undamped delta from the one shared GMRES path. It adds no numerical solver, public interface, accepted-state controller, automatic line search, convergence policy or performance claim.
