@@ -775,6 +775,8 @@ impl CowEdit {
     NativeIndex{source:usize,plan:Box<crate::value_foundation::views::NativeIndexPlan>,view:bool},
     #[cfg(feature="runtime-scalable-value-experimental")]
     NativeIndexAssign{source:usize,rhs:usize,plan:Box<crate::value_foundation::views::NativeAssignmentPlan>},
+    #[cfg(feature="runtime-scalable-value-experimental")]
+    NativeDynamicIndex{source:usize,plan:Box<native_layout::NativeDynamicIndexPlan>},
     CowSet(usize, CowEdit),
     NativeCoo(usize),
     NativeSpmv(usize, usize),
@@ -963,7 +965,7 @@ fn gemm_quote(a: Desc, b: Desc, p: Policy, s: Span) -> R<(Desc, ordinary::Ordina
 ) -> R<(Desc, Cost)> {
     let (d, scratch, work, output) = match op { #[cfg(feature="runtime-mixed-array-experimental")] Op::ArrayTransform{source,transform}=>return array_static::infer_array(*source,transform,prior,p,s),
         #[cfg(feature="runtime-scalable-value-experimental")]
-        Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}=>return Err(err("R_PLAN_PROFILE",s)),
+        Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}=>return Err(err("R_PLAN_PROFILE",s)),
         #[cfg(feature="runtime-scalable-value-experimental")]
         Op::ScaleF64(source,bits) => {
             let d=reg(prior,*source,s)?.desc;
@@ -1306,6 +1308,8 @@ fn seal_step(state: &mut [u8; 32], tag: u8, index: u64, r: SealRecord) {
             Op::NativeIndex{source,plan,view}=>{r.tag(46);r.uint(*source as u64);r.tag(u8::from(*view));native_layout::seal_index(&mut r,plan);}
             #[cfg(feature="runtime-scalable-value-experimental")]
             Op::NativeIndexAssign{source,rhs,plan}=>{r.tag(47);r.uint(*source as u64);r.uint(*rhs as u64);native_layout::seal_index(&mut r,&plan.selector);r.tag(plan.mapping as u8);r.tag(u8::from(plan.empty));}
+            #[cfg(feature="runtime-scalable-value-experimental")]
+            Op::NativeDynamicIndex{source,plan}=>{r.tag(48);r.uint(*source as u64);native_layout::seal_dynamic_index(&mut r,plan);}
             Op::NativeCoo(i) => {
                 r.tag(10);
                 r.uint(*i as u64);
@@ -1875,7 +1879,7 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     #[cfg(feature="runtime-scalable-value-experimental")]
     if version==10{
         let sig=plan.native_signature.as_ref().ok_or(err("R_PLAN_PROFILE",ROOT))?;
-        if plan.binds.is_empty() || sig.specs.len()!=plan.inputs.len() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|d.kind!=Kind::DenseF64) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || sig.binding==native_layout::NativeBindingPolicy::FreshInputsFrozen && plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n)) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..}|Op::ArrayTransform{..}|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..})}) {return Err(err("R_PLAN_PROFILE",ROOT));}
+        if plan.binds.is_empty() || sig.specs.len()!=plan.inputs.len() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|d.kind!=Kind::DenseF64) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || sig.binding==native_layout::NativeBindingPolicy::FreshInputsFrozen && plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n)) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..}|Op::ArrayTransform{..}|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..})}) {return Err(err("R_PLAN_PROFILE",ROOT));}
         if actual!=plan.inputs || sig.specs.iter().zip(&plan.inputs).any(|(a,(_,b))|a.desc!=*b){return Err(err("R_INPUT_SIGNATURE",ROOT));}
         for (i,ins) in plan.inst.iter().enumerate(){
             let (d,layout)=native_layout::infer(&ins.op,&plan.inst[..i],sig,ins.span)?;
@@ -1887,7 +1891,7 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     #[cfg(feature="runtime-scalable-value-experimental")]
     if plan.native_signature.is_some() || plan.inst.iter().any(|i|i.native_layout.is_some()){return Err(err("R_PLAN_PROFILE",ROOT));}
     if !(cfg!(feature = "runtime-mixed-csc-experimental") && version == 8 || cfg!(feature="runtime-mixed-array-experimental")&&version==9) && plan.inst.iter().any(|i| match &i.op {
-        #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}=>version!=10,
+        #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}=>version!=10,
         Op::NativeCoo(..) | Op::NativeSpmv(..) => version != 6,
         Op::CowSet(..) => !matches!(version, 5 | 7),
         Op::GemmF64 { .. } => !matches!(version, 4 | 5 | 7 | 10),
@@ -2111,6 +2115,8 @@ struct Receipt {
                     Op::NativeIndex{source,plan,view}=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.index(&regs[*source],plan,*view,ins.native_layout.expect("verified"),s,receipt.kernels)?,
                     #[cfg(feature="runtime-scalable-value-experimental")]
                     Op::NativeIndexAssign{source,rhs,plan}=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.index_assign(&regs[*source],&regs[*rhs],plan,ins.native_layout.expect("verified"),s,receipt.kernels)?,
+                    #[cfg(feature="runtime-scalable-value-experimental")]
+                    Op::NativeDynamicIndex{source,plan}=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.dynamic_index(&regs,*source,plan,ins.native_layout.expect("verified"),s,receipt.kernels)?,
                     Op::Literal(_) => unreachable!(),
                     Op::Flatten(i) => {
                         if let Some(v) = view.as_deref_mut() {

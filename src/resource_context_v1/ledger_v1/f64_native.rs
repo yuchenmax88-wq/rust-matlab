@@ -309,10 +309,32 @@ impl NativeInitializer for IndexAssign<'_> {
         Ok(())
     }
 }
+#[derive(Clone, Copy)]
+enum IndexGatherIntent {
+    StaticLinear,
+    DynamicLinear,
+    DynamicMulti,
+}
+impl IndexGatherIntent {
+    fn work(self, rank: usize) -> u128 {
+        match self {
+            Self::DynamicMulti => 2 * rank as u128 + 3,
+            _ => rank as u128 + 3,
+        }
+    }
+    #[cfg(test)]
+    fn kind(self) -> F64ChunkKind {
+        match self {
+            Self::StaticLinear => F64ChunkKind::IndexGather,
+            _ => F64ChunkKind::DynamicIndex,
+        }
+    }
+}
 struct IndexGather<'a> {
     source: &'a [f64],
     layout: StridedLayout,
     axis: NativeIndexAxis,
+    intent: IndexGatherIntent,
 }
 impl NativeInitializer for IndexGather<'_> {
     type Element = f64;
@@ -328,14 +350,14 @@ impl NativeInitializer for IndexGather<'_> {
         _actual: u64,
         cancel: &AtomicBool,
     ) -> Result<(), F64ErrorV1> {
-        let rank = self.layout.shape.axes().len() as u128;
+        let lane_work = self.intent.work(self.layout.shape.axes().len());
         let mut offset = 0;
         while offset < n {
             let elements = (n - offset).min(256);
-            let work = (rank + 3) * elements as u128;
+            let work = lane_work * elements as u128;
             #[cfg(test)]
             checkpoint(TestPoint::F64BeforeChunk {
-                kind: F64ChunkKind::IndexGather,
+                kind: self.intent.kind(),
                 output_offset: offset,
                 elements,
                 source_offset: None,
@@ -344,7 +366,7 @@ impl NativeInitializer for IndexGather<'_> {
             job.debit_work(work, cancel).map_err(Self::ledger)?;
             #[cfg(test)]
             checkpoint(TestPoint::F64BeforeData {
-                kind: F64ChunkKind::IndexGather,
+                kind: self.intent.kind(),
                 output_offset: offset,
                 elements,
                 source_offset: None,
@@ -375,7 +397,7 @@ impl NativeInitializer for IndexGather<'_> {
             }
             #[cfg(test)]
             checkpoint(TestPoint::F64AfterChunk {
-                kind: F64ChunkKind::IndexGather,
+                kind: self.intent.kind(),
                 output_offset: offset,
                 elements,
                 source_offset: None,
@@ -967,6 +989,116 @@ impl JobBudgetV1 {
             cancel,
         )
     }
+    /// One genuine scalar-selector read, independent of numerical allocation.
+    pub(crate) fn read_dynamic_index_selector_f64(
+        &self,
+        source: &PinnedF64V1<'_>,
+        layout: StridedLayout,
+        slot: u8,
+        register: usize,
+        cancel: &AtomicBool,
+    ) -> Result<u64, F64ErrorV1> {
+        let wide = requested_bytes(1);
+        let le = |e| ledger_error(e, wide, None);
+        let mut state = self.ctx.admission(cancel).map_err(le)?;
+        state.job(self.key).map_err(le)?;
+        let words = self.f64_source(&mut state, source, wide)?;
+        if layout.shape.logical() != 1 {
+            return Err(le(invariant()));
+        }
+        layout
+            .validate(words.len() as u64)
+            .map_err(|_| le(invariant()))?;
+        drop(state);
+        let work = layout.shape.axes().len() as u128 + 4;
+        #[cfg(test)]
+        checkpoint(TestPoint::DynamicIndexSelectorBeforeDebit {
+            slot,
+            register,
+            owner: source.owner_id(),
+            pin_key: source.key,
+            work,
+        });
+        self.debit_work(work, cancel).map_err(le)?;
+        #[cfg(test)]
+        checkpoint(TestPoint::DynamicIndexSelectorAfterDebit {
+            slot,
+            register,
+            owner: source.owner_id(),
+            pin_key: source.key,
+            work,
+        });
+        check_cancel(cancel).map_err(le)?;
+        let physical = layout
+            .physical(&[0u64; 8][..layout.shape.axes().len()], words.len() as u64)
+            .map_err(|_| le(invariant()))?;
+        let raw_bits = words
+            .get(physical as usize)
+            .ok_or_else(|| le(invariant()))?
+            .to_bits();
+        #[cfg(test)]
+        checkpoint(TestPoint::DynamicIndexSelectorActualRead {
+            slot,
+            register,
+            owner: source.owner_id(),
+            pin_key: source.key,
+            physical,
+            raw_bits,
+        });
+        #[cfg(not(test))]
+        let _ = (slot, register);
+        check_cancel(cancel).map_err(le)?;
+        Ok(raw_bits)
+    }
+    /// Same direct gather initializer, explicitly one selected scalar even if affine.
+    pub(crate) fn gather_dynamic_index_f64<'j>(
+        &'j self,
+        source: &PinnedF64V1<'_>,
+        layout: StridedLayout,
+        source_logical: u64,
+        linear: bool,
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedF64V1<'j>, F64AllocationReceiptV1), F64ErrorV1> {
+        let wide = requested_bytes(1);
+        let resource = || F64ErrorV1::Ledger(invariant());
+        let mut state = self.f64_admission(wide, cancel)?;
+        let words = self.f64_source(&mut state, source, wide)?;
+        layout
+            .validate(words.len() as u64)
+            .map_err(|_| resource())?;
+        if source_logical >= layout.shape.logical() {
+            return Err(resource());
+        }
+        let bytes = represent_bytes(wide).map_err(|e| ledger_error(e, wide, None))?;
+        drop(state);
+        #[cfg(test)]
+        checkpoint(TestPoint::DynamicIndexSourcePinBound {
+            owner: source.owner_id(),
+            pin_key: source.key,
+            source_logical,
+        });
+        let intent = if linear {
+            IndexGatherIntent::DynamicLinear
+        } else {
+            IndexGatherIntent::DynamicMulti
+        };
+        self.allocate_f64_inner(
+            1,
+            bytes,
+            intent.work(layout.shape.axes().len()),
+            IndexGather {
+                source: words,
+                layout,
+                axis: NativeIndexAxis {
+                    start: source_logical,
+                    len: 1,
+                    step: 1,
+                },
+                intent,
+            },
+            cancel,
+        )
+    }
     pub(crate) fn gather_index_f64<'j>(
         &'j self,
         source: &PinnedF64V1<'_>,
@@ -1000,6 +1132,7 @@ impl JobBudgetV1 {
                 source,
                 layout,
                 axis: plan.axes[0],
+                intent: IndexGatherIntent::StaticLinear,
             },
             cancel,
         )
@@ -1131,6 +1264,14 @@ pub(crate) const F64_INDEX_ROLE_BYTES_V1: usize = F64_NATIVE_ROLE_BYTES_V1
     + size_of::<StridedLayout>()
     + size_of::<&NativeIndexPlan>();
 const _: () = assert!(F64_INDEX_ROLE_BYTES_V1 <= SHELL_BYTES as usize);
+pub(crate) const F64_DYNAMIC_SELECTOR_ROLE_BYTES_V1: usize = F64_EXPORT_PIN_LEDGER_ROLE_BYTES_V1
+    + size_of::<StridedLayout>()
+    + size_of::<[u64; 8]>()
+    + size_of::<F64ErrorV1>()
+    + size_of::<Result<&[f64], SourceBindingError>>()
+    + size_of::<&[f64]>()
+    + size_of::<[u64; 6]>();
+const _: () = assert!(F64_DYNAMIC_SELECTOR_ROLE_BYTES_V1 <= SHELL_BYTES as usize);
 pub(crate) const F64_INDEX_ASSIGN_ROLE_BYTES_V1: usize = F64_NATIVE_ROLE_BYTES_V1
     - 2 * size_of::<F64Strategy<'static>>()
     + 2 * size_of::<IndexAssign<'static>>()

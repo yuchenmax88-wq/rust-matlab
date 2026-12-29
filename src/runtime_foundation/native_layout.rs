@@ -174,6 +174,19 @@ pub(super) fn infer(
             let b = get(*rhs)?;
             assignment_layout(a, b, plan, s)?
         }
+        Op::NativeDynamicIndex { source, plan } => {
+            let a = get(*source)?;
+            let shape = dynamic_index_shape(a.layout.shape, plan, s)?;
+            for selector in &plan.slots[..usize::from(plan.rank)] {
+                if let NativeDynamicIndexSelector::Register { reg, span } = *selector {
+                    let l = get(reg)?;
+                    if l.layout.shape.logical() != 1 {
+                        return Err(err("R_NATIVE_INDEX_DYNAMIC_TYPE", span));
+                    }
+                }
+            }
+            from_shape(shape, s)?
+        }
         Op::NativeIndex { source, plan, view } => {
             let a = get(*source)?;
             let (derived, is_view) = index_layout(a, plan, s)?;
@@ -554,9 +567,176 @@ fn normalize_index(c: &Compiler, old: NativeLayout, args: Vec<Arg>, s: Span) -> 
         axes,
     })
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NativeDynamicIndexSelector {
+    Unused,
+    Fixed { zero_based: u64, span: Span },
+    Register { reg: usize, span: Span },
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct NativeDynamicIndexPlan {
+    pub(super) linear: bool,
+    pub(super) rank: u8,
+    pub(super) slots: [NativeDynamicIndexSelector; 8],
+}
+fn dynamic_expr(a: &Arg) -> bool {
+    matches!(a,Arg::Expr(e) if !matches!(e.kind,ExprKind::Number(_)))
+}
+fn dynamic_extent(source: Shape, linear: bool, i: usize) -> u64 {
+    if linear {
+        source.logical()
+    } else {
+        source.axes()[i]
+    }
+}
+pub(super) fn dynamic_index_shape(
+    source: Shape,
+    plan: &NativeDynamicIndexPlan,
+    s: Span,
+) -> R<Shape> {
+    let rank = usize::from(plan.rank);
+    if rank == 0
+        || rank > 8
+        || plan.linear != (rank == 1)
+        || (!plan.linear && rank != source.axes().len())
+        || plan.slots[rank..]
+            .iter()
+            .any(|x| *x != NativeDynamicIndexSelector::Unused)
+    {
+        return Err(err("R_NATIVE_INDEX_ARITY", s));
+    }
+    let mut has_register = false;
+    for (i, selector) in plan.slots[..rank].iter().enumerate() {
+        match *selector {
+            NativeDynamicIndexSelector::Fixed { zero_based, span } => {
+                if zero_based >= dynamic_extent(source, plan.linear, i) {
+                    return Err(err("R_ND_INDEX", span));
+                }
+            }
+            NativeDynamicIndexSelector::Register { .. } => has_register = true,
+            NativeDynamicIndexSelector::Unused => return Err(err("R_IR_TYPE", s)),
+        }
+    }
+    if !has_register {
+        return Err(err("R_IR_TYPE", s));
+    }
+    Shape::new(&[1u64; 8][..if plan.linear { 2 } else { rank }], POLICY)
+        .map_err(|e| map_layout(e.into(), s))
+}
+fn dynamic_index(
+    c: &mut Compiler,
+    source: usize,
+    old: NativeLayout,
+    args: Vec<Arg>,
+    s: Span,
+) -> R<usize> {
+    let rank = args.len();
+    if rank == 0 || rank > 8 || (rank != 1 && rank != old.layout.shape.axes().len()) {
+        return Err(err("R_NATIVE_INDEX_ARITY", s));
+    }
+    if let Some(a) = args
+        .iter()
+        .find(|a| matches!(a, Arg::All(_) | Arg::Range(_)))
+    {
+        return Err(err("R_NATIVE_INDEX_DYNAMIC_SELECTOR", a.span()));
+    }
+    let mut slots = [NativeDynamicIndexSelector::Unused; 8];
+    for (i, a) in args.into_iter().enumerate() {
+        let span = a.span();
+        slots[i] = if dynamic_expr(&a) {
+            let Arg::Expr(e) = a else { unreachable!() };
+            let reg = c.lower(e)?;
+            if c.plan.inst[reg].desc.shape.logical() != 1 {
+                return Err(err("R_NATIVE_INDEX_DYNAMIC_TYPE", span));
+            }
+            NativeDynamicIndexSelector::Register { reg, span }
+        } else {
+            let extent = dynamic_extent(old.layout.shape, rank == 1, i);
+            let axis = selector(c, &a, extent)?;
+            NativeDynamicIndexSelector::Fixed {
+                zero_based: axis.start,
+                span,
+            }
+        };
+    }
+    c.emit(
+        Op::NativeDynamicIndex {
+            source,
+            plan: Box::new(NativeDynamicIndexPlan {
+                linear: rank == 1,
+                rank: rank as u8,
+                slots,
+            }),
+        },
+        s,
+    )
+}
+pub(super) fn seal_dynamic_index(r: &mut SealRecord, p: &NativeDynamicIndexPlan) {
+    r.tag(u8::from(p.linear));
+    r.tag(p.rank);
+    for sel in p.slots {
+        match sel {
+            NativeDynamicIndexSelector::Unused => r.tag(0),
+            NativeDynamicIndexSelector::Fixed { zero_based, span } => {
+                r.tag(1);
+                r.uint(zero_based);
+                r.uint(span.start as u64);
+                r.uint(span.end as u64);
+            }
+            NativeDynamicIndexSelector::Register { reg, span } => {
+                r.tag(2);
+                r.uint(reg as u64);
+                r.uint(span.start as u64);
+                r.uint(span.end as u64);
+            }
+        }
+    }
+}
+/// Exactly represented positive one-based integer; never saturate a cast.
+pub(super) fn dynamic_index_word(raw: u64, extent: u64) -> Result<u64, &'static str> {
+    let v = f64::from_bits(raw);
+    if !v.is_finite() || !(1.0..18446744073709551616.0).contains(&v) || v.fract() != 0. {
+        return Err("R_NATIVE_INDEX_DYNAMIC_VALUE");
+    }
+    let n = v as u64;
+    if n as f64 != v {
+        return Err("R_NATIVE_INDEX_DYNAMIC_VALUE");
+    }
+    if n > extent {
+        return Err("R_ND_INDEX");
+    }
+    Ok(n - 1)
+}
+/// Pure checked column-major address; only metadata, never a payload read.
+pub(super) fn dynamic_source_logical(
+    source: Shape,
+    plan: &NativeDynamicIndexPlan,
+    coords: &[u64; 8],
+    s: Span,
+) -> R<u64> {
+    if plan.linear {
+        return (coords[0] < source.logical())
+            .then_some(coords[0])
+            .ok_or(err("R_ND_INDEX", s));
+    }
+    let (mut logical, mut stride) = (0u64, 1u64);
+    for (i, &axis) in source.axes().iter().enumerate() {
+        if coords[i] >= axis {
+            return Err(err("R_ND_INDEX", s));
+        }
+        logical = logical
+            .checked_add(coords[i].checked_mul(stride).ok_or(err("R_IR_TYPE", s))?)
+            .ok_or(err("R_IR_TYPE", s))?;
+        stride = stride.checked_mul(axis).ok_or(err("R_IR_TYPE", s))?;
+    }
+    Ok(logical)
+}
 pub(super) fn index(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<usize> {
     let source = c.env[name];
     let old = c.plan.inst[source].native_layout.expect("verified");
+    if args.iter().any(dynamic_expr) {
+        return dynamic_index(c, source, old, args, s);
+    }
     let plan = Box::new(normalize_index(c, old, args, s)?);
     let (_, view) = index_layout(old, &plan, s)?;
     c.emit(Op::NativeIndex { source, plan, view }, s)

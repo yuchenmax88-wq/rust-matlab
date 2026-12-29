@@ -408,6 +408,12 @@ pub(super) fn complete(
                     .ok_or_else(refusal)?
             )
             .map_err(writer)?;
+            write!(
+                &mut out,
+                r#","dynamic_index_calls":{},"dynamic_selector_reads":{}"#,
+                ops.dynamic_index_calls, ops.dynamic_selector_reads
+            )
+            .map_err(writer)?;
             native_program::write_control(&mut out, control).map_err(writer)?;
             out.write_str(r#","temporary_cleanup_pending":"#)
                 .map_err(writer)?;

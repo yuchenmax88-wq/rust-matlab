@@ -293,6 +293,42 @@ impl NativeArrayHandleV1 {
             out.share(),
         )))
     }
+    pub(in crate::runtime_foundation) fn read_dynamic_index_selector(
+        &self,
+        slot: u8,
+        register: usize,
+        job: &JobBudgetV1,
+        cancel: &AtomicBool,
+    ) -> Result<u64, super::native_dense_v1::NativeDenseErrorV1> {
+        use super::native_dense_v1::NativeDenseErrorV1 as E;
+        if self.layout.shape.logical() != 1 {
+            return Err(E::Invariant);
+        }
+        let pin = job.pin_f64(self.owner(), cancel).map_err(E::Ledger)?;
+        job.read_dynamic_index_selector_f64(&pin, self.layout, slot, register, cancel)
+            .map_err(E::Arithmetic)
+    }
+    pub(in crate::runtime_foundation) fn gather_dynamic_index(
+        &self,
+        source_logical: u64,
+        linear: bool,
+        expected: Shape,
+        job: &JobBudgetV1,
+        cancel: &AtomicBool,
+    ) -> Result<Value, super::native_dense_v1::NativeDenseErrorV1> {
+        use super::native_dense_v1::NativeDenseErrorV1 as E;
+        if expected.logical() != 1 || source_logical >= self.layout.shape.logical() {
+            return Err(E::Invariant);
+        }
+        let pin = job.pin_f64(self.owner(), cancel).map_err(E::Ledger)?;
+        let (out, _) = job
+            .gather_dynamic_index_f64(&pin, self.layout, source_logical, linear, cancel)
+            .map_err(E::Arithmetic)?;
+        Ok(Value::dense(Dense::from_proven_tracked_f64(
+            expected,
+            out.share(),
+        )))
+    }
     pub(in crate::runtime_foundation) fn gather_index(
         &self,
         plan: &crate::value_foundation::views::NativeIndexPlan,
@@ -446,3 +482,21 @@ pub(in crate::runtime_foundation) const NATIVE_INDEX_ASSIGN_HOST_ROLE: usize =
         + 2 * size_of::<NativeArrayHandleV1>()
         + 2 * size_of::<StridedLayout>()
         + size_of::<Shape>();
+
+// Selector and gather host frames do not overlap. The actual shared
+// VM-local descriptors and selector-loop state are accounted at their caller.
+pub(in crate::runtime_foundation) const NATIVE_DYNAMIC_INDEX_SELECTOR_HOST_ROLE: usize =
+    crate::resource_context_v1::ledger_v1::F64_DYNAMIC_SELECTOR_ROLE_BYTES_V1
+        + size_of::<NativeArrayHandleV1>()
+        + size_of::<PinnedF64V1<'static>>()
+        + size_of::<&NativeArrayHandleV1>()
+        + size_of::<&JobBudgetV1>()
+        + size_of::<&AtomicBool>()
+        + size_of::<(u8, usize)>();
+pub(in crate::runtime_foundation) const NATIVE_DYNAMIC_INDEX_GATHER_HOST_ROLE: usize =
+    NATIVE_INDEX_HOST_ROLE
+        + size_of::<PinnedF64V1<'static>>()
+        + size_of::<&NativeArrayHandleV1>()
+        + size_of::<&JobBudgetV1>()
+        + size_of::<&AtomicBool>()
+        + size_of::<(u64, bool, Shape)>();

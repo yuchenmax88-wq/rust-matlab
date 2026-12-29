@@ -145,6 +145,10 @@ fn compare_op(
             operands!(Op::NativeIndex{source:a,plan:b,view:v}=>source==a&&plan==b&&view==v)
         }
         #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::NativeDynamicIndex { source, plan } => {
+            operands!(Op::NativeDynamicIndex{source:a,plan:p}=>source==a&&plan==p)
+        }
+        #[cfg(feature = "runtime-scalable-value-experimental")]
         Op::NativeIndexAssign { source, rhs, plan } => {
             operands!(Op::NativeIndexAssign{source:a,rhs:b,plan:p}=>source==a&&rhs==b&&plan==p)
         }

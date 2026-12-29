@@ -2746,6 +2746,7 @@ enum F64ChunkKind {
     Binary,
     IndexGather,
     IndexAssign,
+    DynamicIndex,
 }
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3907,6 +3908,37 @@ enum TestPoint {
     PresentActualRead {
         logical: u64,
         physical: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    DynamicIndexSelectorBeforeDebit {
+        slot: u8,
+        register: usize,
+        owner: ResourceOwnerIdV1,
+        pin_key: ResourceOwnerIdV1,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    DynamicIndexSelectorAfterDebit {
+        slot: u8,
+        register: usize,
+        owner: ResourceOwnerIdV1,
+        pin_key: ResourceOwnerIdV1,
+        work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    DynamicIndexSelectorActualRead {
+        slot: u8,
+        register: usize,
+        owner: ResourceOwnerIdV1,
+        pin_key: ResourceOwnerIdV1,
+        physical: u64,
+        raw_bits: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    DynamicIndexSourcePinBound {
+        owner: ResourceOwnerIdV1,
+        pin_key: ResourceOwnerIdV1,
+        source_logical: u64,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     IndexAssignActualRead {

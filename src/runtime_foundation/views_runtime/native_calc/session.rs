@@ -225,6 +225,12 @@ fn finish_receipt(
             .ok_or_else(invalid)?
     )
     .map_err(writer)?;
+    write!(
+        out,
+        r#","dynamic_index_calls":{},"dynamic_selector_reads":{}"#,
+        r.ops.dynamic_index_calls, r.ops.dynamic_selector_reads
+    )
+    .map_err(writer)?;
     native_program::write_control(out, r.control).map_err(writer)
 }
 fn descriptor(out: &mut public_api::BoundedJson, name: &str, value: &Value, k: usize) -> O<()> {
@@ -997,6 +1003,10 @@ const _: () = assert!(
 );
 const _: () = assert!(
     SESSION_PROGRAM_ROLE + host::native_array_v1::NATIVE_INDEX_ASSIGN_HOST_ROLE
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
+);
+const _: () = assert!(
+    SESSION_PROGRAM_ROLE + super::NATIVE_DYNAMIC_INDEX_EXEC_ROLE
         <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );
 const SESSION_EXPORT_CALLER_ROLE: usize = std::mem::size_of::<NativeReplSession>()

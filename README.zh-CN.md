@@ -32,8 +32,9 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最近完整通过 GitHub 门禁的检查点 | [`9fe0829`](https://github.com/yuchenmax88-wq/rust-matlab/commit/9fe082994597a63252ffe916e68037042f205520)：原生手动储能指标，Linux 扩展1193项通过；[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52567383731) 和 [扩展 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52567383962) 的 Linux 与 Windows GNU 全通过。 |
-| **原生索引赋值与写时复制（C3c2）** | 同一类型化 VM 支持 `A(2)=9`、`A(:,2)=[9;8]`、负步长范围以及多轴静态索引赋值。非空赋值只写一次新的规范逻辑目标数组；已保存的别名和视图仍指向原有所有者，合规空赋值不新建目标所有者。标量扩展，线性赋值检查元素数，多轴赋值检查确切形状。独立 Linux O3 的81/81单次用例、20条持久记录全部通过；8/8组真实资源测试及1182项扩展测试通过；暂不支持动态选择器、扩容/删除元素或直接输出非连续文件。[范围与公开复跑](docs/TYPED-CALC.md#native-indexed-assignment-and-copy-on-write-c3c2) |
+| 最近完整通过 GitHub 门禁的检查点 | [`ae0dad6`](https://github.com/yuchenmax88-wq/rust-matlab/commit/ae0dad6c6ecb7d0746e8b91ea631eb84c8dd1858)：真实分项预付计费，扩展1193项通过；[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52574475372) 与 [扩展 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52574476146) Linux/Windows GNU 全通过。 |
+| **原生动态标量读取（C3d1）** | 共用类型化VM执行一基动态索引、真实数组归约循环和词法函数；精确有限整数边界、实际独立单字结果、不整数组物化。独立 Linux O3 34成功/20拒绝、3会话23记录，巨大零步长逻辑视图峰值数值驻留24 B。资源6/6、扩展1195项零失败，远端平台待验，动态赋值与范围另行开发。[范围与示例](docs/NV-C3D1-NATIVE-DYNAMIC-INDEXING.md#中文说明) |
+| **原生索引赋值与写时复制（C3c2）** | 同一类型化 VM 支持 `A(2)=9`、`A(:,2)=[9;8]`、负步长范围以及多轴静态索引赋值。非空赋值只写一次新的规范逻辑目标数组；已保存的别名和视图仍指向原有所有者，合规空赋值不新建目标所有者。标量扩展，线性赋值检查元素数，多轴赋值检查确切形状。独立 Linux O3 的81/81单次用例、20条持久记录全部通过；8/8组真实资源测试及1182项扩展测试通过；C3c2 赋值仍为静态，不支持动态赋值、扩容/删除元素或直接输出非连续文件。[范围与公开复跑](docs/TYPED-CALC.md#native-indexed-assignment-and-copy-on-write-c3c2) |
 | **实验性原生 GEMM（P2）** | 同一类型化 VM 明确选择 scalar-FMA 或 x86-V3 FMA，默认普通 F64 不变；Linux 独立 V133/R12 与性能门禁通过（512/1024阶全流程1.62/1.85倍）；Windows GNU 单独实际验收，其他目标明确拒绝快速模式。[范围和离线运行](docs/NV-P2-OPT-IN-GEMM.md#中文说明) |
 | **原生一基索引与逻辑视图（C3c1）** | 列主序线性及多轴静态索引、`end`、冒号与正负步长范围；仿射取值共享真实所有者，非仿射才执行一次受计量聚集。JSON/REPL 直接按逻辑顺序读取视图，不需完整复制。独立 Linux O3 90/90单次用例、3持久会话17记录，真实资源8/8组含21个聚集/读取取消切点通过；索引赋值见上方 C3c2；直接非连续文件输出仍属后续阶段。[范围与复跑](docs/NV-C3C1-NATIVE-INDEXING.md) |
 | **原生多维普通算术（C3b）** | 同一类型化原生 VM 支持 `+`、`-`、`.*`、`./`、标量乘法、二维矩阵乘法、首轴对齐的单例广播和括号，采用受检有限 F64。独立 Linux O3 97/97个单次用例、2个持久会话12记录通过；7/7组真实资源测试含18个取消切点、真实广播/别名/所有者校验。未宣称完整 MATLAB 兼容或性能优势。[范围与复跑](docs/NV-C3B-NATIVE-BINARY.md) |

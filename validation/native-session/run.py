@@ -31,9 +31,10 @@ def check_success(g,w,raw,owners,counters,caps):
  for k,v in [('schema',3),('status','computed'),('scope','typed-calc-v1'),('profile','ordinary-f64-v1'),('plan','native-repl-v1'),('layout','column-major'),('source_sha256',sha(raw))]:check(g.get(k)==v,('header',k,g.get(k),v))
  check(g['variables'].keys()==w['variables'].keys(),'binding keys')
  for n,a in g['variables'].items():verify_desc(a,w['variables'][n],owners)
- rr=g['receipt'];expected_keys={'kernels_started','scale_calls','gemm_calls','view_calls','materialize_calls','input_owners','accepted_allocations','operation_accepted_allocations','resident_peak_bytes','committed_bytes_precommit','live_owners_precommit','work_spent','payload_spent','operation_work_spent','operation_payload_spent','metadata_bytes','program_metadata_bytes','effective_metadata_bytes','response_bound_bytes'}
+ rr=g['receipt'];expected_keys={'kernels_started','scale_calls','gemm_calls','view_calls','materialize_calls','dynamic_index_calls','dynamic_selector_reads','input_owners','accepted_allocations','operation_accepted_allocations','resident_peak_bytes','committed_bytes_precommit','live_owners_precommit','work_spent','payload_spent','operation_work_spent','operation_payload_spent','metadata_bytes','program_metadata_bytes','effective_metadata_bytes','response_bound_bytes'}
  if w['kind']=='save':expected_keys|={'output_bytes','disk_reserved_bytes','temporary_cleanup_pending'}
  check(rr.keys()==expected_keys,('receipt keys',rr.keys(),expected_keys))
+ for k in ('dynamic_index_calls','dynamic_selector_reads'):check(type(rr[k])is int and rr[k]==0,('no dynamic indexing',k,rr[k]))
  for k,v in w['op'].items():check(type(rr[k])is type(v)and rr[k]==v,('operation receipt',k,rr[k],v))
  for name,op in [('work_spent','operation_work_spent'),('payload_spent','operation_payload_spent'),('accepted_allocations','operation_accepted_allocations')]:
   counters[name]+=w['op'][op]

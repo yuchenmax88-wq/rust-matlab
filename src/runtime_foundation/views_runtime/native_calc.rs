@@ -328,6 +328,99 @@ impl NativeExecution<'_> {
             f
         })
     }
+    pub(in crate::runtime_foundation) fn dynamic_index(
+        &mut self,
+        regs: &[Arc<Value>],
+        source: usize,
+        plan: &native_layout::NativeDynamicIndexPlan,
+        expected: native_layout::NativeLayout,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        use native_layout::NativeDynamicIndexSelector as S;
+        let result = (|| {
+            let a =
+                native_layout::actual(&regs[source], s).map_err(|f| from_failure(f, "execute"))?;
+            let shape = native_layout::dynamic_index_shape(a.layout.layout.shape, plan, s)
+                .map_err(|f| from_failure(f, "execute"))?;
+            if native_layout::from_shape(shape, s).map_err(|f| from_failure(f, "execute"))?
+                != expected
+            {
+                return Err(diag("R_NATIVE_RESOURCE", "execute", k));
+            }
+            let mut coords = [0u64; 8];
+            let rank = usize::from(plan.rank);
+            for (slot, sel) in plan.slots[..rank].iter().enumerate() {
+                coords[slot] = match *sel {
+                    S::Fixed { zero_based, .. } => zero_based,
+                    S::Register { reg, span } => {
+                        let at = |mut d: CalcDiagnostic| {
+                            d.start = span.start;
+                            d.end = span.end;
+                            d
+                        };
+                        let h = NativeArrayHandleV1::from_value(&regs[reg])
+                            .map_err(|_| at(diag("R_NATIVE_RESOURCE", "execute", k)))?;
+                        let raw = h
+                            .read_dynamic_index_selector(slot as u8, reg, self.job, self.cancel)
+                            .map_err(|e| {
+                                at(match e {
+                                    NativeDenseErrorV1::Ledger(e)
+                                    | NativeDenseErrorV1::Arithmetic(F64ErrorV1::Ledger(e)) => {
+                                        ledger(e, "execute", k)
+                                    }
+                                    _ => diag("R_NATIVE_RESOURCE", "execute", k),
+                                })
+                            })?;
+                        drop(h);
+                        let extent = if plan.linear {
+                            a.layout.layout.shape.logical()
+                        } else {
+                            a.layout.layout.shape.axes()[slot]
+                        };
+                        native_layout::dynamic_index_word(raw, extent).map_err(|code| {
+                            at(CalcDiagnostic {
+                                element_index: Some(slot as u64),
+                                raw_bits: Some(raw),
+                                ..diag(code, "execute", k)
+                            })
+                        })?
+                    }
+                    S::Unused => return Err(diag("R_NATIVE_RESOURCE", "execute", k)),
+                };
+            }
+            let logical =
+                native_layout::dynamic_source_logical(a.layout.layout.shape, plan, &coords, s)
+                    .map_err(|f| from_failure(f, "execute"))?;
+            let h = NativeArrayHandleV1::from_value(&regs[source])
+                .map_err(|_| diag("R_NATIVE_RESOURCE", "execute", k))?;
+            h.gather_dynamic_index(logical, plan.linear, shape, self.job, self.cancel)
+                .map_err(|e| match e {
+                    NativeDenseErrorV1::Ledger(e)
+                    | NativeDenseErrorV1::Arithmetic(F64ErrorV1::Ledger(e)) => {
+                        ledger(e, "execute", k)
+                    }
+                    _ => diag("R_NATIVE_RESOURCE", "execute", k),
+                })
+        })();
+        result.map_err(|mut d| {
+            if d.start == 0 && d.end == 0 {
+                d.start = s.start;
+                d.end = s.end;
+            }
+            d.kernels_started = k;
+            let f = Failure {
+                kind: d.code,
+                span: Span {
+                    start: d.start,
+                    end: d.end,
+                },
+                kernels_started: k,
+            };
+            self.failure = Some(d);
+            f
+        })
+    }
     pub(in crate::runtime_foundation) fn index(
         &mut self,
         value: &Value,
@@ -1163,6 +1256,12 @@ fn run_named_inner(
             .ok_or_else(refusal)?
     )
     .map_err(writer)?;
+    write!(
+        &mut out,
+        r#","dynamic_index_calls":{},"dynamic_selector_reads":{}"#,
+        ops.dynamic_index_calls, ops.dynamic_selector_reads
+    )
+    .map_err(writer)?;
     native_program::write_control(&mut out, control).map_err(writer)?;
     out.write_str("}}").map_err(writer)?;
     cancel_check(cancel, k)?;
@@ -1178,6 +1277,8 @@ pub(in crate::runtime_foundation) struct NativeOperationQuote {
     pub two_sources: bool,
     pub view_calls: usize,
     pub materialize_calls: usize,
+    pub dynamic_index_calls: u128,
+    pub dynamic_selector_reads: u128,
     pub new_owners: usize,
 }
 pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<NativeOperationQuote> {
@@ -1205,6 +1306,31 @@ pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<Nat
                         plan.inst[rhs].desc.shape,
                     ),
                 )
+            }
+            Op::NativeDynamicIndex {
+                source,
+                plan: ref dynamic,
+            } => {
+                let rank = plan.inst[source].desc.shape.axes().len() as u128;
+                let mut work = if dynamic.linear {
+                    rank + 3
+                } else {
+                    2 * rank + 3
+                };
+                q.dynamic_index_calls =
+                    q.dynamic_index_calls.checked_add(1).ok_or_else(overflow)?;
+                for sel in &dynamic.slots[..usize::from(dynamic.rank)] {
+                    if let native_layout::NativeDynamicIndexSelector::Register { reg, .. } = *sel {
+                        work = work
+                            .checked_add(plan.inst[reg].desc.shape.axes().len() as u128 + 4)
+                            .ok_or_else(overflow)?;
+                        q.dynamic_selector_reads = q
+                            .dynamic_selector_reads
+                            .checked_add(1)
+                            .ok_or_else(overflow)?;
+                    }
+                }
+                (1, work)
             }
             Op::NativeIndex { source, view, .. } => {
                 if view {
@@ -1391,6 +1517,47 @@ fn native_logical_present_static_role() {
 const _: () = assert!(
     native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE
         + host::native_array_v1::NATIVE_INDEX_ASSIGN_HOST_ROLE
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
+);
+// The normalized coordinates, source descriptor, expected layout and
+// output shape survive both sequential phases. The selector loop also keeps
+// its actual enumerate/item and per-selector span; the gather phase does not.
+// Error conversion retains the same caller values but happens after the
+// host's pinned numerical operation has returned.
+const NATIVE_DYNAMIC_INDEX_EXEC_ROLE: usize = {
+    use native_layout::{NativeDynamicIndexPlan, NativeDynamicIndexSelector, NativeLayout};
+    use std::mem::size_of;
+    let shared = size_of::<NativeInputSpec>()
+        + size_of::<NativeLayout>() + size_of::<Shape>()
+        + size_of::<[u64;8]>() + size_of::<&[Arc<Value>]>()
+        + size_of::<&NativeDynamicIndexPlan>() + size_of::<Span>()
+        + size_of::<[usize;3]>() // source register, current kernel, selector rank
+        + size_of::<&mut NativeExecution<'static>>();
+    let selector = host::native_array_v1::NATIVE_DYNAMIC_INDEX_SELECTOR_HOST_ROLE
+        + size_of::<std::iter::Enumerate<std::slice::Iter<'static, NativeDynamicIndexSelector>>>()
+        + size_of::<(usize, &NativeDynamicIndexSelector)>()
+        + size_of::<NativeDynamicIndexSelector>()
+        + size_of::<Span>()
+        + size_of::<[u64; 2]>(); // raw and extent
+    let gather = host::native_array_v1::NATIVE_DYNAMIC_INDEX_GATHER_HOST_ROLE + size_of::<u64>();
+    let conversion = size_of::<NativeArrayHandleV1>()
+        + size_of::<NativeDenseErrorV1>()
+        + size_of::<NativeArrayErrorV1>()
+        + size_of::<ResourceLedgerErrorV1>()
+        + size_of::<F64ErrorV1>()
+        + size_of::<CalcDiagnostic>()
+        + size_of::<Failure>()
+        + size_of::<Span>();
+    let active = if selector > gather { selector } else { gather };
+    shared
+        + if active > conversion {
+            active
+        } else {
+            conversion
+        }
+};
+const _: () = assert!(
+    native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE + NATIVE_DYNAMIC_INDEX_EXEC_ROLE
         <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );
 #[cfg(test)]

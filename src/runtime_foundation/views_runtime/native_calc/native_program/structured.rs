@@ -858,6 +858,7 @@ impl CompileTree {
                             Op::ArrayTransform { .. }
                                 | Op::NativeIndex { .. }
                                 | Op::NativeIndexAssign { .. }
+                                | Op::NativeDynamicIndex { .. }
                         ) || matches!(
                             i.op,
                             Op::NativeLiteral { .. }
@@ -1489,6 +1490,7 @@ impl StructuredProgram {
                     Op::ArrayTransform { .. }
                         | Op::NativeIndex { .. }
                         | Op::NativeIndexAssign { .. }
+                        | Op::NativeDynamicIndex { .. }
                 ) || matches!(
                     i.op,
                     Op::NativeLiteral { .. } | Op::NativeFill { .. } | Op::NativeBinary { .. }
@@ -2019,6 +2021,16 @@ impl Run<'_> {
         self.ops.gemm_calls += ops.gemm_calls;
         self.ops.view_calls += ops.view_calls;
         self.ops.materialize_calls += ops.materialize_calls;
+        self.ops.dynamic_index_calls = self
+            .ops
+            .dynamic_index_calls
+            .checked_add(ops.dynamic_index_calls)
+            .ok_or_else(|| resource(span))?;
+        self.ops.dynamic_selector_reads = self
+            .ops
+            .dynamic_selector_reads
+            .checked_add(ops.dynamic_selector_reads)
+            .ok_or_else(|| resource(span))?;
         // Count newly allocated owners/words only where needed by current
         // reporting; preflight uses the independent live-owner bound.
         self.ops.new_owners = self
@@ -2398,6 +2410,8 @@ fn seal_block(h: &mut crate::content_digest::StreamSha, b: &TypedBlock) {
                 seal_u(h, ops.two_sources as u128);
                 seal_u(h, ops.view_calls as u128);
                 seal_u(h, ops.materialize_calls as u128);
+                seal_u(h, ops.dynamic_index_calls);
+                seal_u(h, ops.dynamic_selector_reads);
                 seal_u(h, ops.new_owners as u128);
                 seal_owner(h, owner);
             }
@@ -2691,6 +2705,9 @@ fn retained_block(b: &TypedBlock) -> u128 {
                         .iter()
                         .map(|i| match &i.op {
                             Op::NativeLiteral { words, .. } => words.capacity() as u128 * 8,
+                            Op::NativeDynamicIndex { .. } => {
+                                std::mem::size_of::<native_layout::NativeDynamicIndexPlan>() as u128
+                            }
                             Op::NativeIndexAssign { .. } => std::mem::size_of::<
                                 crate::value_foundation::views::NativeAssignmentPlan,
                             >() as u128,
