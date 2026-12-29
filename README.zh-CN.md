@@ -32,12 +32,13 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最近完整验收的 GitHub 检查点 | [`852cfa2`](https://github.com/yuchenmax88-wq/rust-matlab/commit/852cfa24cdd272a024b68a708511789089f109d2)：统一受检原生执行入口，Linux默认1,124项及150个实际用例/会话组通过；[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52360957900)、[可选 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52360958103)均已成功完成。新控制流检查点另有下方本地证据。 |
+| 最近完整验收的 GitHub 检查点 | [`97fe8f5`](https://github.com/yuchenmax88-wq/rust-matlab/commit/97fe8f53484e86b48c02cd3b4ff920d76397fff7)：原生结构化控制，独立优化55单次用例、4持久会话19记录及实际资源门禁8/8通过；[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52475869950)、[可选 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52475869931)均已成功完成。后续检查点另有下方本地证据。 |
 | **当前主要类型化计算与工作台** | 默认 CLI/工作台共用类型化运行时，显式原生 Dense/多维命名文件、别名、零复制视图及显式物化、缩放和普通矩阵乘法走实际资源所有者，选定结果文件流式输出或有界 JSON，不回退旧解释器。核心与独立真实较大矩形 GEMM 已验证，当前联合优化多维 CLI35/35与先前148/148，完整语言与自动硬件准入尚未完成。[范围](docs/TYPED-CALC.md) |
 | **默认有状态类型化 REPL** | 持久会话复用主解析器、受检 IR/VM，不可变绑定及逐行原子回滚，标准输出每条一份 schema3 JSON，不另造旧解释器。此前独立 E/V12会话49记录含实际别名/额度复用、编译/执行/序列化失败回滚、UTF-8/EOF边界；当前联合官方优化重放12/12会话49记录通过。[范围](docs/TYPED-CALC.md#stateful-primary-typed-repl) |
+| **共享物理元件印章** | 将电容、电感的 Initial/BE/BDF2/Event 印章、有符号储能读数及残差收尾收口到共享实现。独立 Linux O3 有理数对拍四个合成网络、119条实际审计记录通过，V/A/W 各自绝对误差均不超过8.89e-16。现有直流路径保持静态语义；尚未提供新通用原生瞬态求解入口。[复跑](validation/native-transient-t0/README.md) |
 | **原生词法自定义函数** | 同一类型化程序、编译器及VM支持 `function R=f(X); …; end; Y=call(f,A);`，真实局部词法帧、显式参数和返回、每个函数只编译一次、原生数组所有者真实共享。独立O3的62个单次用例和6个持久会话29记录通过，包括10,001次实际调用及100,003字流式输出。实际独立资源/取消5/5组，包括12个调用生命周期取消切点；首阶段1–8参数、固定类型布局，无递归或跨请求函数注册。[范围](docs/TYPED-CALC.md#native-lexical-user-functions) |
 | **原生结构化控制流** | `if lt(a,b); …; else; …; end` 与 `repeat(N,MAX); …; end` 通过同一受检数值区域 VM 在原生计算/持久会话中执行。编译先检查分支签名、循环携带布局；次数仅读取一次，未选分支/零次循环不执行数值工作，失败不提交部分绑定。独立优化执行文件55个单次用例及4个会话19记录通过；实际资源与取消8/8，含10,001次循环及流式文件。[当前语言范围](docs/TYPED-CALC.md#native-structured-control-flow) |
-| **统一原生程序入口** | 单次原生计算与持久原生会话现在编译到同一不可变受检数值区域，共用暂存绑定和 VM 执行路径，重新核对实际输入签名，不引入另一解释器。Linux 默认全量1,124项通过、0失败；优化执行文件150个用例/会话组通过，含23个持久会话109条记录。当前已支持上方 C1 范围的结构化控制流，自定义函数仍在研发。[范围](docs/TYPED-CALC.md#unified-native-program-boundary) |
+| **统一原生程序入口** | 单次原生计算与持久原生会话现在编译到同一不可变受检数值区域，共用暂存绑定和 VM 执行路径，重新核对实际输入签名，不引入另一解释器。Linux 默认全量1,124项通过、0失败；优化执行文件150个用例/会话组通过，含23个持久会话109条记录。上方范围内的原生结构化控制和词法自定义函数共用该路径。[范围](docs/TYPED-CALC.md#unified-native-program-boundary) |
 | **真实原生持久 REPL 会话** | `ruat repl --native-session` 在各请求间保留唯一真实资源上下文与不可变 N-D 所有者；支持零复制别名/视图、显式物化、规范文件 `:load`/`:get`/`:save`、累计预算及逐行原子回滚。独立优化 CLI23会话109记录、资源8/8通过，含失效寄存器释放与实际峰值区别、12个状态取消切点、2个预付读取切点及4个文件发布控制。先前183计算/REPL/N-D投影仍通过。无旧运行时回退，不声称完整工作区文件持久化。[范围和复跑](docs/TYPED-CALC.md#tracked-native-persistent-repl) |
 | **真实原生 N-D 仿射宿主** | 0–8秩检查布局、置换/负步长/单元广播/同元素规范重塑共享不可变资源所有者，显式资源托管物化。独立 V13例/35状态及真实400,012字秩3物化，冻结宿主独立 R6/6及26真实取消点准确。当前默认原生 CLI 已复用同一布局及所有者，提供显式 NVARRAY1 载体和物化；独立真实秩4输出400,012原始字全部准确，无隐式物化。[宿主证据](docs/NV-RES-NATIVE-ARRAY-HOST.md#中文说明) · [脚本/文件范围](docs/TYPED-CALC.md#native-n-d-arrays-zero-copy-views-and-explicit-materialization) |
 | **默认 CLI 真实千万元素文件往返** | 有限 F64 原生载体，原子不覆盖文件发布；独立监管千万非恒定元素全部原始字及文件摘要往返准确，两次实际结果各80,000,024字节、数值逻辑峰各160,000,000字节，实际耗时1.115/0.911秒。不声称断电持久性或 MATLAB 比较。[证据](docs/NV-RES-NATIVE-STREAM-GEMM.md#中文说明) |
@@ -216,7 +217,7 @@ Windows 原生命令行为 `target\release\ruat.exe`。也可参照[公开 RLC �
 | --- | --- |
 | **公开 RC：Linux x86-64** | 默认 623 项通过、0 失败、2 忽略；49/49 独立数值验收。独立可选 MAT5 配置 627/0/2。原同机搬移调用通过，22 项固定 Node/WASM 检查通过。 |
 | **公开 RC：Windows x64** | 原 12 套原生便携测试通过；同一主机两次独立冷构建及 ZIP 组装逐字节一致。实际 5 V RC 工作流显示 501 个样点、5 ms 末值约 4.96631 V；工作台点值检查通过，固定参考未核验。 |
-| **RC 后最新已核验代码（2026-12-28）** | [`09d1811`](https://github.com/yuchenmax88-wq/rust-matlab/commit/09d18114ce29ba1245cab3fbb2b0859e53a62fee)：原生 SPD 条件数启发式估计，Linux/Windows 24 项 CI 全通过。[历史 C7c 实测](docs/NV-A03E0C-C7C-SCALE-AND-REUSE.md#中文说明)仍限定原始源码。 |
+| **RC 后历史已核验代码（2026-12-28）** | [`09d1811`](https://github.com/yuchenmax88-wq/rust-matlab/commit/09d18114ce29ba1245cab3fbb2b0859e53a62fee)：原生 SPD 条件数启发式估计，Linux/Windows 24 项 CI 全通过。[历史 C7c 实测](docs/NV-A03E0C-C7C-SCALE-AND-REUSE.md#中文说明)仍限定原始源码。 |
 
 [发行证据](docs/RELEASE-1.0.0-rc.1.md) · [验收准则](docs/ACCEPTANCE.md) · [研发进度](docs/PROGRESS.md) · [RC 后开发](docs/POST_RC_DEVELOPMENT.md)
 

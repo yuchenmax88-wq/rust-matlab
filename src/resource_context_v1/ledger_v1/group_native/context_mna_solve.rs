@@ -614,6 +614,9 @@ fn audit(
     let tol = 64. * f64::EPSILON;
     for row in 0..n {
         m.pay(Some(row as u64), 1)?;
+        r[row]
+            .finalize_residual()
+            .map_err(|e| m.phys(Some(row as u64), e))?;
         mna_add(
             &mut scale[row],
             r[row].value.abs(),

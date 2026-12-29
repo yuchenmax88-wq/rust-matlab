@@ -948,6 +948,15 @@ pub(crate) struct Stamp {
     pub(crate) error: f64,
 }
 
+impl Stamp {
+    pub(crate) fn finalize_residual(&mut self) -> Result<()> {
+        if self.compensated_kcl {
+            self.value = finite(self.value + self.signed_tail, "compensated KCL")?;
+        }
+        Ok(())
+    }
+}
+
 // Two-limb arithmetic local to the bounded Shockley residual experiment.
 #[derive(Clone, Copy)]
 struct Two(f64, f64);
@@ -1328,11 +1337,16 @@ impl JacobianStamps for SparseStamps<'_> {
     }
 }
 
+fn branch_current_column(slot: &Slot<'_>) -> Result<usize> {
+    slot.col
+        .ok_or_else(|| format!("P_MNA {}: missing branch current column", slot.label))
+}
+
 // One actual linear-device stamp body for parsed, typed dynamic, and transient
 // circuits. The caller owns topology and scratch, not the formulas.
 fn linear_stamp(
     slot: &Slot<'_>,
-    method: Method,
+    ctx: &Context,
     x: &[f64],
     residual: &mut [Stamp],
     jac: &mut impl JacobianEntries,
@@ -1355,7 +1369,10 @@ fn linear_stamp(
             if q != ground {
                 stamp_sum(&mut residual[q], -current, "unified resistor KCL")?;
             }
-            if matches!(method, Method::BackwardEuler { .. } | Method::Bdf2 { .. }) {
+            if matches!(
+                ctx.method,
+                Method::BackwardEuler { .. } | Method::Bdf2 { .. }
+            ) {
                 // Correct the rounded voltage subtraction and the product by
                 // rounded reciprocal to (vp-vq)/r at the given stored state.
                 let a = voltage_at(x, p, ground);
@@ -1415,7 +1432,10 @@ fn linear_stamp(
         } => {
             let sensed = voltage_difference(x, sp, sq, ground, "unified VCCS sensed voltage")?;
             let current = mul(gain, sensed, "unified VCCS current")?;
-            if matches!(method, Method::BackwardEuler { .. } | Method::Bdf2 { .. }) {
+            if matches!(
+                ctx.method,
+                Method::BackwardEuler { .. } | Method::Bdf2 { .. }
+            ) {
                 let a = voltage_at(x, sp, ground);
                 let b = -voltage_at(x, sq, ground);
                 let (hi, lo) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
@@ -1445,6 +1465,224 @@ fn linear_stamp(
                 }
             }
         }
+        Device::Capacitor { value, initial } => {
+            let col = branch_current_column(slot)?;
+            let current = x[col];
+            stamp_current(
+                residual,
+                jac,
+                n,
+                ground,
+                [p, q, col],
+                current,
+                "unified capacitor KCL",
+            )?;
+            let dv = drop()?;
+            match ctx.method {
+                Method::Initial => {
+                    stamp_sum(
+                        &mut residual[col],
+                        finite(dv - initial, "unified capacitor initial residual")?,
+                        "unified capacitor initial residual",
+                    )?;
+                    if p != ground {
+                        stamp_sum(
+                            jac.entry(col, p)?,
+                            1.,
+                            "unified capacitor initial constraint",
+                        )?;
+                    }
+                    if q != ground {
+                        stamp_sum(
+                            jac.entry(col, q)?,
+                            -1.,
+                            "unified capacitor initial constraint",
+                        )?;
+                    }
+                }
+                Method::BackwardEuler { inv_h } => {
+                    // The initial-condition constraint fixes voltage and
+                    // deliberately has no branch-current term. Only a
+                    // dynamic law relates the branch current to dv/dt.
+                    stamp_sum(jac.entry(col, col)?, 1., "unified capacitor current term")?;
+                    let old = ctx.old.ok_or("P_SOLVE_MODE missing backward-Euler state")?;
+                    let old_drop = voltage_difference(
+                        old,
+                        p,
+                        q,
+                        ground,
+                        "unified capacitor previous voltage",
+                    )?;
+                    let (a0, rate) = storage_rate(
+                        ctx.method,
+                        dv,
+                        Some(old_drop),
+                        None,
+                        "unified capacitor voltage rate",
+                    )?;
+                    let cap_rate = mul(value, rate, "unified capacitor current")?;
+                    stamp_sum(
+                        &mut residual[col],
+                        finite(current - cap_rate, "unified capacitor residual")?,
+                        "unified capacitor residual",
+                    )?;
+                    let coefficient = mul(value, a0, "unified capacitor Jacobian")?;
+                    if p != ground {
+                        stamp_sum(
+                            jac.entry(col, p)?,
+                            -coefficient,
+                            "unified capacitor Jacobian",
+                        )?;
+                    }
+                    if q != ground {
+                        stamp_sum(
+                            jac.entry(col, q)?,
+                            coefficient,
+                            "unified capacitor Jacobian",
+                        )?;
+                    }
+                    let _ = inv_h;
+                }
+                Method::Bdf2 { .. } => {
+                    stamp_sum(jac.entry(col, col)?, 1., "unified capacitor current term")?;
+                    let old = ctx.old.ok_or("P_SOLVE_MODE missing BDF2 state")?;
+                    let older = ctx.older.ok_or("P_SOLVE_MODE missing second BDF2 state")?;
+                    let old_drop = voltage_difference(
+                        old,
+                        p,
+                        q,
+                        ground,
+                        "unified capacitor previous voltage",
+                    )?;
+                    let older_drop =
+                        voltage_difference(older, p, q, ground, "unified capacitor older voltage")?;
+                    let (a0, rate) = storage_rate(
+                        ctx.method,
+                        dv,
+                        Some(old_drop),
+                        Some(older_drop),
+                        "unified capacitor voltage rate",
+                    )?;
+                    let cap_rate = mul(value, rate, "unified capacitor current")?;
+                    stamp_sum(
+                        &mut residual[col],
+                        finite(current - cap_rate, "unified capacitor residual")?,
+                        "unified capacitor residual",
+                    )?;
+                    let coefficient = mul(value, a0, "unified capacitor Jacobian")?;
+                    if p != ground {
+                        stamp_sum(
+                            jac.entry(col, p)?,
+                            -coefficient,
+                            "unified capacitor Jacobian",
+                        )?;
+                    }
+                    if q != ground {
+                        stamp_sum(
+                            jac.entry(col, q)?,
+                            coefficient,
+                            "unified capacitor Jacobian",
+                        )?;
+                    }
+                }
+                Method::Event => {
+                    // At a discontinuity, the capacitor voltage is
+                    // continuous. Its new branch current is an
+                    // algebraic unknown, not a differentiated state.
+                    let old = ctx.old.ok_or("P_SOLVE_MODE missing switch-event state")?;
+                    let old_drop =
+                        voltage_difference(old, p, q, ground, "unified capacitor event voltage")?;
+                    stamp_sum(
+                        &mut residual[col],
+                        finite(dv - old_drop, "unified capacitor event continuity")?,
+                        "unified capacitor event continuity",
+                    )?;
+                    if p != ground {
+                        stamp_sum(jac.entry(col, p)?, 1., "unified capacitor event law")?;
+                    }
+                    if q != ground {
+                        stamp_sum(jac.entry(col, q)?, -1., "unified capacitor event law")?;
+                    }
+                }
+                Method::Static => {
+                    return Err(
+                        "P_SOLVE_MODE capacitor requires initial or transient equations".into(),
+                    );
+                }
+            }
+        }
+        Device::Inductor { value, initial } => {
+            let col = branch_current_column(slot)?;
+            let current = x[col];
+            stamp_current(
+                residual,
+                jac,
+                n,
+                ground,
+                [p, q, col],
+                current,
+                "unified inductor KCL",
+            )?;
+            match ctx.method {
+                Method::Initial => {
+                    stamp_sum(
+                        &mut residual[col],
+                        finite(current - initial, "unified inductor initial residual")?,
+                        "unified inductor initial residual",
+                    )?;
+                    stamp_sum(
+                        jac.entry(col, col)?,
+                        1.,
+                        "unified inductor initial constraint",
+                    )?;
+                }
+                Method::BackwardEuler { .. } | Method::Bdf2 { .. } => {
+                    let old = ctx.old.ok_or("P_SOLVE_MODE missing transient state")?;
+                    let older = ctx.older;
+                    let (a0, rate) = storage_rate(
+                        ctx.method,
+                        current,
+                        Some(old[col]),
+                        older.map(|s| s[col]),
+                        "unified inductor current rate",
+                    )?;
+                    let dv = drop()?;
+                    let back_emf = mul(value, rate, "unified inductor voltage")?;
+                    stamp_sum(
+                        &mut residual[col],
+                        finite(dv - back_emf, "unified inductor residual")?,
+                        "unified inductor residual",
+                    )?;
+                    if p != ground {
+                        stamp_sum(jac.entry(col, p)?, 1., "unified inductor law")?;
+                    }
+                    if q != ground {
+                        stamp_sum(jac.entry(col, q)?, -1., "unified inductor law")?;
+                    }
+                    stamp_sum(
+                        jac.entry(col, col)?,
+                        -mul(value, a0, "unified inductor Jacobian")?,
+                        "unified inductor current term",
+                    )?;
+                }
+                Method::Event => {
+                    // Inductor current is continuous at the event;
+                    // its new voltage is an algebraic unknown.
+                    let old = ctx.old.ok_or("P_SOLVE_MODE missing switch-event state")?;
+                    stamp_sum(
+                        &mut residual[col],
+                        finite(current - old[col], "unified inductor event continuity")?,
+                        "unified inductor event continuity",
+                    )?;
+                    stamp_sum(jac.entry(col, col)?, 1., "unified inductor event law")?;
+                }
+                Method::Static => {
+                    return Err(
+                        "P_SOLVE_MODE inductor requires initial or transient equations".into(),
+                    );
+                }
+            }
+        }
         _ => return Err("P_MNA unsupported linear stamp".into()),
     }
     Ok(())
@@ -1456,15 +1694,24 @@ fn native_linear_slot(
     to: usize,
     sense: [usize; 2],
     parameter: f64,
+    initial: Option<f64>,
     column: Option<usize>,
 ) -> Result<Slot<'static>> {
-    let device = match kind {
-        0 => Device::Resistor(parameter),
-        1 => Device::Voltage(parameter),
-        2 => Device::Current(parameter),
-        3 => Device::Vccs {
+    let device = match (kind, initial) {
+        (0, None) => Device::Resistor(parameter),
+        (1, None) => Device::Voltage(parameter),
+        (2, None) => Device::Current(parameter),
+        (3, None) => Device::Vccs {
             sense,
             gain: parameter,
+        },
+        (4, Some(initial)) => Device::Capacitor {
+            value: parameter,
+            initial,
+        },
+        (5, Some(initial)) => Device::Inductor {
+            value: parameter,
+            initial,
         },
         _ => return Err("P_MNA unsupported native linear kind".into()),
     };
@@ -1490,8 +1737,15 @@ pub(crate) fn native_linear_stamp(
     jac: &mut impl JacobianEntries,
     ground: usize,
 ) -> Result<()> {
-    let slot = native_linear_slot(kind, from, to, sense, parameter, column)?;
-    linear_stamp(&slot, Method::Static, x, residual, jac, x.len(), ground)
+    let slot = native_linear_slot(kind, from, to, sense, parameter, None, column)?;
+    let ctx = Context {
+        time: 0.,
+        method: Method::Static,
+        old: None,
+        older: None,
+        left_limit: false,
+    };
+    linear_stamp(&slot, &ctx, x, residual, jac, x.len(), ground)
 }
 
 #[derive(Clone, Copy)]
@@ -1537,6 +1791,74 @@ fn linear_reading(
     };
     Ok((current, power, class))
 }
+#[derive(Clone, Copy)]
+enum StorageClass {
+    Capacitor,
+    Inductor,
+}
+
+impl StorageClass {
+    fn power_label(self) -> &'static str {
+        match self {
+            Self::Capacitor => "unified capacitor power",
+            Self::Inductor => "unified inductor power",
+        }
+    }
+
+    fn energy_label(self) -> &'static str {
+        match self {
+            Self::Capacitor => "unified capacitor stored energy",
+            Self::Inductor => "unified inductor stored energy",
+        }
+    }
+}
+
+struct StorageReading {
+    class: StorageClass,
+    current: f64,
+    power: f64,
+    state: f64,
+    value: f64,
+}
+
+impl StorageReading {
+    fn stored_energy(&self) -> Result<f64> {
+        let label = self.class.energy_label();
+        let squared = mul(self.state, self.state, label)?;
+        mul(0.5 * self.value, squared, label)
+    }
+}
+
+// One shared actual storage reading: capacitor voltage or inductor current
+// is the stored state; the branch current and instantaneous power are separate.
+fn storage_reading(slot: &Slot<'_>, x: &[f64], dv: f64) -> Result<StorageReading> {
+    let col = branch_current_column(slot)?;
+    let current = x[col];
+    let (class, value, state, power_label) = match slot.device {
+        Device::Capacitor { value, .. } => (
+            StorageClass::Capacitor,
+            value,
+            dv,
+            "unified capacitor instantaneous power",
+        ),
+        Device::Inductor { value, .. } => (
+            StorageClass::Inductor,
+            value,
+            current,
+            "unified inductor instantaneous power",
+        ),
+        _ => return Err("P_MNA unsupported storage reading".into()),
+    };
+    let power = mul(dv, current, power_label)?;
+    Ok(StorageReading {
+        class,
+        current,
+        power,
+        state,
+        value,
+    })
+}
+
 #[cfg(feature = "runtime-scalable-value-experimental")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn native_linear_reading(
@@ -1549,7 +1871,7 @@ pub(crate) fn native_linear_reading(
     x: &[f64],
     ground: usize,
 ) -> Result<(f64, f64, LinearPowerClass)> {
-    let slot = native_linear_slot(kind, from, to, sense, parameter, column)?;
+    let slot = native_linear_slot(kind, from, to, sense, parameter, None, column)?;
     let dv = voltage_difference(x, from, to, ground, "unified measured branch voltage")?;
     linear_reading(&slot, x, ground, dv)
 }
@@ -2146,8 +2468,7 @@ impl<'a> Circuit<'a> {
     }
 
     fn current_column(&self, slot: &Slot) -> Result<usize> {
-        slot.col
-            .ok_or_else(|| format!("P_MNA {}: missing branch current column", slot.label))
+        branch_current_column(slot)
     }
 
     fn meter_column(&self, slot_index: usize) -> Result<usize> {
@@ -2339,8 +2660,10 @@ impl<'a> Circuit<'a> {
                 Device::Resistor(_)
                 | Device::Voltage(_)
                 | Device::Current(_)
-                | Device::Vccs { .. } => {
-                    linear_stamp(slot, ctx.method, x, &mut residual, &mut jac, n, ground)?;
+                | Device::Vccs { .. }
+                | Device::Capacitor { .. }
+                | Device::Inductor { .. } => {
+                    linear_stamp(slot, ctx, x, &mut residual, &mut jac, n, ground)?;
                 }
 
                 Device::CurrentSine(wave) => {
@@ -2386,237 +2709,6 @@ impl<'a> Circuit<'a> {
                     }
                     if q != ground {
                         stamp_sum(jac.entry(col, q)?, -1., "unified sine-source law")?;
-                    }
-                }
-                Device::Capacitor { value, initial } => {
-                    let col = self.current_column(slot)?;
-                    let current = x[col];
-                    stamp_current(
-                        &mut residual,
-                        &mut jac,
-                        n,
-                        ground,
-                        [p, q, col],
-                        current,
-                        "unified capacitor KCL",
-                    )?;
-                    let dv = drop()?;
-                    match ctx.method {
-                        Method::Initial => {
-                            stamp_sum(
-                                &mut residual[col],
-                                finite(dv - initial, "unified capacitor initial residual")?,
-                                "unified capacitor initial residual",
-                            )?;
-                            if p != ground {
-                                stamp_sum(
-                                    jac.entry(col, p)?,
-                                    1.,
-                                    "unified capacitor initial constraint",
-                                )?;
-                            }
-                            if q != ground {
-                                stamp_sum(
-                                    jac.entry(col, q)?,
-                                    -1.,
-                                    "unified capacitor initial constraint",
-                                )?;
-                            }
-                        }
-                        Method::BackwardEuler { inv_h } => {
-                            // The initial-condition constraint fixes voltage and
-                            // deliberately has no branch-current term. Only a
-                            // dynamic law relates the branch current to dv/dt.
-                            stamp_sum(jac.entry(col, col)?, 1., "unified capacitor current term")?;
-                            let old = ctx.old.ok_or("P_SOLVE_MODE missing backward-Euler state")?;
-                            let old_drop = voltage_difference(
-                                old,
-                                p,
-                                q,
-                                ground,
-                                "unified capacitor previous voltage",
-                            )?;
-                            let (a0, rate) = storage_rate(
-                                ctx.method,
-                                dv,
-                                Some(old_drop),
-                                None,
-                                "unified capacitor voltage rate",
-                            )?;
-                            let cap_rate = mul(value, rate, "unified capacitor current")?;
-                            stamp_sum(
-                                &mut residual[col],
-                                finite(current - cap_rate, "unified capacitor residual")?,
-                                "unified capacitor residual",
-                            )?;
-                            let coefficient = mul(value, a0, "unified capacitor Jacobian")?;
-                            if p != ground {
-                                stamp_sum(
-                                    jac.entry(col, p)?,
-                                    -coefficient,
-                                    "unified capacitor Jacobian",
-                                )?;
-                            }
-                            if q != ground {
-                                stamp_sum(
-                                    jac.entry(col, q)?,
-                                    coefficient,
-                                    "unified capacitor Jacobian",
-                                )?;
-                            }
-                            let _ = inv_h;
-                        }
-                        Method::Bdf2 { .. } => {
-                            stamp_sum(jac.entry(col, col)?, 1., "unified capacitor current term")?;
-                            let old = ctx.old.ok_or("P_SOLVE_MODE missing BDF2 state")?;
-                            let older =
-                                ctx.older.ok_or("P_SOLVE_MODE missing second BDF2 state")?;
-                            let old_drop = voltage_difference(
-                                old,
-                                p,
-                                q,
-                                ground,
-                                "unified capacitor previous voltage",
-                            )?;
-                            let older_drop = voltage_difference(
-                                older,
-                                p,
-                                q,
-                                ground,
-                                "unified capacitor older voltage",
-                            )?;
-                            let (a0, rate) = storage_rate(
-                                ctx.method,
-                                dv,
-                                Some(old_drop),
-                                Some(older_drop),
-                                "unified capacitor voltage rate",
-                            )?;
-                            let cap_rate = mul(value, rate, "unified capacitor current")?;
-                            stamp_sum(
-                                &mut residual[col],
-                                finite(current - cap_rate, "unified capacitor residual")?,
-                                "unified capacitor residual",
-                            )?;
-                            let coefficient = mul(value, a0, "unified capacitor Jacobian")?;
-                            if p != ground {
-                                stamp_sum(
-                                    jac.entry(col, p)?,
-                                    -coefficient,
-                                    "unified capacitor Jacobian",
-                                )?;
-                            }
-                            if q != ground {
-                                stamp_sum(
-                                    jac.entry(col, q)?,
-                                    coefficient,
-                                    "unified capacitor Jacobian",
-                                )?;
-                            }
-                        }
-                        Method::Event => {
-                            // At a discontinuity, the capacitor voltage is
-                            // continuous. Its new branch current is an
-                            // algebraic unknown, not a differentiated state.
-                            let old = ctx.old.ok_or("P_SOLVE_MODE missing switch-event state")?;
-                            let old_drop = voltage_difference(
-                                old,
-                                p,
-                                q,
-                                ground,
-                                "unified capacitor event voltage",
-                            )?;
-                            stamp_sum(
-                                &mut residual[col],
-                                finite(dv - old_drop, "unified capacitor event continuity")?,
-                                "unified capacitor event continuity",
-                            )?;
-                            if p != ground {
-                                stamp_sum(jac.entry(col, p)?, 1., "unified capacitor event law")?;
-                            }
-                            if q != ground {
-                                stamp_sum(jac.entry(col, q)?, -1., "unified capacitor event law")?;
-                            }
-                        }
-                        Method::Static => {
-                            return Err(
-                                "P_SOLVE_MODE capacitor requires initial or transient equations"
-                                    .into(),
-                            );
-                        }
-                    }
-                }
-                Device::Inductor { value, initial } => {
-                    let col = self.current_column(slot)?;
-                    let current = x[col];
-                    stamp_current(
-                        &mut residual,
-                        &mut jac,
-                        n,
-                        ground,
-                        [p, q, col],
-                        current,
-                        "unified inductor KCL",
-                    )?;
-                    match ctx.method {
-                        Method::Initial => {
-                            stamp_sum(
-                                &mut residual[col],
-                                finite(current - initial, "unified inductor initial residual")?,
-                                "unified inductor initial residual",
-                            )?;
-                            stamp_sum(
-                                jac.entry(col, col)?,
-                                1.,
-                                "unified inductor initial constraint",
-                            )?;
-                        }
-                        Method::BackwardEuler { .. } | Method::Bdf2 { .. } => {
-                            let old = ctx.old.ok_or("P_SOLVE_MODE missing transient state")?;
-                            let older = ctx.older;
-                            let (a0, rate) = storage_rate(
-                                ctx.method,
-                                current,
-                                Some(old[col]),
-                                older.map(|s| s[col]),
-                                "unified inductor current rate",
-                            )?;
-                            let dv = drop()?;
-                            let back_emf = mul(value, rate, "unified inductor voltage")?;
-                            stamp_sum(
-                                &mut residual[col],
-                                finite(dv - back_emf, "unified inductor residual")?,
-                                "unified inductor residual",
-                            )?;
-                            if p != ground {
-                                stamp_sum(jac.entry(col, p)?, 1., "unified inductor law")?;
-                            }
-                            if q != ground {
-                                stamp_sum(jac.entry(col, q)?, -1., "unified inductor law")?;
-                            }
-                            stamp_sum(
-                                jac.entry(col, col)?,
-                                -mul(value, a0, "unified inductor Jacobian")?,
-                                "unified inductor current term",
-                            )?;
-                        }
-                        Method::Event => {
-                            // Inductor current is continuous at the event;
-                            // its new voltage is an algebraic unknown.
-                            let old = ctx.old.ok_or("P_SOLVE_MODE missing switch-event state")?;
-                            stamp_sum(
-                                &mut residual[col],
-                                finite(current - old[col], "unified inductor event continuity")?,
-                                "unified inductor event continuity",
-                            )?;
-                            stamp_sum(jac.entry(col, col)?, 1., "unified inductor event law")?;
-                        }
-                        Method::Static => {
-                            return Err(
-                                "P_SOLVE_MODE inductor requires initial or transient equations"
-                                    .into(),
-                            );
-                        }
                     }
                 }
                 Device::Vcvs {
@@ -2814,8 +2906,8 @@ impl<'a> Circuit<'a> {
         // represented row/entry scale, including when its rounded value is zero.
         let tol = 64. * (n as f64) * f64::EPSILON;
         let jac = jac.finish(tol)?;
-        for row in residual.iter_mut().filter(|r| r.compensated_kcl) {
-            row.value = finite(row.value + row.signed_tail, "compensated KCL")?;
+        for row in &mut residual {
+            row.finalize_residual()?;
         }
         let errors: Vec<_> = residual.iter().map(|v| v.error).collect();
         let residual: Vec<_> = residual.into_iter().map(|v| v.value).collect();
@@ -3354,31 +3446,23 @@ impl<'a> Circuit<'a> {
                     )?;
                     (current, power, false)
                 }
-                Device::Capacitor { value, .. } => {
-                    let col = self.current_column(slot)?;
-                    let current = x[col];
-                    let power = mul(dv, current, "unified capacitor instantaneous power")?;
-                    add(&mut point.capacitor_power, power, "unified capacitor power")?;
-                    let squared = mul(dv, dv, "unified capacitor stored energy")?;
+                Device::Capacitor { .. } | Device::Inductor { .. } => {
+                    let measured = storage_reading(slot, x, dv)?;
+                    let (power, stored) = match measured.class {
+                        StorageClass::Capacitor => {
+                            (&mut point.capacitor_power, &mut point.capacitor_stored)
+                        }
+                        StorageClass::Inductor => {
+                            (&mut point.inductor_power, &mut point.inductor_stored)
+                        }
+                    };
+                    add(power, measured.power, measured.class.power_label())?;
                     add(
-                        &mut point.capacitor_stored,
-                        mul(0.5 * value, squared, "unified capacitor stored energy")?,
-                        "unified capacitor stored energy",
+                        stored,
+                        measured.stored_energy()?,
+                        measured.class.energy_label(),
                     )?;
-                    (current, power, false)
-                }
-                Device::Inductor { value, .. } => {
-                    let col = self.current_column(slot)?;
-                    let current = x[col];
-                    let power = mul(dv, current, "unified inductor instantaneous power")?;
-                    add(&mut point.inductor_power, power, "unified inductor power")?;
-                    let squared = mul(current, current, "unified inductor stored energy")?;
-                    add(
-                        &mut point.inductor_stored,
-                        mul(0.5 * value, squared, "unified inductor stored energy")?,
-                        "unified inductor stored energy",
-                    )?;
-                    (current, power, false)
+                    (measured.current, measured.power, false)
                 }
                 Device::Vcvs { .. } | Device::Ccvs { .. } => {
                     let col = self.current_column(slot)?;

@@ -710,6 +710,9 @@ impl JobBudgetV1 {
         let nnz = fold(&mut m, a, tol)? as u64;
         for i in 0..n {
             m.pay(Some(i as u64), 1)?;
+            residual[i]
+                .finalize_residual()
+                .map_err(|e| m.phys(Some(i as u64), e))?;
             if residual[i].error > tol * residual[i].value.abs() {
                 return Err(m.phys(
                     Some(i as u64),
