@@ -2785,6 +2785,31 @@ enum TestPoint {
         prepaid: u128,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAfterTrialAudit {
+        phase: NativeRlcPhaseV1,
+        candidate_ptr: usize,
+        len: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcBeforeTrialCheck {
+        phase: NativeRlcPhaseV1,
+        candidate_ptr: usize,
+        len: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcTrialCheckEntered {
+        phase: NativeRlcPhaseV1,
+        candidate_ptr: usize,
+        len: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAfterTrialCheck {
+        phase: NativeRlcPhaseV1,
+        candidate_ptr: usize,
+        len: u64,
+        accepted: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     RlcBeforeCoefficient {
         phase: NativeRlcPhaseV1,
         method: NativeRlcMethodV1,

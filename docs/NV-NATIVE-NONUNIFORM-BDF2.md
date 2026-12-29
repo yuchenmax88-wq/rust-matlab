@@ -108,7 +108,7 @@ Clippy passed for default, expanded and no-default feature scopes, and the
 full offline quality command (`cargo run --locked --offline --example quality
 -- --full --no-bench`) passed 49/49 acceptance checks and actual
 WASM/Node axis/reshape and FFT bitwise checks with zero network calls. This
-is Linux x86_64 evidence; the new GitHub push CI is not yet verified.
+is Linux x86_64 evidence. Standard and opt-in GitHub push CI subsequently completed successfully on the T2c1 commit for Windows and Linux.
 
 ## 中文说明
 
@@ -124,4 +124,4 @@ T2c1 在共享原生线性 RLC 残差、雅可比、CSC GMRES 和方程修正内
 
 公开测试的双电容网络参考来自解析计算：`C=[[2,-1],[-1,1]]`、`G=I`、`b=[1,0]`；零初值 BE 步长 1 得 `[2/5,1/5]`，下一 BDF2 步长 1/2 得 `[78/145,33/145]`。运行 `cargo test --locked --offline --test native_rlc_public_smoke` 可复查。合成验证不等于任意真实电路适用性或 MATLAB 性能证据。
 
-完整 Linux 门禁：默认 1157/0/25，显式扩展 1191/0/25，验收49/49，默认/扩展/无默认严格 Clippy 通过；真实离线 WASM/Node 位级轴向、重塑、FFT 验收通过，网络请求为零。新提交的远端 CI 仍待核验。
+完整 Linux 门禁：默认 1157/0/25，显式扩展 1191/0/25，验收49/49，默认/扩展/无默认严格 Clippy 通过；真实离线 WASM/Node 位级轴向、重塑、FFT 验收通过，网络请求为零。T2c1 提交的 GitHub Windows/Linux 标准及扩展 CI 已成功。

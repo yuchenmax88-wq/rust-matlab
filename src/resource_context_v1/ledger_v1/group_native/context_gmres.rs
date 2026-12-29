@@ -1810,6 +1810,77 @@ impl<X> From<GmresErrorV1> for GmresCheckedFailure<X> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GmresTrialCheckBoundaryV1 {
+    Before,
+    After,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct GmresPrivatePrefixV1 {
+    pub n: u64,
+    pub nnz: u64,
+    pub restart: u64,
+    pub progress: GmresProgressV1,
+    pub work: WorkPrepayReceiptV1,
+    pub lengths: [u64; 2],
+    pub requested_bytes: [u128; 2],
+    pub actual_capacity_bytes: [u64; 2],
+    pub distinct_input_bytes: u128,
+    pub projection: Option<NativeRlcProjectionReceiptV1>,
+    pub prior: Option<NativeRlcPriorReceiptV1>,
+    pub refinement: Option<NativeRlcEquationCorrectionReceiptV1>,
+    pub row_projection: Option<NativeRlcRowProjectionReceiptV1>,
+}
+#[allow(clippy::large_enum_variant)] // No allocated rejection envelope or duplicate numeric owner.
+pub(super) enum GmresTrialFailure<X, R, T> {
+    Failed(GmresCheckedFailure<X>),
+    CheckRejected {
+        reason: R,
+        audited: T,
+        prefix: GmresPrivatePrefixV1,
+    },
+    TrialCheckLedger {
+        when: GmresTrialCheckBoundaryV1,
+        error: E,
+        audited: T,
+        prefix: GmresPrivatePrefixV1,
+    },
+}
+impl<X, R, T> From<GmresCheckedFailure<X>> for GmresTrialFailure<X, R, T> {
+    fn from(e: GmresCheckedFailure<X>) -> Self {
+        Self::Failed(e)
+    }
+}
+impl<X, R, T> From<GmresErrorV1> for GmresTrialFailure<X, R, T> {
+    fn from(e: GmresErrorV1) -> Self {
+        Self::Failed(GmresCheckedFailure::Solve(e))
+    }
+}
+impl<X, T> GmresTrialFailure<X, std::convert::Infallible, T> {
+    fn into_checked(self) -> GmresCheckedFailure<X> {
+        match self {
+            Self::Failed(e) => e,
+            Self::CheckRejected { reason, .. } => match reason {},
+            Self::TrialCheckLedger {
+                when,
+                error,
+                prefix,
+                ..
+            } => GmresCheckedFailure::Solve(ErrV::Ledger {
+                error,
+                operation: match when {
+                    GmresTrialCheckBoundaryV1::Before => "trial_check_before",
+                    GmresTrialCheckBoundaryV1::After => "trial_check_after",
+                },
+                index: None,
+                progress: prefix.progress,
+                actual_capacity_bytes: prefix.actual_capacity_bytes,
+                work: prefix.work,
+            }),
+        }
+    }
+}
+
 impl JobBudgetV1 {
     pub fn gmres_csc<'j>(
         &'j self,
@@ -1834,8 +1905,18 @@ impl JobBudgetV1 {
         cancel: &AtomicBool,
         check: impl FnOnce(&[f64]) -> Result<T, X>,
     ) -> Result<(PinnedF64V1<'j>, GmresReceiptV1, T), GmresCheckedFailure<X>> {
-        let (x, receipt, _, _, _, _, checked) =
-            self.gmres_csc_checked_policy(matrix, rhs, None, None, p, cancel, check)?;
+        let (x, receipt, _, _, _, _, checked, _) = self
+            .gmres_csc_checked_policy(
+                matrix,
+                rhs,
+                None,
+                None,
+                p,
+                cancel,
+                check,
+                None::<fn(&[f64], &T) -> Result<(), std::convert::Infallible>>,
+            )
+            .map_err(GmresTrialFailure::into_checked)?;
         Ok((x, receipt, checked))
     }
     #[allow(clippy::too_many_arguments)] // Explicit original equation owners, no second validator.
@@ -1860,7 +1941,7 @@ impl JobBudgetV1 {
         ),
         GmresCheckedFailure<X>,
     > {
-        let (x, receipt, projection, prior_receipt, _, _, checked) = self
+        let (x, receipt, projection, prior_receipt, _, _, checked, _) = self
             .gmres_csc_checked_policy(
                 matrix,
                 rhs,
@@ -1869,7 +1950,9 @@ impl JobBudgetV1 {
                 p,
                 cancel,
                 check,
-            )?;
+                None::<fn(&[f64], &T) -> Result<(), std::convert::Infallible>>,
+            )
+            .map_err(GmresTrialFailure::into_checked)?;
         Ok((
             x,
             receipt,
@@ -1879,7 +1962,14 @@ impl JobBudgetV1 {
         ))
     }
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    pub(super) fn gmres_csc_checked_equation<'j, T, X>(
+    pub(super) fn gmres_csc_checked_equation<
+        'j,
+        T,
+        X,
+        D,
+        R,
+        Choose: FnOnce(&[f64], &T) -> Result<D, R>,
+    >(
         &'j self,
         matrix: &CanonicalCscViewV1<'_>,
         rhs: &PinnedF64V1<'_>,
@@ -1893,6 +1983,7 @@ impl JobBudgetV1 {
         p: GmresPolicyV1,
         cancel: &AtomicBool,
         check: impl FnOnce(&[f64]) -> Result<T, X>,
+        decide: Choose,
     ) -> Result<
         (
             PinnedF64V1<'j>,
@@ -1902,10 +1993,11 @@ impl JobBudgetV1 {
             NativeRlcEquationCorrectionReceiptV1,
             NativeRlcRowProjectionReceiptV1,
             T,
+            D,
         ),
-        GmresCheckedFailure<X>,
+        GmresTrialFailure<X, R, T>,
     > {
-        let (x, r, projection, prior, equation, row_projection, checked) = self
+        let (x, r, projection, prior, equation, row_projection, checked, decision) = self
             .gmres_csc_checked_policy(
                 matrix,
                 rhs,
@@ -1919,6 +2011,7 @@ impl JobBudgetV1 {
                 p,
                 cancel,
                 check,
+                Some(decide),
             )?;
         Ok((
             x,
@@ -1928,10 +2021,11 @@ impl JobBudgetV1 {
             equation.expect("explicit equation correction"),
             row_projection.expect("explicit row projection"),
             checked,
+            decision.expect("explicit trial decision"),
         ))
     }
     #[allow(clippy::type_complexity, clippy::too_many_arguments)] // One checked solver, optional original-equation profile.
-    fn gmres_csc_checked_policy<'j, T, X>(
+    fn gmres_csc_checked_policy<'j, T, X, D, R, Choose: FnOnce(&[f64], &T) -> Result<D, R>>(
         &'j self,
         matrix: &CanonicalCscViewV1<'_>,
         rhs: &PinnedF64V1<'_>,
@@ -1944,6 +2038,7 @@ impl JobBudgetV1 {
         p: GmresPolicyV1,
         cancel: &AtomicBool,
         check: impl FnOnce(&[f64]) -> Result<T, X>,
+        decide: Option<Choose>,
     ) -> Result<
         (
             PinnedF64V1<'j>,
@@ -1953,9 +2048,13 @@ impl JobBudgetV1 {
             Option<NativeRlcEquationCorrectionReceiptV1>,
             Option<NativeRlcRowProjectionReceiptV1>,
             T,
+            Option<D>,
         ),
-        GmresCheckedFailure<X>,
+        GmresTrialFailure<X, R, T>,
     > {
+        const {
+            assert!(size_of::<Option<Choose>>() <= GMRES_TRIAL_DECIDER_BYTES_V1);
+        }
         let mut s = self
             .ctx
             .admission(cancel)
@@ -2271,7 +2370,69 @@ impl JobBudgetV1 {
         // A domain may independently validate the private candidate. No
         // physical output owner exists until this check succeeds and the
         // regular final health/cancellation barrier and commit pass.
+        let distinct = distinct.unwrap_or_else(|| {
+            u128::from(d.distinct_backing_bytes)
+                + if [d.ptr_owner, d.row_owner, d.value_owner].contains(&rhs.owner_id()) {
+                    0
+                } else {
+                    u128::from(rhs.capacity_bytes())
+                }
+        });
         let checked = check(x).map_err(GmresCheckedFailure::Check)?;
+        // Actual audit already succeeded. Only an explicit internal trial
+        // uses these two genuine no-debit health/cancellation boundaries.
+        // Construct a private accrued prefix only on a terminal outcome,
+        // never while the domain audit or its allocations are active.
+        macro_rules! prefix {
+            () => {
+                GmresPrivatePrefixV1 {
+                    n,
+                    nnz: d.nnz,
+                    restart: p.restart,
+                    progress: c.progress,
+                    work: c.work.receipt(),
+                    lengths,
+                    requested_bytes: requested,
+                    actual_capacity_bytes: c.actual_capacity_bytes,
+                    distinct_input_bytes: distinct,
+                    projection,
+                    prior: prior_receipt,
+                    refinement,
+                    row_projection,
+                }
+            };
+        }
+        let decision = if let Some(decide) = decide {
+            if let Err(error) = c.work.barrier(0) {
+                return Err(GmresTrialFailure::TrialCheckLedger {
+                    when: GmresTrialCheckBoundaryV1::Before,
+                    error,
+                    audited: checked,
+                    prefix: prefix!(),
+                });
+            }
+            let result = decide(x, &checked);
+            if let Err(error) = c.work.barrier(0) {
+                return Err(GmresTrialFailure::TrialCheckLedger {
+                    when: GmresTrialCheckBoundaryV1::After,
+                    error,
+                    audited: checked,
+                    prefix: prefix!(),
+                });
+            }
+            match result {
+                Ok(payload) => Some(payload),
+                Err(reason) => {
+                    return Err(GmresTrialFailure::CheckRejected {
+                        reason,
+                        audited: checked,
+                        prefix: prefix!(),
+                    });
+                }
+            }
+        } else {
+            None
+        };
         let progress = c.progress;
         let receipt_before = c.work.receipt();
         let actual_capacity_bytes = c.actual_capacity_bytes;
@@ -2304,14 +2465,7 @@ impl JobBudgetV1 {
         let pending = Arc::get_mut(draft.pending.as_mut().expect("prepared output"))
             .expect("unique pending owner");
         let owner = pending.id;
-        let distinct = distinct.unwrap_or_else(|| {
-            u128::from(d.distinct_backing_bytes)
-                + if [d.ptr_owner, d.row_owner, d.value_owner].contains(&rhs.owner_id()) {
-                    0
-                } else {
-                    u128::from(rhs.capacity_bytes())
-                }
-        });
+
         let receipt = GmresReceiptV1 {
             owner,
             n,
@@ -2346,6 +2500,7 @@ impl JobBudgetV1 {
             refinement,
             row_projection,
             checked,
+            decision,
         ))
     }
 }
@@ -2353,6 +2508,7 @@ impl JobBudgetV1 {
 // The arithmetic traversal has returned before a domain check runs.
 // This bound covers the retained private output/scratch control frame;
 // callback storage is accounted by the domain's own role proof.
+pub(super) const GMRES_TRIAL_DECIDER_BYTES_V1: usize = 128;
 pub(super) const GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2: usize = size_of::<Draft<'static>>()
     + size_of::<Meter<'static, 'static>>()
     + size_of::<GmresPolicyV1>()
@@ -2362,6 +2518,103 @@ pub(super) const GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2: usize = size_of::<Draft<
     + size_of::<Option<NativeRlcPriorReceiptV1>>()
     + size_of::<Option<u128>>()
     + size_of::<[usize; 24]>();
+// The terminal trial outcome is formed after a health barrier has returned
+// (no ledger admission frame live), but BEFORE the actual GMRES Draft
+// rolls back. Projection/prior/refinement/row receipts are now carried
+// in the single moved error envelope, not separately retained controls.
+const fn trial_max_role(a: usize, b: usize) -> usize {
+    if a > b { a } else { b }
+}
+const GMRES_TRIAL_TERMINAL_BASE_V1: usize = size_of::<Draft<'static>>()
+    + size_of::<GmresPolicyV1>()
+    + size_of::<GmresErrorV1>()
+    + size_of::<NativeCscDescriptorV1>()
+    + size_of::<[usize; 24]>();
+pub(super) const GMRES_TRIAL_TERMINAL_RETAINED_BYTES_V1: usize =
+    GMRES_TRIAL_TERMINAL_BASE_V1 + size_of::<Meter<'static, 'static>>();
+// Draft::drop first drops raw buffers outside the ledger lock, then
+// release_roles validates both real reservations before mutation. Its
+// record-inspection and job/scalar passes are sequential, not additive.
+const GMRES_RAW_DROP_BYTES_V1: usize = size_of::<RoleOp>()
+    + size_of::<NativeBuffer<f64>>()
+    + size_of::<Option<Arc<OwnerInner<f64>>>>()
+    + 2 * size_of::<&mut usize>();
+const GMRES_RELEASE_ROLES_BYTES_V1: usize =
+    size_of::<std::sync::MutexGuard<'static, LedgerState>>()
+        + size_of::<[Option<(Key, Key)>; 2]>()
+        + trial_max_role(
+            size_of::<RoleRecord>()
+                + size_of::<ReservationEntry>()
+                + size_of::<RoleSpec>()
+                + size_of::<&OwnerEntry>()
+                + size_of::<&PinEntry>()
+                + size_of::<[usize; 8]>(),
+            trial_max_role(
+                size_of::<JobEntry>()
+                    + size_of::<&mut JobEntry>()
+                    + size_of::<[u64; 6]>()
+                    + size_of::<[usize; 4]>(),
+                size_of::<E>(),
+            ),
+        );
+pub(super) const GMRES_TRIAL_TERMINAL_DROP_BYTES_V1: usize =
+    // The Meter local is declared after Draft and ends before its Drop.
+    GMRES_TRIAL_TERMINAL_BASE_V1
+        + trial_max_role(GMRES_RAW_DROP_BYTES_V1, GMRES_RELEASE_ROLES_BYTES_V1);
+// Accepted trial finalization retains the audited result and completed
+// equation receipts at the domain caller. Meter is live through seal;
+// after seal, the same scalar result fields are bounded by GmresReceipt.
+pub(super) const GMRES_TRIAL_ACCEPT_SEAL_BYTES_V1: usize = GMRES_TRIAL_TERMINAL_BASE_V1
+    + size_of::<Meter<'static, 'static>>()
+    + size_of::<WorkPrepayReceiptV1>()
+    + size_of::<std::sync::MutexGuard<'static, LedgerState>>()
+    + size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + 2 * size_of::<E>();
+// Before receipt assembly retain only the actual scalar components.
+const GMRES_TRIAL_ACCEPT_PRERECEIPT_BYTES_V1: usize = GMRES_TRIAL_TERMINAL_BASE_V1
+    + size_of::<GmresProgressV1>()
+    + size_of::<WorkPrepayReceiptV1>()
+    + 3 * size_of::<[u64; 2]>()
+    + size_of::<[u128; 2]>()
+    + size_of::<u128>();
+const GMRES_TRIAL_ACCEPT_RELEASE_BYTES_V1: usize = GMRES_TRIAL_ACCEPT_PRERECEIPT_BYTES_V1
+    + trial_max_role(GMRES_RAW_DROP_BYTES_V1, GMRES_RELEASE_ROLES_BYTES_V1)
+    + size_of::<RoleFailure>();
+const GMRES_TRIAL_ACCEPT_PREPARE_BYTES_V1: usize = GMRES_TRIAL_ACCEPT_PRERECEIPT_BYTES_V1
+    + size_of::<std::sync::MutexGuard<'static, LedgerState>>()
+    + 2 * size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + size_of::<ReservationEntry>()
+    + size_of::<OwnerEntry>()
+    + size_of::<PinEntry>()
+    + size_of::<NativeBuffer<f64>>()
+    + size_of::<OwnerInner<f64>>()
+    + size_of::<RoleFailure>()
+    + size_of::<[usize; 16]>();
+// Once assembled the receipt includes those moved scalar components;
+// retain the separate work copy actually used by commit error mapping.
+const GMRES_TRIAL_ACCEPT_COMMIT_BYTES_V1: usize = GMRES_TRIAL_TERMINAL_BASE_V1
+    + size_of::<GmresReceiptV1>()
+    + size_of::<WorkPrepayReceiptV1>()
+    + size_of::<std::sync::MutexGuard<'static, LedgerState>>()
+    + size_of::<PendingCommitMember<'static>>()
+    + size_of::<CommitKeyRecord>()
+    + size_of::<RoleRecord>()
+    + 2 * size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + 2 * size_of::<ReservationEntry>()
+    + size_of::<OwnerEntry>()
+    + size_of::<PinEntry>()
+    + size_of::<[usize; 16]>()
+    + size_of::<E>();
+pub(super) const GMRES_TRIAL_ACCEPT_FINAL_BYTES_V1: usize = trial_max_role(
+    GMRES_TRIAL_ACCEPT_RELEASE_BYTES_V1,
+    trial_max_role(
+        GMRES_TRIAL_ACCEPT_PREPARE_BYTES_V1,
+        GMRES_TRIAL_ACCEPT_COMMIT_BYTES_V1,
+    ),
+);
 // The correction callback retains the common layout once and at most two
 // completed compact receipts while a third probe is active. Correction
 // arithmetic and the provider allocation are sequential, not additive.
@@ -2437,6 +2690,7 @@ pub const GMRES_METADATA_ROLES_V2: [usize; 3] = {
         + size_of::<GmresPolicyV1>()
         + size_of::<GmresErrorV1>()
         + size_of::<Option<ExactOriginalInputs>>()
+        + GMRES_TRIAL_DECIDER_BYTES_V1
         + size_of::<Option<NativeRlcProjectionReceiptV1>>()
         + size_of::<Option<NativeRlcPriorReceiptV1>>()
         + size_of::<Option<u128>>()

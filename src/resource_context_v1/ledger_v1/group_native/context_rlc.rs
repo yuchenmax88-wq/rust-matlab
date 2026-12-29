@@ -37,6 +37,7 @@ enumeration!(NativeRlcStageV1 {
     EquationRowProposal,
     EquationProbeRowProposal,
     Audit,
+    TrialCheck,
     Publish
 });
 enumeration!(NativeRlcOperandV1 {
@@ -4193,6 +4194,84 @@ macro_rules! bind_source_three {
         let _ = bind_pin!($job, $lock, $meter, src.initials, O::Initials);
     }};
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NativeRlcTrialAcceptanceV1 {
+    pub witness: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NativeRlcTrialRejectReasonV1 {
+    #[cfg(test)]
+    Deliberate(u64),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NativeRlcTrialDecisionV1 {
+    Accepted(NativeRlcTrialAcceptanceV1),
+    Rejected(NativeRlcTrialRejectReasonV1),
+}
+pub(crate) struct NativeRlcTrialViewV1<'a> {
+    pub phase: P,
+    pub step_index: u64,
+    pub candidate: &'a [f64],
+    pub audit: &'a NativeRlcAuditReceiptV1,
+    pub physical: &'a NativeRlcPhysicalReceiptV1,
+    pub plan: &'a NativeRlcPlanDescriptorV1,
+    pub previous: &'a NativeRlcStateDescriptorV1,
+    pub older: Option<&'a NativeRlcStateDescriptorV1>,
+    pub previous_values: &'a [f64],
+    pub older_values: Option<&'a [f64]>,
+}
+#[derive(Debug, PartialEq)]
+pub(crate) struct NativeRlcAuditedTrialPrefixV1 {
+    pub phase: P,
+    pub step_index: u64,
+    pub plan: NativeRlcPlanDescriptorV1,
+    pub previous: NativeRlcStateDescriptorV1,
+    pub older: Option<NativeRlcStateDescriptorV1>,
+    pub rhs: NativeRlcRhsReceiptV1,
+    pub audit: NativeRlcAuditReceiptV1,
+    pub physical: NativeRlcPhysicalReceiptV1,
+    pub gmres: GmresPrivatePrefixV1,
+}
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // Actual accrued prefix owned inline only after trial rejection.
+pub(crate) enum NativeRlcTrialFailureV1 {
+    Error(NativeRlcErrorV1),
+    CheckRejected {
+        reason: NativeRlcTrialRejectReasonV1,
+        trial: NativeRlcAuditedTrialPrefixV1,
+    },
+    TrialCheckLedger {
+        when: GmresTrialCheckBoundaryV1,
+        error: E,
+        trial: NativeRlcAuditedTrialPrefixV1,
+    },
+}
+impl From<NativeRlcErrorV1> for NativeRlcTrialFailureV1 {
+    fn from(e: NativeRlcErrorV1) -> Self {
+        Self::Error(e)
+    }
+}
+impl NativeRlcTrialFailureV1 {
+    fn prescribed(self) -> NativeRlcErrorV1 {
+        match self {
+            Self::Error(e) => e,
+            Self::TrialCheckLedger { error, trial, .. } => ErrV::Ledger {
+                phase: trial.phase,
+                stage: S::TrialCheck,
+                index: None,
+                error,
+                work: trial.gmres.work,
+            },
+            Self::CheckRejected { reason, .. } => match reason {
+                #[cfg(test)]
+                NativeRlcTrialRejectReasonV1::Deliberate(_) => {
+                    unreachable!("unconditionally accepted prescribed trial")
+                }
+            },
+        }
+    }
+}
+
 fn solve_error(phase: P, e: GmresCheckedFailure<ErrV>) -> ErrV {
     match e {
         GmresCheckedFailure::Solve(error) => ErrV::Gmres { phase, error },
@@ -4473,6 +4552,61 @@ impl JobBudgetV1 {
         p: GmresPolicyV1,
         cancel: &AtomicBool,
     ) -> A<(NativeRlcStateV1<'j>, NativeRlcSolveReceiptV1)> {
+        // The only production checker is this zero-capture value.
+        let mut prescribed = |_: NativeRlcTrialViewV1<'_>| {
+            NativeRlcTrialDecisionV1::Accepted(NativeRlcTrialAcceptanceV1 { witness: 0 })
+        };
+        let (state, receipt, _) = self
+            .step_native_rlc_trial_borrowed(plan, history, p, cancel, &mut prescribed)
+            .map_err(NativeRlcTrialFailureV1::prescribed)?;
+        Ok((state, receipt))
+    }
+    // Test instrumentation is outside the bounded audited engine. The
+    // caller-owned capture remains in this adapter, and is consumed once
+    // only on actual trial entry. The engine retains a bounded borrowed
+    // checker, not an inline copy of arbitrary test fixture metadata.
+    #[cfg(test)]
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn step_native_rlc_trial<'j, Check>(
+        &'j self,
+        plan: &NativeRlcStepPlanV1<'j>,
+        history: NativeRlcHistoryV1<'_, '_>,
+        p: GmresPolicyV1,
+        cancel: &AtomicBool,
+        check: Check,
+    ) -> Result<
+        (
+            NativeRlcStateV1<'j>,
+            NativeRlcSolveReceiptV1,
+            NativeRlcTrialAcceptanceV1,
+        ),
+        NativeRlcTrialFailureV1,
+    >
+    where
+        Check: for<'a> FnOnce(NativeRlcTrialViewV1<'a>) -> NativeRlcTrialDecisionV1,
+    {
+        let mut once = Some(check);
+        let mut borrowed = |view: NativeRlcTrialViewV1<'_>| {
+            once.take().expect("one actual audited trial check")(view)
+        };
+        self.step_native_rlc_trial_borrowed(plan, history, p, cancel, &mut borrowed)
+    }
+    #[allow(clippy::type_complexity)]
+    fn step_native_rlc_trial_borrowed<'j>(
+        &'j self,
+        plan: &NativeRlcStepPlanV1<'j>,
+        history: NativeRlcHistoryV1<'_, '_>,
+        p: GmresPolicyV1,
+        cancel: &AtomicBool,
+        check: &mut dyn for<'a> FnMut(NativeRlcTrialViewV1<'a>) -> NativeRlcTrialDecisionV1,
+    ) -> Result<
+        (
+            NativeRlcStateV1<'j>,
+            NativeRlcSolveReceiptV1,
+            NativeRlcTrialAcceptanceV1,
+        ),
+        NativeRlcTrialFailureV1,
+    > {
         let pd = &plan.receipt.descriptor;
         let method = pd.discretization.method;
         let phase = step_phase(method);
@@ -4508,6 +4642,7 @@ impl JobBudgetV1 {
             audit,
             physical,
             preparation,
+            acceptance,
         ) = {
             let original = validate_csc(
                 self,
@@ -4563,33 +4698,134 @@ impl JobBudgetV1 {
                 |sweep: u8, x: &[f64], w: super::context_gmres::RowSelectionMut<'_>| {
                     row_select(self, phase, sweep, &original, x, w, cancel)
                 };
-            let (output, solver, projection, prior, refinement, row_projection, (audit, physical)) =
-                self.gmres_csc_checked_equation(
-                    &normal,
-                    &normal_rhs,
-                    &original,
-                    &rhs,
-                    Some(&previous.values),
-                    &plan.scale,
-                    &probe_layout,
-                    &mut probe,
-                    &mut select,
-                    p,
-                    cancel,
-                    |x| {
-                        audit(
-                            self,
+            let result = self.gmres_csc_checked_equation(
+                &normal,
+                &normal_rhs,
+                &original,
+                &rhs,
+                Some(&previous.values),
+                &plan.scale,
+                &probe_layout,
+                &mut probe,
+                &mut select,
+                p,
+                cancel,
+                |x| {
+                    let result = audit(
+                        self,
+                        phase,
+                        &plan.source,
+                        &original,
+                        &rhs,
+                        x,
+                        NativeAuditView::Interval(interval),
+                        cancel,
+                    )?;
+                    #[cfg(test)]
+                    {
+                        checkpoint(TestPoint::RlcAfterTrialAudit {
                             phase,
-                            &plan.source,
-                            &original,
-                            &rhs,
-                            x,
-                            NativeAuditView::Interval(interval),
-                            cancel,
-                        )
-                    },
-                )
-                .map_err(|e| solve_error(phase, e))?;
+                            candidate_ptr: x.as_ptr() as usize,
+                            len: x.len() as u64,
+                        });
+                        checkpoint(TestPoint::RlcBeforeTrialCheck {
+                            phase,
+                            candidate_ptr: x.as_ptr() as usize,
+                            len: x.len() as u64,
+                        });
+                    }
+                    Ok(result)
+                },
+                |x, audited| {
+                    #[cfg(test)]
+                    checkpoint(TestPoint::RlcTrialCheckEntered {
+                        phase,
+                        candidate_ptr: x.as_ptr() as usize,
+                        len: x.len() as u64,
+                    });
+                    let decision = check(NativeRlcTrialViewV1 {
+                        phase,
+                        step_index,
+                        candidate: x,
+                        audit: &audited.0,
+                        physical: &audited.1,
+                        plan: pd,
+                        previous: &history.previous.descriptor,
+                        older: history.older.map(|o| &o.descriptor),
+                        previous_values: history.previous.as_slice(),
+                        older_values: history.older.map(|o| o.as_slice()),
+                    });
+                    #[cfg(test)]
+                    checkpoint(TestPoint::RlcAfterTrialCheck {
+                        phase,
+                        candidate_ptr: x.as_ptr() as usize,
+                        len: x.len() as u64,
+                        accepted: matches!(decision, NativeRlcTrialDecisionV1::Accepted(_)),
+                    });
+                    match decision {
+                        NativeRlcTrialDecisionV1::Accepted(a) => Ok(a),
+                        NativeRlcTrialDecisionV1::Rejected(reason) => Err(reason),
+                    }
+                },
+            );
+            let (
+                output,
+                solver,
+                projection,
+                prior,
+                refinement,
+                row_projection,
+                (audit, physical),
+                acceptance,
+            ) = match result {
+                Ok(v) => v,
+                Err(super::context_gmres::GmresTrialFailure::Failed(e)) => {
+                    return Err(solve_error(phase, e).into());
+                }
+                Err(e) => {
+                    // The GMRES private Draft has already rolled back here.
+                    // Assemble a single owned accrued domain prefix now.
+                    macro_rules! trial {
+                        ($gmres:expr,$audited:expr) => {{
+                            let (audit, physical) = $audited;
+                            NativeRlcAuditedTrialPrefixV1 {
+                                phase,
+                                step_index,
+                                plan: *pd,
+                                previous: history.previous.descriptor,
+                                older: history.older.map(|o| o.descriptor),
+                                rhs: rr,
+                                audit,
+                                physical,
+                                gmres: $gmres,
+                            }
+                        }};
+                    }
+                    return Err(match e {
+                        super::context_gmres::GmresTrialFailure::CheckRejected {
+                            reason,
+                            audited,
+                            prefix,
+                        } => NativeRlcTrialFailureV1::CheckRejected {
+                            reason,
+                            trial: trial!(prefix, audited),
+                        },
+                        super::context_gmres::GmresTrialFailure::TrialCheckLedger {
+                            when,
+                            error,
+                            audited,
+                            prefix,
+                        } => NativeRlcTrialFailureV1::TrialCheckLedger {
+                            when,
+                            error,
+                            trial: trial!(prefix, audited),
+                        },
+                        super::context_gmres::GmresTrialFailure::Failed(_) => {
+                            unreachable!("handled ordinary failure")
+                        }
+                    });
+                }
+            };
             let preparation = match method {
                 NativeRlcMethodV1::BackwardEuler => {
                     NativeRlcSolvePreparationV1::BackwardEuler { rhs: rr }
@@ -4606,9 +4842,10 @@ impl JobBudgetV1 {
                 audit,
                 physical,
                 preparation,
+                acceptance,
             )
         };
-        Ok(after_gmres(
+        let (state, receipt) = after_gmres(
             plan.source,
             output,
             preparation,
@@ -4622,7 +4859,8 @@ impl JobBudgetV1 {
             Some(pd),
             Some(previous.values.owner_id()),
             step_index,
-        ))
+        );
+        Ok((state, receipt, acceptance))
     }
 }
 // Actual live logical metadata, never the total of sequential drafts.
@@ -4636,7 +4874,8 @@ const RLC_PROBE_OUTER: usize = size_of::<&SourcePins>()
     + size_of::<NativeInterval>()
     + size_of::<NativeRlcRhsReceiptV1>()
     + size_of::<&NativeRlcPlanDescriptorV1>()
-    + super::context_gmres::GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2;
+    + super::context_gmres::GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2
+    + super::context_gmres::GMRES_TRIAL_DECIDER_BYTES_V1;
 const RLC_PROBE_RETAINED: usize = RLC_PROBE_OUTER
     + max_role(
         super::context_gmres::GMRES_EQUATION_RETAINED_BYTES_V1,
@@ -4656,8 +4895,7 @@ const RLC_ROW_SELECT_BASE: usize = size_of::<ContextInner>()
     + size_of::<Meter>()
     + size_of::<NativeRlcErrorV1>();
 const RLC_ROW_SELECT_ADMISSION: usize = RLC_ROW_SELECT_BASE
-    + size_of::<RoleFailure>()
-    + size_of::<StageFailure>()
+    + max_role(size_of::<RoleFailure>(), size_of::<StageFailure>())
     + 2 * size_of::<ResolvedResourcePolicyV1>()
     + 2 * size_of::<JobEntry>()
     + 2 * size_of::<ReservationEntry>()
@@ -4676,8 +4914,7 @@ const RLC_ROW_SELECT_MAX: usize = max_role(
     max_role(RLC_ROW_SELECT_ARITHMETIC, RLC_ROW_SELECT_RELEASE),
 );
 const RLC_PROBE_ADMISSION: usize = RLC_PROBE_COMMON
-    + size_of::<RoleFailure>()
-    + size_of::<StageFailure>()
+    + max_role(size_of::<RoleFailure>(), size_of::<StageFailure>())
     + 2 * size_of::<ResolvedResourcePolicyV1>()
     + 2 * size_of::<JobEntry>()
     + 4 * size_of::<ReservationEntry>()
@@ -4704,18 +4941,23 @@ const RLC_PROBE_RETURN: usize = RLC_PROBE_COMMON
 // Initial owns four compile pins and the rank/compile receipts. Step
 // only borrows the already existing plan, owning its two RHS pins; the
 // new correction receipt exists only on Step. These are distinct callers.
-const RLC_AUDIT_SHARED_OUTER: usize = size_of::<NativeAuditView>()
+const RLC_AUDIT_DOMAIN_OUTER: usize = size_of::<NativeAuditView>()
     + 2 * size_of::<PinnedF64V1>()
-    + 2 * size_of::<CanonicalCscViewV1>()
-    + super::context_gmres::GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2;
+    + 2 * size_of::<CanonicalCscViewV1>();
+const RLC_AUDIT_SHARED_OUTER: usize =
+    RLC_AUDIT_DOMAIN_OUTER + super::context_gmres::GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2;
 const RLC_INITIAL_OUTER: usize = size_of::<SourcePins>()
     + size_of::<RlcCompiledOwners>()
     + size_of::<NativeRlcCompileReceiptV1>()
     + size_of::<NativeRlcRankNormalizeReceiptV1>();
-const RLC_STEP_OUTER: usize = size_of::<&SourcePins>()
+// The phase/step index, previous pointer and copied history references
+// occupy the explicit per-phase scalar frame; no separately owned history.
+const RLC_STEP_DOMAIN_OUTER: usize = size_of::<&SourcePins>()
     + size_of::<&NativeRlcStepPlanV1>()
     + size_of::<NativeRlcRhsReceiptV1>()
     + size_of::<&NativeRlcPlanDescriptorV1>();
+const RLC_STEP_OUTER: usize =
+    RLC_STEP_DOMAIN_OUTER + super::context_gmres::GMRES_TRIAL_DECIDER_BYTES_V1;
 const RLC_PRE_CORRECTION_OUTER: usize =
     RLC_AUDIT_SHARED_OUTER + max_role(RLC_INITIAL_OUTER, RLC_STEP_OUTER);
 const RLC_AUDIT_OUTER: usize = RLC_AUDIT_SHARED_OUTER
@@ -4740,8 +4982,7 @@ const RLC_AUDIT_COMMON: usize = size_of::<ContextInner>()
     + size_of::<NativeRlcErrorV1>()
     + RLC_AUDIT_OUTER;
 const RLC_AUDIT_ADMISSION: usize = RLC_AUDIT_COMMON
-    + size_of::<RoleFailure>()
-    + size_of::<StageFailure>()
+    + max_role(size_of::<RoleFailure>(), size_of::<StageFailure>())
     + 2 * size_of::<ResolvedResourcePolicyV1>()
     + 2 * size_of::<JobEntry>()
     + 4 * size_of::<ReservationEntry>()
@@ -4764,9 +5005,10 @@ const RLC_AUDIT_PAID: usize = RLC_AUDIT_LOOP
     + 2 * size_of::<E>()
     + size_of::<[u128; 12]>();
 const RLC_AUDIT_ARITHMETIC: usize = RLC_AUDIT_LOOP
-    + RLC_RAW_VOLTAGE_DELTA_BYTES
-    + max_role(size_of::<Bdf2StorageStep>(), size_of::<StorageLawWitness>())
-    + 32 * size_of::<Interval>()
+    + max_role(
+        RLC_RAW_VOLTAGE_DELTA_BYTES + size_of::<StorageLawWitness>() + 16 * size_of::<Interval>(),
+        size_of::<Bdf2StorageStep>() + 32 * size_of::<Interval>() + size_of::<StorageLawWitness>(),
+    )
     + size_of::<NativeMnaDevice>()
     + size_of::<[u128; 12]>();
 const RLC_AUDIT_RETURN: usize = RLC_AUDIT_COMMON
@@ -4797,12 +5039,129 @@ const RLC_PUBLISH_INPUT: usize = RLC_PUBLISH_STATE
     + size_of::<Option<NativeRlcEquationCorrectionReceiptV1>>()
     + size_of::<Option<NativeRlcRowProjectionReceiptV1>>()
     + size_of::<NativeRlcAuditReceiptV1>()
-    + size_of::<NativeRlcPhysicalReceiptV1>();
+    + size_of::<NativeRlcPhysicalReceiptV1>()
+    + size_of::<NativeRlcTrialAcceptanceV1>();
 const RLC_PUBLISH_OUTPUT: usize = size_of::<ContextInner>()
     + size_of::<NativeRlcSolveReceiptV1>()
     + size_of::<NativeRlcStateV1>()
+    + size_of::<NativeRlcTrialAcceptanceV1>()
     + size_of::<[usize; 32]>();
 const RLC_STATE_PUBLISH: usize = max_role(RLC_PUBLISH_INPUT, RLC_PUBLISH_OUTPUT);
+const RLC_TRIAL_ACTIVE: usize = size_of::<ContextInner>()
+    + RLC_AUDIT_OUTER
+    + size_of::<NativeRlcAuditReceiptV1>()
+    + size_of::<NativeRlcPhysicalReceiptV1>()
+    + size_of::<NativeRlcTrialViewV1>()
+    + size_of::<NativeRlcTrialDecisionV1>()
+    + 2 * size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + size_of::<WorkPrepayReceiptV1>()
+    + size_of::<[usize; 32]>();
+type RlcGmresTrialFailureV1 = super::context_gmres::GmresTrialFailure<
+    NativeRlcErrorV1,
+    NativeRlcTrialRejectReasonV1,
+    (NativeRlcAuditReceiptV1, NativeRlcPhysicalReceiptV1),
+>;
+// Before return from GMRES: actual Draft/Meter, caller pins/plan and
+// bounded checker are live with the accrued prefix and audited T moved
+// into one terminal enum. No simultaneous health-lock or second prefix.
+const RLC_TRIAL_GMRES_TERMINAL: usize = size_of::<ContextInner>()
+    + RLC_AUDIT_DOMAIN_OUTER
+    + RLC_STEP_OUTER
+    + super::context_gmres::GMRES_TRIAL_TERMINAL_RETAINED_BYTES_V1
+    + size_of::<RlcGmresTrialFailureV1>()
+    + size_of::<[usize; 16]>();
+// After actual GMRES rollback: move the returned prefix/audited T into
+// the domain error. Input and output envelope share moved fields; count
+// the greater actual enum layout, not two retained copies.
+const RLC_TRIAL_DOMAIN_TERMINAL: usize = size_of::<ContextInner>()
+    + max_role(
+        size_of::<RlcGmresTrialFailureV1>()
+            + size_of::<NativeRlcRhsReceiptV1>()
+            + size_of::<&NativeRlcPlanDescriptorV1>()
+            + size_of::<NativeRlcHistoryV1>(),
+        size_of::<NativeRlcTrialFailureV1>(),
+    )
+    + size_of::<[usize; 32]>();
+// The terminal envelope remains live DURING actual reservation rollback.
+// Count the real sequential cleanup passes separately from its construction.
+const RLC_TRIAL_GMRES_DROP: usize = size_of::<ContextInner>()
+    + RLC_AUDIT_DOMAIN_OUTER
+    + RLC_STEP_OUTER
+    + super::context_gmres::GMRES_TRIAL_TERMINAL_DROP_BYTES_V1
+    + size_of::<RlcGmresTrialFailureV1>()
+    + size_of::<[usize; 16]>();
+// RLC local RHS pins release their pin counters first; only after the
+// pin lock returns may the actual last-owner destructor run. The owner
+// shell itself is already charged by its tracked allocation; here count
+// the moved Vec and the destructor's borrowed shell/ledger control frame.
+const RLC_RHS_PIN_CLEANUP_BYTES_V1: usize = max_role(
+    size_of::<Option<Vec<f64>>>() + size_of::<&mut OwnerInner<f64>>(),
+    size_of::<std::sync::MutexGuard<'static, LedgerState>>()
+        + max_role(
+            size_of::<PinEntry>()
+                + size_of::<&mut JobEntry>()
+                + 2 * size_of::<Key>()
+                + size_of::<[u64; 3]>(),
+            size_of::<&OwnerEntry>() + size_of::<&mut OwnerInner<f64>>() + size_of::<[u64; 2]>(),
+        )
+        + size_of::<[usize; 8]>(),
+);
+// At domain return the error enum has been formed; two actual RHS pins
+// still drop one at a time before returning to the caller.
+const RLC_TRIAL_DOMAIN_DROP: usize = size_of::<ContextInner>()
+    + size_of::<NativeRlcTrialFailureV1>()
+    + 2 * size_of::<PinnedF64V1>()
+    + size_of::<&NativeRlcStepPlanV1>()
+    + size_of::<NativeRlcHistoryV1>()
+    + RLC_RHS_PIN_CLEANUP_BYTES_V1
+    + size_of::<[usize; 16]>();
+const RLC_TRIAL_TERMINAL: usize = max_role(
+    max_role(RLC_TRIAL_GMRES_TERMINAL, RLC_TRIAL_GMRES_DROP),
+    max_role(
+        RLC_TRIAL_DOMAIN_TERMINAL + 2 * size_of::<PinnedF64V1>(),
+        RLC_TRIAL_DOMAIN_DROP,
+    ),
+);
+// Once the actual decision is accepted the checker is consumed. Retain
+// each complete solver/domain receipt once, and the small accepted payload
+// through actual seal, scratch release, owner prepare and commit_set.
+const RLC_TRIAL_ACCEPT_OUTER: usize = size_of::<ContextInner>()
+    + RLC_AUDIT_DOMAIN_OUTER
+    + RLC_STEP_DOMAIN_OUTER
+    + size_of::<Option<NativeRlcProjectionReceiptV1>>()
+    + size_of::<Option<NativeRlcPriorReceiptV1>>()
+    + size_of::<Option<NativeRlcEquationCorrectionReceiptV1>>()
+    + size_of::<Option<NativeRlcRowProjectionReceiptV1>>()
+    + size_of::<NativeRlcAuditReceiptV1>()
+    + size_of::<NativeRlcPhysicalReceiptV1>()
+    + size_of::<NativeRlcTrialAcceptanceV1>();
+const RLC_TRIAL_ACCEPT_FINAL: usize = RLC_TRIAL_ACCEPT_OUTER
+    + max_role(
+        super::context_gmres::GMRES_TRIAL_ACCEPT_SEAL_BYTES_V1,
+        super::context_gmres::GMRES_TRIAL_ACCEPT_FINAL_BYTES_V1,
+    );
+type RlcAcceptedInnerV1<'j> = (
+    PinnedF64V1<'j>,
+    GmresReceiptV1,
+    NativeRlcProjectionReceiptV1,
+    Option<NativeRlcPriorReceiptV1>,
+    NativeRlcEquationCorrectionReceiptV1,
+    NativeRlcRowProjectionReceiptV1,
+    NativeRlcAuditReceiptV1,
+    NativeRlcPhysicalReceiptV1,
+    NativeRlcSolvePreparationV1,
+    NativeRlcTrialAcceptanceV1,
+);
+// The genuine accepted output tuple returns from the inner scope while
+// the two local RHS pins release. Physical state assembly happens later.
+const RLC_TRIAL_DOMAIN_ACCEPT_DROP: usize = size_of::<ContextInner>()
+    + size_of::<RlcAcceptedInnerV1>()
+    + 2 * size_of::<PinnedF64V1>()
+    + size_of::<&NativeRlcStepPlanV1>()
+    + size_of::<NativeRlcHistoryV1>()
+    + RLC_RHS_PIN_CLEANUP_BYTES_V1
+    + size_of::<[usize; 16]>();
 pub const NATIVE_RLC_METADATA_ROLES_V1: [usize; 5] = [
     super::context_mna_compile::RLC_COMPILE_METADATA_BYTES_V1,
     size_of::<ContextInner>()
@@ -4859,7 +5218,13 @@ pub const NATIVE_RLC_METADATA_ROLES_V1: [usize; 5] = [
         + size_of::<[usize; 48]>(),
     max_role(
         max_role(
-            max_role(RLC_PROBE_ADMISSION, RLC_ROW_SELECT_MAX),
+            max_role(
+                max_role(RLC_PROBE_ADMISSION, RLC_ROW_SELECT_MAX),
+                max_role(
+                    max_role(RLC_TRIAL_ACTIVE, RLC_TRIAL_TERMINAL),
+                    max_role(RLC_TRIAL_ACCEPT_FINAL, RLC_TRIAL_DOMAIN_ACCEPT_DROP),
+                ),
+            ),
             max_role(RLC_PROBE_ARITHMETIC, RLC_PROBE_RETURN),
         ),
         max_role(
@@ -4913,5 +5278,184 @@ mod exact_point_interval_public {
         let erased = p(min).times(p(0.5), F::StorageLaw).unwrap();
         assert!(erased.lo < 0. && erased.hi > 0.);
         assert!(p(f64::MAX).times(p(2.), F::StorageLaw).is_err());
+    }
+}
+
+#[cfg(test)]
+mod private_trial_regression {
+    use super::*;
+
+    fn reject_then_retry<'j>(
+        ctx: &ResourceContextV1,
+        job: &'j JobBudgetV1,
+        plan: &NativeRlcStepPlanV1<'j>,
+        history: NativeRlcHistoryV1<'_, '_>,
+        policy: GmresPolicyV1,
+        cancel: &AtomicBool,
+        expected: [f64; 2],
+    ) -> NativeRlcStateV1<'j> {
+        let before = ctx.snapshot().unwrap();
+        let previous = history.previous.descriptor();
+        let old: [f64; 2] = history.previous.as_slice().try_into().unwrap();
+        let older = history.older.map(|s| s.descriptor());
+        let older_raw: Option<[f64; 2]> = history.older.map(|s| s.as_slice().try_into().unwrap());
+        let plan_before = plan.descriptor();
+        let mut calls = 0;
+        let mut candidate = [0_u64; 2];
+        let rejected = job.step_native_rlc_trial(plan, history, policy, cancel, |v| {
+            calls += 1;
+            assert_eq!(v.previous, &previous);
+            assert_eq!(v.older, older.as_ref());
+            assert_eq!(v.plan, &plan_before);
+            assert_eq!(v.previous_values, &old);
+            assert_eq!(v.older_values, older_raw.as_ref().map(|x| x.as_slice()));
+            assert_eq!(v.candidate.len(), 2);
+            for (w, x) in candidate.iter_mut().zip(v.candidate) {
+                *w = x.to_bits();
+            }
+            assert!(v.physical.max_storage_relative <= 64. * f64::EPSILON);
+            NativeRlcTrialDecisionV1::Rejected(NativeRlcTrialRejectReasonV1::Deliberate(17))
+        });
+        assert_eq!(calls, 1);
+        let Err(NativeRlcTrialFailureV1::CheckRejected {
+            reason: NativeRlcTrialRejectReasonV1::Deliberate(17),
+            trial,
+        }) = rejected
+        else {
+            panic!("audited trial must reject before publication")
+        };
+        assert_eq!(trial.previous, previous);
+        assert_eq!(trial.older, older);
+        assert_eq!(trial.plan, plan_before);
+        assert_eq!(trial.gmres.work.barriers, 3);
+        assert_eq!(
+            trial.gmres.work.prepaid,
+            trial.gmres.work.authorized + u128::from(trial.gmres.work.unused)
+        );
+        let after = ctx.snapshot().unwrap();
+        assert_eq!(
+            (
+                after.committed_bytes,
+                after.pending_bytes,
+                after.live_owners,
+                after.live_reservations,
+                after.live_pin_slots
+            ),
+            (
+                before.committed_bytes,
+                before.pending_bytes,
+                before.live_owners,
+                before.live_reservations,
+                before.live_pin_slots
+            )
+        );
+        assert!(
+            after.work_spent - before.work_spent
+                >= trial.gmres.work.prepaid + trial.rhs.work.prepaid + trial.audit.work.prepaid
+        );
+        assert_eq!(history.previous.descriptor(), previous);
+        assert_eq!(history.previous.as_slice(), &old);
+        assert_eq!(history.older.map(|s| s.descriptor()), older);
+        assert_eq!(
+            history.older.map(|s| s.as_slice()),
+            older_raw.as_ref().map(|x| x.as_slice())
+        );
+        assert_eq!(plan.descriptor(), plan_before);
+        // The ordinary prescribed entrypoint accepts the identical genuine
+        // history; the rejected private candidate was never a state owner.
+        let (accepted, receipt) = job
+            .step_native_rlc(plan, history, policy, cancel)
+            .expect("retry succeeds");
+        for ((a, w), e) in accepted.as_slice().iter().zip(candidate).zip(expected) {
+            assert_eq!(a.to_bits(), w);
+            assert!((a - e).abs() <= 128. * f64::EPSILON * e.abs().max(1.));
+        }
+        assert_eq!(receipt.solver.progress, trial.gmres.progress);
+        assert_eq!(receipt.solver.work.authorized, trial.gmres.work.authorized);
+        assert_eq!(receipt.solver.work.barriers, trial.gmres.work.barriers + 1);
+        assert_eq!(receipt.audit, trial.audit);
+        assert_eq!(receipt.physical, trial.physical);
+        assert_eq!(
+            accepted.descriptor().predecessor_owner_id,
+            Some(previous.owner_id)
+        );
+        let finished = ctx.snapshot().unwrap();
+        assert_eq!(finished.live_owners, before.live_owners + 1);
+        assert_eq!(
+            finished.committed_bytes,
+            before.committed_bytes + accepted.values().capacity_bytes()
+        );
+        assert_eq!((finished.pending_bytes, finished.live_reservations), (0, 0));
+        accepted
+    }
+
+    #[test]
+    fn audited_be_and_nonuniform_bdf2_rejection_reclaims_draft_and_prescribed_retry() {
+        let cancel = AtomicBool::new(false);
+        let limits = ResourceLimitsV1 {
+            resident_bytes: 1_000_000,
+            work_credits: 1_000_000,
+            payload_bytes: 1_000_000,
+            disk_bytes: 0,
+            workers: 1,
+        };
+        let ctx = create_resource_context_v1(
+            ResourceRequestV1::ExplicitV1(limits),
+            LedgerSlotsV1 {
+                jobs: 2,
+                owners: 48,
+                reservations: 24,
+                pins: 48,
+                metadata_bytes: 1_000_000,
+            },
+            &cancel,
+        )
+        .unwrap();
+        let job = ctx.open_job(limits, &cancel).unwrap();
+        let x = u64::MAX;
+        let (records, _) = job
+            .import_u64(&[0, 0, 1, x, x, 4, 0, 1, x, x, 2, 1, 0, x, x], &cancel)
+            .unwrap();
+        let (parameters, _) = job.import_f64(&[1., 1., 1.], &cancel).unwrap();
+        let (initials, _) = job.import_f64(&[0., 0., 0.], &cancel).unwrap();
+        let src = job
+            .bind_native_rlc_source(1, &records, &parameters, &initials, &cancel)
+            .unwrap();
+        let policy = GmresPolicyV1 {
+            restart: 2,
+            max_iterations: 16,
+            relative_tolerance: 1e-14,
+            absolute_tolerance: 0.,
+            orthogonality_tolerance: 1e-8,
+            breakdown_tolerance: 1e-14,
+            pivot_tolerance: 1e-14,
+        };
+        let (initial, _) = job.initialize_native_rlc(&src, policy, &cancel).unwrap();
+        let history = NativeRlcHistoryV1 {
+            previous: &initial,
+            older: None,
+        };
+        let be = job
+            .prepare_native_rlc_step(&src, NativeRlcMethodV1::BackwardEuler, 1., history, &cancel)
+            .unwrap();
+        let old = reject_then_retry(&ctx, &job, &be, history, policy, &cancel, [0.5, 0.5]);
+        drop(be);
+        let history = NativeRlcHistoryV1 {
+            previous: &old,
+            older: Some(&initial),
+        };
+        let bdf = job
+            .prepare_native_rlc_step(&src, NativeRlcMethodV1::Bdf2, 0.5, history, &cancel)
+            .unwrap();
+        let next = reject_then_retry(
+            &ctx,
+            &job,
+            &bdf,
+            history,
+            policy,
+            &cancel,
+            [15. / 22., 7. / 22.],
+        );
+        assert_eq!(next.descriptor().step_index, 2);
     }
 }
