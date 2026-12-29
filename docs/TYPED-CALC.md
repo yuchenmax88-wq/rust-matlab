@@ -53,12 +53,10 @@ unsigned decimal integer tokens, rank 0–8 under the current metadata
 representation. Checked shape, addressability and explicit resource
 admission determine numerical capacities; no old 100k-word backing ceiling.
 
-Native one-based indexing syntax and copy-on-write patch assignment, general
-elementwise arithmetic/infix operators, strings, arbitrary MATLAB scripts
-and toolboxes are **not** part of C3a. Unsupported source explicitly
-refuses; it never calls an old evaluator. Binary arithmetic/broadcast,
-indexing/COW and familiar infix syntax are subsequent native implementation
-stages, not functions already available.
+C3b adds native ordinary F64 arithmetic `+`, `-`, `.*`, `./`, scalar and matrix
+`*`, parentheses and leading-axis singleton broadcasting. See [the tested scope](NV-C3B-NATIVE-BINARY.md). Native one-based indexing, COW patch assignment,
+strings, arbitrary MATLAB scripts and toolboxes remain separate stages. Unsupported
+source explicitly refuses; it never calls an old evaluator.
 
 ## Explicit sparse quarantine
 
@@ -138,8 +136,7 @@ C3a 中，默认稠密 `calc`、`repl` 和工作台脚本共用同一套
 逻辑元数据、外部载荷和磁盘为零，均可由相应参数明确覆盖，不是硬件探测
 或固定数值规模上限。JSON 展示与计算容量分开，大结果可明确选择文件流式输出。
 显式 `--input FILE.nvcoo` 保留有限稀疏迁移路径，不作为稠密源码回退。
-索引、写时复制赋值、通用逐元素运算、中缀运算及完整 MATLAB 语法是后续
-原生阶段，当前未承诺。C3a 的独立 Linux O3 验收85个单次用例、5个持久会话26记录、24项资源及入口测试、6组实际资源测试（含18个分块取消切点）以及真实200万元素流式输出均通过；该源码检查点不是正式稳定发行版。
+C3b 已增加限定普通 F64 中缀算术、逐元素乘除及首轴广播，[实际范围](NV-C3B-NATIVE-BINARY.md)。索引、写时复制赋值及完整 MATLAB 语法仍是后续原生阶段。C3a 的独立 Linux O3 验收85个单次用例、5个持久会话26记录、24项资源及入口测试、6组实际资源测试（含18个分块取消切点）以及真实200万元素流式输出均通过；该源码检查点不是正式稳定发行版。
 
 ## Historical pre-convergence acceptance evidence
 

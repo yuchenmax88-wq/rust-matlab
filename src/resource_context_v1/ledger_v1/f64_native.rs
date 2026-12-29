@@ -196,6 +196,135 @@ impl Drop for PinnedF64V1<'_> {
     }
 }
 
+use crate::value_foundation::Policy;
+use crate::value_foundation::views::{NativeBinaryF64, StridedLayout, binary_broadcast_shape};
+const BINARY_POLICY: Policy = Policy {
+    max_axis: u64::MAX,
+    max_logical: u64::MAX,
+    max_dense: u64::MAX,
+    max_nnz: u64::MAX,
+    max_payload: u64::MAX,
+    max_validation: u64::MAX,
+};
+struct BinaryInit<'a> {
+    left: &'a [f64],
+    right: &'a [f64],
+    a: StridedLayout,
+    b: StridedLayout,
+    kind: NativeBinaryF64,
+}
+// Metadata-only address specialization. Source words are still read only
+// after the exact work debit and per-operand actual access checkpoint.
+fn binary_index(layout: StridedLayout, len: u64) -> impl Fn(u64) -> R<u64> {
+    let contiguous = layout.shape.logical() == len
+        && StridedLayout::canonical(layout.shape, len).ok() == Some(layout);
+    let scalar = layout.strides.iter().all(|&s| s == 0);
+    move |index| {
+        if contiguous {
+            Ok(index)
+        } else if scalar {
+            Ok(layout.offset)
+        } else {
+            layout.linear_physical(index, len).map_err(|_| invariant())
+        }
+    }
+}
+impl NativeInitializer for BinaryInit<'_> {
+    type Element = f64;
+    type Failure = F64ErrorV1;
+    fn ledger(e: E) -> F64ErrorV1 {
+        F64ErrorV1::Ledger(e)
+    }
+    fn initialize(
+        self,
+        job: &JobBudgetV1,
+        dest: &mut Vec<f64>,
+        n: u64,
+        actual: u64,
+        cancel: &AtomicBool,
+    ) -> Result<(), F64ErrorV1> {
+        let rank = self.a.shape.axes().len() as u128;
+        let left_index = binary_index(self.a, self.left.len() as u64);
+        let right_index = binary_index(self.b, self.right.len() as u64);
+        let mut offset = 0;
+        while offset < n {
+            let elements = (n - offset).min(256);
+            let work = (2 * rank + 5) * elements as u128;
+            #[cfg(test)]
+            checkpoint(TestPoint::F64BeforeChunk {
+                kind: F64ChunkKind::Binary,
+                output_offset: offset,
+                elements,
+                source_offset: None,
+                work,
+            });
+            job.debit_work(work, cancel).map_err(Self::ledger)?;
+            #[cfg(test)]
+            checkpoint(TestPoint::F64BeforeData {
+                kind: F64ChunkKind::Binary,
+                output_offset: offset,
+                elements,
+                source_offset: None,
+                work,
+            });
+            for index in offset..offset + elements {
+                let x = left_index(index).map_err(Self::ledger)?;
+                #[cfg(test)]
+                checkpoint(TestPoint::BinaryActualRead {
+                    operand: 0,
+                    logical: index,
+                    physical: x,
+                });
+                let lhs = *self
+                    .left
+                    .get(x as usize)
+                    .ok_or_else(|| Self::ledger(invariant()))?;
+                let y = right_index(index).map_err(Self::ledger)?;
+                #[cfg(test)]
+                checkpoint(TestPoint::BinaryActualRead {
+                    operand: 1,
+                    logical: index,
+                    physical: y,
+                });
+                let rhs = *self
+                    .right
+                    .get(y as usize)
+                    .ok_or_else(|| Self::ledger(invariant()))?;
+                let value = self.kind.apply(lhs, rhs);
+                if !value.is_finite() {
+                    let raw_word = value.to_bits();
+                    #[cfg(test)]
+                    checkpoint(TestPoint::F64NonFinite {
+                        index,
+                        raw_word,
+                        initialized: dest.len() as u64,
+                        paid_chunk_work: work,
+                    });
+                    return Err(F64ErrorV1::Input(F64InputErrorV1 {
+                        index: Some(index),
+                        raw_word: Some(raw_word),
+                        actual_capacity_bytes: Some(actual),
+                        ..input(Op::Result, IC::NonFinite, requested_bytes(n))
+                    }));
+                }
+                #[cfg(test)]
+                checkpoint(TestPoint::ActualF64Push { index });
+                dest.push(value);
+            }
+            #[cfg(test)]
+            checkpoint(TestPoint::F64AfterChunk {
+                kind: F64ChunkKind::Binary,
+                output_offset: offset,
+                elements,
+                source_offset: None,
+                work,
+            });
+            offset += elements;
+        }
+        Ok(())
+    }
+}
+
 enum F64Strategy<'a> {
     Fill(f64),
     CopyPatch(PreparedCopyPatch<'a, f64>),
@@ -615,12 +744,51 @@ impl JobBudgetV1 {
             cancel,
         )
     }
-    fn allocate_f64_inner(
+    pub(crate) fn binary_strided_f64<'j>(
+        &'j self,
+        left: &PinnedF64V1<'_>,
+        a: StridedLayout,
+        right: &PinnedF64V1<'_>,
+        b: StridedLayout,
+        kind: NativeBinaryF64,
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedF64V1<'j>, F64AllocationReceiptV1), F64ErrorV1> {
+        let resource = || F64ErrorV1::Ledger(invariant());
+        let shape =
+            binary_broadcast_shape(a.shape, b.shape, BINARY_POLICY).map_err(|_| resource())?;
+        let n = shape.logical();
+        let wide = requested_bytes(n);
+        let mut s = self.f64_admission(wide, cancel)?;
+        let left = self.f64_source(&mut s, left, wide)?;
+        let right = self.f64_source(&mut s, right, wide)?;
+        let a = a
+            .broadcast_to(shape.axes(), BINARY_POLICY, left.len() as u64)
+            .map_err(|_| resource())?;
+        let b = b
+            .broadcast_to(shape.axes(), BINARY_POLICY, right.len() as u64)
+            .map_err(|_| resource())?;
+        let bytes = represent_bytes(wide).map_err(|e| ledger_error(e, wide, None))?;
+        drop(s);
+        self.allocate_f64_inner(
+            n,
+            bytes,
+            (2 * shape.axes().len() as u128 + 5) * n as u128,
+            BinaryInit {
+                left,
+                right,
+                a,
+                b,
+                kind,
+            },
+            cancel,
+        )
+    }
+    fn allocate_f64_inner<I: NativeInitializer<Element = f64, Failure = F64ErrorV1>>(
         &self,
         n: u64,
         bytes: u64,
         work: u128,
-        strategy: F64Strategy<'_>,
+        strategy: I,
         cancel: &AtomicBool,
     ) -> Result<(PinnedF64V1<'_>, F64AllocationReceiptV1), F64ErrorV1> {
         let mut actual = None;
@@ -687,6 +855,16 @@ pub(crate) const F64_NATIVE_ROLE_BYTES_V1: usize = size_of::<ContextInner>()
     + size_of::<[u128; 8]>()
     + size_of::<[usize; 24]>();
 const _: () = assert!(F64_NATIVE_ROLE_BYTES_V1 <= SHELL_BYTES as usize);
+// Real binary initializer replaces the other F64 strategies, with simultaneous
+// source descriptors/pins and two checked views; additional bounded role metadata.
+pub(crate) const F64_BINARY_ROLE_BYTES_V1: usize = F64_NATIVE_ROLE_BYTES_V1
+    - 2 * size_of::<F64Strategy<'static>>()
+    + 2 * size_of::<BinaryInit<'static>>()
+    + 2 * size_of::<StridedLayout>()
+    + size_of::<[u64; 4]>()
+    + size_of::<PinnedF64V1<'static>>()
+    + size_of::<[u64; 8]>();
+const _: () = assert!(F64_BINARY_ROLE_BYTES_V1 <= SHELL_BYTES as usize);
 
 // The exporter only acquires an existing immutable pin, a disk-reservation
 // lease, and cumulative transfer debits. Those methods never reserve/return a

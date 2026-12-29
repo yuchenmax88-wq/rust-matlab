@@ -188,6 +188,50 @@ impl NativeExecution<'_> {
             }
         }
     }
+    pub(in crate::runtime_foundation) fn binary(
+        &mut self,
+        left: &Value,
+        right: &Value,
+        kind: crate::value_foundation::views::NativeBinaryF64,
+        shape: Shape,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        let result = (|| {
+            let a = NativeArrayHandleV1::from_value(left)
+                .map_err(|_| diag("R_NATIVE_RESOURCE", "execute", k))?;
+            let b = NativeArrayHandleV1::from_value(right)
+                .map_err(|_| diag("R_NATIVE_RESOURCE", "execute", k))?;
+            a.binary(&b, kind, shape, self.job, self.cancel)
+                .map_err(|e| match e {
+                    NativeDenseErrorV1::Ledger(e)
+                    | NativeDenseErrorV1::Arithmetic(F64ErrorV1::Ledger(e)) => {
+                        ledger(e, "execute", k)
+                    }
+                    NativeDenseErrorV1::Arithmetic(F64ErrorV1::Input(e))
+                        if e.index.is_some() && e.raw_word.is_some() =>
+                    {
+                        CalcDiagnostic {
+                            element_index: e.index,
+                            raw_bits: e.raw_word,
+                            ..diag("R_NATIVE_BINARY_NONFINITE", "execute", k)
+                        }
+                    }
+                    _ => diag("R_NATIVE_RESOURCE", "execute", k),
+                })
+        })();
+        result.map_err(|mut d| {
+            d.start = s.start;
+            d.end = s.end;
+            let f = Failure {
+                kind: d.code,
+                span: s,
+                kernels_started: k,
+            };
+            self.failure = Some(d);
+            f
+        })
+    }
     pub(in crate::runtime_foundation) fn transform(
         &mut self,
         value: &Value,
@@ -657,7 +701,7 @@ pub(crate) fn run_named_presented(
         jobs: 1,
         owners: u32::try_from(program.quote.owners).map_err(|_| overflow())?,
         reservations: 1,
-        pins: if program.quote.gemm { 3 } else { 2 },
+        pins: if program.quote.two_sources { 3 } else { 2 },
         metadata_bytes: metadata_limit
             .checked_sub(program.metadata)
             .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?,
@@ -760,6 +804,7 @@ pub(in crate::runtime_foundation) struct NativeOperationQuote {
     pub work: u128,
     pub scale_calls: usize,
     pub gemm_calls: usize,
+    pub two_sources: bool,
     pub view_calls: usize,
     pub materialize_calls: usize,
     pub new_owners: usize,
@@ -773,6 +818,10 @@ pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<Nat
             Op::Input(_) => continue,
             Op::NativeLiteral { .. } => (n, 3 * n),
             Op::NativeFill { .. } => (n, n),
+            Op::NativeBinary { .. } => {
+                q.two_sources = true;
+                (n, n * (2 * ins.desc.shape.axes().len() as u128 + 5))
+            }
             Op::ScaleF64(..) => {
                 q.scale_calls += 1;
                 (n, 4 * n)
@@ -784,6 +833,7 @@ pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<Nat
                     .map_err(|f| from_failure(f, "compile"))?;
                 let p = ordinary::core::GemmCorePlanV1::new(m, k, n).ok_or_else(overflow)?;
                 q.gemm_calls += 1;
+                q.two_sources = true;
                 (p.c as u128, p.work().ok_or_else(overflow)?)
             }
             Op::ArrayTransform { transform, .. } => {
@@ -875,6 +925,22 @@ fn native_constructor_static_role() {
         "native_constructor_role={} fresh_total={} shell={}",
         NATIVE_CONSTRUCTOR_ROLE,
         native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE + NATIVE_CONSTRUCTOR_ROLE,
+        NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3
+    );
+}
+
+const _: () = assert!(
+    native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE + host::native_array_v1::NATIVE_BINARY_HOST_ROLE
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
+);
+#[cfg(test)]
+#[test]
+fn native_binary_static_role() {
+    eprintln!(
+        "native_binary_role={} fresh_total={} shell={}",
+        host::native_array_v1::NATIVE_BINARY_HOST_ROLE,
+        native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE
+            + host::native_array_v1::NATIVE_BINARY_HOST_ROLE,
         NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3
     );
 }

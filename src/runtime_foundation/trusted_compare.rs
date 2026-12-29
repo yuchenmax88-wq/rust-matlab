@@ -136,6 +136,10 @@ fn compare_op(
         Op::NativeFill { shape, bits } => {
             operands!(Op::NativeFill{shape:s,bits:b}=>shape==s&&bits==b)
         }
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::NativeBinary { left, right, kind } => {
+            operands!(Op::NativeBinary{left:a,right:b,kind:k}=>left==a&&right==b&&kind==k)
+        }
         Op::CowSet(i, edit) => {
             operands!(Op::CowSet(j,other) => i==j && edit.row==other.row && edit.col==other.col && edit.bits==other.bits)
         }

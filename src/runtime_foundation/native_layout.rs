@@ -168,6 +168,23 @@ pub(super) fn infer(
             }
             from_shape(*shape, s)?
         }
+        Op::NativeBinary { left, right, .. } => {
+            let a = get(*left)?;
+            let b = get(*right)?;
+            let shape = crate::value_foundation::views::binary_broadcast_shape(
+                a.layout.shape,
+                b.layout.shape,
+                POLICY,
+            )
+            .map_err(|e| map_layout(e, s))?;
+            a.layout
+                .broadcast_to(shape.axes(), POLICY, a.backing_len)
+                .map_err(|e| map_layout(e, s))?;
+            b.layout
+                .broadcast_to(shape.axes(), POLICY, b.backing_len)
+                .map_err(|e| map_layout(e, s))?;
+            from_shape(shape, s)?
+        }
         Op::ScaleF64(source, bits) => {
             if !f64::from_bits(*bits).is_finite() {
                 return Err(err("R_PLAN_PROFILE", s));
@@ -362,4 +379,31 @@ pub(super) fn seal(r: &mut SealRecord, l: NativeLayout) {
     for stride in l.layout.strides {
         r.push(&stride.to_le_bytes());
     }
+}
+
+pub(super) fn infix(c: &mut Compiler, left: usize, right: usize, op: InfixOp, s: Span) -> R<usize> {
+    use crate::value_foundation::views::NativeBinaryF64 as B;
+    let is_scalar = |d: Desc| d.shape.axes().is_empty() || d.shape.axes() == [1, 1];
+    let kind = match op {
+        InfixOp::Add => B::Add,
+        InfixOp::Sub => B::Sub,
+        InfixOp::Mul => B::Mul,
+        InfixOp::Div => B::Div,
+        InfixOp::Gemm
+            if is_scalar(c.plan.inst[left].desc) || is_scalar(c.plan.inst[right].desc) =>
+        {
+            B::Mul
+        }
+        InfixOp::Gemm => {
+            return c.emit(
+                Op::GemmF64 {
+                    left,
+                    right,
+                    profile: GemmProfile::OrdinaryF64V1,
+                },
+                s,
+            );
+        }
+    };
+    c.emit(Op::NativeBinary { left, right, kind }, s)
 }

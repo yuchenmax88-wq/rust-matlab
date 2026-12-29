@@ -370,7 +370,13 @@ fn nested_call(e: &Expr) -> Option<Span> {
             _ => None,
         });
     }
-    None
+    match &e.kind {
+        ExprKind::Group(inner) => nested_call(inner),
+        ExprKind::Infix(first, tail) => {
+            nested_call(first).or_else(|| tail.iter().find_map(|(_, _, e)| nested_call(e)))
+        }
+        _ => None,
+    }
 }
 pub(super) fn structured_tokens(tokens: &[Token]) -> bool {
     let mut start = true;
@@ -531,7 +537,7 @@ struct TypedBlock {
     writes: BTreeSet<String>,
     work: u128,
     kernels: u128,
-    gemm: bool,
+    two_sources: bool,
     depth: usize,
     call_depth: usize,
     // owner proof populated after compilation, before body import
@@ -747,7 +753,7 @@ impl CompileTree {
                         0
                     };
                     let k = if possible { f.body.kernels } else { 0 };
-                    let g = possible && f.body.gemm;
+                    let g = possible && f.body.two_sources;
                     env.insert(site.target.0.clone(), (f.body.end[&f.result.0].0, site.rhs));
                     if env.len() > 128 {
                         return Err(ctl_error("R_BINDINGS", ROOT));
@@ -832,8 +838,12 @@ impl CompileTree {
                     }
                     self.array |= plan.inst.iter().any(|i| {
                         matches!(i.op, Op::ArrayTransform { .. })
-                            || matches!(i.op, Op::NativeLiteral { .. } | Op::NativeFill { .. })
-                                && i.desc.shape.axes().len() != 2
+                            || matches!(
+                                i.op,
+                                Op::NativeLiteral { .. }
+                                    | Op::NativeFill { .. }
+                                    | Op::NativeBinary { .. }
+                            ) && i.desc.shape.axes().len() != 2
                     });
                     let ops = if possible {
                         quote_native_plan_ops(&plan)?
@@ -847,7 +857,7 @@ impl CompileTree {
                         } else {
                             0
                         },
-                        ops.gemm_calls != 0,
+                        ops.two_sources,
                     );
                     (
                         Node::Region {
@@ -900,7 +910,7 @@ impl CompileTree {
                         0
                     };
                     let k = yes.kernels.max(no.kernels);
-                    let g = yes.gemm || no.gemm;
+                    let g = yes.two_sources || no.two_sources;
                     (
                         Node::If {
                             left,
@@ -951,7 +961,7 @@ impl CompileTree {
                         .kernels
                         .checked_mul(max as u128)
                         .ok_or_else(|| resource(span))?;
-                    let g = max != 0 && body.gemm;
+                    let g = max != 0 && body.two_sources;
                     (
                         Node::Repeat {
                             count,
@@ -983,7 +993,7 @@ impl CompileTree {
             writes,
             work,
             kernels,
-            gemm,
+            two_sources: gemm,
             depth,
             call_depth,
         })
@@ -1081,7 +1091,7 @@ pub(in crate::runtime_foundation) struct ControlQuote {
     pub work: u128,
     pub resident: u128,
     pub owners: u128,
-    pub gemm: bool,
+    pub two_sources: bool,
 }
 struct OwnerAnalysis {
     roots: Classes,
@@ -1354,7 +1364,7 @@ impl StructuredProgram {
         metadata_cap: u64,
     ) -> O<Self> {
         let lexical = lexical_metadata(source, metadata_cap)?;
-        let tokens = lex(source).map_err(|f| from_failure(f, "compile"))?;
+        let tokens = lex_mode(source, true).map_err(|f| from_failure(f, "compile"))?;
         let metadata = program_metadata(&tokens, lexical, inputs.len(), metadata_cap)?;
         let structured = structured_tokens(&tokens);
         let (owned, digest) = own_source(source);
@@ -1367,6 +1377,7 @@ impl StructuredProgram {
                 p: Parser {
                     tokens,
                     at: 0,
+                    native_infix: true,
                     array_args: true,
                 },
                 source,
@@ -1409,6 +1420,7 @@ impl StructuredProgram {
             let ast = Parser {
                 tokens,
                 at: 0,
+                native_infix: true,
                 array_args: true,
             }
             .parse()
@@ -1443,14 +1455,16 @@ impl StructuredProgram {
             let last = plan.binds.last().expect("nonempty").0.clone();
             let array = plan.inst.iter().any(|i| {
                 matches!(i.op, Op::ArrayTransform { .. })
-                    || matches!(i.op, Op::NativeLiteral { .. } | Op::NativeFill { .. })
-                        && i.desc.shape.axes().len() != 2
+                    || matches!(
+                        i.op,
+                        Op::NativeLiteral { .. } | Op::NativeFill { .. } | Op::NativeBinary { .. }
+                    ) && i.desc.shape.axes().len() != 2
             });
             let ops = quote_native_plan_ops(&plan)?;
             let (work, kernels, gemm) = (
                 ops.work,
                 (plan.inst.len() - plan.inputs.len()) as u128,
-                ops.gemm_calls != 0,
+                ops.two_sources,
             );
             let region = Node::Region {
                 region: VerifiedNativeRegion { plan, estimate },
@@ -1465,7 +1479,7 @@ impl StructuredProgram {
                     writes,
                     work,
                     kernels,
-                    gemm,
+                    two_sources: gemm,
                     depth: 0,
                     call_depth: 0,
                 },
@@ -1512,7 +1526,7 @@ impl StructuredProgram {
             work: tree.work,
             resident: a.peak,
             owners: a.slots.checked_add(retired).ok_or_else(|| resource(ROOT))?,
-            gemm: tree.gemm,
+            two_sources: tree.two_sources,
         };
         let mut p = Self {
             tree,
@@ -2300,7 +2314,7 @@ fn seal_block(h: &mut crate::content_digest::StreamSha, b: &TypedBlock) {
     seal_specs(h, &b.end);
     seal_u(h, b.work);
     seal_u(h, b.kernels);
-    seal_u(h, b.gemm as u128);
+    seal_u(h, b.two_sources as u128);
     seal_u(h, b.depth as u128);
     seal_u(h, b.call_depth as u128);
     seal_u(h, b.writes.len() as u128);
@@ -2334,6 +2348,7 @@ fn seal_block(h: &mut crate::content_digest::StreamSha, b: &TypedBlock) {
                 seal_u(h, ops.new_words);
                 seal_u(h, ops.scale_calls as u128);
                 seal_u(h, ops.gemm_calls as u128);
+                seal_u(h, ops.two_sources as u128);
                 seal_u(h, ops.view_calls as u128);
                 seal_u(h, ops.materialize_calls as u128);
                 seal_u(h, ops.new_owners as u128);
@@ -2389,7 +2404,7 @@ impl StructuredProgram {
         seal_u(&mut h, self.quote.work);
         seal_u(&mut h, self.quote.resident);
         seal_u(&mut h, self.quote.owners);
-        seal_u(&mut h, self.quote.gemm as u128);
+        seal_u(&mut h, self.quote.two_sources as u128);
         seal_block(&mut h, &self.tree);
         seal_u(&mut h, self.functions.len() as u128);
         for f in &self.functions {

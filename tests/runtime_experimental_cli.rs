@@ -69,10 +69,7 @@ fn experimental_runtime_is_not_a_default_command() {
 #[test]
 fn primary_calc_ordinary_typed_and_no_legacy_fallback() {
     let scratch = Scratch::new();
-    let source = scratch.write(
-        "typed.rscript",
-        b"A=[1 2;3 4];Saved=A;B=scale_f64(A,2);Y=gemm_f64(B,[2;3]);",
-    );
+    let source = scratch.write("typed.rscript", b"A=[1 2;3 4];Saved=A;B=2.*A;Y=B*[2;3];");
     let out = Command::new(env!("CARGO_BIN_EXE_ruat"))
         .arg("calc")
         .arg(&source)
@@ -85,7 +82,7 @@ fn primary_calc_ordinary_typed_and_no_legacy_fallback() {
     assert!(text.contains(r#""Y":{"kind":"dense","dtype":"f64","shape":[2,1],"encoding":"ieee754-binary64-hex-word","bits":["4030000000000000","4042000000000000"]}"#),"{text}");
     assert!(text.contains(r#""Saved":{"kind":"dense","dtype":"f64","shape":[2,2],"encoding":"ieee754-binary64-hex-word","bits":["3ff0000000000000","4008000000000000","4000000000000000","4010000000000000"]}"#),"{text}");
     assert!(text.contains(r#""plan":"native-dense-v1""#));
-    let old = scratch.write("legacy.m", b"A=[1 2;3 4];Y=A*A;");
+    let old = scratch.write("legacy.m", b"A=[1 2;3 4];Y=A/A;");
     let denied = Command::new(env!("CARGO_BIN_EXE_ruat"))
         .arg("calc")
         .arg(&old)

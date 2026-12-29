@@ -191,7 +191,7 @@ fn request_info(r: &Request, raw: &str) -> M<RequestInfo> {
     let tokens = lex(raw)?;
     let ast = Parser {
         tokens: tokens.clone(),
-        at: 0, #[cfg(feature="runtime-mixed-array-experimental")] array_args,
+        at: 0, native_infix:false, #[cfg(feature="runtime-mixed-array-experimental")] array_args,
     }
     .parse()?;
     need(ast.len() <= MAX_BINDS, "C6_CONTROL_LIMIT")?;
@@ -395,7 +395,7 @@ enum Provider<'a> {
     };
     match &e.kind {
         ExprKind::Name(_) => Ok(0),
-        ExprKind::Number(_) | ExprKind::Literal { .. } => Err(reject(profile)),
+        ExprKind::Number(_) | ExprKind::Literal { .. } | ExprKind::Infix(..) | ExprKind::Group(..) => Err(reject(profile)),
         ExprKind::Apply(n, args) if names.contains(n) => {
             need(matches!(args.as_slice(), [Arg::All(_), _]), profile)?;
             Ok(1)
@@ -2808,7 +2808,7 @@ mod tests {
         let parsed = |raw: &str| {
             Parser {
                 tokens: lex(raw).unwrap(),
-                at: 0, #[cfg(feature = "runtime-mixed-array-experimental")] array_args: false,
+                at: 0, native_infix:false, #[cfg(feature = "runtime-mixed-array-experimental")] array_args: false,
             }
             .parse()
             .unwrap()

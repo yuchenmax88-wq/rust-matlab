@@ -150,7 +150,7 @@ fn invalid_and_oversized_line_recover_without_legacy() {
     let mut in_bytes = vec![b'a'; 128 * 1024 + 1];
     in_bytes.extend_from_slice(b"\n");
     in_bytes.extend_from_slice(&[0xff, b'\n']);
-    in_bytes.extend_from_slice(b":history\nA=1+2;\nA=7;\n:get A\n");
+    in_bytes.extend_from_slice(b":history\nA=1/2;\nA=7;\n:get A\n");
     let (code, lines, err) = run(&[], &in_bytes);
     assert_eq!(code, 0);
     assert!(err.is_empty());

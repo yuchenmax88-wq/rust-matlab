@@ -267,6 +267,34 @@ impl NativeArrayHandleV1 {
             pin,
         })
     }
+    pub(in crate::runtime_foundation) fn binary(
+        &self,
+        other: &Self,
+        kind: crate::value_foundation::views::NativeBinaryF64,
+        expected: Shape,
+        job: &JobBudgetV1,
+        cancel: &AtomicBool,
+    ) -> Result<Value, super::native_dense_v1::NativeDenseErrorV1> {
+        use super::native_dense_v1::NativeDenseErrorV1 as E;
+        let shape = crate::value_foundation::views::binary_broadcast_shape(
+            self.layout.shape,
+            other.layout.shape,
+            UNBOUNDED,
+        )
+        .map_err(|_| E::Invariant)?;
+        if shape != expected {
+            return Err(E::Invariant);
+        }
+        let a = job.pin_f64(self.owner(), cancel).map_err(E::Ledger)?;
+        let b = job.pin_f64(other.owner(), cancel).map_err(E::Ledger)?;
+        let (out, _) = job
+            .binary_strided_f64(&a, self.layout, &b, other.layout, kind, cancel)
+            .map_err(E::Arithmetic)?;
+        Ok(Value::dense(Dense::from_proven_tracked_f64(
+            shape,
+            out.share(),
+        )))
+    }
     pub fn materialize(
         &self,
         job: &JobBudgetV1,
@@ -324,3 +352,9 @@ pub const NATIVE_ARRAY_HOST_METADATA_ROLE_BYTES_V1: usize =
         + size_of::<NativeArrayMaterializeReceiptV1>()
         + size_of::<[usize; 16]>();
 const _: () = assert!(NATIVE_ARRAY_HOST_METADATA_ROLE_BYTES_V1 <= 8192);
+
+pub(in crate::runtime_foundation) const NATIVE_BINARY_HOST_ROLE: usize =
+    crate::resource_context_v1::ledger_v1::F64_BINARY_ROLE_BYTES_V1
+        + 2 * size_of::<NativeArrayHandleV1>()
+        + 2 * size_of::<StridedLayout>()
+        + size_of::<Shape>();

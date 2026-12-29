@@ -45,6 +45,7 @@ jobs:
           python -I -B validation/new-calc/run-calc.py "$binary" --sparse-quarantine-only
           python -I -B validation/new-calc/calc-cap-supplement.py "$binary"
           python -I -B validation/native-constructors/public-smoke.py "$binary"
+          python -I -B validation/native-binary/public-smoke.py "$binary"
           python -I -B validation/native-calc/reference.py > native-calc-reference.check.json
           cmp native-calc-reference.check.json validation/native-calc/reference.json
           python -I -B validation/native-calc/run-native.py "$binary"

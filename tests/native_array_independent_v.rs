@@ -213,7 +213,11 @@ fn nd_layout_authority_and_resource() {
     is_layout(h.slice(0, 0, 2, -1), L::Slice);
     is_layout(h.slice(0, 2, 1, 1), L::Slice);
     is_layout(h.slice(1, 0, 1, i64::MIN), L::Overflow);
-    is_layout(h.broadcast_to(&[2, 3, 1]), L::Broadcast);
+    let expanded = h.broadcast_to(&[2, 3, 2]).unwrap();
+    assert_eq!(expanded.descriptor().axes[..3], [2, 3, 2]);
+    assert_eq!(expanded.descriptor().strides[..3], [1, 2, 0]);
+    assert!(expanded.same_backing(&h));
+    is_layout(h.broadcast_to(&[2]), L::Broadcast);
     is_layout(h.broadcast_to(&[3, 3]), L::Broadcast);
     is_layout(h.reshape(&[7]), L::Reshape);
     is_layout(h.permute(&[1, 0]).unwrap().reshape(&[6]), L::Reshape);

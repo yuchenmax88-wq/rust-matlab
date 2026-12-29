@@ -76,7 +76,7 @@ fn assignments(p: &mut Parser, stop: Option<&str>, count: &mut usize) -> R<Vec<S
 #[rustfmt::skip] fn parse(source: &str) -> R<Ast> {
     let mut p = Parser {
         tokens: lex(source)?,
-        at: 0, #[cfg(feature="runtime-mixed-array-experimental")] array_args:false,
+        at: 0, native_infix:false, #[cfg(feature="runtime-mixed-array-experimental")] array_args:false,
     };
     let mut count = 0;
     let pre = assignments(&mut p, Some("if"), &mut count)?;
@@ -1052,7 +1052,7 @@ struct RepeatAst {
 #[rustfmt::skip] fn parse_repeat(source: &str) -> R<RepeatAst> {
     let mut p = Parser {
         tokens: lex(source)?,
-        at: 0, #[cfg(feature="runtime-mixed-array-experimental")] array_args:false,
+        at: 0, native_infix:false, #[cfg(feature="runtime-mixed-array-experimental")] array_args:false,
     };
     let mut count = 0;
     let pre = assignments(&mut p, Some("repeat"), &mut count)?;
@@ -1367,7 +1367,7 @@ fn function_items(p: &mut Parser, stop_end: bool, count: &mut usize) -> R<Vec<Fu
 #[rustfmt::skip] pub(super) fn parse_functions(source: &str) -> R<FunctionAst> {
     let mut p = Parser {
         tokens: lex(source)?,
-        at: 0, #[cfg(feature="runtime-mixed-array-experimental")] array_args:false,
+        at: 0, native_infix:false, #[cfg(feature="runtime-mixed-array-experimental")] array_args:false,
     };
     let mut defs = BTreeMap::new();
     let mut count = 0;

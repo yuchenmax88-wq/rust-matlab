@@ -63,6 +63,11 @@ enum Tok {
     Semi,
     Nl,
     Colon,
+    Plus,
+    Minus,
+    DotStar,
+    DotSlash,
+    Star,
 }
 #[derive(Clone, Debug)]
 struct Token {
@@ -70,12 +75,16 @@ struct Token {
     span: Span,
 }
 fn lex(src: &str) -> R<Vec<Token>> {
+    lex_mode(src, false)
+}
+fn lex_mode(src: &str, native_infix: bool) -> R<Vec<Token>> {
     if src.len() > 128 * 1024 || !src.is_ascii() {
         return Err(err("R_SOURCE", ROOT));
     }
     let b = src.as_bytes();
     let mut i = 0;
-    let mut out = Vec::new();
+    let mut out: Vec<Token> = Vec::new();
+    let mut matrix = false;
     while i < b.len() {
         if matches!(b[i], b' ' | b'\t' | b'\r') {
             i += 1;
@@ -88,16 +97,45 @@ fn lex(src: &str) -> R<Vec<Token>> {
             continue;
         }
         let start = i;
+        let follows_primary = out
+            .last()
+            .is_some_and(|t| matches!(t.kind, Tok::Name(_) | Tok::Num(_) | Tok::RP | Tok::RB));
         let kind = match b[i] {
+            b'+' | b'-'
+                if native_infix
+                    && !matrix
+                    && (follows_primary
+                        || !b
+                            .get(i + 1)
+                            .is_some_and(|c| c.is_ascii_digit() || *c == b'.')) =>
+            {
+                let t = if b[i] == b'+' { Tok::Plus } else { Tok::Minus };
+                i += 1;
+                t
+            }
+            b'*' if native_infix && !matrix => {
+                i += 1;
+                Tok::Star
+            }
+            b'.' if native_infix && !matrix && b.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                Tok::DotStar
+            }
+            b'.' if native_infix && !matrix && b.get(i + 1) == Some(&b'/') => {
+                i += 2;
+                Tok::DotSlash
+            }
             b'=' => {
                 i += 1;
                 Tok::Eq
             }
             b'[' => {
+                matrix = true;
                 i += 1;
                 Tok::LB
             }
             b']' => {
+                matrix = false;
                 i += 1;
                 Tok::RB
             }
@@ -190,7 +228,20 @@ enum ExprKind {
     },
     Name(String),
     Apply(String, Vec<Arg>),
+    #[cfg_attr(not(feature = "runtime-scalable-value-experimental"), allow(dead_code))]
+    Infix(Box<Expr>, Vec<(InfixOp, Span, Expr)>),
+    #[cfg_attr(not(feature = "runtime-scalable-value-experimental"), allow(dead_code))]
+    Group(Box<Expr>),
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InfixOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Gemm,
+}
+
 #[derive(Clone, Debug)]
 enum Arg {
     All(Span),
@@ -204,7 +255,7 @@ struct Stmt {
 }
 #[rustfmt::skip] struct Parser {
     tokens: Vec<Token>,
-    at: usize, #[cfg(feature="runtime-mixed-array-experimental")] array_args:bool,
+    at: usize, native_infix:bool, #[cfg(feature="runtime-mixed-array-experimental")] array_args:bool,
 }
 impl Parser {
     fn peek(&self) -> Option<&Token> {
@@ -261,12 +312,70 @@ impl Parser {
         }
         Ok(out)
     }
-    #[rustfmt::skip]    fn expr(&mut self, depth: usize) -> R<Expr> {
+    fn expr(&mut self, depth: usize) -> R<Expr> {
+        if self.native_infix {
+            self.infix_tier(depth, false)
+        } else {
+            self.primary(depth)
+        }
+    }
+    fn infix_tier(&mut self, depth: usize, product: bool) -> R<Expr> {
+        let first = if product {
+            self.primary(depth)?
+        } else {
+            self.infix_tier(depth, true)?
+        };
+        let mut tail = Vec::new();
+        while let Some(t) = self.peek() {
+            let op = match (&t.kind, product) {
+                (Tok::Plus, false) => InfixOp::Add,
+                (Tok::Minus, false) => InfixOp::Sub,
+                (Tok::DotStar, true) => InfixOp::Mul,
+                (Tok::DotSlash, true) => InfixOp::Div,
+                (Tok::Star, true) => InfixOp::Gemm,
+                _ => break,
+            };
+            let span = self.next()?.span;
+            let at = self.peek().map_or(span, |t| t.span);
+            if !self
+                .peek()
+                .is_some_and(|t| matches!(t.kind, Tok::Num(_) | Tok::Name(_) | Tok::LB | Tok::LP))
+            {
+                return Err(err("R_BINARY_OPERAND", at));
+            }
+            let rhs = if product {
+                self.primary(depth)?
+            } else {
+                self.infix_tier(depth, true)?
+            };
+            tail.try_reserve(1)
+                .map_err(|_| err("R_NATIVE_METADATA_LIMIT", span))?;
+            tail.push((op, span, rhs));
+        }
+        if tail.is_empty() {
+            return Ok(first);
+        }
+        let span = Span {
+            start: first.span.start,
+            end: tail.last().expect("nonempty").2.span.end,
+        };
+        Ok(Expr {
+            kind: ExprKind::Infix(Box::new(first), tail),
+            span,
+        })
+    }
+    #[rustfmt::skip]    fn primary(&mut self, depth: usize) -> R<Expr> {
         if depth > 8 {
             return Err(err("R_DEPTH", self.peek().map_or(ROOT, |t| t.span)));
         }
         let t = self.next()?;
         match t.kind {
+            Tok::LP if self.native_infix => {
+                let e=self.expr(depth+1)?;
+                let end=self.expect(&Tok::RP)?.span.end;
+                Ok(Expr{kind:ExprKind::Group(Box::new(e)),span:Span{start:t.span.start,end}})
+            }
+            Tok::Plus|Tok::Minus if self.native_infix=>Err(err("R_BINARY_OPERAND",t.span)),
             Tok::Num(v) => Ok(Expr {
                 kind: ExprKind::Number(v),
                 span: t.span,
@@ -560,6 +669,8 @@ impl CowEdit {
     NativeLiteral{shape: Shape, words: Vec<u64>},
     #[cfg(feature="runtime-scalable-value-experimental")]
     NativeFill{shape: Shape, bits:u64},
+    #[cfg(feature="runtime-scalable-value-experimental")]
+    NativeBinary{left:usize,right:usize,kind:crate::value_foundation::views::NativeBinaryF64},
     CowSet(usize, CowEdit),
     NativeCoo(usize),
     NativeSpmv(usize, usize),
@@ -748,7 +859,7 @@ fn gemm_quote(a: Desc, b: Desc, p: Policy, s: Span) -> R<(Desc, ordinary::Ordina
 ) -> R<(Desc, Cost)> {
     let (d, scratch, work, output) = match op { #[cfg(feature="runtime-mixed-array-experimental")] Op::ArrayTransform{source,transform}=>return array_static::infer_array(*source,transform,prior,p,s),
         #[cfg(feature="runtime-scalable-value-experimental")]
-        Op::NativeLiteral{..}|Op::NativeFill{..}=>return Err(err("R_PLAN_PROFILE",s)),
+        Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}=>return Err(err("R_PLAN_PROFILE",s)),
         #[cfg(feature="runtime-scalable-value-experimental")]
         Op::ScaleF64(source,bits) => {
             let d=reg(prior,*source,s)?.desc;
@@ -1040,6 +1151,8 @@ fn seal_step(state: &mut [u8; 32], tag: u8, index: u64, r: &SealRecord) {
             Op::NativeLiteral{shape,words}=>{r.tag(43);r.shape(*shape);r.uint(words.len() as u64);let mut h=crate::content_digest::StreamSha::new();for word in words{h.update(&word.to_le_bytes()).expect("bounded source literal");}r.push(&h.finish());}
             #[cfg(feature="runtime-scalable-value-experimental")]
             Op::NativeFill{shape,bits}=>{r.tag(44);r.shape(*shape);r.uint(*bits);}
+            #[cfg(feature="runtime-scalable-value-experimental")]
+            Op::NativeBinary{left,right,kind}=>{r.tag(45);r.uint(*left as u64);r.uint(*right as u64);r.tag(*kind as u8);}
             Op::NativeCoo(i) => {
                 r.tag(10);
                 r.uint(*i as u64);
@@ -1168,6 +1281,12 @@ impl Compiler {
                 }
                 ExprKind::Apply(name,args) if name=="gemm_f64"&&args.len()==2=>{let mut args=args.into_iter();let Arg::Expr(left)=args.next().unwrap()else{return Err(err("R_PLAN_PROFILE",s));};let Arg::Expr(right)=args.next().unwrap()else{return Err(err("R_PLAN_PROFILE",s));};let left=self.lower(left)?;let right=self.lower(right)?;return self.emit(Op::GemmF64{left,right,profile:GemmProfile::OrdinaryF64V1},s);}
                 ExprKind::Apply(name,args)=>return native_layout::lower(self,&name,args,s),
+                ExprKind::Group(e)=>return self.lower(*e),
+                ExprKind::Infix(first,tail)=>{
+                    let mut left=self.lower(*first)?;
+                    for (op,span,right) in tail {let right=self.lower(right)?;left=native_layout::infix(self,left,right,op,span)?;}
+                    return Ok(left);
+                }
             }
         }
         if self.plan.version == 6
@@ -1176,6 +1295,7 @@ impl Compiler {
             return Err(err("R_A02_SCOPE", s));
         }
         match e.kind {
+            ExprKind::Infix(..)|ExprKind::Group(..)=>Err(err("R_PLAN_PROFILE",s)),
             ExprKind::Name(name) => self.env.get(&name).copied().ok_or(err("R_UNKNOWN_NAME", s)),
             ExprKind::Number(v) => {
                 let shape = Shape::new(&[1, 1], self.p).map_err(|_| err("R_SHAPE", s))?;
@@ -1359,7 +1479,7 @@ impl Compiler {
 #[rustfmt::skip] fn compile(source: &str, base: &Session, l: Limits) -> R<Plan> {
     let ast = Parser {
         tokens: lex(source)?,
-        at: 0, #[cfg(feature="runtime-mixed-array-experimental")] array_args:false,
+        at: 0, native_infix:false, #[cfg(feature="runtime-mixed-array-experimental")] array_args:false,
     }
     .parse()?;
     if ast.is_empty() {
@@ -1382,7 +1502,7 @@ fn compile_signature(source: &str, inputs: Vec<(String, Desc)>, l: Limits) -> R<
 }
 #[rustfmt::skip] fn parse_plan_source(source:&str,version:u32)->R<Vec<Stmt>>{
     #[cfg(not(feature="runtime-mixed-array-experimental"))] let _=version;
-    let ast=Parser{tokens:lex(source)?,at:0,#[cfg(feature="runtime-mixed-array-experimental")] array_args:matches!(version,9|10)}.parse()?;
+    let ast=Parser{tokens:lex_mode(source,version==10)?,at:0,native_infix:version==10,#[cfg(feature="runtime-mixed-array-experimental")] array_args:matches!(version,9|10)}.parse()?;
     if ast.is_empty(){return Err(err("R_EMPTY_SOURCE",ROOT));}
     Ok(ast)
 }
@@ -1588,7 +1708,7 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     #[cfg(feature="runtime-scalable-value-experimental")]
     if version==10{
         let sig=plan.native_signature.as_ref().ok_or(err("R_PLAN_PROFILE",ROOT))?;
-        if plan.binds.is_empty() || sig.specs.len()!=plan.inputs.len() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|d.kind!=Kind::DenseF64) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || sig.binding==native_layout::NativeBindingPolicy::FreshInputsFrozen && plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n)) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..}|Op::ArrayTransform{..}|Op::NativeLiteral{..}|Op::NativeFill{..})}) {return Err(err("R_PLAN_PROFILE",ROOT));}
+        if plan.binds.is_empty() || sig.specs.len()!=plan.inputs.len() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|d.kind!=Kind::DenseF64) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || sig.binding==native_layout::NativeBindingPolicy::FreshInputsFrozen && plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n)) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..}|Op::ArrayTransform{..}|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..})}) {return Err(err("R_PLAN_PROFILE",ROOT));}
         if actual!=plan.inputs || sig.specs.iter().zip(&plan.inputs).any(|(a,(_,b))|a.desc!=*b){return Err(err("R_INPUT_SIGNATURE",ROOT));}
         for (i,ins) in plan.inst.iter().enumerate(){
             let (d,layout)=native_layout::infer(&ins.op,&plan.inst[..i],sig,ins.span)?;
@@ -1600,7 +1720,7 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     #[cfg(feature="runtime-scalable-value-experimental")]
     if plan.native_signature.is_some() || plan.inst.iter().any(|i|i.native_layout.is_some()){return Err(err("R_PLAN_PROFILE",ROOT));}
     if !(cfg!(feature = "runtime-mixed-csc-experimental") && version == 8 || cfg!(feature="runtime-mixed-array-experimental")&&version==9) && plan.inst.iter().any(|i| match &i.op {
-        #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)|Op::NativeLiteral{..}|Op::NativeFill{..}=>version!=10,
+        #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}=>version!=10,
         Op::NativeCoo(..) | Op::NativeSpmv(..) => version != 6,
         Op::CowSet(..) => !matches!(version, 5 | 7),
         Op::GemmF64 { .. } => !matches!(version, 4 | 5 | 7 | 10),
@@ -1818,6 +1938,8 @@ struct Receipt {
                     Op::NativeLiteral{shape,words}=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.literal(*shape,words,s,receipt.kernels)?,
                     #[cfg(feature="runtime-scalable-value-experimental")]
                     Op::NativeFill{shape,bits}=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.fill(*shape,*bits,s,receipt.kernels)?,
+                    #[cfg(feature="runtime-scalable-value-experimental")]
+                    Op::NativeBinary{left,right,kind}=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.binary(&regs[*left],&regs[*right],*kind,ins.desc.shape,s,receipt.kernels)?,
                     Op::Literal(_) => unreachable!(),
                     Op::Flatten(i) => {
                         if let Some(v) = view.as_deref_mut() {

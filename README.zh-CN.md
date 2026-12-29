@@ -32,8 +32,9 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最近完整验收的 GitHub 检查点 | [`e76cb6a`](https://github.com/yuchenmax88-wq/rust-matlab/commit/e76cb6a89544ae50509183e0a2d1540342ad2809)：原生词法函数和结构化控制，Linux 联合特性1,173项通过、独立62单次用例和6持久会话29记录；[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52481689922)、[可选 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52481689835)均已成功完成。后续检查点另有下方本地证据。 |
-| **原生计算与工作台（C3a）** | 默认稠密 calc、REPL 与工作台共用同一原生 VM 和真实所有者，支持源码字面量、fill/zeros/ones、别名、视图/显式物化、缩放/GEMM、结构化控制与词法调用；命名输入及选定结果流式文件仍须明确指定。独立 Linux O3 的85/85个单次用例、5个持久会话26条记录、24项资源/入口测试及真实200万元素文件输出通过；优化资源验收6/6组、18个真实构造分块取消切点通过。不回退旧稠密引擎，不承诺通用中缀算术、索引/写时复制、完整 MATLAB 或自动硬件准入。[范围](docs/TYPED-CALC.md) |
+| 最近完整验收的 GitHub 检查点 | [`ed8ca32`](https://github.com/yuchenmax88-wq/rust-matlab/commit/ed8ca3225d581574f183142a10b8a8b6ad521e31)：共享物理印章收口，独立4个网络119条实际记录及Linux联合特性1,173项通过；[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52485412075)、[可选 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52485411967)均成功（可选 CI 失败项复跑后通过）。后续检查点另有下方本地证据。 |
+| **原生多维普通算术（C3b）** | 同一类型化原生 VM 支持 `+`、`-`、`.*`、`./`、标量乘法、二维矩阵乘法、首轴对齐的单例广播和括号，采用受检有限 F64。独立 Linux O3 97/97个单次用例、2个持久会话12记录通过；7/7组真实资源测试含18个取消切点、真实广播/别名/所有者校验。未宣称完整 MATLAB 兼容或性能优势。[范围与复跑](docs/NV-C3B-NATIVE-BINARY.md) |
+| **原生计算与工作台（C3a）** | 默认稠密 calc、REPL 与工作台共用同一原生 VM 和真实所有者，支持源码字面量、fill/zeros/ones、别名、视图/显式物化、缩放/GEMM、结构化控制与词法调用；命名输入及选定结果流式文件仍须明确指定。独立 Linux O3 的85/85个单次用例、5个持久会话26条记录、24项资源/入口测试及真实200万元素文件输出通过；优化资源验收6/6组、18个真实构造分块取消切点通过。不回退旧稠密引擎；C3b已增加上方限定中缀算术。尚未承诺索引/写时复制、完整 MATLAB 或自动硬件准入。[范围](docs/TYPED-CALC.md) |
 | **默认原生 REPL（C3a）** | 共用持久真实资源上下文，返回最后赋值描述符，明确 :get/:vars/:budget，真实别名及事务提交。当前独立原生持久会话5/5及26条记录通过；旧默认有界 REPL 验收仅为历史证据。[范围](docs/TYPED-CALC.md#stateful-primary-typed-repl) |
 | **共享物理元件印章** | 将电容、电感的 Initial/BE/BDF2/Event 印章、有符号储能读数及残差收尾收口到共享实现。独立 Linux O3 有理数对拍四个合成网络、119条实际审计记录通过，V/A/W 各自绝对误差均不超过8.89e-16。现有直流路径保持静态语义；尚未提供新通用原生瞬态求解入口。[复跑](validation/native-transient-t0/README.md) |
 | **原生词法自定义函数** | 同一类型化程序、编译器及VM支持 `function R=f(X); …; end; Y=call(f,A);`，真实局部词法帧、显式参数和返回、每个函数只编译一次、原生数组所有者真实共享。独立O3的62个单次用例和6个持久会话29记录通过，包括10,001次实际调用及100,003字流式输出。实际独立资源/取消5/5组，包括12个调用生命周期取消切点；首阶段1–8参数、固定类型布局，无递归或跨请求函数注册。[范围](docs/TYPED-CALC.md#native-lexical-user-functions) |

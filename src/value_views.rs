@@ -225,11 +225,16 @@ impl StridedLayout {
     }
     #[cfg(any(test, feature = "runtime-scalable-value-experimental"))]
     pub(crate) fn broadcast_to(&self, axes: &[u64], p: Policy, backing_len: u64) -> VResult<Self> {
-        if axes.len() != self.shape.axes().len() {
+        if axes.len() < self.shape.axes().len() || axes.len() > 8 {
             return Err(ViewReject::Broadcast);
         }
+        extent(self.offset, self.shape, self.strides, backing_len)?;
         let mut ss = self.strides;
-        for (i, (&old, &new)) in self.shape.axes().iter().zip(axes).enumerate() {
+        for (i, &new) in axes.iter().enumerate() {
+            let old = self.shape.axes().get(i).copied().unwrap_or(1);
+            if i >= self.shape.axes().len() {
+                ss[i] = 0;
+            }
             if old != new {
                 if old != 1 {
                     return Err(ViewReject::Broadcast);
@@ -843,13 +848,6 @@ impl View {
 }
 
 #[cfg(test)]
-#[cfg_attr(
-    feature = "runtime-mixed-array-experimental",
-    expect(
-        clippy::items_after_test_module,
-        reason = "append feature-only implementation without relocating legacy source spans"
-    )
-)]
 mod tests {
     use super::*;
     fn budget(n: u64) -> ViewBudget {
@@ -1544,4 +1542,41 @@ impl View {
         }
         Ok(values)
     }
+}
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NativeBinaryF64 {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeBinaryF64 {
+    pub(crate) fn apply(self, a: f64, b: f64) -> f64 {
+        match self {
+            Self::Add => a + b,
+            Self::Sub => a - b,
+            Self::Mul => a * b,
+            Self::Div => a / b,
+        }
+    }
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) fn binary_broadcast_shape(a: Shape, b: Shape, p: Policy) -> VResult<Shape> {
+    let rank = a.axes().len().max(b.axes().len());
+    let mut axes = [0; 8];
+    for (i, out) in axes.iter_mut().enumerate().take(rank) {
+        let x = a.axes().get(i).copied().unwrap_or(1);
+        let y = b.axes().get(i).copied().unwrap_or(1);
+        *out = if x == y || y == 1 {
+            x
+        } else if x == 1 {
+            y
+        } else {
+            return Err(ViewReject::Broadcast);
+        };
+    }
+    Ok(Shape::new(&axes[..rank], p)?)
 }
