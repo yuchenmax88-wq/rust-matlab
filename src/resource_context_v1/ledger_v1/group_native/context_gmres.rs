@@ -1811,12 +1811,12 @@ impl<X> From<GmresErrorV1> for GmresCheckedFailure<X> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum GmresTrialCheckBoundaryV1 {
+pub enum GmresTrialCheckBoundaryV1 {
     Before,
     After,
 }
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct GmresPrivatePrefixV1 {
+pub struct GmresPrivatePrefixV1 {
     pub n: u64,
     pub nnz: u64,
     pub restart: u64,
@@ -1832,7 +1832,7 @@ pub(crate) struct GmresPrivatePrefixV1 {
     pub row_projection: Option<NativeRlcRowProjectionReceiptV1>,
 }
 #[allow(clippy::large_enum_variant)] // No allocated rejection envelope or duplicate numeric owner.
-pub(super) enum GmresTrialFailure<X, R, T> {
+pub(super) enum GmresTrialFailure<X, R, T, D> {
     Failed(GmresCheckedFailure<X>),
     CheckRejected {
         reason: R,
@@ -1844,19 +1844,20 @@ pub(super) enum GmresTrialFailure<X, R, T> {
         error: E,
         audited: T,
         prefix: GmresPrivatePrefixV1,
+        decision: Option<Result<D, R>>,
     },
 }
-impl<X, R, T> From<GmresCheckedFailure<X>> for GmresTrialFailure<X, R, T> {
+impl<X, R, T, D> From<GmresCheckedFailure<X>> for GmresTrialFailure<X, R, T, D> {
     fn from(e: GmresCheckedFailure<X>) -> Self {
         Self::Failed(e)
     }
 }
-impl<X, R, T> From<GmresErrorV1> for GmresTrialFailure<X, R, T> {
+impl<X, R, T, D> From<GmresErrorV1> for GmresTrialFailure<X, R, T, D> {
     fn from(e: GmresErrorV1) -> Self {
         Self::Failed(GmresCheckedFailure::Solve(e))
     }
 }
-impl<X, T> GmresTrialFailure<X, std::convert::Infallible, T> {
+impl<X, T, D> GmresTrialFailure<X, std::convert::Infallible, T, D> {
     fn into_checked(self) -> GmresCheckedFailure<X> {
         match self {
             Self::Failed(e) => e,
@@ -1995,7 +1996,7 @@ impl JobBudgetV1 {
             T,
             D,
         ),
-        GmresTrialFailure<X, R, T>,
+        GmresTrialFailure<X, R, T, D>,
     > {
         let (x, r, projection, prior, equation, row_projection, checked, decision) = self
             .gmres_csc_checked_policy(
@@ -2050,7 +2051,7 @@ impl JobBudgetV1 {
             T,
             Option<D>,
         ),
-        GmresTrialFailure<X, R, T>,
+        GmresTrialFailure<X, R, T, D>,
     > {
         const {
             assert!(size_of::<Option<Choose>>() <= GMRES_TRIAL_DECIDER_BYTES_V1);
@@ -2409,6 +2410,7 @@ impl JobBudgetV1 {
                     error,
                     audited: checked,
                     prefix: prefix!(),
+                    decision: None,
                 });
             }
             let result = decide(x, &checked);
@@ -2418,6 +2420,7 @@ impl JobBudgetV1 {
                     error,
                     audited: checked,
                     prefix: prefix!(),
+                    decision: Some(result),
                 });
             }
             match result {

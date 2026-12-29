@@ -2785,6 +2785,37 @@ enum TestPoint {
         prepaid: u128,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcBeforeIndicator {
+        phase: NativeRlcPhaseV1,
+        candidate_ptr: usize,
+        len: u64,
+        tolerance_ptr: usize,
+        oldest_ptr: Option<usize>,
+        inputs: NativeRlcStorageIndicatorInputsV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcIndicatorBeforeAction {
+        phase: NativeRlcIndicatorPhaseV1,
+        stage: NativeRlcIndicatorStageV1,
+        index: Option<u64>,
+        cost: u64,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcIndicatorAfterAction {
+        phase: NativeRlcIndicatorPhaseV1,
+        stage: NativeRlcIndicatorStageV1,
+        index: Option<u64>,
+        cost: u64,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAfterIndicator {
+        receipt: NativeRlcStorageIndicatorReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     RlcAfterTrialAudit {
         phase: NativeRlcPhaseV1,
         candidate_ptr: usize,
@@ -4267,22 +4298,29 @@ pub(crate) use group_native::{
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
-    NATIVE_RLC_METADATA_ROLES_V1, NativeRlcAuditReceiptV1, NativeRlcBdf2EnergyV1,
+    GmresPrivatePrefixV1, GmresTrialCheckBoundaryV1, NATIVE_RLC_METADATA_ROLES_V1,
+    NativeRlcAuditReceiptV1, NativeRlcAuditedTrialPrefixV1, NativeRlcBdf2EnergyV1,
     NativeRlcBePlanV1, NativeRlcCommitGroupV1, NativeRlcCompileReceiptV1,
     NativeRlcCorrectionRhsStatusV1, NativeRlcDiscretizationV1, NativeRlcEnergyV1,
     NativeRlcEquationCorrectionReceiptV1, NativeRlcEquationCorrectionStatusV1,
     NativeRlcEquationProbeKindV1, NativeRlcEquationProbeLayoutV1, NativeRlcEquationProbeReceiptV1,
     NativeRlcEquationRefinementAlgorithmV1, NativeRlcErrorV1, NativeRlcHistoryV1,
-    NativeRlcInputCodeV1, NativeRlcIntervalEnergyV1, NativeRlcMethodV1, NativeRlcOperandV1,
-    NativeRlcPhaseV1, NativeRlcPhysicalReceiptV1, NativeRlcPhysicsCodeV1,
-    NativeRlcPlanDescriptorV1, NativeRlcPlanReceiptV1, NativeRlcPriorAlgorithmV1,
-    NativeRlcPriorReceiptV1, NativeRlcProjectionAlgorithmV1, NativeRlcProjectionReceiptV1,
-    NativeRlcRankCodeV1, NativeRlcRankNormalizeReceiptV1, NativeRlcRhsReceiptV1,
-    NativeRlcRoleCapsV1, NativeRlcRoleV1, NativeRlcRowProjectionAlgorithmV1,
-    NativeRlcRowProjectionReceiptV1, NativeRlcRowProjectionStatusV1,
-    NativeRlcRowSelectionReceiptV1, NativeRlcSolvePreparationV1, NativeRlcSolveReceiptV1,
-    NativeRlcSourceReceiptV1, NativeRlcSourceV1, NativeRlcStageV1, NativeRlcStateDescriptorV1,
-    NativeRlcStatePhaseV1, NativeRlcStateV1, NativeRlcStepPlanV1, NativeRlcVariableBdf2EnergyV1,
+    NativeRlcIndicatorArithmeticOperationV1, NativeRlcIndicatorErrorV1,
+    NativeRlcIndicatorInputCodeV1, NativeRlcIndicatorOperandV1, NativeRlcIndicatorPhaseV1,
+    NativeRlcIndicatorStageV1, NativeRlcIndicatorTrialFailureV1, NativeRlcInputCodeV1,
+    NativeRlcIntervalEnergyV1, NativeRlcMethodV1, NativeRlcOperandV1, NativeRlcPhaseV1,
+    NativeRlcPhysicalReceiptV1, NativeRlcPhysicsCodeV1, NativeRlcPlanDescriptorV1,
+    NativeRlcPlanReceiptV1, NativeRlcPriorAlgorithmV1, NativeRlcPriorReceiptV1,
+    NativeRlcProjectionAlgorithmV1, NativeRlcProjectionReceiptV1, NativeRlcRankCodeV1,
+    NativeRlcRankNormalizeReceiptV1, NativeRlcRhsReceiptV1, NativeRlcRoleCapsV1, NativeRlcRoleV1,
+    NativeRlcRowProjectionAlgorithmV1, NativeRlcRowProjectionReceiptV1,
+    NativeRlcRowProjectionStatusV1, NativeRlcRowSelectionReceiptV1, NativeRlcSolvePreparationV1,
+    NativeRlcSolveReceiptV1, NativeRlcSourceReceiptV1, NativeRlcSourceV1, NativeRlcStageV1,
+    NativeRlcStateDescriptorV1, NativeRlcStatePhaseV1, NativeRlcStateV1, NativeRlcStepPlanV1,
+    NativeRlcStorageIndicatorDecisionV1, NativeRlcStorageIndicatorEvidenceV1,
+    NativeRlcStorageIndicatorInputsV1, NativeRlcStorageIndicatorPartialV1,
+    NativeRlcStorageIndicatorReceiptV1, NativeRlcStorageToleranceDescriptorV1,
+    NativeRlcStorageToleranceV1, NativeRlcVariableBdf2EnergyV1,
 };
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
