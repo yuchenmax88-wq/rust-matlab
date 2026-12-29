@@ -847,6 +847,308 @@ impl View {
     }
 }
 
+#[cfg(feature = "runtime-mixed-array-experimental")]
+fn array_native_owner(d: &Dense, p: Policy) -> VResult<(&[f64], u64)> {
+    d.shape.checked_array(p)?;
+    if d.dtype != DType::F64 || !d.finite_policy() {
+        return Err(Reject::LegacyType.into());
+    }
+    let q = dense_quote(d.shape, d.dtype, p)?;
+    let lanes = d.storage.zero_copy_f64()?;
+    let cap = cap_bytes(d)?;
+    let logical = d.shape.logical();
+    let need = times(logical, 8)?;
+    if d.quote != q
+        || lanes.len() as u64 != logical
+        || cap != need
+        || d.storage.len_bytes()? != need
+    {
+        return Err(ViewReject::Layout);
+    }
+    Ok((lanes, cap))
+}
+#[cfg(feature = "runtime-mixed-array-experimental")]
+pub(super) fn array_owned_info(d: &Dense, p: Policy) -> VResult<(&[f64], DenseBacking)> {
+    let (lanes, capacity) = array_native_owner(d, p)?;
+    Ok((
+        lanes,
+        DenseBacking {
+            capacity,
+            shape: d.shape,
+            backing_shape: d.shape,
+            offset: 0,
+            strides: canonical_strides(d.shape)?,
+        },
+    ))
+}
+#[cfg(feature = "runtime-mixed-array-experimental")]
+fn array_injective(shape: Shape, strides: [i64; 8]) -> VResult<()> {
+    // Bounded conservative mixed-radix non-overlap proof. Each active axis
+    // stride is larger than the previous accumulated absolute span.
+    let mut a = [(0u64, 0u64); 8];
+    let mut n = 0;
+    for (&d, &s) in shape.axes().iter().zip(&strides) {
+        if d > 1 {
+            let s = s.checked_abs().ok_or(ViewReject::Overflow)? as u64;
+            if s == 0 {
+                return Err(ViewReject::Layout);
+            }
+            a[n] = (s, d);
+            let mut j = n;
+            while j > 0 && a[j].0 < a[j - 1].0 {
+                a.swap(j, j - 1);
+                j -= 1;
+            }
+            n += 1;
+        }
+    }
+    let mut span = 0u64;
+    for (s, d) in a[..n].iter().copied() {
+        if s <= span {
+            return Err(ViewReject::Layout);
+        }
+        span = plus(span, times(d - 1, s)?)?;
+    }
+    Ok(())
+}
+#[cfg(feature = "runtime-mixed-array-experimental")]
+impl View {
+    pub(super) fn array_info(&self, p: Policy) -> VResult<(&[f64], DenseBacking)> {
+        // Both logical and physical raw Shape validation precede axes() calls.
+        self.shape.checked_array(p)?;
+        let (lanes, capacity) = array_native_owner(&self.backing, p)?;
+        let info = self.backing_info(p)?;
+        if info.capacity != capacity {
+            return Err(ViewReject::Layout);
+        }
+        array_injective(self.shape, self.strides)?;
+        Ok((lanes, info))
+    }
+}
+
+#[cfg(feature = "runtime-mixed-array-experimental")]
+pub(super) fn array_span_from_info(lanes: &[f64], info: DenseBacking) -> VResult<&[f64]> {
+    // Same canonical singleton-tolerant predicate as canonical_element_span,
+    // applied to an already checked native owner and one-plane descriptor.
+    let expected = canonical_strides(info.shape)?;
+    if info
+        .shape
+        .axes()
+        .iter()
+        .enumerate()
+        .any(|(i, &d)| d > 1 && info.strides[i] != expected[i])
+    {
+        return Err(ViewReject::Layout);
+    }
+    let end = plus(info.offset, info.shape.logical())?;
+    if end > info.backing_shape.logical() {
+        return Err(ViewReject::Layout);
+    }
+    lanes
+        .get(count(info.offset)?..count(end)?)
+        .ok_or(ViewReject::Layout)
+}
+#[cfg(feature = "runtime-mixed-array-experimental")]
+impl View {
+    pub(super) fn gather_native_f64(
+        &self,
+        b: ViewBudget,
+        #[cfg(test)] mut note: impl FnMut(bool),
+    ) -> VResult<Vec<f64>> {
+        dense_quote(self.shape, self.backing.dtype, b.value)?;
+        let needed = raw_bytes(self.shape, self.backing.dtype)?;
+        let old = cap_bytes(&self.backing)?;
+        admit_resident(plus(old, needed)?, b)?;
+        let native = self.backing.storage.zero_copy_f64()?;
+        let rank = self.shape.axes().len();
+        let n = count(self.shape.logical())?;
+        let mut values = reserve_dense(n)?;
+        if values.capacity() != n || needed != times(self.shape.logical(), 8)? {
+            return Err(ViewReject::Layout);
+        }
+        #[cfg(test)]
+        note(true);
+        for i in 0..self.shape.logical() {
+            let mut j = i;
+            let mut coords = [0; 8];
+            for (k, &d) in self.shape.axes().iter().enumerate() {
+                coords[k] = j % d;
+                j /= d;
+            }
+            let at = count(self.physical(&coords[..rank])?)?;
+            values.push(*native.get(at).ok_or(ViewReject::Layout)?);
+            #[cfg(test)]
+            note(false);
+        }
+        Ok(values)
+    }
+}
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NativeIndexAxis {
+    pub(crate) start: u64,
+    pub(crate) len: u64,
+    pub(crate) step: i64,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeIndexAxis {
+    pub(crate) const EMPTY: Self = Self {
+        start: 0,
+        len: 0,
+        step: 1,
+    };
+    fn valid(self, n: u64) -> bool {
+        if self.len == 0 {
+            return self == Self::EMPTY;
+        }
+        self.step != 0 && self.start < n && self.at(self.len - 1).is_some_and(|i| i < n)
+    }
+    pub(crate) fn at(self, i: u64) -> Option<u64> {
+        if i >= self.len {
+            return None;
+        }
+        let x = i128::from(self.start)
+            .checked_add(i128::from(i).checked_mul(i128::from(self.step))?)?;
+        u64::try_from(x).ok()
+    }
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NativeIndexPlan {
+    pub(crate) linear: bool,
+    pub(crate) rank: u8,
+    pub(crate) axes: [NativeIndexAxis; 8],
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeIndexPlan {
+    pub(crate) fn shape(&self, source: Shape, p: Policy) -> VResult<Shape> {
+        let count = usize::from(self.rank);
+        if count == 0
+            || count > 8
+            || self.axes[count..]
+                .iter()
+                .any(|s| *s != NativeIndexAxis::EMPTY)
+        {
+            return Err(ViewReject::Slice);
+        }
+        if self.linear {
+            if count != 1 || !self.axes[0].valid(source.logical()) {
+                return Err(ViewReject::Slice);
+            }
+            return Ok(Shape::new(&[self.axes[0].len, 1], p)?);
+        }
+        if count < 2 || count != source.axes().len() {
+            return Err(ViewReject::Slice);
+        }
+        let mut axes = [0; 8];
+        for (i, &n) in source.axes().iter().enumerate() {
+            if !self.axes[i].valid(n) {
+                return Err(ViewReject::Slice);
+            }
+            axes[i] = self.axes[i].len;
+        }
+        Ok(Shape::new(&axes[..count], p)?)
+    }
+    // None is a valid nonaffine linear selection: actual paid gather.
+    pub(crate) fn view(
+        &self,
+        source: StridedLayout,
+        backing: u64,
+        p: Policy,
+    ) -> VResult<Option<StridedLayout>> {
+        source.validate(backing)?;
+        let shape = self.shape(source.shape, p)?;
+        if shape.logical() == 0 {
+            return Ok(Some(source.derive(shape, 0, [0; 8], backing)?));
+        }
+        if !self.linear {
+            let mut out = source;
+            for (axis, sel) in self
+                .axes
+                .iter()
+                .copied()
+                .enumerate()
+                .take(self.rank as usize)
+            {
+                out = out.slice(axis, sel.start, sel.len, sel.step, p, backing)?;
+            }
+            return Ok(Some(out));
+        }
+        let sel = self.axes[0];
+        let offset = source.linear_physical(sel.start, backing)?;
+        let step = if sel.len == 1 {
+            0
+        } else {
+            let mut progression = None;
+            let mut prior = 1i128;
+            for (axis, &dim) in source.shape.axes().iter().enumerate() {
+                if dim > 1 {
+                    let stride = i128::from(source.strides[axis]);
+                    if let Some(base) = progression {
+                        if i128::from(base).checked_mul(prior) != Some(stride) {
+                            return Ok(None);
+                        }
+                    } else {
+                        progression = Some(source.strides[axis]);
+                    }
+                }
+                // Singleton prefix has product1; source.logical() is bounded u64.
+                prior = prior
+                    .checked_mul(i128::from(dim))
+                    .ok_or(ViewReject::Overflow)?;
+            }
+            let Some(step) = progression.unwrap_or(0).checked_mul(sel.step) else {
+                return Ok(None);
+            };
+            step
+        };
+        if offset == 0 && sel.len == backing && (step == 1 || sel.len == 1) {
+            return Ok(Some(StridedLayout::canonical(shape, backing)?));
+        }
+        let mut strides = [0; 8];
+        strides[0] = step;
+        Ok(Some(source.derive(shape, offset, strides, backing)?))
+    }
+}
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NativeBinaryF64 {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeBinaryF64 {
+    pub(crate) fn apply(self, a: f64, b: f64) -> f64 {
+        match self {
+            Self::Add => a + b,
+            Self::Sub => a - b,
+            Self::Mul => a * b,
+            Self::Div => a / b,
+        }
+    }
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) fn binary_broadcast_shape(a: Shape, b: Shape, p: Policy) -> VResult<Shape> {
+    let rank = a.axes().len().max(b.axes().len());
+    let mut axes = [0; 8];
+    for (i, out) in axes.iter_mut().enumerate().take(rank) {
+        let x = a.axes().get(i).copied().unwrap_or(1);
+        let y = b.axes().get(i).copied().unwrap_or(1);
+        *out = if x == y || y == 1 {
+            x
+        } else if x == 1 {
+            y
+        } else {
+            return Err(ViewReject::Broadcast);
+        };
+    }
+    Ok(Shape::new(&axes[..rank], p)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1405,306 +1707,4 @@ mod tests {
             Err(ViewReject::Value(Reject::LegacyType))
         );
     }
-}
-
-#[cfg(feature = "runtime-mixed-array-experimental")]
-fn array_native_owner(d: &Dense, p: Policy) -> VResult<(&[f64], u64)> {
-    d.shape.checked_array(p)?;
-    if d.dtype != DType::F64 || !d.finite_policy() {
-        return Err(Reject::LegacyType.into());
-    }
-    let q = dense_quote(d.shape, d.dtype, p)?;
-    let lanes = d.storage.zero_copy_f64()?;
-    let cap = cap_bytes(d)?;
-    let logical = d.shape.logical();
-    let need = times(logical, 8)?;
-    if d.quote != q
-        || lanes.len() as u64 != logical
-        || cap != need
-        || d.storage.len_bytes()? != need
-    {
-        return Err(ViewReject::Layout);
-    }
-    Ok((lanes, cap))
-}
-#[cfg(feature = "runtime-mixed-array-experimental")]
-pub(super) fn array_owned_info(d: &Dense, p: Policy) -> VResult<(&[f64], DenseBacking)> {
-    let (lanes, capacity) = array_native_owner(d, p)?;
-    Ok((
-        lanes,
-        DenseBacking {
-            capacity,
-            shape: d.shape,
-            backing_shape: d.shape,
-            offset: 0,
-            strides: canonical_strides(d.shape)?,
-        },
-    ))
-}
-#[cfg(feature = "runtime-mixed-array-experimental")]
-fn array_injective(shape: Shape, strides: [i64; 8]) -> VResult<()> {
-    // Bounded conservative mixed-radix non-overlap proof. Each active axis
-    // stride is larger than the previous accumulated absolute span.
-    let mut a = [(0u64, 0u64); 8];
-    let mut n = 0;
-    for (&d, &s) in shape.axes().iter().zip(&strides) {
-        if d > 1 {
-            let s = s.checked_abs().ok_or(ViewReject::Overflow)? as u64;
-            if s == 0 {
-                return Err(ViewReject::Layout);
-            }
-            a[n] = (s, d);
-            let mut j = n;
-            while j > 0 && a[j].0 < a[j - 1].0 {
-                a.swap(j, j - 1);
-                j -= 1;
-            }
-            n += 1;
-        }
-    }
-    let mut span = 0u64;
-    for (s, d) in a[..n].iter().copied() {
-        if s <= span {
-            return Err(ViewReject::Layout);
-        }
-        span = plus(span, times(d - 1, s)?)?;
-    }
-    Ok(())
-}
-#[cfg(feature = "runtime-mixed-array-experimental")]
-impl View {
-    pub(super) fn array_info(&self, p: Policy) -> VResult<(&[f64], DenseBacking)> {
-        // Both logical and physical raw Shape validation precede axes() calls.
-        self.shape.checked_array(p)?;
-        let (lanes, capacity) = array_native_owner(&self.backing, p)?;
-        let info = self.backing_info(p)?;
-        if info.capacity != capacity {
-            return Err(ViewReject::Layout);
-        }
-        array_injective(self.shape, self.strides)?;
-        Ok((lanes, info))
-    }
-}
-
-#[cfg(feature = "runtime-mixed-array-experimental")]
-pub(super) fn array_span_from_info(lanes: &[f64], info: DenseBacking) -> VResult<&[f64]> {
-    // Same canonical singleton-tolerant predicate as canonical_element_span,
-    // applied to an already checked native owner and one-plane descriptor.
-    let expected = canonical_strides(info.shape)?;
-    if info
-        .shape
-        .axes()
-        .iter()
-        .enumerate()
-        .any(|(i, &d)| d > 1 && info.strides[i] != expected[i])
-    {
-        return Err(ViewReject::Layout);
-    }
-    let end = plus(info.offset, info.shape.logical())?;
-    if end > info.backing_shape.logical() {
-        return Err(ViewReject::Layout);
-    }
-    lanes
-        .get(count(info.offset)?..count(end)?)
-        .ok_or(ViewReject::Layout)
-}
-#[cfg(feature = "runtime-mixed-array-experimental")]
-impl View {
-    pub(super) fn gather_native_f64(
-        &self,
-        b: ViewBudget,
-        #[cfg(test)] mut note: impl FnMut(bool),
-    ) -> VResult<Vec<f64>> {
-        dense_quote(self.shape, self.backing.dtype, b.value)?;
-        let needed = raw_bytes(self.shape, self.backing.dtype)?;
-        let old = cap_bytes(&self.backing)?;
-        admit_resident(plus(old, needed)?, b)?;
-        let native = self.backing.storage.zero_copy_f64()?;
-        let rank = self.shape.axes().len();
-        let n = count(self.shape.logical())?;
-        let mut values = reserve_dense(n)?;
-        if values.capacity() != n || needed != times(self.shape.logical(), 8)? {
-            return Err(ViewReject::Layout);
-        }
-        #[cfg(test)]
-        note(true);
-        for i in 0..self.shape.logical() {
-            let mut j = i;
-            let mut coords = [0; 8];
-            for (k, &d) in self.shape.axes().iter().enumerate() {
-                coords[k] = j % d;
-                j /= d;
-            }
-            let at = count(self.physical(&coords[..rank])?)?;
-            values.push(*native.get(at).ok_or(ViewReject::Layout)?);
-            #[cfg(test)]
-            note(false);
-        }
-        Ok(values)
-    }
-}
-
-#[cfg(feature = "runtime-scalable-value-experimental")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct NativeIndexAxis {
-    pub(crate) start: u64,
-    pub(crate) len: u64,
-    pub(crate) step: i64,
-}
-#[cfg(feature = "runtime-scalable-value-experimental")]
-impl NativeIndexAxis {
-    pub(crate) const EMPTY: Self = Self {
-        start: 0,
-        len: 0,
-        step: 1,
-    };
-    fn valid(self, n: u64) -> bool {
-        if self.len == 0 {
-            return self == Self::EMPTY;
-        }
-        self.step != 0 && self.start < n && self.at(self.len - 1).is_some_and(|i| i < n)
-    }
-    pub(crate) fn at(self, i: u64) -> Option<u64> {
-        if i >= self.len {
-            return None;
-        }
-        let x = i128::from(self.start)
-            .checked_add(i128::from(i).checked_mul(i128::from(self.step))?)?;
-        u64::try_from(x).ok()
-    }
-}
-#[cfg(feature = "runtime-scalable-value-experimental")]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct NativeIndexPlan {
-    pub(crate) linear: bool,
-    pub(crate) rank: u8,
-    pub(crate) axes: [NativeIndexAxis; 8],
-}
-#[cfg(feature = "runtime-scalable-value-experimental")]
-impl NativeIndexPlan {
-    pub(crate) fn shape(&self, source: Shape, p: Policy) -> VResult<Shape> {
-        let count = usize::from(self.rank);
-        if count == 0
-            || count > 8
-            || self.axes[count..]
-                .iter()
-                .any(|s| *s != NativeIndexAxis::EMPTY)
-        {
-            return Err(ViewReject::Slice);
-        }
-        if self.linear {
-            if count != 1 || !self.axes[0].valid(source.logical()) {
-                return Err(ViewReject::Slice);
-            }
-            return Ok(Shape::new(&[self.axes[0].len, 1], p)?);
-        }
-        if count < 2 || count != source.axes().len() {
-            return Err(ViewReject::Slice);
-        }
-        let mut axes = [0; 8];
-        for (i, &n) in source.axes().iter().enumerate() {
-            if !self.axes[i].valid(n) {
-                return Err(ViewReject::Slice);
-            }
-            axes[i] = self.axes[i].len;
-        }
-        Ok(Shape::new(&axes[..count], p)?)
-    }
-    // None is a valid nonaffine linear selection: actual paid gather.
-    pub(crate) fn view(
-        &self,
-        source: StridedLayout,
-        backing: u64,
-        p: Policy,
-    ) -> VResult<Option<StridedLayout>> {
-        source.validate(backing)?;
-        let shape = self.shape(source.shape, p)?;
-        if shape.logical() == 0 {
-            return Ok(Some(source.derive(shape, 0, [0; 8], backing)?));
-        }
-        if !self.linear {
-            let mut out = source;
-            for (axis, sel) in self
-                .axes
-                .iter()
-                .copied()
-                .enumerate()
-                .take(self.rank as usize)
-            {
-                out = out.slice(axis, sel.start, sel.len, sel.step, p, backing)?;
-            }
-            return Ok(Some(out));
-        }
-        let sel = self.axes[0];
-        let offset = source.linear_physical(sel.start, backing)?;
-        let step = if sel.len == 1 {
-            0
-        } else {
-            let mut progression = None;
-            let mut prior = 1i128;
-            for (axis, &dim) in source.shape.axes().iter().enumerate() {
-                if dim > 1 {
-                    let stride = i128::from(source.strides[axis]);
-                    if let Some(base) = progression {
-                        if i128::from(base).checked_mul(prior) != Some(stride) {
-                            return Ok(None);
-                        }
-                    } else {
-                        progression = Some(source.strides[axis]);
-                    }
-                }
-                // Singleton prefix has product1; source.logical() is bounded u64.
-                prior = prior
-                    .checked_mul(i128::from(dim))
-                    .ok_or(ViewReject::Overflow)?;
-            }
-            let Some(step) = progression.unwrap_or(0).checked_mul(sel.step) else {
-                return Ok(None);
-            };
-            step
-        };
-        if offset == 0 && sel.len == backing && (step == 1 || sel.len == 1) {
-            return Ok(Some(StridedLayout::canonical(shape, backing)?));
-        }
-        let mut strides = [0; 8];
-        strides[0] = step;
-        Ok(Some(source.derive(shape, offset, strides, backing)?))
-    }
-}
-
-#[cfg(feature = "runtime-scalable-value-experimental")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NativeBinaryF64 {
-    Add,
-    Sub,
-    Mul,
-    Div,
-}
-#[cfg(feature = "runtime-scalable-value-experimental")]
-impl NativeBinaryF64 {
-    pub(crate) fn apply(self, a: f64, b: f64) -> f64 {
-        match self {
-            Self::Add => a + b,
-            Self::Sub => a - b,
-            Self::Mul => a * b,
-            Self::Div => a / b,
-        }
-    }
-}
-#[cfg(feature = "runtime-scalable-value-experimental")]
-pub(crate) fn binary_broadcast_shape(a: Shape, b: Shape, p: Policy) -> VResult<Shape> {
-    let rank = a.axes().len().max(b.axes().len());
-    let mut axes = [0; 8];
-    for (i, out) in axes.iter_mut().enumerate().take(rank) {
-        let x = a.axes().get(i).copied().unwrap_or(1);
-        let y = b.axes().get(i).copied().unwrap_or(1);
-        *out = if x == y || y == 1 {
-            x
-        } else if x == 1 {
-            y
-        } else {
-            return Err(ViewReject::Broadcast);
-        };
-    }
-    Ok(Shape::new(&axes[..rank], p)?)
 }
