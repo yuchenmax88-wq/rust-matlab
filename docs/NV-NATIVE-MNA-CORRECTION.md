@@ -1,5 +1,9 @@
 # Native static MNA one-correction operation (N0c)
 
+**Current API (D2):** historical N0c tolerance-only argument below is superseded by `NativeMnaCorrectionPolicyV1 { damping, acceptance }`; the old signature is not available. The current public smoke has migrated. For a full undamped represented-tolerance trial, pass `damping: 1.0` and `acceptance: RepresentedTolerance(tolerance)`; see [D2](NV-NATIVE-MNA-DAMPED-TRIAL.md). Historical evidence below remains N0c scope.
+
+**当前 D2 接口：**下文 N0c 仅容差第三参数已替换为显式 `NativeMnaCorrectionPolicyV1 { damping, acceptance }`，旧签名不再可用，公开测试已迁移。原无阻尼表示容差试步请选择 `damping: 1.0` 和 `acceptance: RepresentedTolerance(tolerance)`，详见[D2](NV-NATIVE-MNA-DAMPED-TRIAL.md#中文说明)。历史证据仍为 N0c 范围。
+
 **Current extension D1a:** the same static source and F/J evaluation now include tag 6 Shockley diodes with two packed SI parameters. This N0c document describes the historical static linear correction gate, not verified nonlinear convergence. [Current API and limits](NV-NATIVE-DIODE-EVALUATION.md).
 
 **当前 D1a 扩展：**同一静态源及 F/J 评价新增 tag 6 Shockley 二极管、两项紧密 SI 参数；本 N0c 文档是原静态线性修正验收，不代表非线性收敛证明。[当前接口与范围](NV-NATIVE-DIODE-EVALUATION.md#中文说明)。

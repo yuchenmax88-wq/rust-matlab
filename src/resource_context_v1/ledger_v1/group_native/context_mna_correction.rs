@@ -20,6 +20,50 @@ pub struct NativeMnaCorrectionToleranceV1 {
     pub kcl_absolute_a: f64,
     pub branch_absolute_v: f64,
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaMeritScaleV1 {
+    pub kcl_a: f64,
+    pub branch_v: f64,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NativeMnaCorrectionAcceptanceV1 {
+    RepresentedTolerance(NativeMnaCorrectionToleranceV1),
+    StrictRepresentedDescent(NativeMnaMeritScaleV1),
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaCorrectionPolicyV1 {
+    pub damping: f64,
+    pub acceptance: NativeMnaCorrectionAcceptanceV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaDampingReceiptV1 {
+    pub owner_id: ResourceOwnerIdV1,
+    pub actual_capacity_bytes: u64,
+    pub prepaid: u128,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaMeritBoundsV1 {
+    pub old_lower_bits: [u64; 2],
+    pub old_upper_bits: [u64; 2],
+    pub new_lower_bits: [u64; 2],
+    pub new_upper_bits: [u64; 2],
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaMeritReceiptV1 {
+    pub checked_rows: u64,
+    pub bounds: NativeMnaMeritBoundsV1,
+    pub work: WorkPrepayReceiptV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaTrialAcceptanceReceiptV1 {
+    WithinRepresentedTolerance(NativeMnaCorrectionVerifyReceiptV1),
+    AcceptedForContinuation(NativeMnaMeritReceiptV1),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaMeritSideV1 {
+    Old,
+    New,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaCorrectionStageV1 {
     Entry,
@@ -31,6 +75,7 @@ pub enum NativeMnaCorrectionStageV1 {
     NormalizedCsc,
     Solve,
     OriginalAudit,
+    CandidateScale,
     CandidateAdd,
     Reevaluate,
     Verify,
@@ -63,6 +108,9 @@ pub enum NativeMnaCorrectionOperandV1 {
     NumericCoordinates,
     KclTolerance,
     BranchTolerance,
+    Damping,
+    KclMeritScale,
+    BranchMeritScale,
     Evaluation,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +120,10 @@ pub enum NativeMnaCorrectionCodeV1 {
     WrongSource,
     Shape,
     InvalidTolerance,
+    InvalidDamping,
+    InvalidMeritScale,
+    MeritNotDecreased,
+    MeritUncertain,
     InconsistentZeroRow,
     NormalizationArithmetic,
     ResidualArithmetic,
@@ -86,6 +138,7 @@ pub struct NativeMnaCorrectionPaidV1 {
     pub normalized_csc: Option<u128>,
     pub solver: Option<u128>,
     pub original_audit: Option<u128>,
+    pub candidate_scale: Option<u128>,
     pub candidate_add: Option<u128>,
     pub reevaluation: Option<u128>,
     pub verification: Option<u128>,
@@ -128,16 +181,17 @@ pub struct NativeMnaCorrectionSolverPrefixV1 {
 pub struct NativeMnaCorrectionReceiptV1 {
     pub input: NativeMnaEvaluationDescriptorV1,
     pub candidate_owner_id: ResourceOwnerIdV1,
-    pub tolerance: NativeMnaCorrectionToleranceV1,
+    pub policy: NativeMnaCorrectionPolicyV1,
     pub original_csc_prepaid: u128,
     pub negative_rhs: F64AllocationReceiptV1,
     pub normalization: NativeMnaNormalizationReceiptV1,
     pub normalized_csc_prepaid: u128,
     pub solver: GmresReceiptV1,
     pub original_audit: NativeMnaCorrectionAuditReceiptV1,
+    pub candidate_scale: Option<NativeMnaDampingReceiptV1>,
     pub candidate_add: F64AllocationReceiptV1,
     pub reevaluation: NativeMnaEvaluationReceiptV1,
-    pub verification: NativeMnaCorrectionVerifyReceiptV1,
+    pub acceptance: NativeMnaTrialAcceptanceReceiptV1,
 }
 #[derive(Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)]
@@ -216,6 +270,17 @@ pub enum NativeMnaCorrectionCauseV1 {
         error_bits: u64,
         bound_bits: Option<u64>,
         tolerance_bits: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    MeritRejected {
+        code: NativeMnaCorrectionCodeV1,
+        receipt: NativeMnaMeritReceiptV1,
+    },
+    MeritArithmetic {
+        side: NativeMnaMeritSideV1,
+        row: u64,
+        center_bits: u64,
+        error_bits: u64,
         work: WorkPrepayReceiptV1,
     },
     Normalize {
@@ -687,6 +752,15 @@ pub(crate) struct MnaCorrectionAuditObservationV1<'a> {
 type AuditObserver = Option<Box<dyn for<'a> FnMut(MnaCorrectionAuditObservationV1<'a>)>>;
 #[cfg(test)]
 thread_local! {pub(crate) static TEST_MNA_CORRECTION_AUDIT_PROBE:std::cell::RefCell<AuditObserver>=const{std::cell::RefCell::new(None)};}
+#[cfg(test)]
+pub(crate) struct MnaCorrectionCandidateObservationV1<'a> {
+    pub direction: &'a [f64],
+    pub candidate: &'a [f64],
+}
+#[cfg(test)]
+type CandidateObserver = Option<Box<dyn for<'a> FnMut(MnaCorrectionCandidateObservationV1<'a>)>>;
+#[cfg(test)]
+thread_local! {pub(crate) static TEST_MNA_CORRECTION_CANDIDATE_PROBE:std::cell::RefCell<CandidateObserver>=const{std::cell::RefCell::new(None)};}
 fn audit(
     job: &JobBudgetV1,
     a: &CanonicalCscViewV1<'_>,
@@ -891,6 +965,198 @@ fn verify(
         work,
     })
 }
+fn compare_merit_ratios(a: f64, s: f64, b: f64, t: f64) -> Option<std::cmp::Ordering> {
+    if !a.is_finite()
+        || a < 0.
+        || !b.is_finite()
+        || b < 0.
+        || !s.is_finite()
+        || s <= 0.
+        || !t.is_finite()
+        || t <= 0.
+    {
+        return None;
+    }
+    let product = |x: f64, y: f64| {
+        let (_, m, e) = crate::dyadic::parts(x);
+        let (_, n, f) = crate::dyadic::parts(y);
+        (u128::from(m) * u128::from(n), e + f)
+    };
+    let (l, le) = product(a, t);
+    let (r, re) = product(b, s);
+    if l == 0 || r == 0 {
+        return Some(l.cmp(&r));
+    }
+    let lh = 127 - l.leading_zeros();
+    let rh = 127 - r.leading_zeros();
+    Some(
+        (le + lh as usize)
+            .cmp(&(re + rh as usize))
+            .then_with(|| (l << l.leading_zeros()).cmp(&(r << r.leading_zeros()))),
+    )
+}
+fn merit_abs_interval(center: f64, error: f64) -> Option<(f64, f64)> {
+    let upper = final_bound(center, error)?.max(0.);
+    let lower = if center.abs() <= error {
+        0.
+    } else {
+        directed_add(center.abs(), -error, false)?.max(0.)
+    };
+    Some((lower, upper))
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MeritClassification {
+    AcceptedForContinuation,
+    MeritNotDecreased,
+    MeritUncertain,
+}
+fn classify_merit(
+    bounds: NativeMnaMeritBoundsV1,
+    scales: NativeMnaMeritScaleV1,
+) -> Option<MeritClassification> {
+    let s = [scales.kcl_a, scales.branch_v];
+    if s.iter().any(|v| !v.is_finite() || *v <= 0.) {
+        return None;
+    }
+    let ol = bounds.old_lower_bits.map(f64::from_bits);
+    let ou = bounds.old_upper_bits.map(f64::from_bits);
+    let nl = bounds.new_lower_bits.map(f64::from_bits);
+    let nu = bounds.new_upper_bits.map(f64::from_bits);
+    for (lo, hi) in [(ol, ou), (nl, nu)] {
+        for (a, b) in lo.into_iter().zip(hi) {
+            if !a.is_finite() || !b.is_finite() || a < 0. || a > b {
+                return None;
+            }
+        }
+    }
+    let winner = |x: [f64; 2]| -> Option<usize> {
+        Some(usize::from(
+            compare_merit_ratios(x[0], s[0], x[1], s[1])?.is_lt(),
+        ))
+    };
+    let oi = winner(ol)?;
+    let ni = winner(nu)?;
+    if compare_merit_ratios(nu[ni], s[ni], ol[oi], s[oi])?.is_lt() {
+        return Some(MeritClassification::AcceptedForContinuation);
+    }
+    let oi = winner(ou)?;
+    let ni = winner(nl)?;
+    Some(
+        if compare_merit_ratios(nl[ni], s[ni], ou[oi], s[oi])?.is_lt() {
+            MeritClassification::MeritUncertain
+        } else {
+            MeritClassification::MeritNotDecreased
+        },
+    )
+}
+fn verify_merit(
+    job: &JobBudgetV1,
+    old: &NativeMnaEvaluationV1<'_>,
+    new: &NativeMnaEvaluationV1<'_>,
+    scales: NativeMnaMeritScaleV1,
+    cancel: &AtomicBool,
+    completed: NativeMnaCorrectionPaidV1,
+) -> A<NativeMnaMeritReceiptV1> {
+    let desc = old.receipt().descriptor.source;
+    let n = desc.unknowns;
+    let floor = 32 * u128::from(n) + 128;
+    let mut m = Meter::new(job, cancel, St::Verify, floor);
+    let wrap = |stage, cause| NativeMnaCorrectionErrorV1 {
+        stage,
+        completed,
+        cause,
+    };
+    m.barrier(floor)
+        .map_err(|e| wrap(St::Verify, m.ledger(None, e)))?;
+    let mut ol = [0f64; 2];
+    let mut ou = ol;
+    let mut nl = ol;
+    let mut nu = ol;
+    let of = old.residual().as_slice();
+    let oe = old.residual_sum_error().as_slice();
+    let nf = new.residual().as_slice();
+    let ne = new.residual_sum_error().as_slice();
+    for row in 0..n as usize {
+        m.paid(row as u64, 32).map_err(|e| wrap(St::Verify, e))?;
+        check_cancel(cancel).map_err(|e| wrap(St::Verify, m.ledger(Some(row as u64), e)))?;
+        let (a, b, c, d) = (of[row], oe[row], nf[row], ne[row]);
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaCorrectionMeritRow {
+            row: row as u64,
+            old_center_bits: a.to_bits(),
+            old_error_bits: b.to_bits(),
+            new_center_bits: c.to_bits(),
+            new_error_bits: d.to_bits(),
+        });
+        let fail = |side, center: f64, error: f64| {
+            wrap(
+                St::Verify,
+                Cause::MeritArithmetic {
+                    side,
+                    row: row as u64,
+                    center_bits: center.to_bits(),
+                    error_bits: error.to_bits(),
+                    work: m.receipt(),
+                },
+            )
+        };
+        let (l, h) =
+            merit_abs_interval(a, b).ok_or_else(|| fail(NativeMnaMeritSideV1::Old, a, b))?;
+        let g = usize::from(row >= desc.nodes as usize);
+        ol[g] = ol[g].max(l);
+        ou[g] = ou[g].max(h);
+        let (l, h) =
+            merit_abs_interval(c, d).ok_or_else(|| fail(NativeMnaMeritSideV1::New, c, d))?;
+        nl[g] = nl[g].max(l);
+        nu[g] = nu[g].max(h);
+    }
+    m.pay(None, 128)
+        .map_err(|e| wrap(St::Verify, m.ledger(None, e)))?;
+    check_cancel(cancel).map_err(|e| wrap(St::Verify, m.ledger(None, e)))?;
+    let bounds = NativeMnaMeritBoundsV1 {
+        old_lower_bits: ol.map(f64::to_bits),
+        old_upper_bits: ou.map(f64::to_bits),
+        new_lower_bits: nl.map(f64::to_bits),
+        new_upper_bits: nu.map(f64::to_bits),
+    };
+    let classification = classify_merit(bounds, scales).ok_or_else(|| {
+        wrap(
+            St::Verify,
+            input(Op::Evaluation, Code::Invariant, None, None, None),
+        )
+    })?;
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaCorrectionBeforeVerifySeal);
+    let work = m.seal().map_err(|e| wrap(St::Seal, m.ledger(None, e)))?;
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaCorrectionAfterVerifySeal);
+    let receipt = NativeMnaMeritReceiptV1 {
+        checked_rows: n,
+        bounds,
+        work,
+    };
+    match classification {
+        MeritClassification::AcceptedForContinuation => Ok(receipt),
+        MeritClassification::MeritNotDecreased | MeritClassification::MeritUncertain => {
+            Err(NativeMnaCorrectionErrorV1 {
+                stage: St::Verify,
+                completed: NativeMnaCorrectionPaidV1 {
+                    verification: Some(work.prepaid),
+                    ..completed
+                },
+                cause: Cause::MeritRejected {
+                    code: if classification == MeritClassification::MeritNotDecreased {
+                        Code::MeritNotDecreased
+                    } else {
+                        Code::MeritUncertain
+                    },
+                    receipt,
+                },
+            })
+        }
+    }
+}
+
 struct SolvedReceiptPrefix {
     original_csc_prepaid: u128,
     negative_rhs: F64AllocationReceiptV1,
@@ -911,10 +1177,23 @@ impl SolvedReceiptPrefix {
             ..NativeMnaCorrectionPaidV1::default()
         }
     }
-    fn paid_after_add(&self, add: &F64AllocationReceiptV1) -> NativeMnaCorrectionPaidV1 {
+    fn paid_after_scale(
+        &self,
+        scale: Option<NativeMnaDampingReceiptV1>,
+    ) -> NativeMnaCorrectionPaidV1 {
+        NativeMnaCorrectionPaidV1 {
+            candidate_scale: scale.map(|r| r.prepaid),
+            ..self.paid()
+        }
+    }
+    fn paid_after_add(
+        &self,
+        scale: Option<NativeMnaDampingReceiptV1>,
+        add: &F64AllocationReceiptV1,
+    ) -> NativeMnaCorrectionPaidV1 {
         NativeMnaCorrectionPaidV1 {
             candidate_add: Some(add.work_credits),
-            ..self.paid()
+            ..self.paid_after_scale(scale)
         }
     }
 }
@@ -927,7 +1206,7 @@ impl JobBudgetV1 {
         &'j self,
         evaluation: &NativeMnaEvaluationV1<'j>,
         policy: GmresPolicyV1,
-        tolerance: NativeMnaCorrectionToleranceV1,
+        trial_policy: &NativeMnaCorrectionPolicyV1,
         cancel: &AtomicBool,
     ) -> A<(PinnedF64V1<'j>, SolvedReceiptPrefix)> {
         let mut completed = NativeMnaCorrectionPaidV1::default();
@@ -1013,20 +1292,37 @@ impl JobBudgetV1 {
                 input(Op::Evaluation, Code::WrongSource, None, None, None)
             ));
         }
-        for (op, value) in [
-            (Op::KclTolerance, tolerance.kcl_absolute_a),
-            (Op::BranchTolerance, tolerance.branch_absolute_v),
-        ] {
-            if !value.is_finite() || value < 0. {
+        if !(trial_policy.damping > 0. && trial_policy.damping <= 1.) {
+            return Err(wrap!(
+                St::Validate,
+                input(
+                    Op::Damping,
+                    Code::InvalidDamping,
+                    Some(trial_policy.damping.to_bits()),
+                    None,
+                    None
+                )
+            ));
+        }
+        let (operands, values, strict, code) = match trial_policy.acceptance {
+            NativeMnaCorrectionAcceptanceV1::RepresentedTolerance(t) => (
+                [Op::KclTolerance, Op::BranchTolerance],
+                [t.kcl_absolute_a, t.branch_absolute_v],
+                false,
+                Code::InvalidTolerance,
+            ),
+            NativeMnaCorrectionAcceptanceV1::StrictRepresentedDescent(t) => (
+                [Op::KclMeritScale, Op::BranchMeritScale],
+                [t.kcl_a, t.branch_v],
+                true,
+                Code::InvalidMeritScale,
+            ),
+        };
+        for (op, value) in operands.into_iter().zip(values) {
+            if !value.is_finite() || value < 0. || (strict && value == 0.) {
                 return Err(wrap!(
                     St::Validate,
-                    input(
-                        op,
-                        Code::InvalidTolerance,
-                        Some(value.to_bits()),
-                        None,
-                        None
-                    )
+                    input(op, code, Some(value.to_bits()), None, None)
                 ));
             }
         }
@@ -1130,19 +1426,42 @@ impl JobBudgetV1 {
         &'j self,
         evaluation: &NativeMnaEvaluationV1<'j>,
         policy: GmresPolicyV1,
-        tolerance: NativeMnaCorrectionToleranceV1,
+        trial_policy: NativeMnaCorrectionPolicyV1,
         cancel: &AtomicBool,
     ) -> A<(PinnedF64V1<'j>, NativeMnaCorrectionReceiptV1)> {
         let (delta, prefix) =
-            self.correct_mna_solve_prefix(evaluation, policy, tolerance, cancel)?;
+            self.correct_mna_solve_prefix(evaluation, policy, &trial_policy, cancel)?;
+        let (direction, candidate_scale) = if trial_policy.damping == 1. {
+            (delta, None)
+        } else {
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaCorrectionBeforeCandidateScale {
+                damping_bits: trial_policy.damping.to_bits(),
+                delta_owner_id: delta.owner_id(),
+            });
+            let (direction, scale) = self
+                .scale_f64(&delta, trial_policy.damping, cancel)
+                .map_err(|e| NativeMnaCorrectionErrorV1 {
+                    stage: St::CandidateScale,
+                    completed: prefix.paid(),
+                    cause: Cause::F64(e),
+                })?;
+            let receipt = NativeMnaDampingReceiptV1 {
+                owner_id: scale.owner,
+                actual_capacity_bytes: scale.actual_capacity_bytes,
+                prepaid: scale.work_credits,
+            };
+            drop(delta);
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaCorrectionAfterCandidateScale { receipt });
+            (direction, Some(receipt))
+        };
         let n = evaluation.iterate().len();
-        // Only borrowed fixed receipt fields are needed to construct an
-        // actual partial summary if the rank-one addition refuses.
         macro_rules! wrap {
             ($stage:expr,$cause:expr) => {
                 NativeMnaCorrectionErrorV1 {
                     stage: $stage,
-                    completed: prefix.paid(),
+                    completed: prefix.paid_after_scale(candidate_scale),
                     cause: $cause,
                 }
             };
@@ -1159,27 +1478,39 @@ impl JobBudgetV1 {
                 input(Op::Iterate, Code::Shape, None, None, None)
             )
         })?;
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaCorrectionBeforeCandidateAdd {
+            damping_bits: trial_policy.damping.to_bits(),
+            direction_owner_id: direction.owner_id(),
+        });
         let (candidate, candidate_add) = self
             .binary_strided_f64(
                 evaluation.iterate(),
                 layout,
-                &delta,
+                &direction,
                 layout,
                 NativeBinaryF64::Add,
                 cancel,
             )
             .map_err(|e| wrap!(St::CandidateAdd, Cause::F64(e)))?;
-        drop(delta);
+        #[cfg(test)]
+        TEST_MNA_CORRECTION_CANDIDATE_PROBE.with(|p| {
+            if let Some(probe) = p.borrow_mut().as_mut() {
+                probe(MnaCorrectionCandidateObservationV1 {
+                    direction: direction.as_slice(),
+                    candidate: candidate.as_slice(),
+                });
+            }
+        });
+        drop(direction);
         let (reevaluation, verification) = {
-            // No full paid-summary copy lives during the numeric evaluator.
-            // Its terminal error is converted only after that call returns.
             let evaluated =
                 match self.evaluate_native_mna_v1(evaluation.structure(), &candidate, cancel) {
                     Ok(value) => value,
                     Err(e) => {
                         return Err(NativeMnaCorrectionErrorV1 {
                             stage: St::Reevaluate,
-                            completed: prefix.paid_after_add(&candidate_add),
+                            completed: prefix.paid_after_add(candidate_scale, &candidate_add),
                             cause: Cause::Evaluation(e),
                         });
                     }
@@ -1187,28 +1518,36 @@ impl JobBudgetV1 {
             let re = evaluated.receipt();
             let completed = NativeMnaCorrectionPaidV1 {
                 reevaluation: Some(re.work.prepaid),
-                ..prefix.paid_after_add(&candidate_add)
+                ..prefix.paid_after_add(candidate_scale, &candidate_add)
             };
-            let verification = verify(self, &evaluated, tolerance, cancel, completed)?;
+            let verification = match trial_policy.acceptance {
+                NativeMnaCorrectionAcceptanceV1::RepresentedTolerance(t) => {
+                    NativeMnaTrialAcceptanceReceiptV1::WithinRepresentedTolerance(verify(
+                        self, &evaluated, t, cancel, completed,
+                    )?)
+                }
+                NativeMnaCorrectionAcceptanceV1::StrictRepresentedDescent(t) => {
+                    NativeMnaTrialAcceptanceReceiptV1::AcceptedForContinuation(verify_merit(
+                        self, evaluation, &evaluated, t, cancel, completed,
+                    )?)
+                }
+            };
             (re, verification)
         };
-        // After the actual final verification seal only infallible moves and
-        // cleanup remain. There is no additional fake outer commit/charge.
         let receipt = NativeMnaCorrectionReceiptV1 {
-            // Same immutable authenticated descriptor; no duplicate copy
-            // was retained through the independent N0b evaluator.
             input: evaluation.receipt().descriptor,
             candidate_owner_id: candidate.owner_id(),
-            tolerance,
+            policy: trial_policy,
             original_csc_prepaid: prefix.original_csc_prepaid,
             negative_rhs: prefix.negative_rhs,
             normalization: prefix.normalization,
             normalized_csc_prepaid: prefix.normalized_csc_prepaid,
             solver: prefix.solver,
             original_audit: prefix.original_audit,
+            candidate_scale,
             candidate_add,
             reevaluation,
-            verification,
+            acceptance: verification,
         };
         Ok((candidate, receipt))
     }
@@ -1228,7 +1567,8 @@ const fn max4(a: [usize; 4]) -> usize {
 }
 const OUTER: usize = size_of::<&NativeMnaEvaluationV1>()
     + size_of::<NativeMnaEvaluationDescriptorV1>()
-    + size_of::<NativeMnaCorrectionToleranceV1>()
+    + size_of::<&NativeMnaCorrectionPolicyV1>()
+    + size_of::<NativeMnaCorrectionPolicyV1>()
     + size_of::<NativeMnaCorrectionPaidV1>()
     + size_of::<GmresPolicyV1>()
     + size_of::<&JobBudgetV1>()
@@ -1374,7 +1714,10 @@ const AFTER_SOLVE: usize =
 const VERIFY_ACTIVE: usize = AFTER_SOLVE
     + size_of::<NativeMnaEvaluationV1>()
     + size_of::<NativeMnaEvaluationReceiptV1>()
-    + size_of::<NativeMnaCorrectionVerifyReceiptV1>()
+    + size_of::<NativeMnaTrialAcceptanceReceiptV1>()
+    + size_of::<Option<NativeMnaDampingReceiptV1>>()
+    + size_of::<[f64; 12]>()
+    + size_of::<[u128; 4]>()
     + size_of::<Meter>()
     + size_of::<[usize; 32]>()
     + size_of::<ContextInner>()
@@ -1384,7 +1727,8 @@ const VERIFY_ACTIVE: usize = AFTER_SOLVE
 const REEVALUATION_OUTER: usize = size_of::<SolvedReceiptPrefix>()
     + size_of::<F64AllocationReceiptV1>()
     + size_of::<PinnedF64V1>()
-    + size_of::<NativeMnaCorrectionToleranceV1>()
+    + size_of::<NativeMnaCorrectionPolicyV1>()
+    + size_of::<Option<NativeMnaDampingReceiptV1>>()
     + size_of::<&NativeMnaEvaluationV1>()
     + size_of::<&JobBudgetV1>()
     + size_of::<&AtomicBool>();
@@ -1424,10 +1768,20 @@ pub const MNA_CORRECTION_METADATA_ROLES_V1: [usize; 8] = [
         TRIAL_TERMINAL,
         max_role(DOMAIN_TERMINAL_INPUT, DOMAIN_TERMINAL_DROP),
     ),
-    AFTER_SOLVE
-        + super::super::F64_BINARY_ROLE_BYTES_V1
-        + 2 * size_of::<StridedLayout>()
-        + size_of::<Shape>(),
+    max_role(
+        size_of::<SolvedReceiptPrefix>()
+            + size_of::<PinnedF64V1>()
+            + size_of::<NativeMnaCorrectionPolicyV1>()
+            + size_of::<&NativeMnaEvaluationV1>()
+            + size_of::<&JobBudgetV1>()
+            + size_of::<&AtomicBool>()
+            + super::super::F64_NATIVE_ROLE_BYTES_V1,
+        AFTER_SOLVE
+            + size_of::<Option<NativeMnaDampingReceiptV1>>()
+            + super::super::F64_BINARY_ROLE_BYTES_V1
+            + 2 * size_of::<StridedLayout>()
+            + size_of::<Shape>(),
+    ),
     max_role(
         REEVALUATION_OUTER + max4(MNA_EVALUATION_METADATA_ROLES_V1),
         REEVALUATION_OUTER
@@ -1512,7 +1866,15 @@ mod tests {
         // fourth Arnoldi vector in dimension three. A rounded nonzero vector
         // must not be accepted when it fails the basis orthogonality check.
         let error = job
-            .correct_native_mna_once_v1(&evaluation, policy, tolerance, &cancel)
+            .correct_native_mna_once_v1(
+                &evaluation,
+                policy,
+                NativeMnaCorrectionPolicyV1 {
+                    damping: 1.,
+                    acceptance: NativeMnaCorrectionAcceptanceV1::RepresentedTolerance(tolerance),
+                },
+                &cancel,
+            )
             .err()
             .expect("zero breakdown policy must refuse rounded nonorthogonal basis");
         assert_eq!(error.stage, NativeMnaCorrectionStageV1::Solve);
@@ -1547,20 +1909,66 @@ mod tests {
             pivot_tolerance: 1e-14,
         };
         let (candidate, receipt) = job
-            .correct_native_mna_once_v1(&evaluation, policy, tolerance, &cancel)
+            .correct_native_mna_once_v1(
+                &evaluation,
+                policy,
+                NativeMnaCorrectionPolicyV1 {
+                    damping: 1.,
+                    acceptance: NativeMnaCorrectionAcceptanceV1::RepresentedTolerance(tolerance),
+                },
+                &cancel,
+            )
             .unwrap();
         for (&actual, want) in candidate.as_slice().iter().zip([2., 0.5, -0.75]) {
             assert!((actual - want).abs() < 1e-12);
         }
         assert_eq!(receipt.candidate_owner_id, candidate.owner_id());
         assert_eq!(receipt.original_audit.checked_rows, 3);
-        assert!(
-            f64::from_bits(receipt.verification.max_kcl_upper_bits) <= tolerance.kcl_absolute_a
-        );
-        assert!(
-            f64::from_bits(receipt.verification.max_branch_upper_bits)
-                <= tolerance.branch_absolute_v
-        );
+        assert_eq!(receipt.candidate_scale, None);
+        let NativeMnaTrialAcceptanceReceiptV1::WithinRepresentedTolerance(verification) =
+            receipt.acceptance
+        else {
+            panic!("wrong acceptance")
+        };
+        assert!(f64::from_bits(verification.max_kcl_upper_bits) <= tolerance.kcl_absolute_a);
+        assert!(f64::from_bits(verification.max_branch_upper_bits) <= tolerance.branch_absolute_v);
+        assert_eq!(x.as_slice(), &[1., 1., 0.125]);
+        drop(candidate);
+        // Separate explicit half-damped trial against the same actual model.
+        TEST_MNA_CORRECTION_CANDIDATE_PROBE.with(|p| {
+            *p.borrow_mut() = Some(Box::new(|o| {
+                assert_eq!(o.direction.len(), 3);
+                assert_eq!(o.candidate.len(), 3);
+                assert!(o.direction.iter().chain(o.candidate).all(|v| v.is_finite()));
+            }))
+        });
+        let (candidate, receipt) = job
+            .correct_native_mna_once_v1(
+                &evaluation,
+                policy,
+                NativeMnaCorrectionPolicyV1 {
+                    damping: 0.5,
+                    acceptance: NativeMnaCorrectionAcceptanceV1::StrictRepresentedDescent(
+                        NativeMnaMeritScaleV1 {
+                            kcl_a: 1.,
+                            branch_v: 1.,
+                        },
+                    ),
+                },
+                &cancel,
+            )
+            .unwrap();
+        TEST_MNA_CORRECTION_CANDIDATE_PROBE.with(|p| *p.borrow_mut() = None);
+        let compact = receipt.candidate_scale.unwrap();
+        assert_eq!(compact.prepaid, 12);
+        let NativeMnaTrialAcceptanceReceiptV1::AcceptedForContinuation(merit) = receipt.acceptance
+        else {
+            panic!("wrong acceptance")
+        };
+        assert_eq!(merit.work.authorized, 224);
+        for (&actual, want) in candidate.as_slice().iter().zip([1.5, 0.75, -0.3125]) {
+            assert!((actual - want).abs() < 1e-12);
+        }
         assert_eq!(x.as_slice(), &[1., 1., 0.125]);
         drop(candidate);
         assert_eq!(

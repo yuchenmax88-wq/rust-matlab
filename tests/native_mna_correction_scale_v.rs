@@ -102,7 +102,17 @@ fn independent_n0c_100k_diagonal_correction_v() {
         kcl_absolute_a: 0.,
         branch_absolute_v: 0.,
     };
-    let (candidate, r) = j.correct_native_mna_once_v1(&ev, policy, tol, &NO).unwrap();
+    let (candidate, r) = j
+        .correct_native_mna_once_v1(
+            &ev,
+            policy,
+            NativeMnaCorrectionPolicyV1 {
+                damping: 1.,
+                acceptance: NativeMnaCorrectionAcceptanceV1::RepresentedTolerance(tol),
+            },
+            &NO,
+        )
+        .unwrap();
     assert_eq!(r.input, er.descriptor);
     assert_eq!(r.candidate_owner_id, candidate.owner_id());
     assert_eq!(r.reevaluation.descriptor.x_owner_id, candidate.owner_id());
@@ -111,9 +121,14 @@ fn independent_n0c_100k_diagonal_correction_v() {
     assert_eq!(r.solver.progress.rhs_norm_bits, Some(512f64.to_bits()));
     assert_eq!(r.solver.progress.residual_norm_bits, Some(0));
     assert_eq!(r.original_audit.checked_rows, N);
-    assert_eq!(r.verification.checked_rows, N);
-    assert_eq!(r.verification.max_kcl_upper_bits, 0);
-    assert_eq!(r.verification.max_branch_upper_bits, 0);
+    assert_eq!(r.candidate_scale, None);
+    let NativeMnaTrialAcceptanceReceiptV1::WithinRepresentedTolerance(verification) = r.acceptance
+    else {
+        panic!("wrong acceptance")
+    };
+    assert_eq!(verification.checked_rows, N);
+    assert_eq!(verification.max_kcl_upper_bits, 0);
+    assert_eq!(verification.max_branch_upper_bits, 0);
     for i in 0..N {
         assert_eq!(
             candidate.as_slice()[i as usize].to_bits(),

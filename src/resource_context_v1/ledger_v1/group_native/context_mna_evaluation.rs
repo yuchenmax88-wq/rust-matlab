@@ -939,19 +939,82 @@ pub const MNA_EVALUATION_METADATA_ROLES_V1: [usize; 4] = [
         }
         + size_of::<[&mut [Stamp]; 2]>()
         + size_of::<[usize; 32]>(),
-    EVAL_COMMON
-        + 5 * size_of::<PendingCommitMember>()
-        + 5 * size_of::<CommitKeyRecord>()
-        + 5 * size_of::<RoleRecord>()
-        + size_of::<ResolvedResourcePolicyV1>()
-        + 2 * size_of::<JobEntry>()
-        + 5 * size_of::<ReservationEntry>()
-        + 5 * size_of::<OwnerEntry>()
-        + 5 * size_of::<PinEntry>()
-        + size_of::<MutexGuard<'static, LedgerState>>()
-        + size_of::<NativeMnaEvaluationV1>()
-        + size_of::<NativeMnaEvaluationReceiptV1>()
-        + size_of::<[usize; 32]>(),
+    {
+        // Actual group commit and returned result are disjoint phases.
+        let commit = EVAL_COMMON
+            + 5 * size_of::<PendingCommitMember>()
+            + 5 * size_of::<CommitKeyRecord>()
+            + 5 * size_of::<RoleRecord>()
+            + size_of::<ResolvedResourcePolicyV1>()
+            + 2 * size_of::<JobEntry>()
+            + 5 * size_of::<ReservationEntry>()
+            + 5 * size_of::<OwnerEntry>()
+            + 5 * size_of::<PinEntry>()
+            + size_of::<MutexGuard<'static, LedgerState>>()
+            + size_of::<[ResourceOwnerIdV1; 5]>()
+            + size_of::<[&mut OwnerInner<f64>; 3]>()
+            + size_of::<[&mut OwnerInner<u64>; 2]>()
+            + size_of::<[usize; 32]>();
+        let returned = EVAL_COMMON
+            + size_of::<NativeMnaEvaluationV1>()
+            + size_of::<NativeMnaEvaluationDescriptorV1>()
+            + size_of::<Coordinates>()
+            + size_of::<[Key; 5]>()
+            + size_of::<[ResourceOwnerIdV1; 5]>()
+            + size_of::<[usize; 24]>();
+        // Drop takes one typed raw buffer/pending Arc outside the lock,
+        // then release_roles validates the actual seven-key array. Its
+        // record and job/scalar passes are sequential; no seven copied
+        // ReservationEntry records are ever alive in that traversal.
+        let raw_holder = {
+            let s = size_of::<Option<NativeBuffer<Stamp>>>();
+            let f = size_of::<Option<NativeBuffer<f64>>>();
+            let u = size_of::<Option<NativeBuffer<u64>>>();
+            let m = if s > f { s } else { f };
+            if m > u { m } else { u }
+        };
+        let pending_holder = {
+            let f = size_of::<Option<Arc<OwnerInner<f64>>>>();
+            let u = size_of::<Option<Arc<OwnerInner<u64>>>>();
+            let s = size_of::<Option<Arc<OwnerInner<Stamp>>>>();
+            let m = if f > u { f } else { u };
+            if m > s { m } else { s }
+        };
+        let raw_drop = size_of::<RoleOp>() + raw_holder + pending_holder + size_of::<[usize; 8]>();
+        let record_pass = size_of::<RoleRecord>()
+            + size_of::<ReservationEntry>()
+            + size_of::<RoleSpec>()
+            + size_of::<&OwnerEntry>()
+            + size_of::<&PinEntry>()
+            + size_of::<[usize; 12]>();
+        let job_pass = size_of::<JobEntry>()
+            + size_of::<&mut JobEntry>()
+            + size_of::<[u64; 6]>()
+            + size_of::<[usize; 4]>();
+        let release_pass = {
+            let pass = if record_pass > job_pass {
+                record_pass
+            } else {
+                job_pass
+            };
+            if pass > size_of::<E>() {
+                pass
+            } else {
+                size_of::<E>()
+            }
+        };
+        let release_roles = size_of::<MutexGuard<'static, LedgerState>>()
+            + size_of::<[Option<(Key, Key)>; 7]>()
+            + release_pass;
+        let rollback = EVAL_COMMON
+            + if raw_drop > release_roles {
+                raw_drop
+            } else {
+                release_roles
+            };
+        let m = if commit > returned { commit } else { returned };
+        if m > rollback { m } else { rollback }
+    },
 ];
 const _: () = {
     let r = MNA_EVALUATION_METADATA_ROLES_V1;
