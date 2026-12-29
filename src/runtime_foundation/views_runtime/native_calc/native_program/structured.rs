@@ -19,7 +19,23 @@ impl Scalar {
         u128::from(matches!(self, Self::Named(..)))
     }
 }
+type NameSpan = (String, Span);
+struct CallSite {
+    target: NameSpan,
+    callee: NameSpan,
+    args: Vec<NameSpan>,
+    rhs: Span,
+    span: Span,
+}
+struct Definition {
+    name: NameSpan,
+    result: NameSpan,
+    formals: Vec<NameSpan>,
+    body: Vec<Ast>,
+    span: Span,
+}
 enum Ast {
+    Call(CallSite),
     Region(Vec<(Stmt, Span)>),
     If {
         left: Scalar,
@@ -116,6 +132,70 @@ impl ControlParser<'_> {
         self.p.next()?;
         Ok(v)
     }
+    fn header_name(&mut self) -> R<NameSpan> {
+        let at = self.at();
+        let t = self.p.peek().ok_or_else(|| err("R_FUNCTION_SYNTAX", at))?;
+        let Tok::Name(n) = &t.kind else {
+            return Err(err("R_FUNCTION_SYNTAX", at));
+        };
+        if !crate::identifier(n) || RESERVED.contains(&n.as_str()) {
+            return Err(err("R_FUNCTION_NAME", at));
+        }
+        let n = n.clone();
+        self.p.next()?;
+        Ok((n, at))
+    }
+    fn program(&mut self) -> R<(Vec<Definition>, Vec<Ast>)> {
+        let mut defs: Vec<Definition> = Vec::new();
+        self.skip();
+        while self.keyword("function") {
+            let start = self.at();
+            if self.statements >= 512 {
+                return Err(err("R_STATEMENT_LIMIT", start));
+            }
+            self.statements += 1;
+            self.p.next()?;
+            let result = self.header_name()?;
+            self.punctuation(&Tok::Eq, "R_FUNCTION_SYNTAX")?;
+            let name = self.header_name()?;
+            if defs.iter().any(|d| d.name.0 == name.0) {
+                return Err(err("R_FUNCTION_NAME", name.1));
+            }
+            self.punctuation(&Tok::LP, "R_FUNCTION_SYNTAX")?;
+            let mut formals: Vec<NameSpan> = Vec::new();
+            loop {
+                let f = self.header_name()?;
+                if f.0 == result.0 || formals.iter().any(|n| n.0 == f.0) {
+                    return Err(err("R_FUNCTION_NAME", f.1));
+                }
+                if formals.len() == 8 {
+                    return Err(err("R_FUNCTION_ARITY", f.1));
+                }
+                formals.push(f);
+                if self.p.eat(&Tok::Comma).is_none() {
+                    break;
+                }
+            }
+            self.punctuation(&Tok::RP, "R_FUNCTION_SYNTAX")?;
+            self.sep()?;
+            let body = self.block(0, Some("end"))?;
+            let end = self.take_keyword("end")?;
+            if self.p.peek().is_some() {
+                self.sep()?;
+            }
+            defs.push(Definition {
+                name,
+                result,
+                formals,
+                body,
+                span: Span {
+                    start: start.start,
+                    end: end.end,
+                },
+            });
+        }
+        Ok((defs, self.block(0, None)?))
+    }
     fn block(&mut self, depth: usize, stop: Option<&str>) -> R<Vec<Ast>> {
         let mut nodes = Vec::new();
         let mut region = Vec::new();
@@ -199,16 +279,62 @@ impl ControlParser<'_> {
                         return Err(err("R_CONTROL_SYNTAX", *span));
                     }
                     if RESERVED.contains(&n.as_str()) {
-                        return Err(err("R_CONTROL_UNSUPPORTED", *span));
+                        return Err(err(
+                            if n == "function" {
+                                "R_FUNCTION_SYNTAX"
+                            } else {
+                                "R_CONTROL_UNSUPPORTED"
+                            },
+                            *span,
+                        ));
                     }
                 }
                 let (stmt, target) = self.p.assignment()?;
-                if let ExprKind::Apply(name, _) = &stmt.expr.kind
+                if let ExprKind::Apply(name, args) = &stmt.expr.kind
                     && name == "call"
                 {
-                    return Err(err("R_CONTROL_UNSUPPORTED", stmt.expr.span));
+                    if args.len() < 2 {
+                        return Err(err("R_FUNCTION_CALL", stmt.expr.span));
+                    }
+                    let mut names = Vec::with_capacity(args.len());
+                    for a in args {
+                        let at = match a {
+                            Arg::All(s) | Arg::End(s) => *s,
+                            Arg::Expr(e) => e.span,
+                        };
+                        let Arg::Expr(Expr {
+                            kind: ExprKind::Name(n),
+                            ..
+                        }) = a
+                        else {
+                            return Err(err("R_FUNCTION_CALL", at));
+                        };
+                        if !crate::identifier(n) || RESERVED.contains(&n.as_str()) {
+                            return Err(err("R_FUNCTION_CALL", at));
+                        }
+                        names.push((n.clone(), at));
+                    }
+                    if !region.is_empty() {
+                        nodes.push(Ast::Region(std::mem::take(&mut region)));
+                    }
+                    let callee = names.remove(0);
+                    let rhs = stmt.expr.span;
+                    nodes.push(Ast::Call(CallSite {
+                        target: (stmt.name, target),
+                        callee,
+                        args: names,
+                        rhs,
+                        span: Span {
+                            start: target.start,
+                            end: rhs.end,
+                        },
+                    }));
+                } else {
+                    if let Some(at) = nested_call(&stmt.expr) {
+                        return Err(err("R_FUNCTION_CALL", at));
+                    }
+                    region.push((stmt, target));
                 }
-                region.push((stmt, target));
             }
             // Delimiters before stopping keywords are mandatory. Only top EOF
             // may omit the final separator.
@@ -234,15 +360,26 @@ impl ControlParser<'_> {
     }
 }
 
+fn nested_call(e: &Expr) -> Option<Span> {
+    if let ExprKind::Apply(n, args) = &e.kind {
+        if n == "call" {
+            return Some(e.span);
+        }
+        return args.iter().find_map(|a| match a {
+            Arg::Expr(e) => nested_call(e),
+            _ => None,
+        });
+    }
+    None
+}
 pub(super) fn structured_tokens(tokens: &[Token]) -> bool {
     let mut start = true;
     for (i, t) in tokens.iter().enumerate() {
         if start && matches!(&t.kind,Tok::Name(n) if RESERVED.contains(&n.as_str())) {
             return true;
         }
-        if matches!(t.kind, Tok::Eq)
-            && matches!(tokens.get(i+1).map(|t|&t.kind),Some(Tok::Name(n)) if n=="call")
-            && matches!(tokens.get(i + 2).map(|t| &t.kind), Some(Tok::LP))
+        if matches!(&t.kind, Tok::Name(n) if n=="call")
+            && matches!(tokens.get(i + 1).map(|t| &t.kind), Some(Tok::LP))
         {
             return true;
         }
@@ -251,6 +388,143 @@ pub(super) fn structured_tokens(tokens: &[Token]) -> bool {
     false
 }
 
+// All graph edges are collected once; lexical DFS does not expand a DAG.
+type CallEdge = (String, Span, Span, usize, bool);
+type FunctionGraph = (BTreeMap<String, usize>, Vec<bool>, Vec<usize>);
+fn edges(ast: &[Ast], possible: bool, out: &mut Vec<CallEdge>) {
+    for n in ast {
+        match n {
+            Ast::Call(c) => out.push((
+                c.callee.0.clone(),
+                c.callee.1,
+                c.rhs,
+                c.args.len(),
+                possible,
+            )),
+            Ast::If { yes, no, .. } => {
+                edges(yes, possible, out);
+                edges(no, possible, out);
+            }
+            Ast::Repeat { max, body, .. } => edges(body, possible && *max != 0, out),
+            Ast::Region(_) => {}
+        }
+    }
+}
+fn function_graph(defs: &[Definition], top: &[Ast]) -> O<FunctionGraph> {
+    let ids: BTreeMap<_, _> = defs
+        .iter()
+        .enumerate()
+        .map(|(i, d)| (d.name.0.clone(), i))
+        .collect();
+    let mut lists: Vec<Vec<CallEdge>> = Vec::with_capacity(defs.len() + 1);
+    for d in defs {
+        let mut e = Vec::new();
+        edges(&d.body, true, &mut e);
+        lists.push(e);
+    }
+    let mut e = Vec::new();
+    edges(top, true, &mut e);
+    lists.push(e);
+    for (n, at, rhs, arity, _) in lists.iter().flatten() {
+        let id = *ids
+            .get(n)
+            .ok_or_else(|| ctl_error("R_FUNCTION_UNDEFINED", *at))?;
+        if *arity != defs[id].formals.len() {
+            return Err(ctl_error("R_FUNCTION_ARITY", *rhs));
+        }
+    }
+    let mut state = vec![0u8; defs.len()];
+    let mut order = Vec::new();
+    for i in 0..defs.len() {
+        if state[i] != 0 {
+            continue;
+        }
+        state[i] = 1;
+        let mut stack = vec![(i, 0usize)];
+        while let Some((id, next)) = stack.last_mut() {
+            if let Some((n, at, ..)) = lists[*id].get(*next) {
+                *next += 1;
+                let child = ids[n];
+                if state[child] == 1 {
+                    return Err(ctl_error("R_FUNCTION_RECURSION", *at));
+                }
+                if state[child] == 0 {
+                    state[child] = 1;
+                    stack.push((child, 0));
+                }
+            } else {
+                state[*id] = 2;
+                order.push(*id);
+                stack.pop();
+            }
+        }
+    }
+    let mut reachable = vec![false; defs.len()];
+    let mut live = reachable.clone();
+    for (n, _, _, _, p) in &lists[defs.len()] {
+        reachable[ids[n]] = true;
+        live[ids[n]] |= *p;
+    }
+    for &i in order.iter().rev() {
+        let (r, l) = (reachable[i], live[i]);
+        for (n, _, _, _, p) in &lists[i] {
+            let child = ids[n];
+            reachable[child] |= r;
+            live[child] |= l && *p;
+        }
+    }
+    for (i, d) in defs.iter().enumerate() {
+        if !reachable[i] {
+            return Err(ctl_error("R_FUNCTION_UNUSED", d.name.1));
+        }
+    }
+    // Bound the recursive compiler's lexical stack without expanding the DAG.
+    // Determine the first intrinsic crossing in the same source traversal.
+    let mut depths = vec![Ok(0usize); defs.len()];
+    fn depth(
+        ast: &[Ast],
+        ids: &BTreeMap<String, usize>,
+        done: &[Result<usize, Span>],
+    ) -> Result<usize, Span> {
+        let mut d = 0;
+        for n in ast {
+            let (child, at) = match n {
+                Ast::Call(site) => (
+                    done[ids[&site.callee.0]]?,
+                    Span {
+                        start: site.rhs.start,
+                        end: site.rhs.start + 4,
+                    },
+                ),
+                Ast::If { yes, no, span, .. } => (
+                    depth(yes, ids, done)?.max(depth(no, ids, done)?),
+                    Span {
+                        start: span.start,
+                        end: span.start + 2,
+                    },
+                ),
+                Ast::Repeat { body, span, .. } => (
+                    depth(body, ids, done)?,
+                    Span {
+                        start: span.start,
+                        end: span.start + 6,
+                    },
+                ),
+                Ast::Region(_) => continue,
+            };
+            if child >= 32 {
+                return Err(at);
+            }
+            d = d.max(child + 1);
+        }
+        Ok(d)
+    }
+    for &i in &order {
+        depths[i] = depth(&defs[i].body, &ids, &depths);
+    }
+    depth(top, &ids, &depths).map_err(|at| ctl_error("R_CONTROL_DEPTH", at))?;
+    Ok((ids, live, order))
+}
 struct TypedBlock {
     nodes: Vec<Node>,
     end: Specs,
@@ -258,9 +532,35 @@ struct TypedBlock {
     work: u128,
     kernels: u128,
     gemm: bool,
+    depth: usize,
+    call_depth: usize,
     // owner proof populated after compilation, before body import
 }
+struct FunctionPlan {
+    name: NameSpan,
+    result: NameSpan,
+    formals: Vec<NameSpan>,
+    signature: Specs,
+    body: TypedBlock,
+    span: Span,
+    summary: FunctionSummary,
+    final_owner: OwnerProof,
+    possible: bool,
+}
+#[derive(Default, Clone, Copy)]
+struct FunctionSummary {
+    bytes: u128,
+    slots: u128,
+    formal: Option<usize>,
+    result_bytes: u128,
+    result_backing: u64,
+}
 enum Node {
+    Call {
+        site: Arc<CallSite>,
+        id: usize,
+        owner: OwnerProof,
+    },
     Region {
         region: VerifiedNativeRegion,
         span: Span,
@@ -287,6 +587,7 @@ enum Node {
 impl Node {
     fn span(&self) -> Span {
         match self {
+            Self::Call { site, .. } => site.span,
             Self::Region { span, .. } | Self::If { span, .. } | Self::Repeat { span, .. } => *span,
         }
     }
@@ -344,6 +645,21 @@ struct CompileTree {
     binds: usize,
     last: Option<String>,
     array: bool,
+    ids: BTreeMap<String, usize>,
+    live: Vec<bool>,
+    defs: Vec<Option<Definition>>,
+    functions: Vec<Option<FunctionPlan>>,
+}
+#[cfg(test)]
+type FunctionCompileProbe = Box<dyn FnMut(usize, Span)>;
+#[cfg(test)]
+thread_local! {static FUNCTION_COMPILE_PROBE:std::cell::RefCell<Option<FunctionCompileProbe>>=std::cell::RefCell::new(None);}
+#[cfg(test)]
+#[allow(dead_code)]
+pub(in crate::runtime_foundation::views_runtime) fn set_function_compile_probe(
+    p: Option<FunctionCompileProbe>,
+) {
+    FUNCTION_COMPILE_PROBE.with(|s| *s.borrow_mut() = p);
 }
 impl CompileTree {
     fn block(&mut self, ast: Vec<Ast>, mut env: Specs, possible: bool) -> O<TypedBlock> {
@@ -351,8 +667,108 @@ impl CompileTree {
         let mut writes = BTreeSet::new();
         let (mut work, mut kernels) = (0u128, 0u128);
         let mut gemm = false;
+        let (mut depth, mut call_depth) = (0usize, 0usize);
         for item in ast {
             let (node, w, k, g) = match item {
+                Ast::Call(site) => {
+                    if self.frozen.contains(&site.target.0) {
+                        return Err(ctl_error("R_CONTROL_FROZEN_BINDING", site.target.1));
+                    }
+                    let id = self.ids[&site.callee.0];
+                    let actual: Vec<_> = site
+                        .args
+                        .iter()
+                        .map(|(n, at)| {
+                            env.get(n)
+                                .map(|(s, _)| *s)
+                                .ok_or_else(|| ctl_error("R_UNKNOWN_NAME", *at))
+                        })
+                        .collect::<O<_>>()?;
+                    if self.functions[id].is_none() {
+                        let def = self.defs[id].take().expect("acyclic unique definition");
+                        let signature: Specs = def
+                            .formals
+                            .iter()
+                            .zip(&actual)
+                            .map(|((n, at), spec)| (n.clone(), (*spec, *at)))
+                            .collect();
+                        let frozen = std::mem::take(&mut self.frozen);
+                        let last = self.last.take();
+                        #[cfg(test)]
+                        FUNCTION_COMPILE_PROBE.with(|s| {
+                            if let Some(p) = s.borrow_mut().as_mut() {
+                                p(id, def.span);
+                            }
+                        });
+                        let body = self.block(def.body, signature.clone(), self.live[id])?;
+                        self.frozen = frozen;
+                        self.last = last;
+                        if !body.end.contains_key(&def.result.0) {
+                            return Err(ctl_error("R_FUNCTION_RETURN", def.result.1));
+                        }
+                        self.functions[id] = Some(FunctionPlan {
+                            name: def.name,
+                            result: def.result,
+                            formals: def.formals,
+                            signature,
+                            body,
+                            span: def.span,
+                            summary: FunctionSummary::default(),
+                            final_owner: OwnerProof::default(),
+                            possible: self.live[id],
+                        });
+                    }
+                    let f = self.functions[id].as_ref().expect("compiled");
+                    for ((n, _), (spec, (_, at))) in
+                        f.formals.iter().zip(actual.iter().zip(&site.args))
+                    {
+                        if f.signature[n].0 != *spec {
+                            return Err(ctl_error("R_FUNCTION_SIGNATURE", *at));
+                        }
+                    }
+                    let d = 1 + f.body.depth;
+                    if d > 32 {
+                        return Err(ctl_error(
+                            "R_CONTROL_DEPTH",
+                            Span {
+                                start: site.rhs.start,
+                                end: site.rhs.start + 4,
+                            },
+                        ));
+                    }
+                    depth = depth.max(d);
+                    call_depth = call_depth.max(1 + f.body.call_depth);
+                    let w = if possible {
+                        f.body
+                            .work
+                            .checked_add(2)
+                            .ok_or_else(|| resource(site.span))?
+                    } else {
+                        0
+                    };
+                    let k = if possible { f.body.kernels } else { 0 };
+                    let g = possible && f.body.gemm;
+                    env.insert(site.target.0.clone(), (f.body.end[&f.result.0].0, site.rhs));
+                    if env.len() > 128 {
+                        return Err(ctl_error("R_BINDINGS", ROOT));
+                    }
+                    self.binds += 1;
+                    if self.binds > 512 {
+                        return Err(ctl_error("R_STATEMENT_LIMIT", site.span));
+                    }
+                    writes.insert(site.target.0.clone());
+                    self.last = Some(site.target.0.clone());
+                    (
+                        Node::Call {
+                            site: Arc::new(site),
+                            id,
+                            owner: OwnerProof::default(),
+                        },
+                        w,
+                        k,
+                        g,
+                    )
+                }
                 Ast::Region(stmts) => {
                     let first = stmts.first().expect("nonempty parsed region").1;
                     let last = stmts.last().expect("nonempty parsed region").0.expr.span;
@@ -455,6 +871,18 @@ impl CompileTree {
                     scalar_proof(&right, &env)?;
                     let yes = self.block(yes, env.clone(), possible)?;
                     let no = self.block(no, env.clone(), possible)?;
+                    let d = 1 + yes.depth.max(no.depth);
+                    if d > 32 {
+                        return Err(ctl_error(
+                            "R_CONTROL_DEPTH",
+                            Span {
+                                start: span.start,
+                                end: span.start + 2,
+                            },
+                        ));
+                    }
+                    depth = depth.max(d);
+                    call_depth = call_depth.max(yes.call_depth.max(no.call_depth));
                     checked_join(&yes.end, &no.end, span, false)?;
                     // Latest syntactic declaration is in else where present.
                     env = yes.end.clone();
@@ -494,6 +922,18 @@ impl CompileTree {
                 } => {
                     scalar_proof(&count, &env)?;
                     let body = self.block(body, env.clone(), possible && max != 0)?;
+                    let d = 1 + body.depth;
+                    if d > 32 {
+                        return Err(ctl_error(
+                            "R_CONTROL_DEPTH",
+                            Span {
+                                start: span.start,
+                                end: span.start + 6,
+                            },
+                        ));
+                    }
+                    depth = depth.max(d);
+                    call_depth = call_depth.max(body.call_depth);
                     checked_join(&env, &body.end, span, true)?;
                     env = body.end.clone();
                     writes.extend(body.writes.iter().cloned());
@@ -543,6 +983,8 @@ impl CompileTree {
             work,
             kernels,
             gemm,
+            depth,
+            call_depth,
         })
     }
 }
@@ -557,6 +999,29 @@ struct Class {
     root: Option<String>,
 }
 type Classes = BTreeMap<String, Class>;
+enum OwnerScope<'a> {
+    Root(&'a Session),
+    Formal {
+        caller: &'a Session,
+        site: &'a CallSite,
+        formals: &'a [NameSpan],
+    },
+}
+impl OwnerScope<'_> {
+    fn lookup(&self, n: &str) -> Option<&Arc<Value>> {
+        match self {
+            Self::Root(base) => base.bindings.get(n),
+            Self::Formal {
+                caller,
+                site,
+                formals,
+            } => {
+                let i = formals.iter().position(|(f, _)| f == n)?;
+                caller.bindings.get(&site.args[i].0)
+            }
+        }
+    }
+}
 #[derive(Default)]
 struct OwnerProof(Vec<(String, String, Option<String>)>);
 impl OwnerProof {
@@ -572,7 +1037,7 @@ impl OwnerProof {
                 .collect(),
         )
     }
-    fn check(&self, stage: &Session, base: &Session, at: Span, k: usize) -> O<()> {
+    fn check(&self, stage: &Session, scope: OwnerScope<'_>, at: Span, k: usize) -> O<()> {
         let bad = || {
             let mut d = from_failure(err("R_CONTROL_PROOF", at), "execute");
             d.kernels_started = k;
@@ -591,7 +1056,7 @@ impl OwnerProof {
                 return Err(bad());
             }
             if let Some(r) = root {
-                let r = base.bindings.get(r).ok_or_else(bad)?;
+                let r = scope.lookup(r).ok_or_else(bad)?;
                 if !owner(a)
                     .ok_or_else(bad)?
                     .same_owner(owner(r).ok_or_else(bad)?)
@@ -622,6 +1087,8 @@ struct OwnerAnalysis {
     next: usize,
     peak: u128,
     slots: u128,
+    exclude_roots: bool,
+    envelope: BTreeMap<u64, u128>,
 }
 impl OwnerAnalysis {
     fn new(specs: &Specs, seeds: &BTreeMap<String, OwnerSeed>) -> O<Self> {
@@ -651,9 +1118,39 @@ impl OwnerAnalysis {
             next,
             peak: 0,
             slots: 0,
+            exclude_roots: false,
+            envelope: BTreeMap::new(),
         };
+        for c in a.roots.values() {
+            let b = a.envelope.entry(c.backing).or_default();
+            *b = (*b).max(c.bytes);
+        }
         a.observe(a.roots.clone().values(), std::iter::empty())?;
         Ok(a)
+    }
+    fn formal(f: &FunctionPlan, envelope: &BTreeMap<u64, u128>) -> Self {
+        let mut roots = Classes::new();
+        for (id, (n, _)) in f.formals.iter().enumerate() {
+            let backing = f.signature[n].0.layout.backing_len;
+            let bytes = (backing as u128 * 8).max(envelope.get(&backing).copied().unwrap_or(0));
+            roots.insert(
+                n.clone(),
+                Class {
+                    id,
+                    bytes,
+                    backing,
+                    root: Some(n.clone()),
+                },
+            );
+        }
+        Self {
+            roots,
+            next: f.formals.len(),
+            peak: 0,
+            slots: 0,
+            exclude_roots: true,
+            envelope: envelope.clone(),
+        }
     }
     fn fresh(&mut self, bytes: u128, backing: u64) -> O<Class> {
         let id = self.next;
@@ -670,6 +1167,15 @@ impl OwnerAnalysis {
         stage: impl Iterator<Item = &'a Class>,
         regs: impl Iterator<Item = &'a Class>,
     ) -> O<()> {
+        self.observe_extra(stage, regs, 0, 0)
+    }
+    fn observe_extra<'a>(
+        &mut self,
+        stage: impl Iterator<Item = &'a Class>,
+        regs: impl Iterator<Item = &'a Class>,
+        extra_bytes: u128,
+        extra_slots: u128,
+    ) -> O<()> {
         let mut unique = BTreeMap::<usize, u128>::new();
         for c in self.roots.values() {
             unique.insert(c.id, c.bytes);
@@ -678,12 +1184,21 @@ impl OwnerAnalysis {
             let b = unique.entry(c.id).or_insert(c.bytes);
             *b = (*b).max(c.bytes);
         }
-        let mut b = 0u128;
+        if self.exclude_roots {
+            for c in self.roots.values() {
+                unique.remove(&c.id);
+            }
+        }
+        let mut b = extra_bytes;
         for v in unique.values() {
             b = b.checked_add(*v).ok_or_else(|| resource(ROOT))?;
         }
         self.peak = self.peak.max(b);
-        self.slots = self.slots.max(unique.len() as u128);
+        self.slots = self.slots.max(
+            (unique.len() as u128)
+                .checked_add(extra_slots)
+                .ok_or_else(|| resource(ROOT))?,
+        );
         Ok(())
     }
     fn join(&mut self, a: &Classes, b: &Classes) -> O<Classes> {
@@ -696,7 +1211,15 @@ impl OwnerAnalysis {
             } else if let Some(c) = pairs.get(&(x.id, y.id)) {
                 c.clone()
             } else {
-                let c = self.fresh(x.bytes.max(y.bytes), x.backing)?;
+                let bytes = x.bytes.max(y.bytes);
+                let bytes = if self.exclude_roots {
+                    bytes
+                        .max(self.envelope.get(&x.backing).copied().unwrap_or(0))
+                        .max(x.backing as u128 * 8)
+                } else {
+                    bytes
+                };
+                let c = self.fresh(bytes, x.backing)?;
                 pairs.insert((x.id, y.id), c.clone());
                 c
             };
@@ -704,9 +1227,32 @@ impl OwnerAnalysis {
         }
         Ok(out)
     }
-    fn block(&mut self, block: &mut TypedBlock, mut env: Classes) -> O<Classes> {
+    fn block(
+        &mut self,
+        block: &mut TypedBlock,
+        mut env: Classes,
+        summaries: &[Option<FunctionSummary>],
+    ) -> O<Classes> {
         for node in &mut block.nodes {
             match node {
+                Node::Call { site, id, owner } => {
+                    let summary = summaries[*id].expect("reverse DAG");
+                    self.observe_extra(
+                        env.values(),
+                        std::iter::empty(),
+                        summary.bytes,
+                        summary.slots,
+                    )?;
+                    let class = if let Some(i) = summary.formal {
+                        env[&site.args[i].0].clone()
+                    } else {
+                        // A later write may change target shape; use sealed returned layout from summary.
+                        self.fresh(summary.result_bytes, summary.result_backing)?
+                    };
+                    env.insert(site.target.0.clone(), class);
+                    self.observe(env.values(), std::iter::empty())?;
+                    *owner = OwnerProof::new(&env);
+                }
                 Node::Region { region, owner, .. } => {
                     let plan = &region.plan;
                     let mut regs = Vec::<Class>::with_capacity(plan.inst.len());
@@ -732,8 +1278,8 @@ impl OwnerAnalysis {
                     *owner = OwnerProof::new(&env);
                 }
                 Node::If { yes, no, owner, .. } => {
-                    let a = self.block(yes, env.clone())?;
-                    let b = self.block(no, env.clone())?;
+                    let a = self.block(yes, env.clone(), summaries)?;
+                    let b = self.block(no, env.clone(), summaries)?;
                     env = self.join(&a, &b)?;
                     *owner = OwnerProof::new(&env);
                 }
@@ -745,7 +1291,7 @@ impl OwnerAnalysis {
                     ..
                 } => {
                     if *max == 1 {
-                        let a = self.block(body, env.clone())?;
+                        let a = self.block(body, env.clone(), summaries)?;
                         *carry = OwnerProof::new(&a);
                         env = self.join(&env, &a)?;
                     } else if *max >= 2 {
@@ -753,17 +1299,15 @@ impl OwnerAnalysis {
                         for n in &body.writes {
                             let c = &env[n];
                             let max = self
-                                .roots
-                                .values()
-                                .filter(|r| r.backing == c.backing)
-                                .map(|r| r.bytes)
-                                .chain(std::iter::once(c.bytes.max(c.backing as u128 * 8)))
-                                .max()
-                                .expect("nominal");
+                                .envelope
+                                .get(&c.backing)
+                                .copied()
+                                .unwrap_or(0)
+                                .max(c.bytes.max(c.backing as u128 * 8));
                             closure.insert(n.clone(), self.fresh(max, c.backing)?);
                         }
                         self.observe(closure.values(), std::iter::empty())?;
-                        self.block(body, closure.clone())?;
+                        self.block(body, closure.clone(), summaries)?;
                         *carry = OwnerProof::new(&closure);
                         env = closure;
                     }
@@ -771,12 +1315,22 @@ impl OwnerAnalysis {
                 }
             }
         }
+        if self.exclude_roots {
+            self.observe(env.values(), std::iter::empty())?;
+        }
         Ok(env)
     }
 }
 
+struct SuspendedFrame {
+    stage: Session,
+    site: Arc<CallSite>,
+    id: usize,
+}
 pub(in crate::runtime_foundation) struct StructuredProgram {
     tree: TypedBlock,
+    functions: Vec<FunctionPlan>,
+    frames: std::cell::RefCell<Vec<SuspendedFrame>>,
     initial: Specs,
     root_owner: OwnerProof,
     last: String,
@@ -807,8 +1361,8 @@ impl StructuredProgram {
             .iter()
             .map(|(n, s)| (n.clone(), (*s, ROOT)))
             .collect();
-        let (mut tree, last, array) = if structured {
-            let ast = ControlParser {
+        let (mut tree, last, array, mut functions, order) = if structured {
+            let (defs, ast) = ControlParser {
                 p: Parser {
                     tokens,
                     at: 0,
@@ -817,8 +1371,10 @@ impl StructuredProgram {
                 source,
                 statements: 0,
             }
-            .block(0, None)
+            .program()
             .map_err(|f| from_failure(f, "compile"))?;
+            let (ids, live, order) = function_graph(&defs, &ast)?;
+            let functions = (0..defs.len()).map(|_| None).collect();
             let mut c = CompileTree {
                 source: owned,
                 digest,
@@ -832,12 +1388,21 @@ impl StructuredProgram {
                 binds: 0,
                 last: None,
                 array: false,
+                ids,
+                live,
+                defs: defs.into_iter().map(Some).collect(),
+                functions,
             };
             let tree = c.block(ast, initial.clone(), true)?;
             (
                 tree,
                 c.last.ok_or_else(|| ctl_error("R_EMPTY_SOURCE", ROOT))?,
                 c.array,
+                c.functions
+                    .into_iter()
+                    .map(|f| f.expect("reachable"))
+                    .collect::<Vec<_>>(),
+                order,
             )
         } else {
             let ast = Parser {
@@ -899,15 +1464,48 @@ impl StructuredProgram {
                     work,
                     kernels,
                     gemm,
+                    depth: 0,
+                    call_depth: 0,
                 },
                 last,
                 array,
+                Vec::new(),
+                Vec::new(),
             )
         };
         let mut a = OwnerAnalysis::new(&initial, owners)?;
         let root_owner = OwnerProof::new(&a.roots);
         let roots = a.roots.clone();
-        a.block(&mut tree, roots)?;
+        let mut summaries = vec![None; functions.len()];
+        for id in order {
+            let f = &mut functions[id];
+            if !f.possible {
+                summaries[id] = Some(FunctionSummary::default());
+                continue;
+            }
+            let mut fa = OwnerAnalysis::formal(f, &a.envelope);
+            let formal_roots = fa.roots.clone();
+            let end = fa.block(&mut f.body, formal_roots, &summaries)?;
+            let ret = &end[&f.result.0];
+            let summary = FunctionSummary {
+                bytes: fa.peak,
+                slots: fa.slots,
+                formal: ret
+                    .root
+                    .as_ref()
+                    .and_then(|n| f.formals.iter().position(|(f, _)| f == n)),
+                result_bytes: ret.bytes,
+                result_backing: ret.backing,
+            };
+            f.final_owner = OwnerProof::new(&end);
+            f.summary = summary;
+            summaries[id] = Some(summary);
+        }
+        a.block(&mut tree, roots, &summaries)?;
+        let mut frames = Vec::new();
+        frames
+            .try_reserve_exact(tree.call_depth)
+            .map_err(|_| metadata_refusal())?;
         let quote = ControlQuote {
             work: tree.work,
             resident: a.peak,
@@ -916,6 +1514,8 @@ impl StructuredProgram {
         };
         let mut p = Self {
             tree,
+            functions,
+            frames: std::cell::RefCell::new(frames),
             initial,
             root_owner,
             last,
@@ -965,6 +1565,10 @@ pub(in crate::runtime_foundation) struct ControlReceipt {
     pub work_bound_credits: u128,
     pub resident_bound_bytes: u128,
     pub owner_bound_slots: u128,
+    functions: bool,
+    pub call_entries: u128,
+    pub call_completed: u128,
+    pub max_call_depth: u128,
 }
 pub(in crate::runtime_foundation) fn write_control(
     out: &mut impl std::fmt::Write,
@@ -973,7 +1577,7 @@ pub(in crate::runtime_foundation) fn write_control(
     if let Some(c) = c {
         write!(
             out,
-            r#","control":{{"if_entries":{},"if_true":{},"if_false":{},"repeat_entries":{},"repeat_iterations_started":{},"repeat_iterations_completed":{},"scalar_reads":{},"work_credits":{},"work_bound_credits":{},"resident_bound_bytes":{},"owner_bound_slots":{}}}"#,
+            r#","control":{{"if_entries":{},"if_true":{},"if_false":{},"repeat_entries":{},"repeat_iterations_started":{},"repeat_iterations_completed":{},"scalar_reads":{},"work_credits":{},"work_bound_credits":{},"resident_bound_bytes":{},"owner_bound_slots":{}"#,
             c.if_entries,
             c.if_true,
             c.if_false,
@@ -986,6 +1590,14 @@ pub(in crate::runtime_foundation) fn write_control(
             c.resident_bound_bytes,
             c.owner_bound_slots
         )?;
+        if c.functions {
+            write!(
+                out,
+                r#","call_entries":{},"call_completed":{},"max_call_depth":{}"#,
+                c.call_entries, c.call_completed, c.max_call_depth
+            )?;
+        }
+        out.write_char('}')?;
     }
     Ok(())
 }
@@ -1008,6 +1620,12 @@ pub(in crate::runtime_foundation::views_runtime) enum ControlPhase {
     AfterRegionBind,
     AfterRegionDrop,
     BeforeControlFinal,
+    BeforeCallDispatch,
+    AfterCallDebit,
+    AfterCallPush,
+    BeforeReturn,
+    AfterReturnDebit,
+    AfterCallPop,
 }
 #[derive(Clone, Copy, Debug)]
 #[allow(dead_code)] // Private observer fields are consumed by the independent R adapter.
@@ -1019,6 +1637,8 @@ pub(in crate::runtime_foundation::views_runtime) struct ControlEvent {
     pub iteration: Option<u64>,
     pub raw_bits: Option<u64>,
     pub kernels_started: usize,
+    pub call_depth: Option<u8>,
+    pub function: Option<Span>,
 }
 #[cfg(test)]
 type ControlProbe = Box<dyn FnMut(ControlEvent, &ResourceContextV1, &AtomicBool)>;
@@ -1098,6 +1718,8 @@ pub(in crate::runtime_foundation) struct ProgramExecution {
 }
 struct Run<'a> {
     base: &'a Session,
+    functions: &'a [FunctionPlan],
+    frames: Vec<SuspendedFrame>,
     l: Limits,
     context: &'a ResourceContextV1,
     job: &'a JobBudgetV1,
@@ -1109,6 +1731,114 @@ struct Run<'a> {
     structured: bool,
 }
 impl Run<'_> {
+    fn scope(&self) -> OwnerScope<'_> {
+        self.frames
+            .last()
+            .map_or(OwnerScope::Root(self.base), |f| OwnerScope::Formal {
+                caller: &f.stage,
+                site: &f.site,
+                formals: &self.functions[f.id].formals,
+            })
+    }
+    fn call_event(&self, phase: ControlPhase, site: &CallSite, f: &FunctionPlan) {
+        observe(
+            ControlEvent {
+                phase,
+                node: site.span,
+                operand: None,
+                operand_span: None,
+                iteration: None,
+                raw_bits: None,
+                kernels_started: self.k,
+                call_depth: Some(self.frames.len() as u8),
+                function: Some(f.span),
+            },
+            self.context,
+            self.cancel,
+        );
+    }
+    fn push_call(&mut self, site: &Arc<CallSite>, id: usize) -> O<()> {
+        let functions = self.functions;
+        let f = &functions[id];
+        if !f.possible {
+            return Err(runtime_proof(site.span, self.k));
+        }
+        self.call_event(ControlPhase::BeforeCallDispatch, site, f);
+        self.debit()?;
+        self.control.call_entries += 1;
+        self.call_event(ControlPhase::AfterCallDebit, site, f);
+        self.alive()?;
+        let mut child = Session::default();
+        for ((formal, _), (arg, _)) in f.formals.iter().zip(&site.args) {
+            let value = self
+                .stage
+                .bindings
+                .get(arg)
+                .ok_or_else(|| runtime_proof(site.span, self.k))?;
+            child.bindings.insert(formal.clone(), value.clone());
+        }
+        check_specs(&f.signature, &child, site.span, self.k)?;
+        // Actual underlying allocation equality against the immutable caller.
+        for ((formal, _), (arg, _)) in f.formals.iter().zip(&site.args) {
+            fn owner(
+                v: &Arc<Value>,
+            ) -> Option<&crate::resource_context_v1::ledger_v1::TrackedF64V1> {
+                v.native_parts().and_then(|(d, _)| d.tracked_f64_owner())
+            }
+            let a =
+                owner(&child.bindings[formal]).ok_or_else(|| runtime_proof(site.span, self.k))?;
+            let b =
+                owner(&self.stage.bindings[arg]).ok_or_else(|| runtime_proof(site.span, self.k))?;
+            if !a.same_owner(b) {
+                return Err(runtime_proof(site.span, self.k));
+            }
+        }
+        if self.frames.len() == self.frames.capacity() {
+            return Err(runtime_proof(site.span, self.k));
+        }
+        let stage = std::mem::replace(&mut self.stage, child);
+        self.frames.push(SuspendedFrame {
+            stage,
+            site: site.clone(),
+            id,
+        });
+        self.control.max_call_depth = self.control.max_call_depth.max(self.frames.len() as u128);
+        self.call_event(ControlPhase::AfterCallPush, site, f);
+        self.alive()
+    }
+    fn pop_call(&mut self, site: &CallSite, id: usize, owner: &OwnerProof) -> O<()> {
+        let functions = self.functions;
+        let f = &functions[id];
+        check_specs(&f.body.end, &self.stage, site.span, self.k)?;
+        f.final_owner
+            .check(&self.stage, self.scope(), site.span, self.k)?;
+        self.call_event(ControlPhase::BeforeReturn, site, f);
+        self.debit()?;
+        self.call_event(ControlPhase::AfterReturnDebit, site, f);
+        self.alive()?;
+        let val = self
+            .stage
+            .bindings
+            .remove(&f.result.0)
+            .ok_or_else(|| runtime_proof(site.span, self.k))?;
+        let frame = self
+            .frames
+            .pop()
+            .ok_or_else(|| runtime_proof(site.span, self.k))?;
+        if frame.id != id {
+            return Err(runtime_proof(site.span, self.k));
+        }
+        self.stage = frame.stage;
+        if native_layout::actual(&val, site.span).ok() != Some(f.body.end[&f.result.0].0) {
+            return Err(runtime_proof(site.span, self.k));
+        }
+        self.stage.bindings.insert(site.target.0.clone(), val);
+        owner.check(&self.stage, self.scope(), site.span, self.k)?;
+        self.control.call_completed += 1;
+        self.call_event(ControlPhase::AfterCallPop, site, f);
+        self.alive()
+    }
+
     fn event(
         &self,
         phase: ControlPhase,
@@ -1127,6 +1857,8 @@ impl Run<'_> {
                     iteration,
                     raw_bits,
                     kernels_started: self.k,
+                    call_depth: None,
+                    function: None,
                 },
                 self.context,
                 self.cancel,
@@ -1155,6 +1887,8 @@ impl Run<'_> {
                     iteration: None,
                     raw_bits: bits,
                     kernels_started: self.k,
+                    call_depth: None,
+                    function: None,
                 },
                 self.context,
                 self.cancel,
@@ -1252,13 +1986,14 @@ impl Run<'_> {
         self.event(ControlPhase::AfterRegionDrop, span, None, None, None);
         self.alive()?;
         check_region_specs(&region.plan, &self.stage, span, self.k)?;
-        owner.check(&self.stage, self.base, span, self.k)
+        owner.check(&self.stage, self.scope(), span, self.k)
     }
 }
 #[derive(Clone, Copy)]
 enum Finish<'a> {
     Root,
     If(&'a Node),
+    Call(&'a Node),
     Repeat { node: &'a Node, i: u64, count: u64 },
 }
 #[derive(Clone, Copy)]
@@ -1307,6 +2042,8 @@ impl StructuredProgram {
     ) -> O<ProgramExecution> {
         let mut r = Run {
             base,
+            functions: &self.functions,
+            frames: std::mem::take(&mut *self.frames.borrow_mut()),
             l,
             context,
             job,
@@ -1320,12 +2057,14 @@ impl StructuredProgram {
                 work_bound_credits: work_bound,
                 resident_bound_bytes: self.quote.resident,
                 owner_bound_slots: self.quote.owners,
+                functions: !self.functions.is_empty(),
                 ..Default::default()
             },
             structured: self.structured,
         };
         check_specs(&self.initial, &r.stage, ROOT, 0)?;
-        self.root_owner.check(&r.stage, base, ROOT, 0)?;
+        self.root_owner
+            .check(&r.stage, OwnerScope::Root(base), ROOT, 0)?;
         // One fixed inline cursor array, one frame per syntactic nesting.
         // No frame growth by actual trip count and no recursive native calls.
         let mut stack = CursorStack::new();
@@ -1338,6 +2077,14 @@ impl StructuredProgram {
             if let Some(node) = cur.block.nodes.get(cur.next) {
                 cur.next += 1;
                 match node {
+                    Node::Call { site, id, .. } => {
+                        r.push_call(site, *id)?;
+                        stack.push(Cursor {
+                            block: &self.functions[*id].body,
+                            next: 0,
+                            finish: Finish::Call(node),
+                        });
+                    }
                     Node::Region {
                         region,
                         span,
@@ -1403,7 +2150,7 @@ impl StructuredProgram {
                         let n = n as u64;
                         if n == 0 {
                             check_specs(&body.end, &r.stage, *span, r.k)?;
-                            owner.check(&r.stage, base, *span, r.k)?;
+                            owner.check(&r.stage, r.scope(), *span, r.k)?;
                         } else {
                             r.start_iteration(*span, 0)?;
                             stack.push(Cursor {
@@ -1426,11 +2173,15 @@ impl StructuredProgram {
                     stack.pop();
                     break;
                 }
+                Finish::Call(Node::Call { site, id, owner }) => {
+                    r.pop_call(site, *id, owner)?;
+                    stack.pop();
+                }
                 Finish::If(Node::If {
                     yes, span, owner, ..
                 }) => {
                     check_specs(&yes.end, &r.stage, *span, r.k)?;
-                    owner.check(&r.stage, base, *span, r.k)?;
+                    owner.check(&r.stage, r.scope(), *span, r.k)?;
                     stack.pop();
                 }
                 Finish::Repeat {
@@ -1446,7 +2197,7 @@ impl StructuredProgram {
                     count,
                 } => {
                     check_specs(&body.end, &r.stage, *span, r.k)?;
-                    carry.check(&r.stage, base, *span, r.k)?;
+                    carry.check(&r.stage, r.scope(), *span, r.k)?;
                     r.control.repeat_iterations_completed += 1;
                     r.event(
                         ControlPhase::AfterIterationComplete,
@@ -1464,7 +2215,7 @@ impl StructuredProgram {
                             cur.finish = Finish::Repeat { node, i, count };
                         }
                     } else {
-                        owner.check(&r.stage, base, *span, r.k)?;
+                        owner.check(&r.stage, r.scope(), *span, r.k)?;
                         stack.pop();
                     }
                 }
@@ -1474,6 +2225,7 @@ impl StructuredProgram {
         check_specs(&self.tree.end, &r.stage, ROOT, r.k)?;
         r.event(ControlPhase::BeforeControlFinal, ROOT, None, None, None);
         r.alive()?;
+        *self.frames.borrow_mut() = r.frames;
         Ok(ProgramExecution {
             stage: r.stage,
             kernels: r.k,
@@ -1502,6 +2254,7 @@ fn seal_specs(h: &mut crate::content_digest::StreamSha, s: &Specs) {
     for (n, (a, span)) in s {
         seal_name(h, n);
         seal_span(h, *span);
+        seal_u(h, a.desc.kind as u128);
         seal_u(h, a.desc.shape.axes().len() as u128);
         for &x in a.desc.shape.axes() {
             seal_u(h, x as u128);
@@ -1546,6 +2299,8 @@ fn seal_block(h: &mut crate::content_digest::StreamSha, b: &TypedBlock) {
     seal_u(h, b.work);
     seal_u(h, b.kernels);
     seal_u(h, b.gemm as u128);
+    seal_u(h, b.depth as u128);
+    seal_u(h, b.call_depth as u128);
     seal_u(h, b.writes.len() as u128);
     for n in &b.writes {
         seal_name(h, n);
@@ -1553,6 +2308,21 @@ fn seal_block(h: &mut crate::content_digest::StreamSha, b: &TypedBlock) {
     for n in &b.nodes {
         seal_span(h, n.span());
         match n {
+            Node::Call { site, id, owner } => {
+                seal_u(h, 4);
+                seal_u(h, *id as u128);
+                seal_name(h, &site.target.0);
+                seal_span(h, site.target.1);
+                seal_name(h, &site.callee.0);
+                seal_span(h, site.callee.1);
+                seal_span(h, site.rhs);
+                seal_u(h, site.args.len() as u128);
+                for (n, at) in &site.args {
+                    seal_name(h, n);
+                    seal_span(h, *at);
+                }
+                seal_owner(h, owner);
+            }
             Node::Region {
                 region, ops, owner, ..
             } => {
@@ -1619,6 +2389,28 @@ impl StructuredProgram {
         seal_u(&mut h, self.quote.owners);
         seal_u(&mut h, self.quote.gemm as u128);
         seal_block(&mut h, &self.tree);
+        seal_u(&mut h, self.functions.len() as u128);
+        for f in &self.functions {
+            seal_u(&mut h, f.possible as u128);
+            seal_name(&mut h, &f.name.0);
+            seal_span(&mut h, f.name.1);
+            seal_name(&mut h, &f.result.0);
+            seal_span(&mut h, f.result.1);
+            seal_span(&mut h, f.span);
+            seal_u(&mut h, f.formals.len() as u128);
+            for (n, at) in &f.formals {
+                seal_name(&mut h, n);
+                seal_span(&mut h, *at);
+            }
+            seal_specs(&mut h, &f.signature);
+            seal_block(&mut h, &f.body);
+            seal_owner(&mut h, &f.final_owner);
+            seal_u(&mut h, f.summary.bytes);
+            seal_u(&mut h, f.summary.slots);
+            seal_u(&mut h, f.summary.formal.map_or(0, |i| i + 1) as u128);
+            seal_u(&mut h, f.summary.result_bytes);
+            seal_u(&mut h, f.summary.result_backing as u128);
+        }
         h.finish()
     }
 }
@@ -1628,7 +2420,7 @@ impl StructuredProgram {
 fn control_static_role_sizes() {
     use std::mem::size_of;
     eprintln!(
-        "control_role program={} run={} cursor={} cursor_stack={} inline_array={} receipt={} execution={} node={} spec={} owner_proof={} calc_caller={}",
+        "control_role program={} run={} cursor={} cursor_stack={} inline_array={} receipt={} execution={} node={} spec={} owner_proof={} calc_caller={} function_plan={} suspended_frame={} call_site={} run_caller={} present_caller={} call_extra={}",
         size_of::<StructuredProgram>(),
         size_of::<Run<'static>>(),
         size_of::<Cursor<'static>>(),
@@ -1639,7 +2431,13 @@ fn control_static_role_sizes() {
         size_of::<Node>(),
         size_of::<NativeInputSpec>(),
         size_of::<OwnerProof>(),
-        super::super::NATIVE_CALC_CALLER_ROLE
+        super::super::NATIVE_CALC_CALLER_ROLE,
+        size_of::<FunctionPlan>(),
+        size_of::<SuspendedFrame>(),
+        size_of::<CallSite>(),
+        NATIVE_PROGRAM_RUN_CALLER_ROLE,
+        NATIVE_PROGRAM_PRESENT_CALLER_ROLE,
+        NATIVE_PROGRAM_CALL_EXTRA_ROLE
     );
 }
 
@@ -1651,6 +2449,17 @@ pub(in crate::runtime_foundation::views_runtime) const NATIVE_PROGRAM_RUN_CALLER
         + std::mem::size_of::<StructuredProgram>()
         + std::mem::size_of::<Run<'static>>()
         + std::mem::size_of::<CursorStack<'static>>();
+
+// The actual lexical transition owns no active numeric VM/backend frame.
+// Price its additional simultaneously live fixed shells separately rather
+// than pretending they overlap every numeric backend.
+pub(in crate::runtime_foundation::views_runtime) const NATIVE_PROGRAM_CALL_EXTRA_ROLE: usize =
+    std::mem::size_of::<SuspendedFrame>()
+        + std::mem::size_of::<Session>()
+        + std::mem::size_of::<OwnerScope<'static>>()
+        + std::mem::size_of::<ControlEvent>()
+        + 2 * std::mem::size_of::<Arc<Value>>()
+        + std::mem::size_of::<NativeInputSpec>();
 
 fn metadata_refusal() -> CalcDiagnostic {
     diag("R_NATIVE_METADATA_LIMIT", "admission", 0)
@@ -1689,12 +2498,39 @@ fn program_metadata(tokens: &[Token], lexical: u128, initial: usize, cap: u64) -
         start = matches!(token.kind, Tok::Nl | Tok::Semi);
     }
     let (i, q) = (i.min(512), q.min(512));
-    let v = (initial as u128 + a).min(128);
+    let (mut f, mut c, mut p, mut m, mut u) = (0u128, 0u128, 0u128, 0u128, 0u128);
+    for segment in tokens.split(|t| matches!(t.kind, Tok::Semi | Tok::Nl)) {
+        let n = segment.len() as u128;
+        if matches!(segment.first().map(|t|&t.kind),Some(Tok::Name(s)) if s=="function") {
+            f += 1;
+            p += n;
+            m = m.max(n);
+        }
+        let calls = segment
+            .windows(2)
+            .filter(|w| {
+                matches!(&w[0].kind,Tok::Name(s) if s=="call") && matches!(w[1].kind, Tok::LP)
+            })
+            .count() as u128;
+        if calls != 0 {
+            c += calls;
+            u += n;
+        }
+    }
+    let (f, c) = (f.min(512), c.min(512));
+    let function_tokens = f != 0 || c != 0;
+    let v = ((initial as u128).max(m) + a).min(128);
     let r = a.max(1);
-    let k = 1 + 2 * i + q;
+    let k = 1 + 2 * i + q + f;
     let nodes = (a + i + q).min(512);
     let j = (r * v + t).min(8192);
-    let depth = (i + q).min(32);
+    let depth = (i + q + c).min(32);
+    let h = 32u128.min(f).min(c);
+    let extra = if function_tokens {
+        2048 * f + 1024 * p + 1024 * c + 256 * u + 256 * (f + c) + 4096 * (h + 1) + 1024 * h * v
+    } else {
+        0
+    };
     // Wide arithmetic is bounded: T≤8192, A/I/Q≤512, V≤128, J≤8192.
     let terms = [
         lexical,
@@ -1704,11 +2540,12 @@ fn program_metadata(tokens: &[Token], lexical: u128, initial: usize, cap: u64) -
         1024 * (r * v).min(8192),
         256 * a,
         1024 * k * v,
-        512 * (1 + r + i + 2 * q) * v,
+        512 * (1 + r + i + 2 * q + c) * v,
         256 * k * v,
         1024 * (3 * (depth + 1) + 4) * v,
         256 * k,
         512,
+        extra,
     ];
     let bytes = terms
         .into_iter()
@@ -1750,6 +2587,19 @@ fn retained_block(b: &TypedBlock) -> u128 {
         + b.writes.iter().map(|n| n.capacity() as u128).sum::<u128>();
     for n in &b.nodes {
         bytes += match n {
+            Node::Call { site, owner, .. } => {
+                std::mem::size_of::<CallSite>() as u128
+                    + 64
+                    + site.target.0.capacity() as u128
+                    + site.callee.0.capacity() as u128
+                    + site.args.capacity() as u128 * std::mem::size_of::<NameSpan>() as u128
+                    + site
+                        .args
+                        .iter()
+                        .map(|(n, _)| n.capacity() as u128)
+                        .sum::<u128>()
+                    + retained_owner(owner)
+            }
             Node::Region { region, owner, .. } => {
                 let p = &region.plan;
                 p.inst.capacity() as u128 * std::mem::size_of::<Inst>() as u128
@@ -1802,12 +2652,48 @@ fn retained_block(b: &TypedBlock) -> u128 {
     bytes
 }
 impl StructuredProgram {
+    fn max_frame_names(&self) -> usize {
+        fn count(b: &TypedBlock) -> usize {
+            b.nodes.iter().fold(b.end.len(), |v, n| {
+                v.max(match n {
+                    Node::If { yes, no, .. } => count(yes).max(count(no)),
+                    Node::Repeat { body, .. } => count(body),
+                    _ => 0,
+                })
+            })
+        }
+        self.functions
+            .iter()
+            .fold(count(&self.tree).max(self.initial.len()), |v, f| {
+                v.max(count(&f.body)).max(f.signature.len())
+            })
+    }
     fn retained_metadata(&self, source_len: usize) -> u128 {
         64 + source_len as u128
             + retained_specs(&self.initial)
             + retained_owner(&self.root_owner)
             + self.last.capacity() as u128
             + retained_block(&self.tree)
+            + self.functions.capacity() as u128 * std::mem::size_of::<FunctionPlan>() as u128
+            + self
+                .functions
+                .iter()
+                .map(|f| {
+                    f.name.0.capacity() as u128
+                        + f.result.0.capacity() as u128
+                        + f.formals.capacity() as u128 * std::mem::size_of::<NameSpan>() as u128
+                        + f.formals
+                            .iter()
+                            .map(|(n, _)| n.capacity() as u128)
+                            .sum::<u128>()
+                        + retained_specs(&f.signature)
+                        + retained_block(&f.body)
+                        + retained_owner(&f.final_owner)
+                })
+                .sum::<u128>()
+            + self.frames.borrow().capacity() as u128
+                * (std::mem::size_of::<SuspendedFrame>() as u128
+                    + 1024 * self.max_frame_names() as u128)
     }
 }
 

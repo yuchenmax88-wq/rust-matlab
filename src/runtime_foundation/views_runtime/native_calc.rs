@@ -767,3 +767,7 @@ const _: () = assert!(
         + host::native_dense_v1::NATIVE_DENSE_GEMM_METADATA_ROLE_BYTES_V1
         <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );
+const _: () = assert!(
+    native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE + native_program::NATIVE_PROGRAM_CALL_EXTRA_ROLE
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
+);

@@ -1,0 +1,15 @@
+# C2 lexical function source-free independent V prereg
+
+Exact base: main 97fe8f53484e86b48c02cd3b4ff920d76397fff7, with root-approved C2-LEXICAL-FUNCTIONS-CLOSURE-DRAFT.md, C2-PUBLIC-EXACT-ADDENDUM.md and C2-PUBLIC-FREEZE-RECONCILIATION.md as normative contracts. Only prior released C1 implementation and independent earlier C1 test runner inspected to establish existing parser/receipt terms. No C2 implementation consulted or executed and no build performed. All source and numerical carriers are public synthetic.
+
+62 fresh cases (19 positives, 43 refusals) and 6 persistent sessions / 29 records cover actual lexical execution; exact dyadic bits, nested DAG and same-owner return, changing alias patterns at multiple ordered call sites, formal-local rebinding/shadow, child-only locals and retained parent overlap, cold-first-live and impossible huge MAX0, true 10,001 dynamic calls and >100k streamed words, rank0 signed zero and explicit rank1 materialization, same owner of the returned view after local frame pop, deterministic graph/arity/compiler diagnostics, 32/33 combined depth, 512/513 statements, actual control+numeric work/owner accounting, exact source digest/metadata/one-short poisoned inputs, persistent no registry, selected descriptor and late arithmetic rollback with irreversible work. Compare actual exact-capacity resident peak against separately predicted conservative bound; actual role-size/allocator excess and observer cancellation belong to independent R.
+
+The single Python lexical metadata calculator counts each raw segment and adjacent call-application, not dynamic expressions, and has independently matched 20 previously frozen C1 positive source prices. On current exact x64 table layouts the positive alias case source quote is 290340 bytes and actual context quote 17072 bytes: effective 307412, one-short 307411; preparse source-only one-short 306723 and prelex one-short 26147. This is logical metadata admission, not physical RSS.
+
+Run only on exact approved candidate release binary after authorization:
+`python -B run.py PATH_TO_RUAT`
+`python -B run-persistent.py PATH_TO_RUAT`
+Regenerate using `python -B reference.py`. Compare all JSON and checksums. No candidate results are used to select tolerance or expected diagnostic. R must independently prove actual one compile per unique function / no runtime compile, six call lifecycle probes, capacity topup and true local-frame release; numerical/CLI cases do not prove those observer properties by themselves. Actual verification remains HOLD until the exact implementation is available and all independent checks pass.
+
+## Root-approved supplemental phase-order freeze
+The additional depth_preflight_before_unknown_name case checks exact R_CONTROL_DEPTH / compile / k0 at bytes 70..76 before semantic lookup of the earlier Missing name. Complete graph checks first; bottom-up structural depth preflight then precedes typed inference. The prior 61 fixture records are unchanged, verified by canonical JSON field equality against the original source-free archive. No product code or runtime consulted.

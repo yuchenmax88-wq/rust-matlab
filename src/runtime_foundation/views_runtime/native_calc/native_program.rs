@@ -10,10 +10,12 @@ struct VerifiedNativeRegion {
 mod structured;
 #[cfg(test)]
 #[allow(unused_imports)]
-pub(super) use structured::{ControlEvent, ControlPhase, set_control_probe};
 pub(super) use structured::{
-    ControlReceipt, NATIVE_PROGRAM_PRESENT_CALLER_ROLE, NATIVE_PROGRAM_RUN_CALLER_ROLE, OwnerSeed,
-    StructuredProgram as NativeProgram, write_control,
+    ControlEvent, ControlPhase, set_control_probe, set_function_compile_probe,
+};
+pub(super) use structured::{
+    ControlReceipt, NATIVE_PROGRAM_CALL_EXTRA_ROLE, NATIVE_PROGRAM_PRESENT_CALLER_ROLE,
+    NATIVE_PROGRAM_RUN_CALLER_ROLE, OwnerSeed, StructuredProgram as NativeProgram, write_control,
 };
 
 fn execute_native_registers(

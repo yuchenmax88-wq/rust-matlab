@@ -266,6 +266,7 @@ src/runtime_foundation/views_runtime/host/sparse_symbolic_v1_public_table.rs
 src/runtime_foundation/views_runtime/host/sparse_symbolic_v1_public_tests.rs
 src/runtime_foundation/views_runtime/native_branch.rs
 src/runtime_foundation/views_runtime/native_calc.rs
+src/runtime_foundation/views_runtime/native_calc/c2_resource_r.rs
 src/runtime_foundation/views_runtime/native_calc/carrier.rs
 src/runtime_foundation/views_runtime/native_calc/control_resource_r.rs
 src/runtime_foundation/views_runtime/native_calc/native_program.rs

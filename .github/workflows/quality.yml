@@ -81,7 +81,16 @@ jobs:
           cmp native-control-reference-check/persistent.json validation/native-control/persistent.json
           python -I -B validation/native-control/run.py "$binary"
           python -I -B validation/native-control/run-persistent.py "$binary"
+          mkdir -p native-functions-reference-check
+          cp validation/native-functions/reference.py validation/native-functions/metadata.py native-functions-reference-check/
+          python -I -B native-functions-reference-check/reference.py
+          cmp native-functions-reference-check/reference.json validation/native-functions/reference.json
+          cmp native-functions-reference-check/persistent.json validation/native-functions/persistent.json
+          python -I -B validation/native-functions/run.py "$binary"
+          python -I -B validation/native-functions/run-persistent.py "$binary"
       - name: Verify native session actual resource and cancellation contracts
         run: cargo test --locked --offline --release --lib session_resource_public -- --test-threads=1
       - name: Verify native structured control actual resource and cancellation contracts
         run: cargo test --locked --offline --release --lib c1_resource_r_ -- --test-threads=1
+      - name: Verify native lexical functions actual resource and cancellation contracts
+        run: cargo test --locked --offline --release --lib c2_r_ -- --test-threads=1

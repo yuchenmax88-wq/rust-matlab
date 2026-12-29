@@ -566,3 +566,26 @@ Independent actual native control resources: 8/8 debug groups (23 fresh resource
 Current Linux local acceptance: strict all-target Clippy default, no-default and broader union passed; default full 1,134 passed / 0 failed / 25 ignored, broader union 1,168 passed / 0 failed / 25 ignored. C0 predecessor `852cfa2` has completed both remote quality workflows; this C1 checkpoint has separate evidence pending its own remote CI.
 
 Final exact optimized Linux CLI rerun passed every current public suite: native calc38, stream23, multi-GEMM19, earlier REPL12/49 records, N-D array35, persistent session24/109 plus dead-SSA1/7, structured fresh55 and structured persistent4/19 records. Optimized independent control resource 8/8 passed; debug and optimized gates both clean.
+
+## Native lexical user functions
+
+Native named-input calculation and the tracked persistent session now accept definitions at the start of the submitted program, with explicit named arguments and one named return. For example:
+
+```text
+function R=twice(X); R=scale_f64(X,2); end;
+Y=call(twice,A);
+```
+
+Definitions form an acyclic, reachable call graph. A function has one complete typed signature (including native array layout) per submitted program, compiled once and executed using the current numeric register VM, not a separate interpreter. Call arguments and returned aliases reference genuine tracked owners. Local variables cannot leak into the caller, and calling a function never implicitly materializes a view. Conditional and repeat bodies may invoke the same reusable function. The full graph and combined static depth are checked before semantic inference; even cold function bodies are type-checked. Actual dynamic count and cancellation follow the same resource context and publication transaction. A call charges dispatch and return; callee numerical work is paid only when executed. Fresh and persistent program metadata are source-derived logical bounds, with no per-iteration compilation.
+
+The first scope is one or more (at most eight) explicit named arguments, monomorphic layout, one named result, no recursion, closures/captures, function handles, or persistent registry of definitions across requests. This is current parser/language scope, not a numerical dimension or hardware limit.
+
+中文：支持一个提交程序开头的原生词法自定义函数，显式形参及单返回值，调用图先检查、同一函数体只编译一次并使用现有数值VM。实参、返回别名和视图复用真实数组所有者，局部变量不泄漏；错误、取消和输出失败仍回滚整个请求。首阶段为1–8个形参、同一函数固定类型与布局，不支持递归、隐式捕获或跨请求函数注册。
+
+Independent [synthetic validation](../validation/native-functions/README.md) on the actual Linux portable O3 binary: 62 fresh cases (19 success/43 refusal) and six persistent sessions with 29 records all passed. True 10,001 completed calls/kernels, exact work 70,016 and numeric peak 32 bytes were observed for the selected repeat fixture; the nested 100,003-word streamed case produced an exact 800,048-byte file with work 1,400,053 and numeric peak 2,400,072 bytes. The independent negative compound-invalid structural depth case rejected before numeric ingress with exact source span. No general MATLAB language equivalence or performance claim.
+
+The independent actual resource gate initially passed five debug groups: nine fresh cases and their caps/compile counters, twelve selected actual nested call-lifecycle cancellation points, exact persistent alias ownership and metadata refusal, compound-invalid structural depth before ingress, and equal-width MAX metadata independent of dynamic bound. Actual Linux fixed program/run/cursor sizes 400/496/1,592 bytes; run-caller role 3,584 bytes, session program role 3,744, combined export 7,836; compile-time simultaneous-role checks passed under the existing logical native V3 shell. Those are selected logical role sizes, not process RSS. Optimized and full gates tracked independently.
+
+Current Linux local full validation: strict all-target default, no-default and broader union checks passed; full default 1,139 passed / 0 failed / 25 ignored, broader union 1,173 passed / 0 failed / 25 ignored. All nine pre-existing current public CLI suites were replayed successfully on the exact C2 O3 executable. Remote qualification is separate.
+
+The same independent five-group resource adapter passed in the optimized O3 build (0 failures), as well as the debug build. Current Linux C2 validation can therefore separate the actual numeric CLI oracle from resource/cancellation and full source regression.

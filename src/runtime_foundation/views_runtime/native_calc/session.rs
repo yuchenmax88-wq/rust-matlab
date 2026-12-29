@@ -840,6 +840,10 @@ const SESSION_PROGRAM_CONTROL_ROLE: usize = SESSION_PROGRAM_ROLE
     + std::mem::size_of::<public_api::BoundedJson>();
 const _: () =
     assert!(SESSION_PROGRAM_CONTROL_ROLE <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize);
+const _: () = assert!(
+    SESSION_PROGRAM_ROLE + super::native_program::NATIVE_PROGRAM_CALL_EXTRA_ROLE
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
+);
 const SESSION_EXPORT_CALLER_ROLE: usize = std::mem::size_of::<NativeReplSession>()
     + std::mem::size_of::<ResourceContextSnapshotV1>()
     + std::mem::size_of::<LineReceipt>()
@@ -1034,3 +1038,7 @@ mod resource_r;
 #[cfg(test)]
 #[path = "control_resource_r.rs"]
 mod control_resource_r;
+
+#[cfg(test)]
+#[path = "c2_resource_r.rs"]
+mod c2_resource_r;
