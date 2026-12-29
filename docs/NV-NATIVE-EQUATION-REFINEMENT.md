@@ -2,6 +2,8 @@
 
 [English](#scope) · [简体中文](#中文说明) · [T2a shared residual foundation](NV-NATIVE-RESIDUAL-FOUNDATION.md)
 
+> Historical fixed-grid T2b evidence. The current shared implementation also supports prescribed nonuniform steps; see [T2c1](NV-NATIVE-NONUNIFORM-BDF2.md) for the additional interval seal and revised proof/work tariffs.
+
 ## Scope
 
 T2b extends the experimental native Rust host (default feature

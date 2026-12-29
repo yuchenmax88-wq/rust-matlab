@@ -691,3 +691,130 @@ fn public_grounded_rc_twenty_step_shared_implicit_row_projection() {
     assert_eq!(end.live_owners, base.live_owners);
     assert_eq!((end.pending_bytes, end.live_reservations), (0, 0));
 }
+
+#[test]
+fn public_nonuniform_bdf2_rc_authenticated_interval_and_signed_energy() {
+    let cancel = AtomicBool::new(false);
+    let ctx = context(&cancel);
+    let job = ctx.open_job(limits(), &cancel).unwrap();
+    let (records, _) = job
+        .import_u64(&[0, 0, 1, X, X, 4, 0, 1, X, X, 2, 1, 0, X, X], &cancel)
+        .unwrap();
+    let (params, _) = job.import_f64(&[1., 1., 1.], &cancel).unwrap();
+    let (initials, _) = job.import_f64(&[0., 0., 0.], &cancel).unwrap();
+    let src = job
+        .bind_native_rlc_source(1, &records, &params, &initials, &cancel)
+        .unwrap();
+    let mut p = policy();
+    p.restart = 2;
+    let (x0, _) = job.initialize_native_rlc(&src, p, &cancel).unwrap();
+    let h0 = NativeRlcHistoryV1 {
+        previous: &x0,
+        older: None,
+    };
+    let be = job
+        .prepare_native_rlc_step(&src, NativeRlcMethodV1::BackwardEuler, 1., h0, &cancel)
+        .unwrap();
+    assert_eq!(be.descriptor().discretization.previous_h_bits, None);
+    let (x1, _) = job.step_native_rlc(&be, h0, p, &cancel).unwrap();
+    drop(be);
+    let h1 = NativeRlcHistoryV1 {
+        previous: &x1,
+        older: Some(&x0),
+    };
+    let invalid = job.prepare_native_rlc_step(&src, NativeRlcMethodV1::Bdf2, 0.25, h1, &cancel);
+    assert!(
+        matches!(invalid,Err(NativeRlcErrorV1::Input {phase:NativeRlcPhaseV1::Bdf2Plan,stage:NativeRlcStageV1::StepSize,code:NativeRlcInputCodeV1::StepRatioOutOfRange,raw_word:Some(w),work,..}) if w==0.25_f64.to_bits() && work.authorized==24)
+    );
+    let plan = job
+        .prepare_native_rlc_step(&src, NativeRlcMethodV1::Bdf2, 0.5, h1, &cancel)
+        .unwrap();
+    let d = plan.descriptor().discretization;
+    assert_eq!(d.previous_h_bits, Some(1.0_f64.to_bits()));
+    assert_eq!(d.ratio_bits, Some(0.5_f64.to_bits()));
+    assert_eq!(d.an_bits, (4.0_f64 / 3.).to_bits());
+    assert_eq!(d.ap_bits, (-1.0_f64 / 6.).to_bits());
+    assert_eq!(plan.receipt().coefficient_work.authorized, 24);
+    let (x2, r) = job.step_native_rlc(&plan, h1, p, &cancel).unwrap();
+    assert_eq!(
+        r.audit.work.authorized,
+        4 * 2 + 3 + u128::from(plan.descriptor().nnz) + 512 * 3 + 1
+    );
+    close(x2.as_slice()[0], 15. / 22.);
+    close(x2.as_slice()[1], 7. / 22.);
+    assert_eq!(x2.descriptor().discretization, Some(d));
+    let Some(NativeRlcIntervalEnergyV1::VariableBdf2(e)) = r.physical.energy else {
+        panic!("unequal interval requires signed variable BDF2 evidence")
+    };
+    close(e.source_work_j, 15. / 44.);
+    close(e.resistor_work_j, 225. / 968.);
+    close(e.capacitor_change_j, 104. / 968.);
+    close(e.capacitor_discrete_defect_j, 1. / 968.);
+    close(e.energy_balance_j, 0.);
+    let h2 = NativeRlcHistoryV1 {
+        previous: &x2,
+        older: Some(&x1),
+    };
+    let invalid = job.step_native_rlc(&plan, h2, p, &cancel);
+    assert!(
+        matches!(invalid,Err(NativeRlcErrorV1::Input {phase:NativeRlcPhaseV1::Bdf2Step,stage:NativeRlcStageV1::Validate,code:NativeRlcInputCodeV1::IntervalMismatch,work,..}) if work.authorized==0)
+    );
+    assert_eq!(ctx.snapshot().unwrap().pending_bytes, 0);
+}
+
+#[test]
+fn public_nonuniform_two_capacitor_network() {
+    // Independently derived from C=[[2,-1],[-1,1]], G=I, b=[1,0].
+    // BE h=1 gives v=[2/5,1/5]. BDF2 h=1/2, r=1/2:
+    // (I+8/3*C)v=b+3*C*v_old, hence v=[78/145,33/145].
+    let cancel = AtomicBool::new(false);
+    let ctx = context(&cancel);
+    let job = ctx.open_job(limits(), &cancel).unwrap();
+    let (records, _) = job
+        .import_u64(
+            &[
+                0, 0, 2, X, X, 0, 1, 2, X, X, 4, 0, 2, X, X, 4, 1, 0, X, X, 2, 2, 0, X, X,
+            ],
+            &cancel,
+        )
+        .unwrap();
+    let (params, _) = job.import_f64(&[1., 1., 1., 1., 1.], &cancel).unwrap();
+    let (initials, _) = job.import_f64(&[0., 0., 0., 0., 0.], &cancel).unwrap();
+    let src = job
+        .bind_native_rlc_source(2, &records, &params, &initials, &cancel)
+        .unwrap();
+    let p = policy();
+    let (x0, _) = job.initialize_native_rlc(&src, p, &cancel).unwrap();
+    let h0 = NativeRlcHistoryV1 {
+        previous: &x0,
+        older: None,
+    };
+    let be = job
+        .prepare_native_rlc_step(&src, NativeRlcMethodV1::BackwardEuler, 1., h0, &cancel)
+        .unwrap();
+    let (x1, _) = job.step_native_rlc(&be, h0, p, &cancel).unwrap();
+    vector(x1.as_slice(), [2. / 5., 1. / 5., 2. / 5., -1. / 5.]);
+    drop(be);
+    let h1 = NativeRlcHistoryV1 {
+        previous: &x1,
+        older: Some(&x0),
+    };
+    let plan = job
+        .prepare_native_rlc_step(&src, NativeRlcMethodV1::Bdf2, 0.5, h1, &cancel)
+        .unwrap();
+    let (x2, r) = job.step_native_rlc(&plan, h1, p, &cancel).unwrap();
+    vector(
+        x2.as_slice(),
+        [78. / 145., 33. / 145., 34. / 145., -33. / 145.],
+    );
+    assert!(r.physical.max_storage_relative <= 64. * f64::EPSILON);
+    let Some(NativeRlcIntervalEnergyV1::VariableBdf2(e)) = r.physical.energy else {
+        panic!("genuine variable interval")
+    };
+    close(e.energy_balance_j, 0.);
+    assert_eq!(
+        r.audit.work.authorized,
+        4 * 4 + 3 * 2 + u128::from(plan.descriptor().nnz) + 512 * 5 + 1
+    );
+    assert_eq!(ctx.snapshot().unwrap().pending_bytes, 0);
+}

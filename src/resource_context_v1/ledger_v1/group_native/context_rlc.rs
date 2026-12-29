@@ -80,6 +80,7 @@ enumeration!(NativeRlcInputCodeV1 {
     MissingHistory,
     UnexpectedHistory,
     IntervalMismatch,
+    StepRatioOutOfRange,
     CoefficientOverflow,
     CoefficientErasure
 });
@@ -248,7 +249,7 @@ pub enum NativeRlcMethodV1 {
     BackwardEuler,
     Bdf2,
 }
-receipt!(NativeRlcDiscretizationV1, method:NativeRlcMethodV1, h_bits:u64, inv_h_bits:u64, a0_bits:u64, ratio_bits:Option<u64>, an_bits:u64, ap_bits:u64);
+receipt!(NativeRlcDiscretizationV1, method:NativeRlcMethodV1, h_bits:u64, previous_h_bits:Option<u64>, inv_h_bits:u64, a0_bits:u64, ratio_bits:Option<u64>, an_bits:u64, ap_bits:u64);
 receipt!(NativeRlcPlanDescriptorV1, nodes:u64, unknowns:u64, devices:u64, nnz:u64, source_owner_ids:[Key;3], plan_owner_ids:[Key;5], capacity_bytes:[u64;5], distinct_source_bytes:u128, h_bits:u64, a0_bits:u64, discretization:NativeRlcDiscretizationV1);
 receipt!(NativeRlcStateDescriptorV1, phase:NativeRlcStatePhaseV1, unknowns:u64, source_owner_ids:[Key;3], plan_owner_ids:Option<[Key;5]>, step_index:u64, h_bits:Option<u64>, a0_bits:Option<u64>, owner_id:Key, capacity_bytes:u64, predecessor_owner_id:Option<Key>, discretization:Option<NativeRlcDiscretizationV1>);
 receipt!(NativeRlcCompileReceiptV1, nodes:u64, unknowns:u64, devices:u64, voltage_sources:u64, capacitors:u64, inductors:u64, terms:u64, nnz:u64, source_owner_ids:[Key;3], owner_ids:[Key;4], lengths:[u64;7], requested_bytes:[u128;7], actual_capacity_bytes:[u64;7], work:WorkPrepayReceiptV1);
@@ -300,10 +301,25 @@ pub struct NativeRlcBdf2EnergyV1 {
     pub max_g_identity_defect_j: f64,
     pub energy_allowance_j: f64,
 }
+/// Independent signed endpoint work audit on an unequal BDF2 grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeRlcVariableBdf2EnergyV1 {
+    pub source_work_j: f64,
+    pub resistor_work_j: f64,
+    pub capacitor_change_j: f64,
+    pub inductor_change_j: f64,
+    pub capacitor_discrete_defect_j: f64,
+    pub inductor_discrete_defect_j: f64,
+    pub energy_balance_j: f64,
+    pub reciprocal_mismatch_bound: f64,
+    pub max_storage_energy_defect_j: f64,
+    pub energy_allowance_j: f64,
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NativeRlcIntervalEnergyV1 {
     BackwardEuler(NativeRlcEnergyV1),
     Bdf2(NativeRlcBdf2EnergyV1),
+    VariableBdf2(NativeRlcVariableBdf2EnergyV1),
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeRlcPhysicalReceiptV1 {
@@ -1836,6 +1852,105 @@ impl Interval {
         self.minus(Self::point(central), code).map(Self::abs_upper)
     }
 }
+// Exact raw four-term voltage-history sum on the binary64 minsub grid.
+// This is a bounded proof optimization, not an alternative numerical
+// solver: failure to align the exact terms leaves the old safe enclosure.
+fn exact_voltage_delta_enclosure(words: [f64; 4]) -> Option<Interval> {
+    let mut base = usize::MAX;
+    for word in words {
+        if !word.is_finite() {
+            return None;
+        }
+        let (_, m, e) = crate::dyadic::parts(word);
+        if m != 0 {
+            base = base.min(e + m.trailing_zeros() as usize);
+        }
+    }
+    if base == usize::MAX {
+        return Some(Interval::point(0.));
+    }
+    let mut total = 0_i128;
+    for word in words {
+        let (negative, m, e) = crate::dyadic::parts(word);
+        if m == 0 {
+            continue;
+        }
+        let tz = m.trailing_zeros() as usize;
+        let shift = e + tz - base;
+        // checked_shl only tests the shift count; the multiplier must be
+        // a positive i128 and the product/addition independently checked.
+        if shift > 126 {
+            return None;
+        }
+        let term = i128::from(m >> tz).checked_mul(1_i128 << shift)?;
+        let signed = if negative { term.checked_neg()? } else { term };
+        total = total.checked_add(signed)?;
+    }
+    if total == 0 {
+        return Some(Interval::point(0.));
+    }
+    let magnitude = total.unsigned_abs();
+    let bits = 128 - magnitude.leading_zeros() as usize;
+    let drop = bits.saturating_sub(53);
+    let mantissa = (magnitude >> drop) as u64;
+    let sticky = magnitude != (u128::from(mantissa) << drop);
+    // Exact word construction. mantissa<=2^53 inclusive (carry at upper
+    // endpoint); shift is in units of 2^-1074, not a floating scale factor.
+    fn positive_grid_word(mut mantissa: u64, mut shift: usize) -> Option<f64> {
+        if mantissa == 0 {
+            return Some(0.);
+        }
+        if mantissa == (1_u64 << 53) {
+            mantissa >>= 1;
+            shift = shift.checked_add(1)?;
+        }
+        let high = (63 - mantissa.leading_zeros()) as usize;
+        let top = high.checked_add(shift)?;
+        if top < 52 {
+            return Some(f64::from_bits(mantissa << shift));
+        }
+        let exponent = top - 51;
+        if exponent > 2046 {
+            return None;
+        }
+        let significand = mantissa << (52 - high);
+        Some(f64::from_bits(
+            ((exponent as u64) << 52) | (significand & ((1_u64 << 52) - 1)),
+        ))
+    }
+    let shift = base.checked_add(drop)?;
+    let lower = positive_grid_word(mantissa, shift)?;
+    let upper = positive_grid_word(mantissa + u64::from(sticky), shift)?;
+    Some(if total < 0 {
+        Interval {
+            lo: -upper,
+            hi: -lower,
+        }
+    } else {
+        Interval {
+            lo: lower,
+            hi: upper,
+        }
+    })
+}
+fn tighten_voltage_delta(old: Interval, words: [f64; 4]) -> Math<Interval> {
+    if old.exact() {
+        return Ok(old);
+    }
+    let Some(tight) = exact_voltage_delta_enclosure(words) else {
+        return Ok(old);
+    };
+    let lo = old.lo.max(tight.lo);
+    let hi = old.hi.min(tight.hi);
+    if lo > hi {
+        return Err(math_err(
+            F::Invariant,
+            "raw voltage delta enclosure conflict",
+        ));
+    }
+    Ok(Interval { lo, hi })
+}
+
 fn interval_voltage(x: &[f64], p: usize, q: usize, ground: usize, code: F) -> Math<Interval> {
     let v = |k| if k == ground { 0. } else { x[k] };
     Interval::point(v(p)).minus(Interval::point(v(q)), code)
@@ -2015,11 +2130,14 @@ struct GEnergy {
     inductor_dissipation: Stamp,
     maximum_defect: f64,
 }
-struct Bdf2StorageStep {
-    common: StorageStep,
+struct FixedGStep {
     g_change: f64,
     g_dissipation: f64,
     g_defect: f64,
+}
+struct Bdf2StorageStep {
+    common: StorageStep,
+    fixed_g: Option<FixedGStep>,
 }
 /// Independent interval/central audit; this never calls the shared stamp's
 /// compensated storage-rate output and never defines defect from measured power.
@@ -2039,6 +2157,7 @@ fn bdf2_storage_energy(
     c: ImplicitDiscretization,
     power: f64,
     local_scale: f64,
+    fixed_grid: bool,
 ) -> Math<Bdf2StorageStep> {
     let code = F::EnergyOverflow;
     let dn = finite_guard(y - old, code, "BDF2 storage delta")?;
@@ -2141,6 +2260,20 @@ fn bdf2_storage_energy(
         }
         (change, predicted, predicted_i, signed, allowance, defect)
     };
+    let common = StorageStep {
+        change,
+        damping: signed,
+        defect,
+        allowance,
+    };
+    // Unequal raw accepted intervals have the same independently predicted
+    // signed physical-energy defect, but not the fixed-grid G certificate.
+    if !fixed_grid {
+        return Ok(Bdf2StorageStep {
+            common,
+            fixed_g: None,
+        });
+    }
     // Fixed-grid G identity from independent history primitives.
     let gm = energy_mul(0.25, mass, "BDF2 G mass")?;
     let state_g = |a: f64, b: f64| -> Math<f64> {
@@ -2213,15 +2346,12 @@ fn bdf2_storage_energy(
         ));
     }
     Ok(Bdf2StorageStep {
-        common: StorageStep {
-            change,
-            damping: signed,
-            defect,
-            allowance,
-        },
-        g_change: gc,
-        g_dissipation: gd,
-        g_defect,
+        common,
+        fixed_g: Some(FixedGStep {
+            g_change: gc,
+            g_dissipation: gd,
+            g_defect,
+        }),
     })
 }
 
@@ -2275,7 +2405,15 @@ fn storage_law_witness(
     let delta_i = if same {
         Interval::point(0.)
     } else {
-        math!(yi.minus(oldi, F::StorageLaw), idx)
+        let old_bound = math!(yi.minus(oldi, F::StorageLaw), idx);
+        if kind == 4 {
+            math!(
+                tighten_voltage_delta(old_bound, [v(x, f), -v(x, t), -v(old, f), v(old, t)]),
+                idx
+            )
+        } else {
+            old_bound
+        }
     };
     let (older_data, law) = if let Some(older) = older {
         let old2 = if kind == 4 {
@@ -2296,7 +2434,18 @@ fn storage_law_witness(
         let dpi = if same {
             Interval::point(0.)
         } else {
-            math!(oldi.minus(old2i, F::StorageLaw), idx)
+            let old_bound = math!(oldi.minus(old2i, F::StorageLaw), idx);
+            if kind == 4 {
+                math!(
+                    tighten_voltage_delta(
+                        old_bound,
+                        [v(old, f), -v(old, t), -v(older, f), v(older, t)]
+                    ),
+                    idx
+                )
+            } else {
+                old_bound
+            }
         };
         let law = if delta_i.zero() && dpi.zero() {
             // As for BE, the actual shared stamp and rank
@@ -2481,7 +2630,18 @@ fn audit(
         (i.h, c, i.evaluation.old.unwrap(), i.evaluation.older)
     });
     let bdf2 = history.is_some_and(|(_, c, _, _)| c.is_bdf2());
-    let tariff: u64 = if bdf2 { 512 } else { 256 };
+    // Classify by the actual accepted raw interval, not merely the rounded ratio.
+    let fixed_grid = bdf2
+        && interval.is_some_and(|i| i.history.previous.descriptor.h_bits == Some(i.h.to_bits()));
+    let tariff: u64 = if fixed_grid {
+        640
+    } else if bdf2 {
+        512
+    } else if history.is_some() {
+        320
+    } else {
+        256
+    };
     let cr = &source.receipt;
     let (n, p) = (cr.unknowns as usize, cr.nodes as usize);
     let mut d = Draft::new(job, &AUDIT, &AUDIT_ROLES, Group::Audit, phase, S::Audit);
@@ -2513,7 +2673,7 @@ fn audit(
     };
     let mut powers = Powers::default();
     let mut energies = Energies::default();
-    let mut g_energy = GEnergy::default();
+    let mut g_energy = fixed_grid.then(GEnergy::default);
     let mut next = p;
     let mut max_storage = 0_f64;
     // Bound the actual authored h * represented reciprocal. A point exact
@@ -2686,30 +2846,33 @@ fn audit(
                             h,
                             c,
                             power,
-                            local_scale
+                            local_scale,
+                            fixed_grid,
                         ),
                         idx
                     );
-                    let (gc, gd) = if kind == 4 {
-                        (
-                            &mut g_energy.capacitor_change,
-                            &mut g_energy.capacitor_dissipation,
-                        )
-                    } else {
-                        (
-                            &mut g_energy.inductor_change,
-                            &mut g_energy.inductor_dissipation,
-                        )
-                    };
-                    math!(
-                        add_stamp(gc, v.g_change, F::EnergyOverflow, "BDF2 G change"),
-                        idx
-                    );
-                    math!(
-                        add_stamp(gd, v.g_dissipation, F::EnergyOverflow, "BDF2 G dissipation"),
-                        idx
-                    );
-                    g_energy.maximum_defect = g_energy.maximum_defect.max(v.g_defect);
+                    if let Some(fixed) = v.fixed_g {
+                        let g = g_energy.as_mut().expect("genuine fixed-grid G accumulator");
+                        let (gc, gd) = if kind == 4 {
+                            (&mut g.capacitor_change, &mut g.capacitor_dissipation)
+                        } else {
+                            (&mut g.inductor_change, &mut g.inductor_dissipation)
+                        };
+                        math!(
+                            add_stamp(gc, fixed.g_change, F::EnergyOverflow, "BDF2 G change"),
+                            idx
+                        );
+                        math!(
+                            add_stamp(
+                                gd,
+                                fixed.g_dissipation,
+                                F::EnergyOverflow,
+                                "BDF2 G dissipation"
+                            ),
+                            idx
+                        );
+                        g.maximum_defect = g.maximum_defect.max(fixed.g_defect);
+                    }
                     v.common
                 } else {
                     math!(
@@ -2910,7 +3073,7 @@ fn audit(
                 "P_MNA aggregate energy balance".into(),
             ));
         }
-        if bdf2 {
+        if let Some(g_energy) = g_energy {
             Some(NativeRlcIntervalEnergyV1::Bdf2(NativeRlcBdf2EnergyV1 {
                 source_work_j: energies.source.value,
                 resistor_work_j: energies.resistor.value,
@@ -2928,6 +3091,21 @@ fn audit(
                 max_g_identity_defect_j: g_energy.maximum_defect,
                 energy_allowance_j: energies.allow,
             }))
+        } else if bdf2 {
+            Some(NativeRlcIntervalEnergyV1::VariableBdf2(
+                NativeRlcVariableBdf2EnergyV1 {
+                    source_work_j: energies.source.value,
+                    resistor_work_j: energies.resistor.value,
+                    capacitor_change_j: energies.capacitor_change.value,
+                    inductor_change_j: energies.inductor_change.value,
+                    capacitor_discrete_defect_j: energies.capacitor_damping.value,
+                    inductor_discrete_defect_j: energies.inductor_damping.value,
+                    energy_balance_j: energy_balance,
+                    reciprocal_mismatch_bound: delta_h,
+                    max_storage_energy_defect_j: energies.maximum_defect,
+                    energy_allowance_j: energies.allow,
+                },
+            ))
         } else {
             Some(NativeRlcIntervalEnergyV1::BackwardEuler(
                 NativeRlcEnergyV1 {
@@ -3137,7 +3315,7 @@ fn equation_probe(
         rhs_ptr: rhs.as_ptr() as usize,
     });
     observe_history(phase, stage, interval.history);
-    let tariff: u64 = if c.is_bdf2() { 384 } else { 320 };
+    let tariff: u64 = if c.is_bdf2() { 512 } else { 384 };
     let mut d = Draft::new(
         job,
         &AUDIT,
@@ -3721,7 +3899,24 @@ fn state_invariant(s: &NativeRlcStateV1<'_>) -> bool {
                 && d.plan_owner_ids.is_some()
                 && d.predecessor_owner_id.is_some()
                 && d.discretization.is_some_and(|c| {
-                    d.h_bits == Some(c.h_bits)
+                    let h = f64::from_bits(c.h_bits);
+                    let valid_prior = match c.method {
+                        NativeRlcMethodV1::BackwardEuler => {
+                            c.previous_h_bits.is_none() && c.ratio_bits.is_none()
+                        }
+                        NativeRlcMethodV1::Bdf2 => {
+                            c.previous_h_bits.is_some_and(|bits| {
+                                let v = f64::from_bits(bits);
+                                v.is_finite() && v > 0.
+                            }) && c
+                                .ratio_bits
+                                .is_some_and(|bits| (0.5..=1.5).contains(&f64::from_bits(bits)))
+                        }
+                    };
+                    h.is_finite()
+                        && h > 0.
+                        && valid_prior
+                        && d.h_bits == Some(c.h_bits)
                         && d.a0_bits == Some(c.a0_bits)
                         && (d.phase == NativeRlcStatePhaseV1::Bdf2)
                             == (c.method == NativeRlcMethodV1::Bdf2)
@@ -3787,10 +3982,10 @@ fn validate_history(
 fn validate_interval(
     m: &Meter<'_, '_>,
     method: NativeRlcMethodV1,
-    h_bits: u64,
+    previous_h_bits: Option<u64>,
     history: NativeRlcHistoryV1<'_, '_>,
 ) -> A<()> {
-    if method == NativeRlcMethodV1::Bdf2 && history.previous.descriptor.h_bits != Some(h_bits) {
+    if method == NativeRlcMethodV1::Bdf2 && history.previous.descriptor.h_bits != previous_h_bits {
         return Err(m.simple(O::PreviousState, I::IntervalMismatch));
     }
     Ok(())
@@ -3801,15 +3996,17 @@ fn prepare_coefficients<'j, 'c>(
     cancel: &'c AtomicBool,
     method: NativeRlcMethodV1,
     h: f64,
+    previous_h_bits: Option<u64>,
 ) -> A<(
     ImplicitDiscretization,
     NativeRlcDiscretizationV1,
     WorkPrepayReceiptV1,
 )> {
-    let tariff = if method == NativeRlcMethodV1::Bdf2 {
-        16
-    } else {
-        8
+    let unequal = method == NativeRlcMethodV1::Bdf2 && previous_h_bits != Some(h.to_bits());
+    let tariff = match method {
+        NativeRlcMethodV1::BackwardEuler => 8,
+        NativeRlcMethodV1::Bdf2 if unequal => 24,
+        NativeRlcMethodV1::Bdf2 => 16,
     };
     // Exact finite preflight budget, paid before represented arithmetic.
     m.work = Some(WorkPrepayV1::with_ceiling(job, cancel, tariff));
@@ -3824,7 +4021,30 @@ fn prepare_coefficients<'j, 'c>(
         phase: m.phase,
         method,
         h_bits: h.to_bits(),
+        previous_h_bits,
     });
+    let ratio = match method {
+        NativeRlcMethodV1::BackwardEuler => None,
+        NativeRlcMethodV1::Bdf2 if unequal => {
+            let prior = f64::from_bits(
+                previous_h_bits.expect("authenticated accepted predecessor interval"),
+            );
+            let r = h / prior;
+            if !r.is_finite() || !(0.5..=1.5).contains(&r) {
+                return Err(m.input(
+                    O::StepSize,
+                    I::StepRatioOutOfRange,
+                    None,
+                    None,
+                    Some(r.to_bits()),
+                    None,
+                    None,
+                ));
+            }
+            Some(r)
+        }
+        NativeRlcMethodV1::Bdf2 => Some(1.),
+    };
     let inv_h = h.recip();
     if !inv_h.is_finite() || inv_h <= 0. {
         return Err(m.input(
@@ -3837,14 +4057,9 @@ fn prepare_coefficients<'j, 'c>(
             None,
         ));
     }
-    let ratio = if method == NativeRlcMethodV1::Bdf2 {
-        Some(1.)
-    } else {
-        None
-    };
     let coefficients = ImplicitDiscretization::new(inv_h, ratio).map_err(|_| {
         // Only called on failure, for the exact represented diagnostic.
-        let a0 = if ratio.is_some() { inv_h * 1.5 } else { inv_h };
+        let a0 = ratio.map_or(inv_h, |r| inv_h * ((1. + 2. * r) / (1. + r)));
         let code = if a0.is_finite() {
             I::CoefficientErasure
         } else {
@@ -3863,6 +4078,7 @@ fn prepare_coefficients<'j, 'c>(
     let d = NativeRlcDiscretizationV1 {
         method,
         h_bits: h.to_bits(),
+        previous_h_bits,
         inv_h_bits: coefficients.inv_h.to_bits(),
         a0_bits: coefficients.a0.to_bits(),
         ratio_bits: ratio.map(f64::to_bits),
@@ -4141,8 +4357,11 @@ impl JobBudgetV1 {
                     None,
                 ));
             }
-            validate_interval(&m, method, h.to_bits(), history)?;
-            prepare_coefficients(&mut m, self, cancel, method, h)?
+            let previous_h_bits = match method {
+                NativeRlcMethodV1::BackwardEuler => None,
+                NativeRlcMethodV1::Bdf2 => history.previous.descriptor.h_bits,
+            };
+            prepare_coefficients(&mut m, self, cancel, method, h, previous_h_bits)?
         };
         observe_history(phase, S::Count, history);
         let a0 = coefficients.a0;
@@ -4276,7 +4495,7 @@ impl JobBudgetV1 {
             drop(lock);
             m.stage = S::Validate;
             let index = validate_history(&m, &plan.source, method, history)?;
-            validate_interval(&m, method, pd.h_bits, history)?;
+            validate_interval(&m, method, pd.discretization.previous_h_bits, history)?;
             index
         };
         let (
@@ -4463,7 +4682,13 @@ const RLC_PROBE_ADMISSION: usize = RLC_PROBE_COMMON
     + 2 * size_of::<JobEntry>()
     + 4 * size_of::<ReservationEntry>()
     + size_of::<[usize; 48]>();
+const RLC_RAW_VOLTAGE_DELTA_BYTES: usize = size_of::<[f64; 4]>()
+    + size_of::<(bool, u64, usize)>()
+    + 4 * size_of::<i128>()
+    + size_of::<[usize; 6]>()
+    + 2 * size_of::<Interval>();
 const RLC_PROBE_ARITHMETIC: usize = RLC_PROBE_COMMON
+    + RLC_RAW_VOLTAGE_DELTA_BYTES
     + size_of::<StorageLawWitness>()
     + size_of::<CompileSource>()
     + 2 * size_of::<EquationMerit>()
@@ -4524,7 +4749,7 @@ const RLC_AUDIT_ADMISSION: usize = RLC_AUDIT_COMMON
 const RLC_AUDIT_LOOP: usize = RLC_AUDIT_COMMON
     + size_of::<Powers>()
     + size_of::<Energies>()
-    + size_of::<GEnergy>()
+    + size_of::<Option<GEnergy>>()
     + size_of::<CompileSource>()
     + size_of::<NativeAuditView>()
     + size_of::<ResidualEvaluation>()
@@ -4539,6 +4764,7 @@ const RLC_AUDIT_PAID: usize = RLC_AUDIT_LOOP
     + 2 * size_of::<E>()
     + size_of::<[u128; 12]>();
 const RLC_AUDIT_ARITHMETIC: usize = RLC_AUDIT_LOOP
+    + RLC_RAW_VOLTAGE_DELTA_BYTES
     + max_role(size_of::<Bdf2StorageStep>(), size_of::<StorageLawWitness>())
     + 32 * size_of::<Interval>()
     + size_of::<NativeMnaDevice>()
@@ -4546,7 +4772,7 @@ const RLC_AUDIT_ARITHMETIC: usize = RLC_AUDIT_LOOP
 const RLC_AUDIT_RETURN: usize = RLC_AUDIT_COMMON
     + size_of::<Powers>()
     + size_of::<Energies>()
-    + size_of::<GEnergy>()
+    + size_of::<Option<GEnergy>>()
     + size_of::<NativeRlcAuditReceiptV1>()
     + size_of::<NativeRlcPhysicalReceiptV1>()
     + size_of::<RoleFailure>()

@@ -2789,6 +2789,7 @@ enum TestPoint {
         phase: NativeRlcPhaseV1,
         method: NativeRlcMethodV1,
         h_bits: u64,
+        previous_h_bits: Option<u64>,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     RlcAfterCoefficient {
@@ -4256,7 +4257,7 @@ pub use group_native::{
     NativeRlcRowProjectionReceiptV1, NativeRlcRowProjectionStatusV1,
     NativeRlcRowSelectionReceiptV1, NativeRlcSolvePreparationV1, NativeRlcSolveReceiptV1,
     NativeRlcSourceReceiptV1, NativeRlcSourceV1, NativeRlcStageV1, NativeRlcStateDescriptorV1,
-    NativeRlcStatePhaseV1, NativeRlcStateV1, NativeRlcStepPlanV1,
+    NativeRlcStatePhaseV1, NativeRlcStateV1, NativeRlcStepPlanV1, NativeRlcVariableBdf2EnergyV1,
 };
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
