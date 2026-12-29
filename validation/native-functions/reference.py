@@ -70,7 +70,7 @@ w=3*n+8+8*n+3*n+3
 ok('large_stream_nested',s,{},None,ctl(4,2,w,24*n,3),2,3,w,stream=True,recipe=n)
 # Fresh view alias and explicit materialize (rank1 reversed three data words).
 s='function R=f(X);R=nd_slice(X,1,3,3,-1);end;Y=call(f,A);'
-bad('view_requires_explicit_materialize',s,'R_ND_MATERIALIZE_REQUIRED','call(f,A)',inputs=dict(A=dict(shape=[3],values=A['values'])),stage='compile')
+ok('view_direct_logical_presentation',s,dict(A=dict(shape=[3],values=A['values'])),dict(shape=[3],values=A['values'][::-1]),ctl(1,1,17,24,1),1,1,17,scale_calls=0,view_calls=1,materialize_calls=0)
 # rank1 materialize charges 3*N and view zero work
 s+='Y=nd_materialize(Y);'
 ok('view_explicit_materialize',s,dict(A=dict(shape=[3],values=A['values'])),dict(shape=[3],values=A['values'][::-1]),ctl(1,1,23,48,2),2,2,23,scale_calls=0,view_calls=1,materialize_calls=1)
@@ -167,10 +167,10 @@ s='function R=f(X);R=nd_slice(X,1,3,3,-1);end;Y=call(f,A);'
 ses('returned_view_alias',dict(A=inp),[
  pr(s,dict(Y=dict(array=rev,token='a',kind='dense-view',offset=2,strides=[-1],canonical_owner=False)),2,0,24,1,ctl(1,1,2,24,1),1),
  pr(':describe A',dict(A=pd(inp,'a')),0,0,24,1),
- pe(':get Y','R_ND_MATERIALIZE_REQUIRED','repl'),
+ pr(':get Y',dict(Y=rev),6,0,24,1),
  pr('Z=nd_materialize(Y);',dict(Z=pd(rev,'z')),9,1,48,2,None,1),
  pr(':get Z',dict(Z=rev),3,0,48,2),
- dict(line=':budget',budget=dict(committed_bytes=48,live_owners=2,work_spent=23,payload_spent=24,accepted_allocations=2,peak_resident_bytes=48))])
+ dict(line=':budget',budget=dict(committed_bytes=48,live_owners=2,work_spent=29,payload_spent=24,accepted_allocations=2,peak_resident_bytes=48))])
 s=f+'Y=call(f,A);';meta=context(16,3)+quote(s,1)['program']
 ses('persistent_metadata_equal',dict(A=A),[pr(s,dict(Y=pd(A,'a')),2,0,24,1,ctl(1,1,2,24,1)),dict(line=':budget',budget=dict(committed_bytes=24,live_owners=1,work_spent=11,payload_spent=24,accepted_allocations=1))],metadata_cap=meta)
 ses('persistent_metadata_short',dict(A=A),[pe(s,'R_NATIVE_METADATA_LIMIT','admission',start=0,end=0),pe(':describe Y','R5_RESULT_NAME','serialize'),dict(line=':budget',budget=dict(committed_bytes=24,live_owners=1,work_spent=9,payload_spent=24,accepted_allocations=1))],metadata_cap=meta-1)

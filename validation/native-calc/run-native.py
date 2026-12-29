@@ -23,7 +23,7 @@ def verify(c,p):
  for k,v in [('schema',3),('scope','typed-calc-v1'),('status','computed'if good else'error')]:
   check(type(d.get(k))is type(v)and d[k]==v,('header',k,d.get(k),v))
  if good:
-  for k,v in [('profile','ordinary-f64-v1'),('plan','native-dense-v1'),('layout','column-major')]:check(d.get(k)==v,('header',k,d.get(k),v))
+  for k,v in [('profile','ordinary-f64-v1'),('plan',c['expected'].get('plan','native-dense-v1')),('layout','column-major')]:check(d.get(k)==v,('header',k,d.get(k),v))
   e=c['expected'];vars=d.get('variables');check(type(vars)is dict and vars.keys()==e['variables'].keys(),('bindings',vars.keys(),e['variables'].keys()))
   for k,want in e['variables'].items():
    v=vars[k]
@@ -35,7 +35,7 @@ def verify(c,p):
    for i,x in want['samples'].items():check(b[int(i)]==x,('sample',k,i))
    if 'bits'in want:check(b==want['bits'],('exact tiny',k))
   r=d.get('receipt');check(type(r)is dict,'receipt')
-  check(r.get('gemm_calls')==e.get('gemm_calls',0) and r.get('input_owners')==1 and r.get('view_calls')==0 and r.get('materialize_calls')==0,('current native calls',r,e.get('gemm_calls',0)))
+  check(r.get('gemm_calls')==e.get('gemm_calls',0) and r.get('input_owners')==1 and r.get('view_calls')==e.get('view_calls',0) and r.get('materialize_calls')==e.get('materialize_calls',0),('current native calls',r,e.get('gemm_calls',0)))
   for k in ('kernels_started','scale_calls','accepted_allocations','work_spent','payload_spent','response_bound_bytes'):
    check(type(r.get(k))is int and r[k]==e[k],('receipt',k,r.get(k),e[k]))
   check(type(r.get('resident_peak_bytes'))is int and r['resident_peak_bytes']==e['resident_upper'],('actual peak',r.get('resident_peak_bytes'),e['resident_upper']))

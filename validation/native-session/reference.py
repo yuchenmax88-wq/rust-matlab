@@ -51,7 +51,7 @@ C.append(case('rank4_persistent_owner_transactions',caps(),inputs(source=(a,'nva
  success('B=A;',{'B':da},input_owners=1,precommit=48,live=1),
  success('X=nd_slice(A,1,3,3,-1);',{'X':reverse},input_owners=1,kernels=1,views=1,precommit=48,live=1),
  success(':describe X',{'X':reverse},precommit=48,live=1),
- bad(':get X','R_ND_MATERIALIZE_REQUIRED','repl'),
+ success(':get X',{'X':data(dict(shape=a['shape'],bits=[a['bits'][i] for i in (2,1,0,5,4,3)]))},work=30,input_owners=1,precommit=48,live=1,kind='get'),
  bad(':save X nvarray1 @blocked','R_ND_MATERIALIZE_REQUIRED','repl'),
  success('P=nd_permute(X,2,1,3,4);Q=nd_broadcast(P,2,3,2,1);',{'Q':qdesc},input_owners=1,kernels=2,views=2,precommit=48,live=1),
  success('M=nd_materialize(Q);',{'M':dm},work=72,alloc=1,input_owners=1,kernels=1,mat=1,precommit=144,live=2),
@@ -61,9 +61,9 @@ C.append(case('rank4_persistent_owner_transactions',caps(),inputs(source=(a,'nva
  success(':save A nvdense1 @saved',{'A':file(newa,'nvdense1')},work=39,payload=120,input_owners=1,precommit=144,live=2,kind='save',output_bytes=120,disk_reserved_bytes=120,temporary_cleanup_pending=False),
  success(':load L @saved',{'L':l},work=36,payload=96,alloc=1,input_owners=1,precommit=240,live=3),
  success(':get L',{'L':data(newa)},work=12,input_owners=1,precommit=240,live=3,kind='get'),
- budget(':budget',240,3,195,264,3,240),
+ budget(':budget',240,3,225,264,3,240),
  success(':clear',{},precommit=240,live=3),
- budget(':budget',0,0,195,264,3,240)
+ budget(':budget',0,0,225,264,3,240)
  ],expected_files={'saved':dict(array=newa,fmt='nvdense1')}))
 # Native mode owner identity across giant logical view and exhausted numerical credits.
 a1=arr([1],[3.5]);d1=descriptor('a',a1);giant=descriptor('a',a1,[(1<<64)-1],[0],0,'dense-view',False)
@@ -71,7 +71,7 @@ C.append(case('giant_metadata_exhausted',caps(B=8,W=3,P=8,D=0,S=1),inputs(source
  success(':load A @source',{'A':d1},work=3,payload=8,alloc=1,input_owners=1,precommit=8,live=1),
  success('B=nd_broadcast(A,18446744073709551615);',{'B':giant},input_owners=1,kernels=1,views=1,precommit=8,live=1),
  success(':describe B',{'B':giant},precommit=8,live=1),
- bad(':get B','R_ND_MATERIALIZE_REQUIRED','repl'),
+ bad(':get B','R5_RESPONSE_RESOURCE','serialize'),
  bad(':save B nvarray1 @blocked','R_ND_MATERIALIZE_REQUIRED','repl'),
  budget(':budget',8,1,3,8,1,8)
  ]))

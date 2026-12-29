@@ -187,21 +187,21 @@ pub(super) fn numeric_hash_stats(p: &Plan) -> M<(u64, u64)> {
         // SealRecord::name's message has separately hashed original bytes
         // and exactly 8-byte length +32-byte hash, no second name hash here.
         charge(&mut bytes, &mut blocks, num(n.len())?)?;
-        let mut r = SealRecord::new();
+        let mut r = SealRecord::measure();
         r.desc(*d);
-        linked(&mut bytes, &mut blocks, plus(40, num(r.bytes().len())?)?)?;
+        linked(&mut bytes, &mut blocks, plus(40, num(r.len())?)?)?;
     }
     for i in &p.inst {
-        let mut r = SealRecord::new();
+        let mut r = SealRecord::measure();
         r.desc(i.desc);
         r.uint(i.span.start as u64);
         r.uint(i.span.end as u64);
         let len = match &i.op {
-            Op::Input(_) => plus(num(r.bytes().len())?, 9)?,
-            Op::GemmF64 { .. } => plus(num(r.bytes().len())?, 18)?,
+            Op::Input(_) => plus(num(r.len())?, 9)?,
+            Op::GemmF64 { .. } => plus(num(r.len())?, 18)?,
             Op::ArrayTransform { source, transform } => {
                 array_static::seal_transform(&mut r, *source, transform);
-                num(r.bytes().len())?
+                num(r.len())?
             }
             _ => return Err(reject("C7_PRICE_IDENTITY")),
         };

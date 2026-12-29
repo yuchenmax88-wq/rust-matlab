@@ -81,8 +81,10 @@ cases.append(build('rank0_reshape_and_scale','X=nd_reshape(A,1,1,1);Y=scale_f64(
 cases.append(build('same_file_alias','Y=nd_materialize(Q);\n',[('Q','same',F,one),('A','same',F,one)],[('Y','materialize','Q')],result=None))
 cases.append(build('giant_metadata_only','X=nd_broadcast(A,18446744073709551615);\n',[('A','a',F,arr([1],[3.5]))],[('X','broadcast_unselected','A',[(1<<64)-1])],result='A'))
 cases.append(build('zero_slice_materialize','X=nd_slice(A,1,4,0,1);Y=nd_materialize(X);\n',[('A','a',F,one)],[('X','slice','A',0,3,0,1),('Y','materialize','X')],fmt=F))
-# Errors selected layout before bodies even poisoned NaN.
-noncanon=reject(base,'noncanonical_poisoned','R_ND_MATERIALIZE_REQUIRED');noncanon['source']='Y=nd_slice(A,1,3,3,-1);\n';noncanon['inputs'][0]['array']['bits'][1]='7ff8000000000042';cases.append(noncanon)
+# JSON now presents the actual view, so poison is rejected by actual ingress.
+noncanon=reject(base,'noncanonical_poisoned','R_NATIVE_NONFINITE','input',element_index=1,raw_bits='7ff8000000000042',input_offset=32);noncanon['source']='Y=nd_slice(A,1,3,3,-1);\n';noncanon['inputs'][0]['array']['bits'][1]='7ff8000000000042';cases.append(noncanon)
+# Explicit strided file export still rejects before poisoned ingress.
+blocked=reject(base,'strided_export_preflight_poisoned','R_ND_MATERIALIZE_REQUIRED');blocked['source']=noncanon['source'];blocked['fmt']=F;blocked['caps']=[48,1000,1024,1024];blocked['inputs'][0]['array']['bits'][1]='7ff8000000000042';cases.append(blocked)
 for label,source,code in [
  ('duplicate_perm','Y=nd_permute(A,1,1);\n','R_ND_PERMUTE'),
  ('zero_axis','Y=nd_slice(A,0,1,1,1);\n','R_ND_INDEX'),

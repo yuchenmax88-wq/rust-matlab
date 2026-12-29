@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix='c3a-E-public-') as td:
     d=calc(text)
     w=call(['workbench','session-script-run'],text.encode())[0]
     assert d==w and w['variables']['Y']['bits']==[bits(5.),bits(11.)],w
-    bad=calc('A=1;B=A(:);',want=2);assert bad['code']=='R_PLAN_PROFILE' and bad['kernels_started']==0,bad
+    d=calc('A=1;B=A(:);');r=d['receipt'];assert d['plan']=='native-array-v1' and d['variables']['B']['bits']==[bits(1.)] and (r['kernels_started'],r['view_calls'],r['accepted_allocations'],r['work_spent'])==(2,1,1,5),d
     bad=calc('A=fill_f64(1,1e3);',want=2)
     assert bad['code']=='R_NATIVE_DIM_LITERAL' and bad['kernels_started']==0,bad
     d=calc('function R=f(X);T=fill_f64(2,1,1);R=gemm_f64(X,T);end;A=5;Y=call(f,A);','--result','Y');r=d['receipt']

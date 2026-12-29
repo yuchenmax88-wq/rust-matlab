@@ -593,7 +593,9 @@ impl NativeReplSession {
     }
     fn get(&self, name: &str, digest: [u8; 32], cancel: &AtomicBool) -> O<String> {
         let value = self.selected(name)?;
-        canonical(value)?;
+        let layout = native_layout::actual(value, ROOT)
+            .map_err(|f| from_failure(f, "repl"))?
+            .layout;
         let n = value.shape().logical() as u128;
         let bound = 2048u128 + 384 + name.len() as u128 + 19 * n;
         if bound > self.response_limit_bytes as u128 {
@@ -603,7 +605,7 @@ impl NativeReplSession {
         let before = self.before()?;
         self.admit(
             Need {
-                work: n,
+                work: presentation_work(layout),
                 ..Default::default()
             },
             &before,
@@ -612,7 +614,7 @@ impl NativeReplSession {
         self.obs(SessionEvent::BeforeRecord, cancel);
         cancel_check(cancel, 0)?;
         let mut out = begin(bound, 0, digest, false)?;
-        write_canonical_selected(
+        write_selected_logical(
             &mut out,
             name,
             value,
@@ -852,6 +854,10 @@ const _: () = assert!(
     SESSION_PROGRAM_ROLE + host::native_array_v1::NATIVE_BINARY_HOST_ROLE
         <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );
+const _: () = assert!(
+    SESSION_PROGRAM_ROLE + host::native_array_v1::NATIVE_INDEX_HOST_ROLE
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
+);
 const SESSION_EXPORT_CALLER_ROLE: usize = std::mem::size_of::<NativeReplSession>()
     + std::mem::size_of::<ResourceContextSnapshotV1>()
     + std::mem::size_of::<LineReceipt>()
@@ -875,6 +881,7 @@ const _: () = assert!(
 
 const _: () = assert!(
     super::native_program::NATIVE_PROGRAM_PRESENT_CALLER_ROLE
+        + super::NATIVE_LOGICAL_PRESENT_EXTRA_ROLE
         + std::mem::size_of::<NativeReplSession>()
         + std::mem::size_of::<LineReceipt>()
         + std::mem::size_of::<ResourceContextSnapshotV1>()

@@ -300,6 +300,7 @@ impl ControlParser<'_> {
                     for a in args {
                         let at = match a {
                             Arg::All(s) | Arg::End(s) => *s,
+                            Arg::Range(q) => q.span,
                             Arg::Expr(e) => e.span,
                         };
                         let Arg::Expr(Expr {
@@ -360,15 +361,21 @@ impl ControlParser<'_> {
     }
 }
 
+fn nested_call_arg(a: &Arg) -> Option<Span> {
+    match a {
+        Arg::Expr(e) => nested_call(e),
+        Arg::Range(q) => nested_call_arg(&q.first)
+            .or_else(|| q.step.as_ref().and_then(nested_call_arg))
+            .or_else(|| nested_call_arg(&q.last)),
+        _ => None,
+    }
+}
 fn nested_call(e: &Expr) -> Option<Span> {
     if let ExprKind::Apply(n, args) = &e.kind {
         if n == "call" {
             return Some(e.span);
         }
-        return args.iter().find_map(|a| match a {
-            Arg::Expr(e) => nested_call(e),
-            _ => None,
-        });
+        return args.iter().find_map(nested_call_arg);
     }
     match &e.kind {
         ExprKind::Group(inner) => nested_call(inner),
@@ -837,7 +844,7 @@ impl CompileTree {
                         );
                     }
                     self.array |= plan.inst.iter().any(|i| {
-                        matches!(i.op, Op::ArrayTransform { .. })
+                        matches!(i.op, Op::ArrayTransform { .. } | Op::NativeIndex { .. })
                             || matches!(
                                 i.op,
                                 Op::NativeLiteral { .. }
@@ -1270,6 +1277,9 @@ impl OwnerAnalysis {
                     for ins in &plan.inst {
                         let c = match ins.op {
                             Op::Input(i) => env[&plan.inputs[i].0].clone(),
+                            Op::NativeIndex {
+                                source, view: true, ..
+                            } => regs[source].clone(),
                             Op::ArrayTransform { source, transform }
                                 if !matches!(transform, ArrayTransform::Materialize) =>
                             {
@@ -1454,7 +1464,7 @@ impl StructuredProgram {
             }
             let last = plan.binds.last().expect("nonempty").0.clone();
             let array = plan.inst.iter().any(|i| {
-                matches!(i.op, Op::ArrayTransform { .. })
+                matches!(i.op, Op::ArrayTransform { .. } | Op::NativeIndex { .. })
                     || matches!(
                         i.op,
                         Op::NativeLiteral { .. } | Op::NativeFill { .. } | Op::NativeBinary { .. }
@@ -2640,6 +2650,9 @@ fn retained_block(b: &TypedBlock) -> u128 {
                         .iter()
                         .map(|i| match &i.op {
                             Op::NativeLiteral { words, .. } => words.capacity() as u128 * 8,
+                            Op::NativeIndex { .. } => std::mem::size_of::<
+                                crate::value_foundation::views::NativeIndexPlan,
+                            >() as u128,
                             _ => 0,
                         })
                         .sum::<u128>()

@@ -188,6 +188,56 @@ impl NativeExecution<'_> {
             }
         }
     }
+    pub(in crate::runtime_foundation) fn index(
+        &mut self,
+        value: &Value,
+        plan: &crate::value_foundation::views::NativeIndexPlan,
+        view: bool,
+        expected: native_layout::NativeLayout,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        let result = (|| {
+            let a = native_layout::actual(value, s).map_err(|f| from_failure(f, "execute"))?;
+            let (derived, is_view) = native_layout::index_layout(a.layout, plan, s)
+                .map_err(|f| from_failure(f, "execute"))?;
+            if derived != expected || is_view != view {
+                return Err(diag("R_NATIVE_RESOURCE", "execute", k));
+            }
+            if view {
+                let out = value
+                    .native_view(derived.layout)
+                    .map_err(|_| diag("R_NATIVE_RESOURCE", "execute", k))?;
+                if !out.shares_dense_backing(value) {
+                    return Err(diag("R_NATIVE_RESOURCE", "execute", k));
+                }
+                Ok(out)
+            } else {
+                let h = NativeArrayHandleV1::from_value(value)
+                    .map_err(|_| diag("R_NATIVE_RESOURCE", "execute", k))?;
+                h.gather_index(plan, expected.layout.shape, self.job, self.cancel)
+                    .map_err(|e| match e {
+                        NativeDenseErrorV1::Ledger(e)
+                        | NativeDenseErrorV1::Arithmetic(F64ErrorV1::Ledger(e)) => {
+                            ledger(e, "execute", k)
+                        }
+                        _ => diag("R_NATIVE_RESOURCE", "execute", k),
+                    })
+            }
+        })();
+        result.map_err(|mut d| {
+            d.start = s.start;
+            d.end = s.end;
+            d.kernels_started = k;
+            let f = Failure {
+                kind: d.code,
+                span: s,
+                kernels_started: k,
+            };
+            self.failure = Some(d);
+            f
+        })
+    }
     pub(in crate::runtime_foundation) fn binary(
         &mut self,
         left: &Value,
@@ -494,7 +544,15 @@ fn build_inputs(
             .collect(),
     })
 }
-fn write_canonical_selected(
+fn presentation_work(layout: native_layout::NativeLayout) -> u128 {
+    u128::from(layout.layout.shape.logical())
+        * if native_layout::canonical(layout) {
+            1
+        } else {
+            layout.layout.shape.axes().len() as u128 + 1
+        }
+}
+fn write_selected_logical(
     out: &mut public_api::BoundedJson,
     name: &str,
     value: &Value,
@@ -506,7 +564,16 @@ fn write_canonical_selected(
     let writer = |_: std::fmt::Error| diag("R5_RESPONSE_RESOURCE", "serialize", k);
     let h = NativeArrayHandleV1::from_value(value)
         .map_err(|_| diag("R_NATIVE_RESOURCE", "serialize", k))?;
-    let pin = h.canonical_pin(job, cancel).map_err(|e| match e {
+    let layout = native_layout::actual(value, ROOT)
+        .map_err(|_| diag("R_NATIVE_RESOURCE", "serialize", k))?
+        .layout;
+    let canonical = native_layout::canonical(layout);
+    let cost = if canonical {
+        1
+    } else {
+        layout.layout.shape.axes().len() as u128 + 1
+    };
+    let pin = h.pin(job, cancel).map_err(|e| match e {
         NativeArrayErrorV1::Ledger(e) => ledger(e, "serialize", k),
         _ => diag("R_NATIVE_RESOURCE", "serialize", k),
     })?;
@@ -514,17 +581,24 @@ fn write_canonical_selected(
     write_shape(out, value.shape()).map_err(writer)?;
     out.write_str(r#","encoding":"ieee754-binary64-hex-word","bits":["#)
         .map_err(writer)?;
-    for (at, chunk) in pin.as_slice().chunks(256).enumerate() {
-        observe(false, (at * 256) as u64, chunk.len());
-        job.debit_work(chunk.len() as u128, cancel)
+    let n = value.shape().logical();
+    let mut at = 0u64;
+    while at < n {
+        let elements = (n - at).min(256);
+        observe(false, at, elements as usize);
+        job.debit_work(elements as u128 * cost, cancel)
             .map_err(|e| ledger(e, "serialize", k))?;
-        for (off, v) in chunk.iter().enumerate() {
-            if at != 0 || off != 0 {
+        for i in at..at + elements {
+            if i != 0 {
                 out.write_char(',').map_err(writer)?;
             }
-            write!(out, "\"{:016x}\"", v.to_bits()).map_err(writer)?;
+            let word = pin
+                .presentation_word(i, canonical)
+                .map_err(|_| diag("R_NATIVE_RESOURCE", "serialize", k))?;
+            write!(out, "\"{word:016x}\"").map_err(writer)?;
         }
-        observe(true, (at * 256) as u64, chunk.len());
+        observe(true, at, elements as usize);
+        at += elements;
     }
     out.write_str("]}").map_err(writer)?;
     Ok(())
@@ -613,9 +687,11 @@ pub(crate) fn run_named_presented(
         }
         names.retain(|key, _| key == name);
     }
-    for (spec, span) in names.values() {
-        native_layout::require_canonical(spec.layout, *span)
-            .map_err(|f| from_failure(f, "compile"))?;
+    if output.is_some() {
+        for (spec, span) in names.values() {
+            native_layout::require_canonical(spec.layout, *span)
+                .map_err(|f| from_failure(f, "compile"))?;
+        }
     }
     let selected_shape = names
         .values()
@@ -642,10 +718,12 @@ pub(crate) fn run_named_presented(
     let add = |a: u128, b: u128| a.checked_add(b).ok_or_else(overflow);
     let mut bound = 512u128 + if program.structured { 1024 } else { 0 };
     let mut presented = 0u128;
+    let mut presentation_credits = 0u128;
     if file_bytes.is_none() {
         for (name, (spec, _)) in &names {
             let n = u128::from(spec.desc.shape.logical());
             presented = add(presented, n)?;
+            presentation_credits = add(presentation_credits, presentation_work(spec.layout))?;
             bound = add(bound, 384 + name.len() as u128 + 19 * n)?;
         }
         if bound > presentation.response_bytes as u128
@@ -668,7 +746,7 @@ pub(crate) fn run_named_presented(
         3 * u128::from(selected_n)
             + u128::from(format.header(selected_shape).expect("preflight").words())
     } else {
-        presented
+        presentation_credits
     };
     work = add(work, export_work)?;
     let payload = add(
@@ -769,7 +847,7 @@ pub(crate) fn run_named_presented(
         if i > 0 {
             out.write_char(',').map_err(writer)?;
         }
-        write_canonical_selected(
+        write_selected_logical(
             &mut out,
             name,
             &stage.bindings[name],
@@ -818,6 +896,17 @@ pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<Nat
             Op::Input(_) => continue,
             Op::NativeLiteral { .. } => (n, 3 * n),
             Op::NativeFill { .. } => (n, n),
+            Op::NativeIndex { source, view, .. } => {
+                if view {
+                    q.view_calls += 1;
+                    continue;
+                }
+                q.materialize_calls += 1;
+                (
+                    n,
+                    n * (plan.inst[source].desc.shape.axes().len() as u128 + 3),
+                )
+            }
             Op::NativeBinary { .. } => {
                 q.two_sources = true;
                 (n, n * (2 * ins.desc.shape.axes().len() as u128 + 5))
@@ -941,6 +1030,45 @@ fn native_binary_static_role() {
         host::native_array_v1::NATIVE_BINARY_HOST_ROLE,
         native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE
             + host::native_array_v1::NATIVE_BINARY_HOST_ROLE,
+        NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3
+    );
+}
+
+const _: () = assert!(
+    native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE + host::native_array_v1::NATIVE_INDEX_HOST_ROLE
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
+);
+#[cfg(test)]
+#[test]
+fn native_index_static_role() {
+    eprintln!(
+        "native_index_role={} fresh_total={} shell={}",
+        host::native_array_v1::NATIVE_INDEX_HOST_ROLE,
+        native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE
+            + host::native_array_v1::NATIVE_INDEX_HOST_ROLE,
+        NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3
+    );
+}
+
+const NATIVE_LOGICAL_PRESENT_EXTRA_ROLE: usize =
+    host::native_array_v1::NATIVE_LOGICAL_PRESENT_HOST_ROLE
+        + std::mem::size_of::<native_layout::NativeLayout>()
+        + std::mem::size_of::<CalcDiagnostic>();
+const _: () = assert!(
+    native_program::NATIVE_PROGRAM_PRESENT_CALLER_ROLE
+        + NATIVE_LOGICAL_PRESENT_EXTRA_ROLE
+        + std::mem::size_of::<public_api::BoundedJson>()
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
+);
+#[cfg(test)]
+#[test]
+fn native_logical_present_static_role() {
+    eprintln!(
+        "native_present_extra_role={} fresh_total={} shell={}",
+        NATIVE_LOGICAL_PRESENT_EXTRA_ROLE,
+        native_program::NATIVE_PROGRAM_PRESENT_CALLER_ROLE
+            + NATIVE_LOGICAL_PRESENT_EXTRA_ROLE
+            + std::mem::size_of::<public_api::BoundedJson>(),
         NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3
     );
 }

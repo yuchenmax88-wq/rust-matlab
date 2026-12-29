@@ -247,6 +247,24 @@ enum Arg {
     All(Span),
     End(Span),
     Expr(Expr),
+    Range(Box<IndexRangeAst>),
+}
+#[derive(Clone, Debug)]
+#[cfg_attr(not(feature = "runtime-scalable-value-experimental"), allow(dead_code))]
+struct IndexRangeAst {
+    first: Arg,
+    step: Option<Arg>,
+    last: Arg,
+    span: Span,
+}
+impl Arg {
+    fn span(&self) -> Span {
+        match self {
+            Self::All(s) | Self::End(s) => *s,
+            Self::Expr(e) => e.span,
+            Self::Range(q) => q.span,
+        }
+    }
 }
 #[derive(Clone, Debug)]
 struct Stmt {
@@ -364,6 +382,40 @@ impl Parser {
             span,
         })
     }
+    fn selector_part(&mut self, depth: usize) -> R<Arg> {
+        if let Some(col) = self.eat(&Tok::Colon) {
+            Ok(Arg::All(col.span))
+        } else if self
+            .peek()
+            .is_some_and(|v| matches!(&v.kind,Tok::Name(n) if n=="end"))
+        {
+            Ok(Arg::End(self.next()?.span))
+        } else {
+            Ok(Arg::Expr(self.expr(depth + 1)?))
+        }
+    }
+    fn argument(&mut self, depth: usize) -> R<Arg> {
+        let first = self.selector_part(depth)?;
+        if !self.native_infix || matches!(first, Arg::All(_)) || self.eat(&Tok::Colon).is_none() {
+            return Ok(first);
+        }
+        let second = self.selector_part(depth)?;
+        let (step, last) = if self.eat(&Tok::Colon).is_some() {
+            (Some(second), self.selector_part(depth)?)
+        } else {
+            (None, second)
+        };
+        let span = Span {
+            start: first.span().start,
+            end: last.span().end,
+        };
+        Ok(Arg::Range(Box::new(IndexRangeAst {
+            first,
+            step,
+            last,
+            span,
+        })))
+    }
     #[rustfmt::skip]    fn primary(&mut self, depth: usize) -> R<Expr> {
         if depth > 8 {
             return Err(err("R_DEPTH", self.peek().map_or(ROOT, |t| t.span)));
@@ -392,16 +444,7 @@ impl Parser {
                     if args.len() >= 4 {
                         return Err(err("R_ARG_LIMIT", t.span));
                     }
-                    if let Some(col) = self.eat(&Tok::Colon) {
-                        args.push(Arg::All(col.span));
-                    } else if self
-                        .peek()
-                        .is_some_and(|v| matches!(&v.kind,Tok::Name(n) if n=="end"))
-                    {
-                        args.push(Arg::End(self.next()?.span));
-                    } else {
-                        args.push(Arg::Expr(self.expr(depth + 1)?));
-                    }
+                    args.push(self.argument(depth)?);
                     if self.eat(&Tok::Comma).is_none() {
                         break;
                     }
@@ -671,6 +714,8 @@ impl CowEdit {
     NativeFill{shape: Shape, bits:u64},
     #[cfg(feature="runtime-scalable-value-experimental")]
     NativeBinary{left:usize,right:usize,kind:crate::value_foundation::views::NativeBinaryF64},
+    #[cfg(feature="runtime-scalable-value-experimental")]
+    NativeIndex{source:usize,plan:Box<crate::value_foundation::views::NativeIndexPlan>,view:bool},
     CowSet(usize, CowEdit),
     NativeCoo(usize),
     NativeSpmv(usize, usize),
@@ -859,7 +904,7 @@ fn gemm_quote(a: Desc, b: Desc, p: Policy, s: Span) -> R<(Desc, ordinary::Ordina
 ) -> R<(Desc, Cost)> {
     let (d, scratch, work, output) = match op { #[cfg(feature="runtime-mixed-array-experimental")] Op::ArrayTransform{source,transform}=>return array_static::infer_array(*source,transform,prior,p,s),
         #[cfg(feature="runtime-scalable-value-experimental")]
-        Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}=>return Err(err("R_PLAN_PROFILE",s)),
+        Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}=>return Err(err("R_PLAN_PROFILE",s)),
         #[cfg(feature="runtime-scalable-value-experimental")]
         Op::ScaleF64(source,bits) => {
             let d=reg(prior,*source,s)?.desc;
@@ -1068,21 +1113,44 @@ fn gemm_quote(a: Desc, b: Desc, p: Policy, s: Span) -> R<(Desc, ordinary::Ordina
     ))
 }
 
+// Stream the exact canonical field bytes into the existing SHA-256 core.
+// Records are structural metadata; the longest normalized index records
+// exceed the former 256-byte scratch array, but require no heap buffer.
 struct SealRecord {
-    buf: [u8; 256],
+    hash: Option<crate::content_digest::StreamSha>,
     len: usize,
 }
+// Former stack role was [u8;256] plus usize. The streaming record itself
+// does not increase it, and shares the same compression core as sha256_direct.
+const _: () = assert!(
+    std::mem::size_of::<SealRecord>()
+        <= std::mem::size_of::<[u8; 256]>() + std::mem::size_of::<usize>()
+);
 impl SealRecord {
     fn new() -> Self {
         Self {
-            buf: [0; 256],
+            hash: Some(crate::content_digest::StreamSha::new()),
             len: 0,
         }
     }
+    // Existing C7 quote constructs only a record's exact field length, not a
+    // digest: preserve that phase's work and all existing charge formulas.
+    #[cfg(feature = "runtime-mixed-array-experimental")]
+    fn measure() -> Self {
+        Self { hash: None, len: 0 }
+    }
+    #[cfg(feature = "runtime-mixed-array-experimental")]
+    fn len(&self) -> usize {
+        self.len
+    }
     fn push(&mut self, v: &[u8]) {
-        let end = self.len + v.len();
-        self.buf[self.len..end].copy_from_slice(v);
-        self.len = end;
+        self.len = self
+            .len
+            .checked_add(v.len())
+            .expect("bounded structural seal length");
+        if let Some(h) = self.hash.as_mut() {
+            h.update(v).expect("bounded structural seal bytes");
+        }
     }
     fn tag(&mut self, v: u8) {
         self.push(&[v]);
@@ -1110,16 +1178,36 @@ impl SealRecord {
         self.uint(s.len() as u64);
         self.push(&crate::content_digest::sha256_direct(s.as_bytes()));
     }
-    fn bytes(&self) -> &[u8] {
-        &self.buf[..self.len]
+    fn digest(self) -> [u8; 32] {
+        self.hash.expect("real seal record").finish()
     }
 }
-fn seal_step(state: &mut [u8; 32], tag: u8, index: u64, r: &SealRecord) {
+#[cfg(test)]
+#[test]
+fn seal_record_stream_keeps_exact_bytes() {
+    let raw: [u8; 302] = std::array::from_fn(|i| (i % 251) as u8);
+    // 262 and 302 are actual normalized rank-three and rank-eight index
+    // record sizes. Exercise before/after SHA block and old buffer boundaries.
+    for n in [0, 1, 55, 56, 64, 255, 256, 262, 302] {
+        let mut r = SealRecord::new();
+        #[cfg(feature = "runtime-mixed-array-experimental")]
+        let mut m = SealRecord::measure();
+        for part in raw[..n].chunks(7) {
+            r.push(part);
+            #[cfg(feature = "runtime-mixed-array-experimental")]
+            m.push(part);
+        }
+        assert_eq!(r.digest(), crate::content_digest::sha256_direct(&raw[..n]));
+        #[cfg(feature = "runtime-mixed-array-experimental")]
+        assert_eq!(m.len(), n);
+    }
+}
+fn seal_step(state: &mut [u8; 32], tag: u8, index: u64, r: SealRecord) {
     let mut block = [0u8; 73];
     block[..32].copy_from_slice(state);
     block[32] = tag;
     block[33..41].copy_from_slice(&index.to_le_bytes());
-    block[41..].copy_from_slice(&crate::content_digest::sha256_direct(r.bytes()));
+    block[41..].copy_from_slice(&r.digest());
     *state = crate::content_digest::sha256_direct(&block);
 }
 #[rustfmt::skip] fn fingerprint(p: &Plan) -> [u8; 32] { #[cfg(feature="runtime-mixed-array-experimental")] if (p.version==9 && array_static::shallow_plan(p,Policy::default()).is_err()) || (!matches!(p.version,9|10) && p.inst.iter().any(|i| matches!(i.op,Op::ArrayTransform{..}))) {return [0;32];}
@@ -1132,12 +1220,12 @@ fn seal_step(state: &mut [u8; 32], tag: u8, index: u64, r: &SealRecord) {
     head.uint(p.inst.len() as u64);
     head.uint(p.binds.len() as u64);
     #[cfg(feature="runtime-scalable-value-experimental")] if let Some(sig)=&p.native_signature{head.tag(match sig.binding{native_layout::NativeBindingPolicy::FreshInputsFrozen=>1,native_layout::NativeBindingPolicy::SessionMutable=>2});head.uint(sig.specs.len() as u64);}
-    seal_step(&mut state, 0, 0, &head);
+    seal_step(&mut state, 0, 0, head);
     for (i, (name, d)) in p.inputs.iter().enumerate() {
         let mut r = SealRecord::new();
         r.name(name);
         r.desc(*d);
-        seal_step(&mut state, 1, i as u64, &r);
+        seal_step(&mut state, 1, i as u64, r);
     }
     for (i, ins) in p.inst.iter().enumerate() {
         let mut r = SealRecord::new();
@@ -1153,6 +1241,8 @@ fn seal_step(state: &mut [u8; 32], tag: u8, index: u64, r: &SealRecord) {
             Op::NativeFill{shape,bits}=>{r.tag(44);r.shape(*shape);r.uint(*bits);}
             #[cfg(feature="runtime-scalable-value-experimental")]
             Op::NativeBinary{left,right,kind}=>{r.tag(45);r.uint(*left as u64);r.uint(*right as u64);r.tag(*kind as u8);}
+            #[cfg(feature="runtime-scalable-value-experimental")]
+            Op::NativeIndex{source,plan,view}=>{r.tag(46);r.uint(*source as u64);r.tag(u8::from(*view));native_layout::seal_index(&mut r,plan);}
             Op::NativeCoo(i) => {
                 r.tag(10);
                 r.uint(*i as u64);
@@ -1217,14 +1307,14 @@ fn seal_step(state: &mut [u8; 32], tag: u8, index: u64, r: &SealRecord) {
                 });
             }
         }
-        seal_step(&mut state, 2, i as u64, &r);
-        #[cfg(feature="runtime-scalable-value-experimental")] if let Some(l)=ins.native_layout{let mut q=SealRecord::new();native_layout::seal(&mut q,l);seal_step(&mut state,4,i as u64,&q);}
+        seal_step(&mut state, 2, i as u64, r);
+        #[cfg(feature="runtime-scalable-value-experimental")] if let Some(l)=ins.native_layout{let mut q=SealRecord::new();native_layout::seal(&mut q,l);seal_step(&mut state,4,i as u64,q);}
     }
     for (i, (name, reg)) in p.binds.iter().enumerate() {
         let mut r = SealRecord::new();
         r.name(name);
         r.uint(*reg as u64);
-        seal_step(&mut state, 3, i as u64, &r);
+        seal_step(&mut state, 3, i as u64, r);
     }
     state
 }
@@ -1272,6 +1362,7 @@ impl Compiler {
                 ExprKind::Name(name) => return self.env.get(&name).copied().ok_or(err("R_UNKNOWN_NAME",s)),
                 ExprKind::Number(v)=>return native_layout::literal(self,1,1,&[v],s),
                 ExprKind::Literal{rows,cols,row_major}=>return native_layout::literal(self,rows,cols,&row_major,s),
+                ExprKind::Apply(name,args) if self.env.contains_key(&name)=>return native_layout::index(self,&name,args,s),
                 ExprKind::Apply(name,args) if name=="scale_f64" && args.len()==2 => {
                     let mut args=args.into_iter();
                     let Arg::Expr(source)=args.next().unwrap() else{return Err(err("R_PLAN_PROFILE",s));};
@@ -1370,6 +1461,7 @@ impl Compiler {
                             }
                             Arg::Expr(e) => Err(err("R_INDEX", e.span)),
                             Arg::All(sp) => Err(err("R_INDEX", *sp)),
+                            Arg::Range(q)=>Err(err("R_INDEX",q.span)),
                         }
                     };
                     let shadow = self.env.contains_key("end");
@@ -1389,7 +1481,7 @@ impl Compiler {
                 } else {
                     let ex = |a: Arg| match a {
                         Arg::Expr(e) => Ok(e),
-                        Arg::All(sp) | Arg::End(sp) => Err(err("R_FUNCTION_ARG", sp)),
+                        Arg::All(sp) | Arg::End(sp) => Err(err("R_FUNCTION_ARG", sp)), Arg::Range(q)=>Err(err("R_FUNCTION_ARG",q.span)),
                     };
                     let dim = |a: Arg| -> R<u64> {
                         match a {
@@ -1398,7 +1490,7 @@ impl Compiler {
                                 span: _,
                             }) if v >= 1. && v.fract() == 0. && v <= 100000. => Ok(v as u64),
                             Arg::Expr(e) => Err(err("R_DIM_LITERAL", e.span)),
-                            Arg::All(sp) | Arg::End(sp) => Err(err("R_DIM_LITERAL", sp)),
+                            Arg::All(sp) | Arg::End(sp) => Err(err("R_DIM_LITERAL", sp)), Arg::Range(q)=>Err(err("R_DIM_LITERAL",q.span)),
                         }
                     };
                     let mut args = args.into_iter();
@@ -1421,7 +1513,7 @@ impl Compiler {
                                     span,
                                 }) => Ok((v, span)),
                                 Arg::Expr(e) => Err(err("R_A01_OPERAND", e.span)),
-                                Arg::All(sp) | Arg::End(sp) => Err(err("R_A01_OPERAND", sp)),
+                                Arg::All(sp) | Arg::End(sp) => Err(err("R_A01_OPERAND", sp)), Arg::Range(q)=>Err(err("R_A01_OPERAND",q.span)),
                             };
                             let index = |(v, sp): (f64, Span), extent: u64| {
                                 if v >= 1. && v.fract() == 0. && v <= extent as f64 {
@@ -1708,7 +1800,7 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     #[cfg(feature="runtime-scalable-value-experimental")]
     if version==10{
         let sig=plan.native_signature.as_ref().ok_or(err("R_PLAN_PROFILE",ROOT))?;
-        if plan.binds.is_empty() || sig.specs.len()!=plan.inputs.len() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|d.kind!=Kind::DenseF64) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || sig.binding==native_layout::NativeBindingPolicy::FreshInputsFrozen && plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n)) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..}|Op::ArrayTransform{..}|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..})}) {return Err(err("R_PLAN_PROFILE",ROOT));}
+        if plan.binds.is_empty() || sig.specs.len()!=plan.inputs.len() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|d.kind!=Kind::DenseF64) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || sig.binding==native_layout::NativeBindingPolicy::FreshInputsFrozen && plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n)) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..}|Op::ArrayTransform{..}|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..})}) {return Err(err("R_PLAN_PROFILE",ROOT));}
         if actual!=plan.inputs || sig.specs.iter().zip(&plan.inputs).any(|(a,(_,b))|a.desc!=*b){return Err(err("R_INPUT_SIGNATURE",ROOT));}
         for (i,ins) in plan.inst.iter().enumerate(){
             let (d,layout)=native_layout::infer(&ins.op,&plan.inst[..i],sig,ins.span)?;
@@ -1720,7 +1812,7 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     #[cfg(feature="runtime-scalable-value-experimental")]
     if plan.native_signature.is_some() || plan.inst.iter().any(|i|i.native_layout.is_some()){return Err(err("R_PLAN_PROFILE",ROOT));}
     if !(cfg!(feature = "runtime-mixed-csc-experimental") && version == 8 || cfg!(feature="runtime-mixed-array-experimental")&&version==9) && plan.inst.iter().any(|i| match &i.op {
-        #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}=>version!=10,
+        #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}=>version!=10,
         Op::NativeCoo(..) | Op::NativeSpmv(..) => version != 6,
         Op::CowSet(..) => !matches!(version, 5 | 7),
         Op::GemmF64 { .. } => !matches!(version, 4 | 5 | 7 | 10),
@@ -1940,6 +2032,8 @@ struct Receipt {
                     Op::NativeFill{shape,bits}=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.fill(*shape,*bits,s,receipt.kernels)?,
                     #[cfg(feature="runtime-scalable-value-experimental")]
                     Op::NativeBinary{left,right,kind}=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.binary(&regs[*left],&regs[*right],*kind,ins.desc.shape,s,receipt.kernels)?,
+                    #[cfg(feature="runtime-scalable-value-experimental")]
+                    Op::NativeIndex{source,plan,view}=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.index(&regs[*source],plan,*view,ins.native_layout.expect("verified"),s,receipt.kernels)?,
                     Op::Literal(_) => unreachable!(),
                     Op::Flatten(i) => {
                         if let Some(v) = view.as_deref_mut() {

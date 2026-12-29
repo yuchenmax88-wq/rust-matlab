@@ -343,7 +343,18 @@ fn session_resource_public_empty_views_and_response() {
     assert_eq!(desc(&s, "R").owner, x.owner);
     assert_eq!(desc(&s, "R").strides[0], -1);
     same_live(snap(&s), b);
-    fail(&mut s, ":get R", "R_ND_MATERIALIZE_REQUIRED");
+    let read = run(&mut s, ":get R");
+    words(&read, &[-0., 1., -3., 2.]);
+    let after_read = snap(&s);
+    assert_eq!(after_read.work_spent - b.work_spent, 12);
+    assert_eq!(
+        (
+            after_read.committed_bytes,
+            after_read.live_owners,
+            after_read.accepted_allocations
+        ),
+        (b.committed_bytes, b.live_owners, b.accepted_allocations)
+    );
     let dst = d.p("bad.nvarray");
     fail(
         &mut s,
@@ -351,10 +362,10 @@ fn session_resource_public_empty_views_and_response() {
         "R_ND_MATERIALIZE_REQUIRED",
     );
     assert!(!dst.exists());
-    same_live(snap(&s), b);
+    same_live(snap(&s), after_read);
     run(&mut s, "Y=nd_materialize(R);");
     assert_ne!(desc(&s, "Y").owner, x.owner);
-    assert_eq!(snap(&s).work_spent - b.work_spent, 16);
+    assert_eq!(snap(&s).work_spent - after_read.work_spent, 16);
     words(&run(&mut s, ":get Y"), &[-0., 1., -3., 2.]);
     clean(&s);
     let big = d.p("forty.nvdense");

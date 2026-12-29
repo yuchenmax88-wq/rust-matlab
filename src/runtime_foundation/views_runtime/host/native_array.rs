@@ -267,6 +267,29 @@ impl NativeArrayHandleV1 {
             pin,
         })
     }
+    pub(in crate::runtime_foundation) fn gather_index(
+        &self,
+        plan: &crate::value_foundation::views::NativeIndexPlan,
+        expected: Shape,
+        job: &JobBudgetV1,
+        cancel: &AtomicBool,
+    ) -> Result<Value, super::native_dense_v1::NativeDenseErrorV1> {
+        use super::native_dense_v1::NativeDenseErrorV1 as E;
+        let shape = plan
+            .shape(self.layout.shape, UNBOUNDED)
+            .map_err(|_| E::Invariant)?;
+        if shape != expected {
+            return Err(E::Invariant);
+        }
+        let pin = job.pin_f64(self.owner(), cancel).map_err(E::Ledger)?;
+        let (out, _) = job
+            .gather_index_f64(&pin, self.layout, plan, cancel)
+            .map_err(E::Arithmetic)?;
+        Ok(Value::dense(Dense::from_proven_tracked_f64(
+            shape,
+            out.share(),
+        )))
+    }
     pub(in crate::runtime_foundation) fn binary(
         &self,
         other: &Self,
@@ -304,6 +327,24 @@ impl NativeArrayHandleV1 {
     }
 }
 impl PinnedNativeArrayV1<'_> {
+    pub(in crate::runtime_foundation) fn presentation_word(
+        &self,
+        logical: u64,
+        canonical: bool,
+    ) -> AResult<u64> {
+        // Canonical is computed once from the actual tracked layout/backing.
+        let physical = if canonical {
+            logical
+        } else {
+            self.layout
+                .linear_physical(logical, self.pin.len())
+                .map_err(view_error)?
+        };
+        self.pin
+            .presentation_word(logical, physical)
+            .ok_or_else(|| layout_error(C::Layout))
+    }
+
     pub fn descriptor(&self) -> NativeArrayDescriptorV1 {
         descriptor(self.layout, self.pin.owner_id(), self.pin.capacity_bytes())
     }
@@ -358,3 +399,18 @@ pub(in crate::runtime_foundation) const NATIVE_BINARY_HOST_ROLE: usize =
         + 2 * size_of::<NativeArrayHandleV1>()
         + 2 * size_of::<StridedLayout>()
         + size_of::<Shape>();
+
+pub(in crate::runtime_foundation) const NATIVE_INDEX_HOST_ROLE: usize =
+    crate::resource_context_v1::ledger_v1::F64_INDEX_ROLE_BYTES_V1
+        + 2 * size_of::<NativeArrayHandleV1>()
+        + size_of::<StridedLayout>()
+        + size_of::<Shape>();
+
+// Actual selected-read pin/layout role, conservatively using the existing
+// export pin ledger shell (which also prices a disk lease we do not use).
+pub(in crate::runtime_foundation) const NATIVE_LOGICAL_PRESENT_HOST_ROLE: usize =
+    crate::resource_context_v1::ledger_v1::F64_EXPORT_PIN_LEDGER_ROLE_BYTES_V1
+        + size_of::<NativeArrayHandleV1>()
+        + size_of::<PinnedNativeArrayV1<'static>>()
+        + size_of::<StridedLayout>()
+        + size_of::<[u64; 8]>();

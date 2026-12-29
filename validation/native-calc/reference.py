@@ -70,6 +70,11 @@ def scalar_binary_with_input_case():
     x=float(Fraction(2)*Fraction(3))
     v=dict(shape=[1,1],length=1,sha256=sha256(struct.pack('<d',x)).hexdigest(),samples={'0':bits(x)},bits=[bits(x)])
     return dict(label='scalar_binary_with_input',source='Y=2*3;\n',operations=[],selected='Y',rows=1,cols=1,words=[bits(1.)],caps=[32,19,8],expected=dict(variables={'Y':v},kernels_started=3,scale_calls=0,gemm_calls=0,accepted_allocations=4,work_spent=19,payload_spent=8,response_bound_bytes=512+384+len('Y')+19,resident_upper=32))
+def indexed_scalar_with_input_case():
+    # One imported scalar, exact rank2 full-view selection, no new owner.
+    x=1.0
+    v=dict(shape=[1,1],length=1,sha256=sha256(struct.pack('<d',x)).hexdigest(),samples={'0':bits(x)},bits=[bits(x)])
+    return dict(label='indexed_scalar_with_input',source='Y=A(:,1);\n',operations=[],selected='Y',rows=1,cols=1,words=[bits(x)],caps=[8,4,8],expected=dict(variables={'Y':v},plan='native-array-v1',view_calls=1,kernels_started=1,scale_calls=0,gemm_calls=0,accepted_allocations=1,work_spent=4,payload_spent=8,response_bound_bytes=512+384+len('Y')+19,resident_upper=8))
 def bad(label,s,code,stage,shape=(1,1),vals=(1.,),selected='Y',mutation=None,caps=(1048576,10000000,1048576),span=None,index=None,raw=None,offset=None,k=0,flags=None):
     c=dict(label=label,source=s,selected=selected,rows=shape[0],cols=shape[1],caps=list(caps),code=code,stage=stage,kernels_started=k,input_offset=offset)
     if vals is not None:c['words']=[bits(x) for x in vals]
@@ -103,7 +108,7 @@ def main():
       bad('forbid_rebind_a','A=scale_f64(A,2);\n','R_PLAN_PROFILE','compile',selected='A',span=[2,16]),
       literal_with_input_case(),
       identity_gemm_case(),
-      bad('index_refused','Y=A(:,1);\n','R_PLAN_PROFILE','compile',span=[2,8]),
+      indexed_scalar_with_input_case(),
       bad('nonliteral_alpha','B=A;Y=scale_f64(A,B);\n','R_PLAN_PROFILE','compile',span=[6,20]),
       scalar_binary_with_input_case(),
       bad('product_overflow','Y=scale_f64(A,2);\n','R_NATIVE_SCALE_NONFINITE','execute',shape=(1,3),vals=(1.,float.fromhex('0x1.fffffffffffffp1023'),2.),span=[2,16],index=1,raw='7ff0000000000000',k=1),

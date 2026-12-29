@@ -203,6 +203,7 @@ fn expr_arg(a: Arg, code: &'static str) -> R<Expr> {
     match a {
         Arg::Expr(e) => Ok(e),
         Arg::All(s) | Arg::End(s) => Err(err(code, s)),
+        Arg::Range(q) => Err(err(code, q.span)),
     }
 }
 fn number(a: Arg, code: &'static str) -> R<(f64, Span)> {

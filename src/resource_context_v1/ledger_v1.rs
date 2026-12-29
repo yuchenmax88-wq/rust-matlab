@@ -2744,6 +2744,7 @@ enum F64ChunkKind {
     Scale,
     SourceLiteral,
     Binary,
+    IndexGather,
 }
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3535,6 +3536,17 @@ enum TestPoint {
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     BinaryActualRead {
         operand: u8,
+        logical: u64,
+        physical: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    IndexActualRead {
+        logical: u64,
+        source_logical: u64,
+        physical: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    PresentActualRead {
         logical: u64,
         physical: u64,
     },

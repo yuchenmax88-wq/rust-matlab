@@ -168,6 +168,14 @@ pub(super) fn infer(
             }
             from_shape(*shape, s)?
         }
+        Op::NativeIndex { source, plan, view } => {
+            let a = get(*source)?;
+            let (derived, is_view) = index_layout(a, plan, s)?;
+            if is_view != *view {
+                return Err(err("R_IR_TYPE", s));
+            }
+            derived
+        }
         Op::NativeBinary { left, right, .. } => {
             let a = get(*left)?;
             let b = get(*right)?;
@@ -230,6 +238,7 @@ fn expr(a: Arg, code: &'static str) -> R<Expr> {
     match a {
         Arg::Expr(e) => Ok(e),
         Arg::All(s) | Arg::End(s) => Err(err(code, s)),
+        Arg::Range(q) => Err(err(code, q.span)),
     }
 }
 fn exact<T: std::str::FromStr>(c: &Compiler, a: Arg, code: &'static str) -> R<T> {
@@ -406,4 +415,146 @@ pub(super) fn infix(c: &mut Compiler, left: usize, right: usize, op: InfixOp, s:
         }
     };
     c.emit(Op::NativeBinary { left, right, kind }, s)
+}
+
+use crate::value_foundation::views::{NativeIndexAxis, NativeIndexPlan};
+pub(super) fn index_layout(
+    source: NativeLayout,
+    plan: &NativeIndexPlan,
+    s: Span,
+) -> R<(NativeLayout, bool)> {
+    if let Some(layout) = plan
+        .view(source.layout, source.backing_len, POLICY)
+        .map_err(|e| map_layout(e, s))?
+    {
+        return Ok((
+            NativeLayout {
+                layout,
+                backing_len: source.backing_len,
+            },
+            true,
+        ));
+    }
+    let shape = plan
+        .shape(source.layout.shape, POLICY)
+        .map_err(|e| map_layout(e, s))?;
+    Ok((from_shape(shape, s)?, false))
+}
+fn endpoint(c: &Compiler, a: &Arg, n: u64) -> R<(u64, Span)> {
+    let span = a.span();
+    let x = match a {
+        Arg::End(_) => n,
+        Arg::Expr(Expr {
+            kind: ExprKind::Number(_),
+            ..
+        }) => {
+            let x = c
+                .plan
+                .source
+                .get(span.start..span.end)
+                .and_then(|s| s.parse::<u64>().ok())
+                .ok_or(err("R_NATIVE_INDEX_LITERAL", span))?;
+            if x == 0 {
+                return Err(err("R_ND_INDEX", span));
+            }
+            x
+        }
+        _ => return Err(err("R_NATIVE_INDEX_LITERAL", span)),
+    };
+    Ok((x, span))
+}
+fn selector(c: &Compiler, a: &Arg, n: u64) -> R<NativeIndexAxis> {
+    if let Arg::All(_) = a {
+        return Ok(if n == 0 {
+            NativeIndexAxis::EMPTY
+        } else {
+            NativeIndexAxis {
+                start: 0,
+                len: n,
+                step: 1,
+            }
+        });
+    }
+    if let Arg::Range(q) = a {
+        let (first, fs) = endpoint(c, &q.first, n)?;
+        let step = if let Some(k) = &q.step {
+            let span = k.span();
+            let v = match k {
+                Arg::Expr(Expr {
+                    kind: ExprKind::Number(_),
+                    ..
+                }) => c
+                    .plan
+                    .source
+                    .get(span.start..span.end)
+                    .and_then(|s| s.parse::<i64>().ok()),
+                _ => None,
+            };
+            v.filter(|x| *x != 0)
+                .ok_or(err("R_NATIVE_INDEX_STEP", span))?
+        } else {
+            1
+        };
+        let (last, ls) = endpoint(c, &q.last, n)?;
+        if (step > 0 && first > last) || (step < 0 && first < last) {
+            return Ok(NativeIndexAxis::EMPTY);
+        }
+        if first == 0 || first > n {
+            return Err(err("R_ND_INDEX", fs));
+        }
+        let delta = (i128::from(last) - i128::from(first)).unsigned_abs();
+        let count = delta / u128::from(step.unsigned_abs()) + 1;
+        let len = u64::try_from(count).map_err(|_| err("R_ND_SHAPE", q.span))?;
+        let final_index = i128::from(first) + (i128::from(len) - 1) * i128::from(step);
+        if final_index < 1 || final_index > i128::from(n) {
+            return Err(err("R_ND_INDEX", ls));
+        }
+        return Ok(NativeIndexAxis {
+            start: first - 1,
+            len,
+            step,
+        });
+    }
+    let (x, sp) = endpoint(c, a, n)?;
+    if x == 0 || x > n {
+        return Err(err("R_ND_INDEX", sp));
+    }
+    Ok(NativeIndexAxis {
+        start: x - 1,
+        len: 1,
+        step: 1,
+    })
+}
+pub(super) fn index(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<usize> {
+    let source = c.env[name];
+    let old = c.plan.inst[source].native_layout.expect("verified");
+    let rank = args.len();
+    if rank == 0 || rank > 8 || (rank != 1 && rank != old.layout.shape.axes().len()) {
+        return Err(err("R_NATIVE_INDEX_ARITY", s));
+    }
+    let mut axes = [NativeIndexAxis::EMPTY; 8];
+    for (i, a) in args.iter().enumerate() {
+        let n = if rank == 1 {
+            old.layout.shape.logical()
+        } else {
+            old.layout.shape.axes()[i]
+        };
+        axes[i] = selector(c, a, n)?;
+    }
+    let plan = Box::new(NativeIndexPlan {
+        linear: rank == 1,
+        rank: rank as u8,
+        axes,
+    });
+    let (_, view) = index_layout(old, &plan, s)?;
+    c.emit(Op::NativeIndex { source, plan, view }, s)
+}
+pub(super) fn seal_index(r: &mut SealRecord, p: &NativeIndexPlan) {
+    r.tag(u8::from(p.linear));
+    r.tag(p.rank);
+    for a in p.axes {
+        r.uint(a.start);
+        r.uint(a.len);
+        r.push(&a.step.to_le_bytes());
+    }
 }

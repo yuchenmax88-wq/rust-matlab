@@ -161,6 +161,16 @@ impl TrackedF64V1 {
     }
 }
 impl PinnedF64V1<'_> {
+    pub(crate) fn presentation_word(&self, logical: u64, physical: u64) -> Option<u64> {
+        let i = usize::try_from(physical).ok()?;
+        let word = self.as_slice().get(i)?;
+        #[cfg(test)]
+        checkpoint(TestPoint::PresentActualRead { logical, physical });
+        #[cfg(not(test))]
+        let _ = logical;
+        Some(word.to_bits())
+    }
+
     pub fn owner_id(&self) -> ResourceOwnerIdV1 {
         self.owner.owner_id()
     }
@@ -197,7 +207,9 @@ impl Drop for PinnedF64V1<'_> {
 }
 
 use crate::value_foundation::Policy;
-use crate::value_foundation::views::{NativeBinaryF64, StridedLayout, binary_broadcast_shape};
+use crate::value_foundation::views::{
+    NativeBinaryF64, NativeIndexAxis, NativeIndexPlan, StridedLayout, binary_broadcast_shape,
+};
 const BINARY_POLICY: Policy = Policy {
     max_axis: u64::MAX,
     max_logical: u64::MAX,
@@ -206,6 +218,83 @@ const BINARY_POLICY: Policy = Policy {
     max_payload: u64::MAX,
     max_validation: u64::MAX,
 };
+struct IndexGather<'a> {
+    source: &'a [f64],
+    layout: StridedLayout,
+    axis: NativeIndexAxis,
+}
+impl NativeInitializer for IndexGather<'_> {
+    type Element = f64;
+    type Failure = F64ErrorV1;
+    fn ledger(e: E) -> F64ErrorV1 {
+        F64ErrorV1::Ledger(e)
+    }
+    fn initialize(
+        self,
+        job: &JobBudgetV1,
+        dest: &mut Vec<f64>,
+        n: u64,
+        _actual: u64,
+        cancel: &AtomicBool,
+    ) -> Result<(), F64ErrorV1> {
+        let rank = self.layout.shape.axes().len() as u128;
+        let mut offset = 0;
+        while offset < n {
+            let elements = (n - offset).min(256);
+            let work = (rank + 3) * elements as u128;
+            #[cfg(test)]
+            checkpoint(TestPoint::F64BeforeChunk {
+                kind: F64ChunkKind::IndexGather,
+                output_offset: offset,
+                elements,
+                source_offset: None,
+                work,
+            });
+            job.debit_work(work, cancel).map_err(Self::ledger)?;
+            #[cfg(test)]
+            checkpoint(TestPoint::F64BeforeData {
+                kind: F64ChunkKind::IndexGather,
+                output_offset: offset,
+                elements,
+                source_offset: None,
+                work,
+            });
+            for index in offset..offset + elements {
+                let logical = self
+                    .axis
+                    .at(index)
+                    .ok_or_else(|| Self::ledger(invariant()))?;
+                let physical = self
+                    .layout
+                    .linear_physical(logical, self.source.len() as u64)
+                    .map_err(|_| Self::ledger(invariant()))?;
+                #[cfg(test)]
+                checkpoint(TestPoint::IndexActualRead {
+                    logical: index,
+                    source_logical: logical,
+                    physical,
+                });
+                let v = *self
+                    .source
+                    .get(physical as usize)
+                    .ok_or_else(|| Self::ledger(invariant()))?;
+                #[cfg(test)]
+                checkpoint(TestPoint::ActualF64Push { index });
+                dest.push(v);
+            }
+            #[cfg(test)]
+            checkpoint(TestPoint::F64AfterChunk {
+                kind: F64ChunkKind::IndexGather,
+                output_offset: offset,
+                elements,
+                source_offset: None,
+                work,
+            });
+            offset += elements;
+        }
+        Ok(())
+    }
+}
 struct BinaryInit<'a> {
     left: &'a [f64],
     right: &'a [f64],
@@ -744,6 +833,43 @@ impl JobBudgetV1 {
             cancel,
         )
     }
+    pub(crate) fn gather_index_f64<'j>(
+        &'j self,
+        source: &PinnedF64V1<'_>,
+        layout: StridedLayout,
+        plan: &NativeIndexPlan,
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedF64V1<'j>, F64AllocationReceiptV1), F64ErrorV1> {
+        let resource = || F64ErrorV1::Ledger(invariant());
+        let shape = plan
+            .shape(layout.shape, BINARY_POLICY)
+            .map_err(|_| resource())?;
+        if !plan.linear
+            || plan
+                .view(layout, source.len(), BINARY_POLICY)
+                .map_err(|_| resource())?
+                .is_some()
+        {
+            return Err(resource());
+        }
+        let n = shape.logical();
+        let wide = requested_bytes(n);
+        let mut s = self.f64_admission(wide, cancel)?;
+        let source = self.f64_source(&mut s, source, wide)?;
+        let bytes = represent_bytes(wide).map_err(|e| ledger_error(e, wide, None))?;
+        drop(s);
+        self.allocate_f64_inner(
+            n,
+            bytes,
+            (layout.shape.axes().len() as u128 + 3) * n as u128,
+            IndexGather {
+                source,
+                layout,
+                axis: plan.axes[0],
+            },
+            cancel,
+        )
+    }
     pub(crate) fn binary_strided_f64<'j>(
         &'j self,
         left: &PinnedF64V1<'_>,
@@ -865,6 +991,12 @@ pub(crate) const F64_BINARY_ROLE_BYTES_V1: usize = F64_NATIVE_ROLE_BYTES_V1
     + size_of::<PinnedF64V1<'static>>()
     + size_of::<[u64; 8]>();
 const _: () = assert!(F64_BINARY_ROLE_BYTES_V1 <= SHELL_BYTES as usize);
+pub(crate) const F64_INDEX_ROLE_BYTES_V1: usize = F64_NATIVE_ROLE_BYTES_V1
+    - 2 * size_of::<F64Strategy<'static>>()
+    + 2 * size_of::<IndexGather<'static>>()
+    + size_of::<StridedLayout>()
+    + size_of::<&NativeIndexPlan>();
+const _: () = assert!(F64_INDEX_ROLE_BYTES_V1 <= SHELL_BYTES as usize);
 
 // The exporter only acquires an existing immutable pin, a disk-reservation
 // lease, and cumulative transfer debits. Those methods never reserve/return a

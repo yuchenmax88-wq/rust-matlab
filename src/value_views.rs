@@ -1546,6 +1546,134 @@ impl View {
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NativeIndexAxis {
+    pub(crate) start: u64,
+    pub(crate) len: u64,
+    pub(crate) step: i64,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeIndexAxis {
+    pub(crate) const EMPTY: Self = Self {
+        start: 0,
+        len: 0,
+        step: 1,
+    };
+    fn valid(self, n: u64) -> bool {
+        if self.len == 0 {
+            return self == Self::EMPTY;
+        }
+        self.step != 0 && self.start < n && self.at(self.len - 1).is_some_and(|i| i < n)
+    }
+    pub(crate) fn at(self, i: u64) -> Option<u64> {
+        if i >= self.len {
+            return None;
+        }
+        let x = i128::from(self.start)
+            .checked_add(i128::from(i).checked_mul(i128::from(self.step))?)?;
+        u64::try_from(x).ok()
+    }
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NativeIndexPlan {
+    pub(crate) linear: bool,
+    pub(crate) rank: u8,
+    pub(crate) axes: [NativeIndexAxis; 8],
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeIndexPlan {
+    pub(crate) fn shape(&self, source: Shape, p: Policy) -> VResult<Shape> {
+        let count = usize::from(self.rank);
+        if count == 0
+            || count > 8
+            || self.axes[count..]
+                .iter()
+                .any(|s| *s != NativeIndexAxis::EMPTY)
+        {
+            return Err(ViewReject::Slice);
+        }
+        if self.linear {
+            if count != 1 || !self.axes[0].valid(source.logical()) {
+                return Err(ViewReject::Slice);
+            }
+            return Ok(Shape::new(&[self.axes[0].len, 1], p)?);
+        }
+        if count < 2 || count != source.axes().len() {
+            return Err(ViewReject::Slice);
+        }
+        let mut axes = [0; 8];
+        for (i, &n) in source.axes().iter().enumerate() {
+            if !self.axes[i].valid(n) {
+                return Err(ViewReject::Slice);
+            }
+            axes[i] = self.axes[i].len;
+        }
+        Ok(Shape::new(&axes[..count], p)?)
+    }
+    // None is a valid nonaffine linear selection: actual paid gather.
+    pub(crate) fn view(
+        &self,
+        source: StridedLayout,
+        backing: u64,
+        p: Policy,
+    ) -> VResult<Option<StridedLayout>> {
+        source.validate(backing)?;
+        let shape = self.shape(source.shape, p)?;
+        if shape.logical() == 0 {
+            return Ok(Some(source.derive(shape, 0, [0; 8], backing)?));
+        }
+        if !self.linear {
+            let mut out = source;
+            for (axis, sel) in self
+                .axes
+                .iter()
+                .copied()
+                .enumerate()
+                .take(self.rank as usize)
+            {
+                out = out.slice(axis, sel.start, sel.len, sel.step, p, backing)?;
+            }
+            return Ok(Some(out));
+        }
+        let sel = self.axes[0];
+        let offset = source.linear_physical(sel.start, backing)?;
+        let step = if sel.len == 1 {
+            0
+        } else {
+            let mut progression = None;
+            let mut prior = 1i128;
+            for (axis, &dim) in source.shape.axes().iter().enumerate() {
+                if dim > 1 {
+                    let stride = i128::from(source.strides[axis]);
+                    if let Some(base) = progression {
+                        if i128::from(base).checked_mul(prior) != Some(stride) {
+                            return Ok(None);
+                        }
+                    } else {
+                        progression = Some(source.strides[axis]);
+                    }
+                }
+                // Singleton prefix has product1; source.logical() is bounded u64.
+                prior = prior
+                    .checked_mul(i128::from(dim))
+                    .ok_or(ViewReject::Overflow)?;
+            }
+            let Some(step) = progression.unwrap_or(0).checked_mul(sel.step) else {
+                return Ok(None);
+            };
+            step
+        };
+        if offset == 0 && sel.len == backing && (step == 1 || sel.len == 1) {
+            return Ok(Some(StridedLayout::canonical(shape, backing)?));
+        }
+        let mut strides = [0; 8];
+        strides[0] = step;
+        Ok(Some(source.derive(shape, offset, strides, backing)?))
+    }
+}
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NativeBinaryF64 {
     Add,
     Sub,
