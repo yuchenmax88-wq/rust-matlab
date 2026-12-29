@@ -1,5 +1,9 @@
 # Native MNA ownership and short-borrow foundation (D3a)
 
+**Current extension D3b:** the private retained-direction application and genuine origin binding are now implemented, without a second solver. The public multi-trial controller remains a separate future stage; the evidence below describes D3a. [D3b API scope and evidence](NV-NATIVE-MNA-DIRECTION-LEASE.md).
+
+**当前 D3b 扩展：**私有真实保留方向应用与来源身份已经实现，不新增求解器。公开多试步控制器仍为后续阶段；下文是 D3a 历史验收。[D3b 说明](NV-NATIVE-MNA-DIRECTION-LEASE.md#中文说明)。
+
 [English](#scope) · [简体中文](#中文说明) · [Current damped correction](NV-NATIVE-MNA-DAMPED-TRIAL.md)
 
 ## Scope

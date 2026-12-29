@@ -8,6 +8,8 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- D3b：统一原生 MNA 候选方向应用，真实 Owned/Borrowed lease、原方向早释放或保留、实际 origin job/context/owner 认证，既有 D2 公开行为不变；无公开多试步控制器。[说明](docs/NV-NATIVE-MNA-DIRECTION-LEASE.md)。
+
 - D3a：原生 MNA 评价真实结果 Parts 与短借用 View 分离，认证所有者校验、原数值/付费/错误/释放行为及公开接口保持，作为后续共享方向 lease/多试步控制器底座。[说明](docs/NV-NATIVE-MNA-OWNERSHIP.md)。
 
 - D2：单次 MNA 修正第三参数迁移至显式阻尼及接受判据策略；共享实际缩放/加法/重评价，表示残差容差和严格有界 merit 下降分开，精确比值比较与真实拒绝/取消账目。无自动重试或全局收敛声明。[说明](docs/NV-NATIVE-MNA-DAMPED-TRIAL.md)。

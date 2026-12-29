@@ -1158,7 +1158,10 @@ fn verify_merit(
     }
 }
 
-struct SolvedReceiptPrefix {
+struct SolvedReceiptPrefix<'j> {
+    origin_job: &'j JobBudgetV1,
+    origin_x_owner_id: ResourceOwnerIdV1,
+    origin_f_owner_id: ResourceOwnerIdV1,
     original_csc_prepaid: u128,
     negative_rhs: F64AllocationReceiptV1,
     normalization: NativeMnaNormalizationReceiptV1,
@@ -1166,7 +1169,7 @@ struct SolvedReceiptPrefix {
     solver: GmresReceiptV1,
     original_audit: NativeMnaCorrectionAuditReceiptV1,
 }
-impl SolvedReceiptPrefix {
+impl SolvedReceiptPrefix<'_> {
     fn paid(&self) -> NativeMnaCorrectionPaidV1 {
         NativeMnaCorrectionPaidV1 {
             original_csc: Some(self.original_csc_prepaid),
@@ -1198,6 +1201,22 @@ impl SolvedReceiptPrefix {
         }
     }
 }
+/// Actual ownership or a short borrow of a previously solved direction.
+/// No extra pin or Arc is acquired for the borrowed variant.
+enum DirectionLease<'a, 'j> {
+    Owned(PinnedF64V1<'j>),
+    // Used by the retained-direction control and the forthcoming controller.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Borrowed(&'a PinnedF64V1<'j>),
+}
+impl<'j> DirectionLease<'_, 'j> {
+    fn pin(&self) -> &PinnedF64V1<'j> {
+        match self {
+            Self::Owned(value) => value,
+            Self::Borrowed(value) => value,
+        }
+    }
+}
 impl JobBudgetV1 {
     // Authentication, normalization, both real CSC validations, generic
     // private trial and its original audit end in this scoped function.
@@ -1209,7 +1228,7 @@ impl JobBudgetV1 {
         policy: GmresPolicyV1,
         trial_policy: &NativeMnaCorrectionPolicyV1,
         cancel: &AtomicBool,
-    ) -> A<(PinnedF64V1<'j>, SolvedReceiptPrefix)> {
+    ) -> A<(PinnedF64V1<'j>, SolvedReceiptPrefix<'j>)> {
         let mut completed = NativeMnaCorrectionPaidV1::default();
         macro_rules! wrap {
             ($stage:expr,$cause:expr) => {
@@ -1414,6 +1433,9 @@ impl JobBudgetV1 {
         Ok((
             delta,
             SolvedReceiptPrefix {
+                origin_job: self,
+                origin_x_owner_id: input_desc.x_owner_id,
+                origin_f_owner_id: input_desc.output_owner_ids[0],
                 original_csc_prepaid,
                 negative_rhs,
                 normalization,
@@ -1423,30 +1445,88 @@ impl JobBudgetV1 {
             },
         ))
     }
-    pub fn correct_native_mna_once_v1<'j>(
+    fn apply_direction<'j>(
         &'j self,
-        evaluation: &NativeMnaEvaluationV1<'j>,
-        policy: GmresPolicyV1,
-        trial_policy: NativeMnaCorrectionPolicyV1,
+        evaluation: NativeMnaEvaluationView<'_, 'j>,
+        delta: DirectionLease<'_, 'j>,
+        damping: f64,
+        prefix: &SolvedReceiptPrefix<'j>,
         cancel: &AtomicBool,
-    ) -> A<(PinnedF64V1<'j>, NativeMnaCorrectionReceiptV1)> {
-        let (delta, prefix) =
-            self.correct_mna_solve_prefix(evaluation.view(), policy, &trial_policy, cancel)?;
-        let (direction, candidate_scale) = if trial_policy.damping == 1. {
+    ) -> A<(
+        PinnedF64V1<'j>,
+        Option<NativeMnaDampingReceiptV1>,
+        F64AllocationReceiptV1,
+    )> {
+        // The solve prefix has already authenticated the real input and
+        // GMRES output, and paid its full disjoint work. Refuse accidental
+        // stale/wrong reuse without scans, admission or new allocations.
+        {
+            // Owner IDs are context-local. First bind genuine job/owner
+            // provenance in constant space; a borrowed origin job prevents
+            // identity reuse while a solved prefix is still alive.
+            macro_rules! local {
+                ($pin:expr) => {{
+                    let pin = $pin;
+                    Arc::ptr_eq(&self.ctx, &pin.job.ctx)
+                        && self.key == pin.job.key
+                        && Arc::ptr_eq(&self.ctx, &pin.owner.inner.ctx)
+                }};
+            }
+            let desc = evaluation.receipt().descriptor;
+            if !std::ptr::eq(self, prefix.origin_job)
+                || !local!(delta.pin())
+                || !local!(evaluation.iterate())
+                || !local!(evaluation.residual())
+                || !local!(evaluation.residual_sum_error())
+                || !local!(evaluation.jacobian_values())
+                || !local!(evaluation.structure().source_records())
+                || !local!(evaluation.structure().source_parameters())
+                || !local!(evaluation.structure().col_ptr())
+                || !local!(evaluation.structure().row_idx())
+                || !local!(evaluation.col_ptr())
+                || !local!(evaluation.row_idx())
+                || delta.pin().owner_id() != prefix.solver.owner
+                || evaluation.iterate().owner_id() != prefix.origin_x_owner_id
+                || evaluation.residual().owner_id() != prefix.origin_f_owner_id
+                || evaluation.structure().receipt().owner_ids != desc.structure_owner_ids
+                || desc.x_owner_id != prefix.origin_x_owner_id
+                || desc.output_owner_ids[0] != prefix.origin_f_owner_id
+            {
+                return Err(NativeMnaCorrectionErrorV1 {
+                    stage: St::Validate,
+                    completed: prefix.paid(),
+                    cause: input(Op::Evaluation, Code::WrongSource, None, None, None),
+                });
+            }
+        }
+        if !(damping > 0. && damping <= 1.) {
+            return Err(NativeMnaCorrectionErrorV1 {
+                stage: St::Validate,
+                completed: prefix.paid(),
+                cause: input(
+                    Op::Damping,
+                    Code::InvalidDamping,
+                    Some(damping.to_bits()),
+                    None,
+                    None,
+                ),
+            });
+        }
+        let (direction, candidate_scale) = if damping == 1. {
             (delta, None)
         } else {
             #[cfg(test)]
             checkpoint(TestPoint::MnaCorrectionBeforeCandidateScale {
-                damping_bits: trial_policy.damping.to_bits(),
-                delta_owner_id: delta.owner_id(),
+                damping_bits: damping.to_bits(),
+                delta_owner_id: delta.pin().owner_id(),
             });
-            let (direction, scale) = self
-                .scale_f64(&delta, trial_policy.damping, cancel)
-                .map_err(|e| NativeMnaCorrectionErrorV1 {
+            let (direction, scale) = self.scale_f64(delta.pin(), damping, cancel).map_err(|e| {
+                NativeMnaCorrectionErrorV1 {
                     stage: St::CandidateScale,
                     completed: prefix.paid(),
                     cause: Cause::F64(e),
-                })?;
+                }
+            })?;
             let receipt = NativeMnaDampingReceiptV1 {
                 owner_id: scale.owner,
                 actual_capacity_bytes: scale.actual_capacity_bytes,
@@ -1455,7 +1535,7 @@ impl JobBudgetV1 {
             drop(delta);
             #[cfg(test)]
             checkpoint(TestPoint::MnaCorrectionAfterCandidateScale { receipt });
-            (direction, Some(receipt))
+            (DirectionLease::Owned(direction), Some(receipt))
         };
         let n = evaluation.iterate().len();
         macro_rules! wrap {
@@ -1481,14 +1561,14 @@ impl JobBudgetV1 {
         })?;
         #[cfg(test)]
         checkpoint(TestPoint::MnaCorrectionBeforeCandidateAdd {
-            damping_bits: trial_policy.damping.to_bits(),
-            direction_owner_id: direction.owner_id(),
+            damping_bits: damping.to_bits(),
+            direction_owner_id: direction.pin().owner_id(),
         });
         let (candidate, candidate_add) = self
             .binary_strided_f64(
                 evaluation.iterate(),
                 layout,
-                &direction,
+                direction.pin(),
                 layout,
                 NativeBinaryF64::Add,
                 cancel,
@@ -1498,12 +1578,30 @@ impl JobBudgetV1 {
         TEST_MNA_CORRECTION_CANDIDATE_PROBE.with(|p| {
             if let Some(probe) = p.borrow_mut().as_mut() {
                 probe(MnaCorrectionCandidateObservationV1 {
-                    direction: direction.as_slice(),
+                    direction: direction.pin().as_slice(),
                     candidate: candidate.as_slice(),
                 });
             }
         });
         drop(direction);
+        Ok((candidate, candidate_scale, candidate_add))
+    }
+    pub fn correct_native_mna_once_v1<'j>(
+        &'j self,
+        evaluation: &NativeMnaEvaluationV1<'j>,
+        policy: GmresPolicyV1,
+        trial_policy: NativeMnaCorrectionPolicyV1,
+        cancel: &AtomicBool,
+    ) -> A<(PinnedF64V1<'j>, NativeMnaCorrectionReceiptV1)> {
+        let (delta, prefix) =
+            self.correct_mna_solve_prefix(evaluation.view(), policy, &trial_policy, cancel)?;
+        let (candidate, candidate_scale, candidate_add) = self.apply_direction(
+            evaluation.view(),
+            DirectionLease::Owned(delta),
+            trial_policy.damping,
+            &prefix,
+            cancel,
+        )?;
         let (reevaluation, verification) = {
             let evaluated =
                 match self.evaluate_parts(evaluation.view().structure(), &candidate, cancel) {
@@ -1718,7 +1816,9 @@ const AFTER_SOLVE: usize =
         + size_of::<GmresReceiptV1>()
         + size_of::<NativeMnaCorrectionAuditReceiptV1>()
         + size_of::<F64AllocationReceiptV1>()
-        + size_of::<PinnedF64V1>();
+        + size_of::<PinnedF64V1>()
+        + size_of::<[ResourceOwnerIdV1; 2]>()
+        + size_of::<&JobBudgetV1>();
 const VERIFY_ACTIVE: usize = AFTER_SOLVE
     + size_of::<NativeMnaEvaluationParts>()
     + 2 * size_of::<NativeMnaEvaluationView>()
@@ -1741,6 +1841,68 @@ const REEVALUATION_OUTER: usize = size_of::<SolvedReceiptPrefix>()
     + size_of::<&NativeMnaEvaluationV1>()
     + size_of::<&JobBudgetV1>()
     + size_of::<&AtomicBool>();
+// Actual controller-independent application scope. The solved prefix
+// remains in its caller, and is only borrowed by this body. During scale
+// and Add both variants retain the same policy/source references; only a
+// Borrowed original remains after the new scaled Owned lease forms.
+const APPLICATION_COMMON: usize = size_of::<SolvedReceiptPrefix>()
+    + size_of::<&SolvedReceiptPrefix>()
+    + size_of::<NativeMnaCorrectionPolicyV1>()
+    + size_of::<&NativeMnaEvaluationV1>()
+    + size_of::<NativeMnaEvaluationView>()
+    + size_of::<&JobBudgetV1>()
+    + size_of::<&AtomicBool>()
+    + size_of::<f64>()
+    + size_of::<DirectionLease>();
+const APPLICATION_BORROWED_EXTRA: usize = size_of::<PinnedF64V1>();
+const APPLICATION_GUARD: usize = APPLICATION_COMMON
+    + APPLICATION_BORROWED_EXTRA
+    + size_of::<NativeMnaEvaluationDescriptorV1>()
+    + size_of::<NativeMnaStructureReceiptV1>()
+    + size_of::<NativeMnaCorrectionErrorV1>()
+    + size_of::<[usize; 8]>();
+const APPLICATION_SCALE: usize =
+    APPLICATION_COMMON + APPLICATION_BORROWED_EXTRA + super::super::F64_NATIVE_ROLE_BYTES_V1;
+const APPLICATION_ADD: usize = APPLICATION_COMMON
+    + APPLICATION_BORROWED_EXTRA
+    + size_of::<Option<NativeMnaDampingReceiptV1>>()
+    + super::super::F64_BINARY_ROLE_BYTES_V1
+    + 2 * size_of::<StridedLayout>()
+    + size_of::<Shape>();
+// Scale returns the actual new owner and full receipt before the
+// original owned lease can drop. In the borrowed path that original is
+// still caller-owned and no drop ledger runs for it.
+const APPLICATION_SCALE_RESULT: usize = APPLICATION_COMMON
+    + size_of::<PinnedF64V1>()
+    + size_of::<F64AllocationReceiptV1>()
+    + size_of::<NativeMnaDampingReceiptV1>()
+    + size_of::<[usize; 8]>();
+const APPLICATION_SCALE_RETURN: usize = APPLICATION_SCALE_RESULT
+    + max_role(
+        size_of::<ContextInner>() + NORMAL_PIN_CLEANUP,
+        APPLICATION_BORROWED_EXTRA,
+    );
+// Add success has an actual candidate owner and receipt, compact scale
+// evidence and direction lease. In borrowed damped mode both the caller's
+// original pin and the scaled owned direction survive until actual cleanup.
+const APPLICATION_RETURN: usize = APPLICATION_COMMON
+    + APPLICATION_BORROWED_EXTRA
+    + size_of::<PinnedF64V1>()
+    + size_of::<F64AllocationReceiptV1>()
+    + size_of::<Option<NativeMnaDampingReceiptV1>>()
+    + size_of::<ContextInner>()
+    + NORMAL_PIN_CLEANUP
+    + size_of::<[usize; 8]>();
+// Actual native failure has already returned before domain error mapping
+// and lease RAII cleanup. Includes guard failure, same no-allocation path.
+const APPLICATION_ERROR: usize = APPLICATION_COMMON
+    + APPLICATION_BORROWED_EXTRA
+    + size_of::<Option<NativeMnaDampingReceiptV1>>()
+    + size_of::<NativeMnaCorrectionErrorV1>()
+    + size_of::<F64ErrorV1>()
+    + size_of::<ContextInner>()
+    + NORMAL_PIN_CLEANUP
+    + size_of::<[usize; 16]>();
 pub const MNA_CORRECTION_METADATA_ROLES_V1: [usize; 8] = [
     OUTER
         + size_of::<NativeMnaStructureReceiptV1>()
@@ -1778,18 +1940,14 @@ pub const MNA_CORRECTION_METADATA_ROLES_V1: [usize; 8] = [
         max_role(DOMAIN_TERMINAL_INPUT, DOMAIN_TERMINAL_DROP),
     ),
     max_role(
-        size_of::<SolvedReceiptPrefix>()
-            + size_of::<PinnedF64V1>()
-            + size_of::<NativeMnaCorrectionPolicyV1>()
-            + size_of::<&NativeMnaEvaluationV1>()
-            + size_of::<&JobBudgetV1>()
-            + size_of::<&AtomicBool>()
-            + super::super::F64_NATIVE_ROLE_BYTES_V1,
-        AFTER_SOLVE
-            + size_of::<Option<NativeMnaDampingReceiptV1>>()
-            + super::super::F64_BINARY_ROLE_BYTES_V1
-            + 2 * size_of::<StridedLayout>()
-            + size_of::<Shape>(),
+        max_role(
+            APPLICATION_GUARD,
+            max_role(APPLICATION_SCALE, APPLICATION_SCALE_RETURN),
+        ),
+        max_role(
+            APPLICATION_ADD,
+            max_role(APPLICATION_RETURN, APPLICATION_ERROR),
+        ),
     ),
     max_role(
         REEVALUATION_OUTER + max4(MNA_EVALUATION_METADATA_ROLES_V1),
@@ -1980,9 +2138,406 @@ mod tests {
         }
         assert_eq!(x.as_slice(), &[1., 1., 0.125]);
         drop(candidate);
+        let trial_policy = NativeMnaCorrectionPolicyV1 {
+            damping: 1.,
+            acceptance: NativeMnaCorrectionAcceptanceV1::RepresentedTolerance(tolerance),
+        };
+        let (delta, prefix) = job
+            .correct_mna_solve_prefix(evaluation.view(), policy, &trial_policy, &cancel)
+            .unwrap();
+        let id = delta.owner_id();
+        assert_eq!(id, prefix.solver.owner);
+        let retained = ctx.snapshot().unwrap();
+        for (damping, want) in [(1., [2., 0.5, -0.75]), (0.5, [1.5, 0.75, -0.3125])] {
+            let (candidate, scale, add) = job
+                .apply_direction(
+                    evaluation.view(),
+                    DirectionLease::Borrowed(&delta),
+                    damping,
+                    &prefix,
+                    &cancel,
+                )
+                .unwrap();
+            assert_eq!(
+                scale.map(|r| r.prepaid),
+                if damping == 1. { None } else { Some(12) }
+            );
+            assert_eq!(add.work_credits, 21);
+            for (&actual, expected) in candidate.as_slice().iter().zip(want) {
+                assert!((actual - expected).abs() < 1e-12);
+            }
+            assert_eq!(delta.owner_id(), id);
+            assert_eq!(x.as_slice(), &[1., 1., 0.125]);
+            drop(candidate);
+            assert_eq!(
+                ctx.snapshot().unwrap().committed_bytes,
+                retained.committed_bytes
+            );
+        }
+        drop(delta);
         assert_eq!(
             ctx.snapshot().unwrap().committed_bytes,
             before.committed_bytes
         );
+    }
+}
+
+#[cfg(test)]
+mod retained_scale_v {
+    //! Real 100k mixed nonlinear network, one actual solve, two borrowed trials.
+    //! Private test only: no new controller/public API or performance claim.
+    use super::*;
+    use crate::resource_context_v1::{ResourceLimitsV1, ResourceRequestV1};
+    use std::sync::atomic::AtomicBool;
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+    static NO: AtomicBool = AtomicBool::new(false);
+    fn live(c: &ResourceContextV1) -> (u64, u64, u32, u32, u32) {
+        let a = c.snapshot().unwrap();
+        (
+            a.committed_bytes,
+            a.pending_bytes,
+            a.live_owners,
+            a.live_reservations,
+            a.live_pin_slots,
+        )
+    }
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            TEST_PROBE.with(|p| {
+                p.replace(None);
+            });
+            TEST_MNA_CORRECTION_AUDIT_PROBE.with(|p| {
+                p.replace(None);
+            });
+            TEST_MNA_CORRECTION_CANDIDATE_PROBE.with(|p| {
+                p.replace(None);
+            });
+        }
+    }
+    #[test]
+    fn independent_d3b_100k_retained_direction_v() {
+        const N: u64 = 100_000;
+        const HIGH: u64 = 54_048;
+        const PAYLOAD: u64 = 16_000_000;
+        let lim = ResourceLimitsV1 {
+            resident_bytes: 64 << 20,
+            work_credits: 800_000_000,
+            payload_bytes: 32 << 20,
+            disk_bytes: 0,
+            workers: 1,
+        };
+        let c = create_resource_context_v1(
+            ResourceRequestV1::ExplicitV1(lim),
+            LedgerSlotsV1 {
+                jobs: 2,
+                owners: 96,
+                reservations: 48,
+                pins: 128,
+                metadata_bytes: u64::MAX,
+            },
+            &NO,
+        )
+        .unwrap();
+        let j = c.open_job(lim, &NO).unwrap();
+        let inj = |i: u64| if i < HIGH { 10.0f64 } else { 5.0 };
+        let mut rr = Vec::with_capacity(15 * N as usize);
+        let mut pp = Vec::with_capacity(4 * N as usize);
+        for i in (0..N).rev() {
+            rr.extend([
+                0,
+                i,
+                N,
+                u64::MAX,
+                u64::MAX,
+                6,
+                i,
+                N,
+                u64::MAX,
+                u64::MAX,
+                2,
+                N,
+                i,
+                u64::MAX,
+                u64::MAX,
+            ]);
+            pp.extend([1., 1., 1., inj(i)]);
+        }
+        let (t, _) = j.import_u64(&rr, &NO).unwrap();
+        let (m, _) = j.import_f64(&pp, &NO).unwrap();
+        drop(rr);
+        drop(pp);
+        let (x, _) = j.import_f64(&vec![0.; N as usize], &NO).unwrap();
+        assert_eq!(c.snapshot().unwrap().payload_spent, PAYLOAD);
+        let src = j.bind_native_mna_source_v1(N, &t, &m, &NO).unwrap();
+        let a = j.compile_native_mna_structure_v1(&src, &NO).unwrap();
+        let ar = a.receipt();
+        assert_eq!(
+            (
+                ar.source.nodes,
+                ar.source.devices,
+                ar.terms,
+                ar.structural_nnz,
+                ar.max_col_len
+            ),
+            (N, 3 * N, 2 * N, N, 1)
+        );
+        let ev = j.evaluate_native_mna_v1(&a, &x, &NO).unwrap();
+        let er = ev.receipt();
+        assert_eq!(
+            er.descriptor.coordinate_storage,
+            NativeMnaCoordinateStorageV1::BorrowedStructure
+        );
+        assert_eq!(er.descriptor.numeric_coordinate_owner_ids, ar.owner_ids);
+        for i in 0..N as usize {
+            assert_eq!(ev.col_ptr().as_slice()[i], i as u64);
+            assert_eq!(ev.row_idx().as_slice()[i], i as u64);
+            assert_eq!(
+                ev.residual().as_slice()[i].to_bits(),
+                (-inj(i as u64)).to_bits()
+            );
+            assert_eq!(ev.residual_sum_error().as_slice()[i].to_bits(), 0);
+            assert_eq!(ev.jacobian_values().as_slice()[i].to_bits(), 2f64.to_bits());
+        }
+        assert_eq!(ev.col_ptr().as_slice()[N as usize], N);
+        // Independent exact norm proof: 4*54048+45952=262144=512².
+        // b normalized is 5 or2.5 and Jnormalized=I, so norm1280 and
+        // exact binary64 basis entries 1/256,1/512. One actual iteration.
+        let solver = GmresPolicyV1 {
+            restart: 1,
+            max_iterations: 1,
+            relative_tolerance: 2e-14,
+            absolute_tolerance: 0.,
+            orthogonality_tolerance: 1e-10,
+            breakdown_tolerance: 1e-14,
+            pivot_tolerance: 1e-14,
+        };
+        let scales = NativeMnaMeritScaleV1 {
+            kcl_a: 1.,
+            branch_v: 1.,
+        };
+        let policy = NativeMnaCorrectionPolicyV1 {
+            damping: 1.,
+            acceptance: NativeMnaCorrectionAcceptanceV1::StrictRepresentedDescent(scales),
+        };
+        let seen = Rc::new(Cell::new(0));
+        let s = seen.clone();
+        TEST_MNA_CORRECTION_AUDIT_PROBE.with(|p| {
+            p.replace(Some(Box::new(
+                move |o: MnaCorrectionAuditObservationV1<'_>| {
+                    s.set(s.get() + 1);
+                    assert_eq!(o.candidate.len(), N as usize);
+                    for (i, v) in o.candidate.iter().enumerate() {
+                        assert_eq!(
+                            v.to_bits(),
+                            (if i < HIGH as usize { 5f64 } else { 2.5f64 }).to_bits()
+                        );
+                    }
+                },
+            )));
+        });
+        let app = Rc::new(Cell::new(0u64));
+        let u = app.clone();
+        TEST_MNA_CORRECTION_CANDIDATE_PROBE.with(|p| {
+            p.replace(Some(Box::new(
+                move |o: MnaCorrectionCandidateObservationV1<'_>| {
+                    let k = u.get();
+                    u.set(k + 1);
+                    assert!(k < 2);
+                    assert_eq!(o.direction.len(), N as usize);
+                    assert_eq!(o.candidate.len(), N as usize);
+                    for i in 0..N as usize {
+                        let d = if i < HIGH as usize { 5f64 } else { 2.5f64 };
+                        let e = if k == 0 { d } else { 0.5 * d };
+                        assert_eq!(o.direction[i].to_bits(), e.to_bits());
+                        assert_eq!(o.candidate[i].to_bits(), e.to_bits());
+                    }
+                },
+            )));
+        });
+        let adds = Rc::new(RefCell::new(Vec::new()));
+        let v = adds.clone();
+        let scale_ids = Rc::new(RefCell::new(Vec::new()));
+        let r = scale_ids.clone();
+        TEST_PROBE.with(|p| {
+            p.replace(Some(Box::new(move |e| match e {
+                TestPoint::MnaCorrectionBeforeCandidateAdd {
+                    damping_bits,
+                    direction_owner_id,
+                } => v.borrow_mut().push((damping_bits, direction_owner_id)),
+                TestPoint::MnaCorrectionBeforeCandidateScale {
+                    damping_bits,
+                    delta_owner_id,
+                } => r.borrow_mut().push((damping_bits, delta_owner_id)),
+                _ => {}
+            })));
+        });
+        let guard = Clear;
+        let before = live(&c);
+        let (delta, prefix) = j
+            .correct_mna_solve_prefix(ev.view(), solver, &policy, &NO)
+            .unwrap();
+        let id = delta.owner_id();
+        assert_eq!(prefix.solver.owner, id);
+        assert_eq!(prefix.solver.progress.iterations, 1);
+        assert_eq!(
+            prefix.solver.progress.rhs_norm_bits,
+            Some(1280f64.to_bits())
+        );
+        assert_eq!(prefix.solver.progress.residual_norm_bits, Some(0));
+        let held = live(&c);
+        assert_eq!(held.0, before.0 + delta.capacity_bytes());
+        assert_eq!(held.2, before.2 + 1);
+        assert_eq!(held.4, before.4 + 1);
+        assert_eq!(seen.get(), 1);
+        let mut candidate_ids = Vec::new();
+        // MP150 independently computed F(v)=v+exp(v)-1-I and J=1+exp(v)
+        // rounded once; ordinary D1a law tolerance plus actual F sum error.
+        const F: [[u64; 2]; 2] = [
+            [0x4061cd389970338f, 0x40215d6fd931e0bb],
+            [0x400d75bf64c782ec, 0xbff4278e249e0a20],
+        ];
+        const J: [[u64; 2]; 2] = [
+            [0x4062ad389970338f, 0x402a5d6fd931e0bb],
+            [0x402a5d6fd931e0bb, 0x4011f61c76d87d78],
+        ];
+        for (k, lambda) in [1f64, 0.5f64].into_iter().enumerate() {
+            let p = c.snapshot().unwrap();
+            let (candidate, scale, add) = j
+                .apply_direction(
+                    ev.view(),
+                    DirectionLease::Borrowed(&delta),
+                    lambda,
+                    &prefix,
+                    &NO,
+                )
+                .unwrap();
+            let b = c.snapshot().unwrap();
+            assert_eq!(
+                b.work_spent - p.work_spent,
+                if k == 0 {
+                    7 * u128::from(N)
+                } else {
+                    11 * u128::from(N)
+                }
+            );
+            assert_eq!(
+                b.allocator_attempts - p.allocator_attempts,
+                if k == 0 { 1 } else { 2 }
+            );
+            assert_eq!(
+                b.accepted_allocations - p.accepted_allocations,
+                if k == 0 { 1 } else { 2 }
+            );
+            assert_eq!(b.payload_spent, p.payload_spent);
+            assert_eq!(add.owner, candidate.owner_id());
+            assert_eq!(add.work_credits, 7 * u128::from(N));
+            assert_ne!(candidate.owner_id(), id);
+            assert!(!candidate_ids.contains(&candidate.owner_id()));
+            candidate_ids.push(candidate.owner_id());
+            if k == 0 {
+                assert!(scale.is_none());
+                assert_eq!(adds.borrow()[k], (lambda.to_bits(), id));
+                assert!(scale_ids.borrow().is_empty());
+            } else {
+                let sc = scale.expect("actual Scale");
+                assert_eq!(sc.prepaid, 4 * u128::from(N));
+                assert_eq!(adds.borrow()[k], (lambda.to_bits(), sc.owner_id));
+                assert_ne!(sc.owner_id, id);
+                assert_eq!(*scale_ids.borrow(), vec![(lambda.to_bits(), id)]);
+            }
+            assert_eq!(b.committed_bytes, held.0 + candidate.capacity_bytes());
+            assert_eq!(b.live_owners, held.2 + 1);
+            assert_eq!(b.live_pin_slots, held.4 + 1);
+            for i in 0..N as usize {
+                assert_eq!(
+                    delta.as_slice()[i].to_bits(),
+                    (inj(i as u64) * 0.5).to_bits()
+                );
+                assert_eq!(
+                    candidate.as_slice()[i].to_bits(),
+                    (inj(i as u64) * 0.5 * lambda).to_bits()
+                );
+                assert_eq!(x.as_slice()[i].to_bits(), 0);
+            }
+            assert_eq!(seen.get(), 1);
+            assert_eq!(app.get(), (k + 1) as u64);
+            assert_eq!(ev.receipt(), er);
+            // Genuine explicit evaluation, separate from shared apply helper.
+            let re = j.evaluate_parts(&a, &candidate, &NO).unwrap();
+            let view = re.view(&a, &candidate);
+            let receipt = view.receipt();
+            assert_eq!(receipt.descriptor.x_owner_id, candidate.owner_id());
+            assert_eq!(
+                receipt.descriptor.numeric_coordinate_owner_ids,
+                ar.owner_ids
+            );
+            for i in 0..N as usize {
+                let q = usize::from(i >= HIGH as usize);
+                let f = view.residual().as_slice()[i];
+                let e = view.residual_sum_error().as_slice()[i];
+                let g = view.jacobian_values().as_slice()[i];
+                let expect = f64::from_bits(F[k][q]);
+                let gj = f64::from_bits(J[k][q]);
+                let allowance = 128.
+                    * f64::EPSILON
+                    * (f.abs() + 2. * inj(i as u64) + candidate.as_slice()[i].abs())
+                    + e;
+                assert!((f - expect).abs() <= allowance, "actual row {i}");
+                assert!((g - gj).abs() <= 128. * f64::EPSILON * gj);
+            }
+            let completed = NativeMnaCorrectionPaidV1 {
+                reevaluation: Some(receipt.work.prepaid),
+                ..prefix.paid_after_add(scale, &add)
+            };
+            let merit = match verify_merit(&j, ev.view(), view, scales, &NO, completed) {
+                Err(e) if k == 0 => match e.cause {
+                    NativeMnaCorrectionCauseV1::MeritRejected {
+                        code: NativeMnaCorrectionCodeV1::MeritNotDecreased,
+                        receipt,
+                    } => receipt,
+                    other => panic!("unexpected actual overshoot refusal {other:?}"),
+                },
+                Ok(r) if k == 1 => r,
+                other => panic!("expected full reject/half descend, got {other:?}"),
+            };
+            assert_eq!(merit.checked_rows, N);
+            assert_eq!(merit.work.prepaid, 32 * u128::from(N) + 128);
+            assert_eq!(merit.bounds.old_lower_bits, [10f64.to_bits(), 0]);
+            assert_eq!(merit.bounds.old_upper_bits, [10f64.to_bits(), 0]);
+            let lo = f64::from_bits(merit.bounds.new_lower_bits[0]);
+            let hi = f64::from_bits(merit.bounds.new_upper_bits[0]);
+            if k == 0 {
+                assert!(142. < lo && lo <= hi && hi < 143.)
+            } else {
+                assert!(3.6 < lo && lo <= hi && hi < 4.)
+            }
+            println!("D3b 100k actual retained direction trial lambda={lambda} merit={lo}..{hi}");
+            drop(re);
+            drop(candidate);
+            assert_eq!(live(&c), held);
+            assert_eq!(delta.owner_id(), id);
+        }
+        assert_eq!(seen.get(), 1);
+        assert_eq!(app.get(), 2);
+        drop(guard);
+        drop(delta);
+        assert_eq!(live(&c), before);
+        let done = c.snapshot().unwrap();
+        assert_eq!(done.payload_spent, PAYLOAD);
+        assert!(done.peak_resident_bytes <= lim.resident_bytes);
+        println!(
+            "D3b 100k actual one solve / two trials, peak={} work={} payload={}",
+            done.peak_resident_bytes, done.work_spent, done.payload_spent
+        );
+        drop(ev);
+        drop(a); /* source only borrows pins; its final use ended above. */
+        drop(x);
+        drop(m);
+        drop(t);
+        assert_eq!(live(&c), (0, 0, 0, 0, 0));
     }
 }
