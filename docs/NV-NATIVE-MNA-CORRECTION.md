@@ -1,5 +1,9 @@
 # Native static MNA one-correction operation (N0c)
 
+**Current extension D1a:** the same static source and F/J evaluation now include tag 6 Shockley diodes with two packed SI parameters. This N0c document describes the historical static linear correction gate, not verified nonlinear convergence. [Current API and limits](NV-NATIVE-DIODE-EVALUATION.md).
+
+**当前 D1a 扩展：**同一静态源及 F/J 评价新增 tag 6 Shockley 二极管、两项紧密 SI 参数；本 N0c 文档是原静态线性修正验收，不代表非线性收敛证明。[当前接口与范围](NV-NATIVE-DIODE-EVALUATION.md#中文说明)。
+
 ## Scope and API
 
 The new Rust host operation `JobBudgetV1::correct_native_mna_once_v1(&evaluation, policy, tolerance, &cancel)` consumes an authenticated N0b `NativeMnaEvaluationV1` from the same job. It returns `(PinnedF64V1, NativeMnaCorrectionReceiptV1)` only after the correction and final residual checks succeed. The existing evaluation and iterate remain immutable. This is one correction of a supported static linear R/V/I/VCCS equation, not a general nonlinear iteration driver.

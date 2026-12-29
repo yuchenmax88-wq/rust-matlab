@@ -3192,6 +3192,33 @@ enum TestPoint {
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaCorrectionAfterVerifySeal,
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaSourceParameterRead {
+        record: u64,
+        ordinal: u8,
+        offset: u64,
+        raw_word: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaEvaluationDiodeBeforeLaw {
+        record: u64,
+        parameter_offset: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaEvaluationDiodeLawInputs {
+        record: u64,
+        parameter_offset: u64,
+        is_bits: u64,
+        nvt_bits: u64,
+        from_bits: u64,
+        to_bits: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaEvaluationDiodeAfterLaw {
+        record: u64,
+        current_bits: u64,
+        conductance_bits: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaEvaluationBeforeAction {
         phase: NativeMnaPhaseV1,
         stage: NativeMnaStageV1,

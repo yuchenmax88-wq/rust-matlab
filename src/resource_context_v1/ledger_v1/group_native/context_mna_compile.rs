@@ -772,10 +772,10 @@ pub(super) fn static_shape(
     }
     Ok(())
 }
-pub(super) fn static_record(
+pub(super) fn static_topology(
     nodes: u64,
     r: &[u64],
-    parameter: f64,
+    linear_only: bool,
 ) -> Result<NativeStaticDeviceKind, StaticSourceIssue> {
     let issue = |operand, code, field, word, need, cap| StaticSourceIssue {
         operand,
@@ -787,6 +787,7 @@ pub(super) fn static_record(
     };
     let rec = |code, field, word, need, cap| issue(Op::Record, code, Some(field), word, need, cap);
     let kind = NativeStaticDeviceKind::from_tag(r[0])
+        .filter(|k| !linear_only || *k != NativeStaticDeviceKind::Diode)
         .ok_or_else(|| rec(Code::Kind, 0, r[0], None, None))?;
     for field in [1u8, 2] {
         let port = r[field as usize];
@@ -827,16 +828,23 @@ pub(super) fn static_record(
             }
         }
     }
-    // Finite words are already enforced by authenticated F64 ingress.
+    Ok(kind)
+}
+pub(super) fn static_record(
+    nodes: u64,
+    r: &[u64],
+    parameter: f64,
+) -> Result<NativeStaticDeviceKind, StaticSourceIssue> {
+    let kind = static_topology(nodes, r, true)?;
     if kind == NativeStaticDeviceKind::Resistor && parameter <= 0. {
-        return Err(issue(
-            Op::Parameters,
-            Code::NonPositiveResistance,
-            None,
-            parameter.to_bits(),
-            None,
-            None,
-        ));
+        return Err(StaticSourceIssue {
+            operand: Op::Parameters,
+            code: Code::NonPositiveResistance,
+            field: None,
+            raw_word: Some(parameter.to_bits()),
+            need: None,
+            cap: None,
+        });
     }
     Ok(kind)
 }

@@ -2,7 +2,7 @@
 //! No numeric residual/iterate, factorization, rank or numerical matrix.
 #![allow(clippy::result_large_err)]
 use super::super::work_prepay::{WorkPrepayReceiptV1, WorkPrepayV1};
-use super::context_mna_compile::{StaticSourceIssue, sort_paid, static_record, static_shape};
+use super::context_mna_compile::{StaticSourceIssue, sort_paid, static_topology};
 use super::*;
 use crate::physics::NativeStaticDeviceKind;
 
@@ -54,6 +54,8 @@ pub enum NativeMnaInputCodeV1 {
     Sense,
     NonPositiveResistance,
     NonFiniteParameter,
+    DiodeNonPositiveSaturation,
+    DiodeNonPositiveThermalScale,
     WrongSource,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -433,32 +435,108 @@ impl JobBudgetV1 {
             .map_err(|e| m.bind(Operand::Parameters, e))?;
         drop(state);
         m.stage = S::Validate;
-        static_shape(nodes, rec.len(), par.len()).map_err(|e| m.issue(e, None))?;
-        let devices = par.len() as u64;
+        if nodes == 0 {
+            return Err(m.input(
+                Operand::Nodes,
+                Code::Shape,
+                None,
+                None,
+                None,
+                Some(1),
+                Some(0),
+            ));
+        }
+        if rec.is_empty() || !rec.len().is_multiple_of(5) {
+            let need = if rec.is_empty() {
+                5
+            } else {
+                (rec.len() as u128).div_ceil(5) * 5
+            };
+            return Err(m.input(
+                Operand::Topology,
+                Code::Shape,
+                None,
+                None,
+                None,
+                Some(need),
+                Some(rec.len() as u128),
+            ));
+        }
+        let devices = (rec.len() / 5) as u64;
         let floor = 16 * u128::from(devices);
         m.work = Some(WorkPrepayV1::with_ceiling(self, cancel, floor));
         m.barrier(floor)?;
         let mut voltage_sources = 0u64;
-        for (index, parameter) in par.iter().enumerate() {
-            // Do not read any parameter or record word until this action is paid.
-            m.pay(Some(index as u64), 16)?;
-            let word = *parameter;
-            let kind = static_record(nodes, &rec[5 * index..5 * index + 5], word)
-                .map_err(|e| m.issue(e, Some(index as u64)))?;
-            if !word.is_finite() {
+        let mut offset = 0usize;
+        for index in 0..devices {
+            m.pay(Some(index), 16)?;
+            let i = index as usize * 5;
+            let kind = static_topology(nodes, &rec[i..i + 5], false)
+                .map_err(|e| m.issue(e, Some(index)))?;
+            let arity = kind.parameter_arity();
+            let end = offset
+                .checked_add(arity)
+                .ok_or_else(|| representation(&m))?;
+            if end > par.len() {
                 return Err(m.input(
                     Operand::Parameters,
-                    Code::NonFiniteParameter,
-                    Some(index as u64),
-                    None,
-                    Some(word.to_bits()),
+                    Code::Shape,
+                    Some(index),
                     None,
                     None,
+                    Some(end as u128),
+                    Some(par.len() as u128),
                 ));
             }
+            for (ordinal, &word) in par[offset..end].iter().enumerate() {
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaSourceParameterRead {
+                    record: index,
+                    ordinal: ordinal as u8,
+                    offset: (offset + ordinal) as u64,
+                    raw_word: word.to_bits(),
+                });
+                let code = if !word.is_finite() {
+                    Some(Code::NonFiniteParameter)
+                } else if kind == NativeStaticDeviceKind::Resistor && word <= 0. {
+                    Some(Code::NonPositiveResistance)
+                } else if kind == NativeStaticDeviceKind::Diode && word <= 0. {
+                    Some(if ordinal == 0 {
+                        Code::DiodeNonPositiveSaturation
+                    } else {
+                        Code::DiodeNonPositiveThermalScale
+                    })
+                } else {
+                    None
+                };
+                if let Some(code) = code {
+                    let field = (kind == NativeStaticDeviceKind::Diode).then_some(ordinal as u8);
+                    return Err(m.input(
+                        Operand::Parameters,
+                        code,
+                        Some(index),
+                        field,
+                        Some(word.to_bits()),
+                        None,
+                        None,
+                    ));
+                }
+            }
+            offset = end;
             if kind.has_branch() {
                 voltage_sources += 1;
             }
+        }
+        if offset != par.len() {
+            return Err(m.input(
+                Operand::Parameters,
+                Code::Shape,
+                None,
+                None,
+                None,
+                Some(offset as u128),
+                Some(par.len() as u128),
+            ));
         }
         let unknowns = nodes
             .checked_add(voltage_sources)
@@ -710,7 +788,8 @@ impl JobBudgetV1 {
         if !std::ptr::eq(self, source.job)
             || desc.source_owner_ids != [records.owner_id(), parameters.owner_id()]
             || u128::from(desc.devices) * 5 != rec.len() as u128
-            || u128::from(desc.devices) != par.len() as u128
+            || !(u128::from(desc.devices)..=2 * u128::from(desc.devices))
+                .contains(&(par.len() as u128))
             || desc.nodes.checked_add(desc.voltage_sources) != Some(desc.unknowns)
             || desc.family != NativeMnaStructureFamilyV1::Static
         {

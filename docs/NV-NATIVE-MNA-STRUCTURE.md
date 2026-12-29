@@ -1,5 +1,9 @@
 # Authenticated static MNA structure (N0a)
 
+**Current extension D1a:** the same static source and evaluation now also support tag 6 Shockley diode with two packed SI parameters. The one-parameter, linear-only scope below describes the historical N0a/N0b gate; see [current API and limits](NV-NATIVE-DIODE-EVALUATION.md).
+
+**当前 D1a 扩展：**同一静态源和评价已新增 tag 6 Shockley 二极管及两项紧密 SI 参数。以下每元件单参数/仅线性的范围是当时的 N0a/N0b 验收口径；见[当前接口与范围](NV-NATIVE-DIODE-EVALUATION.md#中文说明)。
+
 [English](#scope) · [简体中文](#中文说明) · [Native DC numerical path](NV-NATIVE-DC-CANDIDATE.md)
 
 ## Scope

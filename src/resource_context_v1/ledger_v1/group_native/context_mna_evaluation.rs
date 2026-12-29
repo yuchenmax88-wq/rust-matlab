@@ -2,8 +2,9 @@
 //! Structural CSC remains authenticated and immutable; no rank/solve claim.
 use super::*;
 use crate::physics::{
-    JacobianEntries, LinearStampFaultKind, NativeMnaDevice, ResidualEvaluation, Stamp,
-    check_jacobian_stamp, native_mna_stamp,
+    JacobianEntries, LinearStampFaultKind, NATIVE_DIODE_ROLE_BYTES, NativeDiodeLawError,
+    NativeMnaDevice, ResidualEvaluation, Stamp, check_jacobian_stamp, native_diode_law,
+    native_diode_stamp, native_diode_voltage, native_mna_stamp,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +43,13 @@ pub enum NativeMnaEvaluationPhysicsCodeV1 {
     NonFiniteResidual,
     NonFiniteJacobian,
     DomainInvariant,
+    DiodeVoltageDifferenceOverflow,
+    DiodeBiasQuotientArithmetic,
+    DiodeBiasQuotientErasure,
+    DiodeExponentialScaleArithmetic,
+    DiodeCurrentArithmetic,
+    DiodeCurrentErasure,
+    DiodeDerivativeArithmetic,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeMnaEvaluationDescriptorV1 {
@@ -305,6 +313,7 @@ fn stamp_devices(
     src: Geometry<'_>,
     residual: &mut [Stamp],
     jacobian: &mut [Stamp],
+    cancel: &AtomicBool,
 ) -> A<()> {
     let desc = src.desc.source;
     let n = desc.unknowns as usize;
@@ -319,13 +328,82 @@ fn stamp_devices(
         values: jacobian,
         fault: false,
     };
-    let evaluation = ResidualEvaluation::native_static();
+    let mut offset = 0usize;
     for index in 0..desc.devices {
         m.pay(Some(index), tariff)?;
         let i = index as usize * 5;
         let r = &src.records[i..i + 5];
         let kind = NativeStaticDeviceKind::from_tag(r[0])
             .ok_or_else(|| m.inv(Inv::AddressInvariant, Some(index)))?;
+        let end = offset
+            .checked_add(kind.parameter_arity())
+            .filter(|&v| v <= src.parameters.len())
+            .ok_or_else(|| m.inv(Inv::CountInvariant, Some(index)))?;
+        if kind == NativeStaticDeviceKind::Diode {
+            m.pay(Some(index), 512)?;
+            check_cancel(cancel).map_err(|e| m.ledger(Some(index), e))?;
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaEvaluationDiodeBeforeLaw {
+                record: index,
+                parameter_offset: offset as u64,
+            });
+            let is = src.parameters[offset];
+            let nvt = src.parameters[offset + 1];
+            let from = r[1] as usize;
+            let to = r[2] as usize;
+            let vp = native_diode_voltage(src.x, from, ground);
+            let vq = native_diode_voltage(src.x, to, ground);
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaEvaluationDiodeLawInputs {
+                record: index,
+                parameter_offset: offset as u64,
+                is_bits: is.to_bits(),
+                nvt_bits: nvt.to_bits(),
+                from_bits: vp.to_bits(),
+                to_bits: vq.to_bits(),
+            });
+            let (current, conductance) = native_diode_law(vp, vq, is, nvt).map_err(|e| {
+                let code = match e {
+                    NativeDiodeLawError::VoltageDifferenceOverflow => {
+                        Physics::DiodeVoltageDifferenceOverflow
+                    }
+                    NativeDiodeLawError::BiasQuotientArithmetic => {
+                        Physics::DiodeBiasQuotientArithmetic
+                    }
+                    NativeDiodeLawError::BiasQuotientErasure => Physics::DiodeBiasQuotientErasure,
+                    NativeDiodeLawError::ExponentialScaleArithmetic => {
+                        Physics::DiodeExponentialScaleArithmetic
+                    }
+                    NativeDiodeLawError::CurrentArithmetic => Physics::DiodeCurrentArithmetic,
+                    NativeDiodeLawError::CurrentErasure => Physics::DiodeCurrentErasure,
+                    NativeDiodeLawError::DerivativeArithmetic => Physics::DiodeDerivativeArithmetic,
+                };
+                physics(m, code, Some(index), None, None, None)
+            })?;
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaEvaluationDiodeAfterLaw {
+                record: index,
+                current_bits: current.to_bits(),
+                conductance_bits: conductance.to_bits(),
+            });
+            if native_diode_stamp(
+                [from, to],
+                ground,
+                current,
+                conductance,
+                residual,
+                &mut sink,
+            )
+            .is_err()
+            {
+                if sink.fault {
+                    return Err(m.inv(Inv::AddressInvariant, Some(index)));
+                }
+                return Err(physics(m, Physics::Stamp, Some(index), None, None, None));
+            }
+            offset = end;
+            continue;
+        }
         let column = if kind.has_branch() {
             if next >= n {
                 return Err(m.inv(Inv::AddressInvariant, Some(index)));
@@ -341,12 +419,13 @@ fn stamp_devices(
         } else {
             [ground, ground]
         };
+        let evaluation = ResidualEvaluation::native_static();
         let device = NativeMnaDevice {
             kind: r[0],
             from: r[1] as usize,
             to: r[2] as usize,
             sense,
-            parameter: src.parameters[index as usize],
+            parameter: src.parameters[offset],
             initial: None,
             column,
         };
@@ -364,8 +443,9 @@ fn stamp_devices(
             };
             return Err(physics(m, code, Some(index), None, None, None));
         }
+        offset = end;
     }
-    if next != n {
+    if next != n || offset != src.parameters.len() {
         return Err(m.inv(Inv::CountInvariant, None));
     }
     Ok(())
@@ -539,7 +619,8 @@ impl JobBudgetV1 {
             || desc.nodes.checked_add(desc.voltage_sources) != Some(n)
             || desc.family != NativeMnaStructureFamilyV1::Static
             || u128::from(desc.devices) * 5 != rec.len() as u128
-            || desc.devices as u128 != par.len() as u128
+            || !(u128::from(desc.devices)..=2 * u128::from(desc.devices))
+                .contains(&(par.len() as u128))
             || ptr_len as u128 != col_ptr.len() as u128
             || s as u128 != row_idx.len() as u128
             || sr.max_col_len > s
@@ -629,7 +710,7 @@ impl JobBudgetV1 {
             &mut []
         };
         m.stage = S::Stamp;
-        stamp_devices(&mut m, src, f, j)?;
+        stamp_devices(&mut m, src, f, j, cancel)?;
         let k = check_stamps(&mut m, src, f, j)?;
         let compact = k < s;
         m.stage = S::Publish;
@@ -847,9 +928,15 @@ pub const MNA_EVALUATION_METADATA_ROLES_V1: [usize; 4] = [
         + size_of::<[usize; 40]>(),
     EVAL_COMMON
         + size_of::<CscSink>()
-        + size_of::<NativeMnaDevice>()
-        + size_of::<ResidualEvaluation>()
-        + size_of::<Stamp>()
+        + {
+            let linear =
+                size_of::<NativeMnaDevice>() + size_of::<ResidualEvaluation>() + size_of::<Stamp>();
+            if linear > NATIVE_DIODE_ROLE_BYTES {
+                linear
+            } else {
+                NATIVE_DIODE_ROLE_BYTES
+            }
+        }
         + size_of::<[&mut [Stamp]; 2]>()
         + size_of::<[usize; 32]>(),
     EVAL_COMMON
@@ -957,6 +1044,50 @@ mod tests {
         assert_ne!(a.row_idx().owner_id(), structure.row_idx().owner_id());
         assert_eq!(a.receipt().actual_capacity_bytes[6], Some(0));
         assert_eq!(a.canonical_csc(&cancel).unwrap().values(), &[]);
+    }
+
+    #[test]
+    fn native_mna_evaluation_public_mixed_diode() {
+        let cancel = AtomicBool::new(false);
+        let limits = ResourceLimitsV1 {
+            resident_bytes: 1_000_000,
+            work_credits: 1_000_000,
+            payload_bytes: 1_000_000,
+            disk_bytes: 0,
+            workers: 1,
+        };
+        let ctx = create_resource_context_v1(
+            ResourceRequestV1::ExplicitV1(limits),
+            LedgerSlotsV1 {
+                jobs: 2,
+                owners: 24,
+                reservations: 12,
+                pins: 24,
+                metadata_bytes: 1_000_000,
+            },
+            &cancel,
+        )
+        .unwrap();
+        let job = ctx.open_job(limits, &cancel).unwrap();
+        let na = u64::MAX;
+        let (r, _) = job
+            .import_u64(
+                &[0, 0, 1, na, na, 6, 0, 1, na, na, 2, 0, 1, na, na],
+                &cancel,
+            )
+            .unwrap();
+        let (p, _) = job.import_f64(&[2., 1., 1., -0.5], &cancel).unwrap();
+        let (x, _) = job.import_f64(&[0.], &cancel).unwrap();
+        let source = job.bind_native_mna_source_v1(1, &r, &p, &cancel).unwrap();
+        assert_eq!(source.receipt().descriptor.devices, 3);
+        let structure = job
+            .compile_native_mna_structure_v1(&source, &cancel)
+            .unwrap();
+        let e = job.evaluate_native_mna_v1(&structure, &x, &cancel).unwrap();
+        assert_eq!(e.residual().as_slice(), &[-0.5]);
+        assert_eq!(e.jacobian_values().as_slice(), &[1.5]);
+        assert_eq!(e.receipt().work.authorized, 23 + 3 * 272 + 512);
+        assert_eq!(e.col_ptr().owner_id(), structure.col_ptr().owner_id());
     }
 
     /// Actual static residual/Jacobian scale regression, not a solver benchmark.

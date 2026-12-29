@@ -1814,6 +1814,7 @@ pub(crate) enum NativeStaticDeviceKind {
     Voltage,
     Current,
     Vccs,
+    Diode,
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 impl NativeStaticDeviceKind {
@@ -1823,8 +1824,12 @@ impl NativeStaticDeviceKind {
             1 => Self::Voltage,
             2 => Self::Current,
             3 => Self::Vccs,
+            6 => Self::Diode,
             _ => return None,
         })
+    }
+    pub(crate) fn parameter_arity(self) -> usize {
+        if self == Self::Diode { 2 } else { 1 }
     }
     pub(crate) fn has_branch(self) -> bool {
         self == Self::Voltage
@@ -1841,7 +1846,7 @@ impl NativeStaticDeviceKind {
         mut visit: impl FnMut(usize, usize) -> std::result::Result<(), E>,
     ) -> std::result::Result<(), E> {
         match self {
-            Self::Resistor => {
+            Self::Resistor | Self::Diode => {
                 cross_contacts(terminals, terminals, ground, |row, col, _| visit(row, col))
             }
             Self::Current => Ok(()),
@@ -1853,6 +1858,227 @@ impl NativeStaticDeviceKind {
         }
     }
 }
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Copy)]
+struct ScaledF64 {
+    mantissa: f64,
+    exponent: i32,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl ScaledF64 {
+    fn from_positive(x: f64) -> Option<Self> {
+        if !x.is_finite() || x <= 0. {
+            return None;
+        }
+        let bits = x.to_bits();
+        let exponent = ((bits >> 52) & 0x7ff) as i32;
+        let fraction = bits & ((1u64 << 52) - 1);
+        if exponent == 0 {
+            let high = 63 - fraction.leading_zeros();
+            let significand = fraction << (52 - high);
+            Some(Self {
+                mantissa: f64::from_bits((1023u64 << 52) | (significand & ((1u64 << 52) - 1))),
+                exponent: high as i32 - 1074,
+            })
+        } else {
+            Some(Self {
+                mantissa: f64::from_bits((1023u64 << 52) | fraction),
+                exponent: exponent - 1023,
+            })
+        }
+    }
+    fn multiply(self, other: Self) -> Option<Self> {
+        let mut m = self.mantissa * other.mantissa;
+        let mut e = self.exponent.checked_add(other.exponent)?;
+        if m >= 2. {
+            m *= 0.5;
+            e = e.checked_add(1)?;
+        }
+        Some(Self {
+            mantissa: m,
+            exponent: e,
+        })
+    }
+    fn divide(self, other: Self) -> Option<Self> {
+        let mut m = self.mantissa / other.mantissa;
+        let mut e = self.exponent.checked_sub(other.exponent)?;
+        if m < 1. {
+            m *= 2.;
+            e = e.checked_sub(1)?;
+        } else if m >= 2. {
+            m *= 0.5;
+            e = e.checked_add(1)?;
+        }
+        Some(Self {
+            mantissa: m,
+            exponent: e,
+        })
+    }
+    fn to_f64(self) -> Option<f64> {
+        if !(1.0..2.0).contains(&self.mantissa) || self.exponent > 1023 {
+            return None;
+        }
+        let frac = self.mantissa.to_bits() & ((1u64 << 52) - 1);
+        if self.exponent >= -1022 {
+            return Some(f64::from_bits(((self.exponent + 1023) as u64) << 52 | frac));
+        }
+        if self.exponent < -1075 {
+            return Some(0.);
+        }
+        let shift = (-1022 - self.exponent) as u32;
+        let sig = (1u64 << 52) | frac;
+        let q = sig >> shift;
+        let remainder = sig & ((1u64 << shift) - 1);
+        let half = 1u64 << (shift - 1);
+        let rounded = q + u64::from(remainder > half || (remainder == half && q & 1 != 0));
+        Some(f64::from_bits(rounded))
+    }
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NativeDiodeLawError {
+    VoltageDifferenceOverflow,
+    BiasQuotientArithmetic,
+    BiasQuotientErasure,
+    ExponentialScaleArithmetic,
+    CurrentArithmetic,
+    CurrentErasure,
+    DerivativeArithmetic,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+fn scaled_exponential(hi: f64, lo: f64) -> Option<ScaledF64> {
+    let direct = (-500.0..=500.0).contains(&hi);
+    let a = (if direct { hi } else { hi / 8. }).exp();
+    let b = lo.exp();
+    if !a.is_normal() || a <= 0. || !b.is_normal() || b <= 0. {
+        return None;
+    }
+    let mut z = ScaledF64::from_positive(a)?;
+    if !direct {
+        for _ in 0..3 {
+            z = z.multiply(z)?;
+        }
+    }
+    z.multiply(ScaledF64::from_positive(b)?)
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) fn native_diode_law(
+    vp: f64,
+    vq: f64,
+    is: f64,
+    nvt: f64,
+) -> std::result::Result<(f64, f64), NativeDiodeLawError> {
+    use NativeDiodeLawError as E;
+    let dv = terminal_drop(vp, vq);
+    if !dv.0.is_finite() || !dv.1.is_finite() {
+        return Err(E::VoltageDifferenceOverflow);
+    }
+    let sat = ScaledF64::from_positive(is).ok_or(E::CurrentArithmetic)?;
+    let vt = ScaledF64::from_positive(nvt).ok_or(E::DerivativeArithmetic)?;
+    let zero = dv.0 == 0. && dv.1 == 0.;
+    let (hi, lo) = if zero {
+        (0., 0.)
+    } else {
+        let h = dv.0 / nvt;
+        if !h.is_finite() {
+            return Err(E::BiasQuotientArithmetic);
+        }
+        let l = ((-h).fused_add(nvt, dv.0) + dv.1) / nvt;
+        if !l.is_finite() {
+            return Err(E::BiasQuotientArithmetic);
+        }
+        if h == 0. && l == 0. {
+            return Err(E::BiasQuotientErasure);
+        }
+        let q = if h != 0. { h } else { l };
+        let v = if dv.0 != 0. { dv.0 } else { dv.1 };
+        if q.is_sign_negative() != v.is_sign_negative() {
+            return Err(E::BiasQuotientArithmetic);
+        }
+        (h, l)
+    };
+    let exp = if zero {
+        ScaledF64 {
+            mantissa: 1.,
+            exponent: 0,
+        }
+    } else {
+        scaled_exponential(hi, lo).ok_or(E::ExponentialScaleArithmetic)?
+    };
+    let current = if zero {
+        0.
+    } else if hi < 1. {
+        let a = hi.exp_m1();
+        let b = hi.exp();
+        let c = lo.exp_m1();
+        let e = b.fused_add(c, a);
+        if !a.is_finite() || !b.is_finite() || !c.is_finite() || !e.is_finite() {
+            return Err(E::CurrentArithmetic);
+        }
+        let y = ScaledF64::from_positive(e.abs()).ok_or(E::CurrentErasure)?;
+        let mag = sat
+            .multiply(y)
+            .and_then(ScaledF64::to_f64)
+            .ok_or(E::CurrentArithmetic)?;
+        mag.copysign(e)
+    } else {
+        let a = (-hi).exp_m1();
+        let b = (-hi).exp();
+        let c = (-lo).exp_m1();
+        let e = -b.fused_add(c, a);
+        if !a.is_finite() || !b.is_finite() || !c.is_finite() || !(0. < e && e <= 1.) {
+            return Err(E::CurrentArithmetic);
+        }
+        sat.multiply(exp)
+            .and_then(|v| v.multiply(ScaledF64::from_positive(e)?))
+            .and_then(ScaledF64::to_f64)
+            .ok_or(E::CurrentArithmetic)?
+    };
+    if !zero && (current == 0. || current.is_sign_negative() != dv.0.is_sign_negative()) {
+        return Err(E::CurrentErasure);
+    }
+    let g = sat
+        .divide(vt)
+        .and_then(|v| v.multiply(exp))
+        .and_then(ScaledF64::to_f64)
+        .filter(|v| *v > 0.)
+        .ok_or(E::DerivativeArithmetic)?;
+    Ok((current, g))
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) fn native_diode_voltage(x: &[f64], node: usize, ground: usize) -> f64 {
+    voltage_at(x, node, ground)
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) fn native_diode_stamp(
+    terminals: [usize; 2],
+    ground: usize,
+    current: f64,
+    conductance: f64,
+    residual: &mut [Stamp],
+    jac: &mut impl JacobianEntries,
+) -> Result<()> {
+    terminal_contacts(terminals, ground, |node, sign| {
+        stamp_sum(&mut residual[node], sign * current, "unified diode KCL")
+    })?;
+    stamp_conductance(
+        jac,
+        residual.len(),
+        ground,
+        terminals[0],
+        terminals[1],
+        conductance,
+        "unified diode Jacobian",
+    )
+}
+// Actual scalar role includes caller readings/current, compensated bias,
+// both factors/exp, exponentiation and final significand conversion.
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) const NATIVE_DIODE_ROLE_BYTES: usize = std::mem::size_of::<[f64; 16]>()
+    + std::mem::size_of::<[ScaledF64; 6]>()
+    + std::mem::size_of::<[u64; 8]>()
+    + std::mem::size_of::<NativeDiodeLawError>()
+    + std::mem::size_of::<[usize; 8]>();
 #[cfg(feature = "runtime-scalable-value-experimental")]
 fn native_linear_slot(
     kind: u64,
