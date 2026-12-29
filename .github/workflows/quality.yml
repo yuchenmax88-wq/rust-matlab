@@ -29,6 +29,8 @@ jobs:
           rustc -Vv
           cargo check --locked --offline --no-default-features --bin ruat
           cargo run --locked --offline --example quality -- --full --no-bench
+      - name: Record canonical native and size-optimized WASM artifacts
+        run: python -I -B validation/check_release_profile_artifacts.py
       - name: Verify current typed calc with independent synthetic oracle
         shell: bash
         run: |

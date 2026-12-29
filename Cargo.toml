@@ -30,14 +30,14 @@ runtime-linux-resource-observation-experimental = ["runtime-resource-context-exp
 unsafe_code = "forbid"
 
 [profile.release]
-opt-level = "s"
+opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
 
-[profile.release-speed]
+[profile.release-size]
 inherits = "release"
-opt-level = 3
+opt-level = "s"
 
 [[example]]
 name = "typed_replay"

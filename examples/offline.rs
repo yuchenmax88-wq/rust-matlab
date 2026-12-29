@@ -128,13 +128,14 @@ fn main() -> std::io::Result<()> {
     std::env::set_current_dir(&here)?;
     let notice = checked_notice()?;
     let target = "wasm32-unknown-unknown";
-    let folder = "target/wasm32-unknown-unknown/release";
+    let folder = "target/wasm32-unknown-unknown/release-size";
     if !Command::new("cargo")
         .args([
             "build",
             "--offline",
             "--locked",
-            "--release",
+            "--profile",
+            "release-size",
             "--lib",
             "--target-dir",
             "target",

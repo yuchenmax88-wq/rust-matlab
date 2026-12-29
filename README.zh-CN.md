@@ -36,7 +36,7 @@
 | **当前主要类型化计算与工作台** | 默认 CLI/工作台共用类型化运行时，显式原生 Dense/多维命名文件、别名、零复制视图及显式物化、缩放和普通矩阵乘法走实际资源所有者，选定结果文件流式输出或有界 JSON，不回退旧解释器。核心与独立真实较大矩形 GEMM 已验证，当前联合优化多维 CLI35/35与先前148/148，完整语言与自动硬件准入尚未完成。[范围](docs/TYPED-CALC.md) |
 | **默认有状态类型化 REPL** | 持久会话复用主解析器、受检 IR/VM，不可变绑定及逐行原子回滚，标准输出每条一份 schema3 JSON，不另造旧解释器。此前独立 E/V12会话49记录含实际别名/额度复用、编译/执行/序列化失败回滚、UTF-8/EOF边界；当前联合官方优化重放12/12会话49记录通过。[范围](docs/TYPED-CALC.md#stateful-primary-typed-repl) |
 | **原生结构化控制流** | `if lt(a,b); …; else; …; end` 与 `repeat(N,MAX); …; end` 通过同一受检数值区域 VM 在原生计算/持久会话中执行。编译先检查分支签名、循环携带布局；次数仅读取一次，未选分支/零次循环不执行数值工作，失败不提交部分绑定。独立优化执行文件55个单次用例及4个会话19记录通过；实际资源与取消8/8，含10,001次循环及流式文件。[当前语言范围](docs/TYPED-CALC.md#native-structured-control-flow) |
-| **统一原生程序入口** | 单次原生计算与持久原生会话现在编译到同一不可变受检数值区域，共用暂存绑定和 VM 执行路径，重新核对实际输入签名，不引入另一解释器。Linux 默认全量1,124项通过、0失败；优化执行文件150个用例/会话组通过，含23个持久会话109条记录。结构化控制流、函数仍在研发。[范围](docs/TYPED-CALC.md#unified-native-program-boundary) |
+| **统一原生程序入口** | 单次原生计算与持久原生会话现在编译到同一不可变受检数值区域，共用暂存绑定和 VM 执行路径，重新核对实际输入签名，不引入另一解释器。Linux 默认全量1,124项通过、0失败；优化执行文件150个用例/会话组通过，含23个持久会话109条记录。当前已支持上方 C1 范围的结构化控制流，自定义函数仍在研发。[范围](docs/TYPED-CALC.md#unified-native-program-boundary) |
 | **真实原生持久 REPL 会话** | `ruat repl --native-session` 在各请求间保留唯一真实资源上下文与不可变 N-D 所有者；支持零复制别名/视图、显式物化、规范文件 `:load`/`:get`/`:save`、累计预算及逐行原子回滚。独立优化 CLI23会话109记录、资源8/8通过，含失效寄存器释放与实际峰值区别、12个状态取消切点、2个预付读取切点及4个文件发布控制。先前183计算/REPL/N-D投影仍通过。无旧运行时回退，不声称完整工作区文件持久化。[范围和复跑](docs/TYPED-CALC.md#tracked-native-persistent-repl) |
 | **真实原生 N-D 仿射宿主** | 0–8秩检查布局、置换/负步长/单元广播/同元素规范重塑共享不可变资源所有者，显式资源托管物化。独立 V13例/35状态及真实400,012字秩3物化，冻结宿主独立 R6/6及26真实取消点准确。当前默认原生 CLI 已复用同一布局及所有者，提供显式 NVARRAY1 载体和物化；独立真实秩4输出400,012原始字全部准确，无隐式物化。[宿主证据](docs/NV-RES-NATIVE-ARRAY-HOST.md#中文说明) · [脚本/文件范围](docs/TYPED-CALC.md#native-n-d-arrays-zero-copy-views-and-explicit-materialization) |
 | **默认 CLI 真实千万元素文件往返** | 有限 F64 原生载体，原子不覆盖文件发布；独立监管千万非恒定元素全部原始字及文件摘要往返准确，两次实际结果各80,000,024字节、数值逻辑峰各160,000,000字节，实际耗时1.115/0.911秒。不声称断电持久性或 MATLAB 比较。[证据](docs/NV-RES-NATIVE-STREAM-GEMM.md#中文说明) |
@@ -183,6 +183,8 @@ cargo build --locked --offline --release --features runtime-foundation-experimen
 cargo build --locked --offline --release --bin ruat
 cargo test --locked --offline
 ```
+
+当前源码的标准发行命令行与桌面计算后端采用便携的三级编译优化，不假定特定本机 CPU；离线 WASM 库仍采用体积优化（`release-size`），对外 HTML 与模块路径保持不变。实际 Linux 原生 CLI 矩阵文件读入、编译、资源账本、运算及文件写出完整流程同机对照，三个规模改善1.63–2.14倍，全部结果逐字节一致。原生程序5,092,616字节，离线WASM777,479字节。[证据](validation/native-gemm-performance-baseline/README.md#current-native-release-profile-actual-end-to-end-cli-comparison)。非 MATLAB 或普遍速度结论。
 
 若要构建单文件离线工作台，首次安装 WASM 目标可能需要联网下载，随后执行：
 
