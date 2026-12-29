@@ -257,7 +257,7 @@ receipt!(NativeRlcCompileReceiptV1, nodes:u64, unknowns:u64, devices:u64, voltag
 receipt!(NativeRlcRankNormalizeReceiptV1, lengths:[u64;6], requested_bytes:[u128;6], actual_capacity_bytes:[Option<u64>;6], work:WorkPrepayReceiptV1, normalized_owner_ids:[Key;2]);
 receipt!(NativeRlcRhsReceiptV1, lengths:[u64;4], requested_bytes:[u128;4], actual_capacity_bytes:[u64;4], owner_ids:[Key;2], work:WorkPrepayReceiptV1, history_owner_ids:[Option<Key>;2], distinct_history_bytes:u128);
 receipt!(NativeRlcAuditReceiptV1, lengths:[u64;4], requested_bytes:[u128;4], actual_capacity_bytes:[u64;4], work:WorkPrepayReceiptV1, history_owner_ids:[Option<Key>;2], distinct_history_bytes:u128);
-receipt!(NativeRlcPlanReceiptV1, descriptor:NativeRlcPlanDescriptorV1, compile:NativeRlcCompileReceiptV1, rank_normalize:NativeRlcRankNormalizeReceiptV1, normalization_owner_ids:[Key;2], coefficient_work:WorkPrepayReceiptV1, history_owner_ids:[Option<Key>;2], distinct_history_bytes:u128);
+receipt!(NativeRlcPlanReceiptV1, csc_validation_prepaid:u128, descriptor:NativeRlcPlanDescriptorV1, compile:NativeRlcCompileReceiptV1, rank_normalize:NativeRlcRankNormalizeReceiptV1, normalization_owner_ids:[Key;2], coefficient_work:WorkPrepayReceiptV1, history_owner_ids:[Option<Key>;2], distinct_history_bytes:u128);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeRlcSolvePreparationV1 {
     Initial {
@@ -381,11 +381,12 @@ pub enum NativeRlcRowProjectionStatusV1 {
     NotAdoptedNormalizedResidual,
     SweepLimit,
 }
-receipt!(NativeRlcRowProjectionReceiptV1, algorithm:NativeRlcRowProjectionAlgorithmV1,status:NativeRlcRowProjectionStatusV1,max_sweeps:u8,sweeps:u8,accepted_sweeps:u8,proposal_probes:u8,normalized_rechecks:u8,selected_rows:u64,conflict_columns:u64,changed_columns:u64,adopted_columns:u64,unrepresentable_slots:u64,unchanged_slots:u64,peak_selection_capacity_bytes:u128,peak_probe_capacity_bytes:u128,selection_authorized:u128,selection_actions:u128,probe_authorized:u128,probe_actions:u128,gmres_authorized_delta:u128,gmres_actions_delta:u128,final_normalized_residual_bits:u64);
+receipt!(NativeRlcRowProjectionReceiptV1, auxiliary_prepaid:u128, algorithm:NativeRlcRowProjectionAlgorithmV1,status:NativeRlcRowProjectionStatusV1,max_sweeps:u8,sweeps:u8,accepted_sweeps:u8,proposal_probes:u8,normalized_rechecks:u8,selected_rows:u64,conflict_columns:u64,changed_columns:u64,adopted_columns:u64,unrepresentable_slots:u64,unchanged_slots:u64,peak_selection_capacity_bytes:u128,peak_probe_capacity_bytes:u128,selection_authorized:u128,selection_actions:u128,probe_authorized:u128,probe_actions:u128,gmres_authorized_delta:u128,gmres_actions_delta:u128,final_normalized_residual_bits:u64);
 receipt!(NativeRlcRowSelectionReceiptV1, sweep:u8,actual_capacity_bytes:[u64;2],work:WorkPrepayReceiptV1,selected_rows:u64,conflict_columns:u64,changed_columns:u64,unrepresentable_slots:u64,unchanged_slots:u64);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeRlcSolveReceiptV1 {
+    pub csc_validation_prepaid: u128,
     pub state: NativeRlcStateDescriptorV1,
     pub preparation: NativeRlcSolvePreparationV1,
     pub solver: GmresReceiptV1,
@@ -1637,9 +1638,9 @@ fn validate_csc<'a>(
     rows: &'a PinnedU64V1<'_>,
     values: &'a PinnedF64V1<'_>,
     cancel: &AtomicBool,
-) -> A<CanonicalCscViewV1<'a>> {
+) -> A<(CanonicalCscViewV1<'a>, u128)> {
     let (phase, normal) = validation;
-    job.validate_csc(CscShapeV1 { rows: n, cols: n }, ptr, rows, values, cancel)
+    job.validate_csc_accounted(CscShapeV1 { rows: n, cols: n }, ptr, rows, values, cancel)
         .map_err(|error| ErrV::Csc {
             phase,
             normalized: normal,
@@ -4139,6 +4140,7 @@ fn after_gmres<'j>(
     source: SourcePins<'j>,
     output: PinnedF64V1<'j>,
     preparation: NativeRlcSolvePreparationV1,
+    csc_validation_prepaid: u128,
     solver: GmresReceiptV1,
     projection: NativeRlcProjectionReceiptV1,
     prior: Option<NativeRlcPriorReceiptV1>,
@@ -4174,6 +4176,7 @@ fn after_gmres<'j>(
             descriptor,
         },
         NativeRlcSolveReceiptV1 {
+            csc_validation_prepaid,
             state: descriptor,
             preparation,
             solver,
@@ -4248,6 +4251,7 @@ pub(crate) struct NativeRlcTrialViewV1<'a> {
 }
 #[derive(Debug, PartialEq)]
 pub struct NativeRlcAuditedTrialPrefixV1 {
+    pub csc_validation_prepaid: u128,
     pub phase: P,
     pub step_index: u64,
     pub plan: NativeRlcPlanDescriptorV1,
@@ -4366,11 +4370,20 @@ impl JobBudgetV1 {
             m.stage = S::Bind;
             bind_source_three!(self, &mut lock, m, source.source);
         }
-        let (output, solver, projection, prior, audit, physical, preparation) = {
+        let (
+            output,
+            solver,
+            projection,
+            prior,
+            audit,
+            physical,
+            preparation,
+            csc_validation_prepaid,
+        ) = {
             let evaluation = ResidualEvaluation::native_initial();
             let (parts, compile) = compile(self, &source.source, phase, evaluation, cancel)?;
             let n = source.source.receipt.unknowns;
-            let original = validate_csc(
+            let (original, original_prepaid) = validate_csc(
                 self,
                 (phase, false),
                 n,
@@ -4388,7 +4401,7 @@ impl JobBudgetV1 {
                 None,
                 cancel,
             )?;
-            let normal = validate_csc(
+            let (normal, normal_prepaid) = validate_csc(
                 self,
                 (phase, true),
                 n,
@@ -4397,6 +4410,7 @@ impl JobBudgetV1 {
                 &normal_values,
                 cancel,
             )?;
+            let csc_validation_prepaid = original_prepaid + normal_prepaid; // two completed bounded scans
             observe_rhs(phase, &parts.rhs, &normal_rhs);
             let (output, solver, projection, prior, (audit, physical)) = self
                 .gmres_csc_checked_exact_original(
@@ -4433,12 +4447,14 @@ impl JobBudgetV1 {
                 audit,
                 physical,
                 preparation,
+                csc_validation_prepaid,
             )
         };
         Ok(after_gmres(
             source.source,
             output,
             preparation,
+            csc_validation_prepaid,
             solver,
             projection,
             prior,
@@ -4536,7 +4552,8 @@ impl JobBudgetV1 {
         } = parts;
         drop(rhs);
         let n = source.source.receipt.unknowns;
-        let a = validate_csc(self, (phase, false), n, &ptr, &rows, &values, cancel)?;
+        let (a, csc_validation_prepaid) =
+            validate_csc(self, (phase, false), n, &ptr, &rows, &values, cancel)?;
         let ([scale, normal], rank_normalize) =
             rank_normalize(self, phase, &source.source, &a, None, Some(a0), cancel)?;
         let descriptor = NativeRlcPlanDescriptorV1 {
@@ -4567,6 +4584,7 @@ impl JobBudgetV1 {
         let normalization_owner_ids = rank_normalize.normalized_owner_ids;
         let (history_owner_ids, distinct_history_bytes) = history.owner_info();
         let receipt = NativeRlcPlanReceiptV1 {
+            csc_validation_prepaid,
             descriptor,
             compile,
             rank_normalize,
@@ -4766,8 +4784,9 @@ impl JobBudgetV1 {
             physical,
             preparation,
             acceptance,
+            csc_validation_prepaid,
         ) = {
-            let original = validate_csc(
+            let (original, original_prepaid) = validate_csc(
                 self,
                 (phase, false),
                 pd.unknowns,
@@ -4776,7 +4795,7 @@ impl JobBudgetV1 {
                 &plan.values,
                 cancel,
             )?;
-            let normal = validate_csc(
+            let (normal, normal_prepaid) = validate_csc(
                 self,
                 (phase, true),
                 pd.unknowns,
@@ -4785,6 +4804,7 @@ impl JobBudgetV1 {
                 &plan.normal,
                 cancel,
             )?;
+            let csc_validation_prepaid = original_prepaid + normal_prepaid; // two completed bounded scans
             let interval = NativeInterval {
                 h: f64::from_bits(pd.h_bits),
                 evaluation: ResidualEvaluation::native_implicit(
@@ -4916,6 +4936,7 @@ impl JobBudgetV1 {
                         ($gmres:expr,$audited:expr) => {{
                             let (audit, physical) = $audited;
                             NativeRlcAuditedTrialPrefixV1 {
+                                csc_validation_prepaid,
                                 phase,
                                 step_index,
                                 plan: *pd,
@@ -4984,12 +5005,14 @@ impl JobBudgetV1 {
                 physical,
                 preparation,
                 acceptance,
+                csc_validation_prepaid,
             )
         };
         let (state, receipt) = after_gmres(
             plan.source,
             output,
             preparation,
+            csc_validation_prepaid,
             solver,
             projection,
             prior,
@@ -5010,6 +5033,7 @@ const fn max_role(a: usize, b: usize) -> usize {
     if a > b { a } else { b }
 }
 const RLC_PROBE_OUTER: usize = size_of::<&SourcePins>()
+    + size_of::<u128>()
     + 2 * size_of::<CanonicalCscViewV1>()
     + 2 * size_of::<PinnedF64V1>()
     + size_of::<NativeInterval>()
@@ -5023,11 +5047,11 @@ const RLC_PROBE_RETAINED: usize = RLC_PROBE_OUTER
         super::context_gmres::GMRES_EQUATION_RETAINED_BYTES_V1,
         super::context_gmres::GMRES_ROW_PROBE_RETAINED_BYTES_V1,
     );
-const RLC_PROBE_COMMON: usize = size_of::<ContextInner>()
-    + size_of::<Draft<4>>()
-    + size_of::<Meter>()
-    + size_of::<NativeRlcErrorV1>()
-    + RLC_PROBE_RETAINED;
+// Active ledger admission/allocation has no already-created RLC error:
+// the lower failure is converted only after the called frame returns.
+const RLC_PROBE_ACTIVE_COMMON: usize =
+    size_of::<ContextInner>() + size_of::<Draft<4>>() + size_of::<Meter>() + RLC_PROBE_RETAINED;
+const RLC_PROBE_COMMON: usize = RLC_PROBE_ACTIVE_COMMON + size_of::<NativeRlcErrorV1>();
 // The two U64 roles are dropped before a new four-role probe. The
 // role shell counts their true Draft and distinct paid arithmetic frame.
 const RLC_ROW_SELECT_BASE: usize = size_of::<ContextInner>()
@@ -5055,12 +5079,52 @@ const RLC_ROW_SELECT_MAX: usize = max_role(
     RLC_ROW_SELECT_ADMISSION,
     max_role(RLC_ROW_SELECT_ARITHMETIC, RLC_ROW_SELECT_RELEASE),
 );
-const RLC_PROBE_ADMISSION: usize = RLC_PROBE_COMMON
-    + max_role(size_of::<RoleFailure>(), size_of::<StageFailure>())
+// Stage admission and each later allocation/actual-capacity inspection
+// are sequential. The four reservation entries are ledger-owned; stage
+// admit<4,0> installs one Scratch entry per iteration and never creates
+// a simultaneous four-entry local copy (there are zero final keys).
+// Explicitly bound its role/length/byte/key arrays, active lock/policy/job
+// and scalar arithmetic. Keep two key arrays conservatively across the
+// choose_many return; the install loop moves just one entry at a time.
+const RLC_PROBE_STAGE_ADMIT: usize = RLC_PROBE_ACTIVE_COMMON
+    + size_of::<StageFailure>()
+    + size_of::<std::sync::MutexGuard<'static, LedgerState>>()
     + 2 * size_of::<ResolvedResourcePolicyV1>()
     + 2 * size_of::<JobEntry>()
-    + 4 * size_of::<ReservationEntry>()
-    + size_of::<[usize; 48]>();
+    + size_of::<ReservationEntry>()
+    + 2 * size_of::<[usize; 4]>()
+    + 3 * size_of::<[u64; 4]>()
+    + 2 * size_of::<[Key; 4]>()
+    + size_of::<[u128; 6]>()
+    + size_of::<[usize; 20]>();
+// allocate_shared is one actual role. before_native reads one record;
+// inspect_actual_role sees one copied entry and one scratch update. The
+// native reserve itself is outside either lock, held in the Draft slot.
+const RLC_PROBE_ALLOCATE: usize = RLC_PROBE_ACTIVE_COMMON
+    + size_of::<RoleFailure>()
+    + size_of::<std::sync::MutexGuard<'static, LedgerState>>()
+    + 2 * size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + size_of::<RoleRecord>()
+    + 2 * size_of::<ReservationEntry>()
+    + size_of::<RoleSpec>()
+    + size_of::<RoleOp>()
+    + size_of::<[u128; 6]>()
+    + size_of::<[usize; 32]>();
+// The called stage/native lock has dropped before Draft::err constructs
+// the actual diagnostic. Its capacity arrays and moved failure record
+// coexist, but not the stage/inspection ledger accounting locals.
+const RLC_PROBE_ADMIT_ERROR: usize = RLC_PROBE_COMMON
+    + max_role(size_of::<RoleFailure>(), size_of::<StageFailure>())
+    + size_of::<NativeRlcRoleCapsV1>()
+    + size_of::<[Option<u64>; 4]>()
+    + size_of::<[u128; 4]>()
+    + size_of::<WorkPrepayReceiptV1>()
+    + size_of::<[usize; 24]>();
+const RLC_PROBE_ADMISSION: usize = max_role(
+    RLC_PROBE_STAGE_ADMIT,
+    max_role(RLC_PROBE_ALLOCATE, RLC_PROBE_ADMIT_ERROR),
+);
 const RLC_RAW_VOLTAGE_DELTA_BYTES: usize = size_of::<[f64; 4]>()
     + size_of::<(bool, u64, usize)>()
     + 4 * size_of::<i128>()
@@ -5075,11 +5139,60 @@ const RLC_PROBE_ARITHMETIC: usize = RLC_PROBE_COMMON
     + size_of::<NullSink>()
     + 16 * size_of::<Interval>()
     + size_of::<[usize; 40]>();
-const RLC_PROBE_RETURN: usize = RLC_PROBE_COMMON
-    + size_of::<NativeRlcEquationProbeReceiptV1>()
+// Actual Draft<4>::drop first takes/drops one raw buffer outside the
+// ledger mutex. Equation-probe roles are all scratch (no prepared owners);
+// count the generic optional pending-owner slot and actual raw holder.
+// Then release_roles holds the four-slot final-key array even though
+// all keys are None. Its record-copy and job-update passes are sequential.
+const RLC_PROBE_RAW_DROP: usize = size_of::<RoleOp>()
+    + max_role(
+        size_of::<Option<NativeBuffer<Stamp>>>(),
+        size_of::<Option<NativeBuffer<f64>>>(),
+    )
+    + size_of::<Option<Arc<OwnerInner<f64>>>>()
+    + size_of::<[usize; 8]>();
+const RLC_PROBE_RELEASE_ROLES: usize = size_of::<std::sync::MutexGuard<'static, LedgerState>>()
+    + size_of::<[Option<(Key, Key)>; 4]>()
+    + max_role(
+        size_of::<RoleRecord>()
+            + size_of::<ReservationEntry>()
+            + size_of::<RoleSpec>()
+            + size_of::<&OwnerEntry>()
+            + size_of::<&PinEntry>()
+            + size_of::<[usize; 12]>(),
+        max_role(
+            size_of::<JobEntry>()
+                + size_of::<&mut JobEntry>()
+                + size_of::<[u64; 6]>()
+                + size_of::<[usize; 4]>(),
+            size_of::<E>(),
+        ),
+    );
+const RLC_PROBE_CLEANUP: usize = max_role(RLC_PROBE_RAW_DROP, RLC_PROBE_RELEASE_ROLES);
+// On failed admitted operation, the mapped NativeRlcError is already
+// formed and Meter was declared before Draft, hence both remain live
+// during actual rollback. Success-only merit/receipt data need not survive.
+const RLC_PROBE_ERROR_DROP: usize = RLC_PROBE_COMMON + RLC_PROBE_CLEANUP;
+// Actual successful path seals work, then releases scratch, then forms
+// the final receipt. Retain actual scalar merit/caps/status/counters but
+// no still-unformed full receipt through the release ledger lock.
+const RLC_PROBE_SUCCESS_RELEASE: usize = RLC_PROBE_ACTIVE_COMMON
+    + size_of::<WorkPrepayReceiptV1>()
+    + 2 * size_of::<EquationMerit>()
+    + size_of::<[u64; 4]>()
+    + size_of::<NativeRlcCorrectionRhsStatusV1>()
+    + 2 * size_of::<Option<u64>>()
+    + size_of::<[u64; 2]>()
     + size_of::<RoleFailure>()
-    + size_of::<ReservationEntry>()
-    + size_of::<ResolvedResourcePolicyV1>();
+    + size_of::<[usize; 8]>()
+    + RLC_PROBE_CLEANUP;
+const RLC_PROBE_RECEIPT_RETURN: usize = RLC_PROBE_ACTIVE_COMMON
+    + size_of::<NativeRlcEquationProbeReceiptV1>()
+    + size_of::<[usize; 16]>();
+const RLC_PROBE_RETURN: usize = max_role(
+    RLC_PROBE_ERROR_DROP,
+    max_role(RLC_PROBE_SUCCESS_RELEASE, RLC_PROBE_RECEIPT_RETURN),
+);
 // Initial owns four compile pins and the rank/compile receipts. Step
 // only borrows the already existing plan, owning its two RHS pins; the
 // new correction receipt exists only on Step. These are distinct callers.
@@ -5089,12 +5202,14 @@ const RLC_AUDIT_DOMAIN_OUTER: usize = size_of::<NativeAuditView>()
 const RLC_AUDIT_SHARED_OUTER: usize =
     RLC_AUDIT_DOMAIN_OUTER + super::context_gmres::GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2;
 const RLC_INITIAL_OUTER: usize = size_of::<SourcePins>()
+    + size_of::<u128>()
     + size_of::<RlcCompiledOwners>()
     + size_of::<NativeRlcCompileReceiptV1>()
     + size_of::<NativeRlcRankNormalizeReceiptV1>();
 // The phase/step index, previous pointer and copied history references
 // occupy the explicit per-phase scalar frame; no separately owned history.
 const RLC_STEP_DOMAIN_OUTER: usize = size_of::<&SourcePins>()
+    + size_of::<u128>()
     + size_of::<&NativeRlcStepPlanV1>()
     + size_of::<NativeRlcRhsReceiptV1>()
     + size_of::<&NativeRlcPlanDescriptorV1>()
@@ -5178,6 +5293,7 @@ const RLC_PUBLISH_STATE: usize = size_of::<ContextInner>()
     )
     + size_of::<[usize; 32]>();
 const RLC_PUBLISH_INPUT: usize = RLC_PUBLISH_STATE
+    + size_of::<u128>()
     + size_of::<NativeRlcSolvePreparationV1>()
     + size_of::<GmresReceiptV1>()
     + size_of::<NativeRlcProjectionReceiptV1>()
@@ -5236,6 +5352,7 @@ const RLC_TRIAL_DOMAIN_TERMINAL: usize = size_of::<ContextInner>()
     + size_of::<Option<IndicatorTrialInputs>>()
     + max_role(
         size_of::<RlcGmresTrialFailureV1>()
+            + size_of::<u128>()
             + size_of::<NativeRlcRhsReceiptV1>()
             + size_of::<&NativeRlcPlanDescriptorV1>()
             + size_of::<NativeRlcHistoryV1>(),
@@ -5312,6 +5429,7 @@ type RlcAcceptedInnerV1<'j> = (
     NativeRlcPhysicalReceiptV1,
     NativeRlcSolvePreparationV1,
     NativeRlcTrialAcceptanceV1,
+    u128,
 );
 // The genuine accepted output tuple returns from the inner scope while
 // the two local RHS pins release. Physical state assembly happens later.
@@ -5366,6 +5484,51 @@ const RLC_INDICATOR_PUBLIC_RETURN: usize = size_of::<ContextInner>()
             ),
     )
     + size_of::<[usize; 16]>();
+// The one genuine validator's local bound includes context/job and the
+// three source pins it borrows. Account additional actual caller locals
+// in separate phases, not the disjoint normalize/solve draft.
+const RLC_CSC_BASE: usize = super::super::csc_native::CSC_VALIDATION_METADATA_BYTES_V1
+    + size_of::<NativeRlcErrorV1>()
+    + size_of::<&SourcePins>()
+    + size_of::<u128>()
+    + size_of::<[usize; 8]>();
+const RLC_CSC_INITIAL: usize = RLC_CSC_BASE
+    + size_of::<NativeRlcCompileReceiptV1>()
+    + size_of::<NativeRlcRankNormalizeReceiptV1>()
+    + size_of::<CanonicalCscViewV1>()
+    + 3*size_of::<PinnedF64V1>() // original values and two RHS/normal pins not in validator's 3 inputs
+    + size_of::<ResidualEvaluation>()
+    + size_of::<GmresPolicyV1>();
+const RLC_CSC_PLAN: usize = RLC_CSC_BASE
+    + size_of::<NativeRlcCompileReceiptV1>()
+    + size_of::<ImplicitDiscretization>()
+    + size_of::<NativeRlcDiscretizationV1>()
+    + size_of::<NativeRlcHistoryV1>()
+    + size_of::<WorkPrepayReceiptV1>();
+// Actual plan receipt is constructed after rank normalization and all
+// draft internals are gone; the final genuine plan publication lock
+// sees its five pin handles and scalar-bearing receipt.
+const RLC_PLAN_PUBLISH: usize = size_of::<ContextInner>()
+    + size_of::<NativeRlcPlanReceiptV1>()
+    + size_of::<SourcePins>()
+    + 2 * size_of::<PinnedU64V1>()
+    + 3 * size_of::<PinnedF64V1>()
+    + size_of::<ImplicitDiscretization>()
+    + size_of::<NativeRlcHistoryV1>()
+    + max_role(
+        size_of::<std::sync::MutexGuard<'static, LedgerState>>()
+            + size_of::<JobEntry>()
+            + size_of::<NativeRlcErrorV1>()
+            + size_of::<E>(),
+        size_of::<[usize; 16]>(),
+    )
+    + size_of::<[usize; 16]>();
+const RLC_CSC_STEP: usize = RLC_CSC_BASE
+    + size_of::<CanonicalCscViewV1>() // completed original view on normalized validation
+    + size_of::<&NativeRlcStepPlanV1>() + size_of::<&NativeRlcPlanDescriptorV1>()
+    + size_of::<NativeRlcHistoryV1>() + size_of::<Option<IndicatorTrialInputs>>()
+    + size_of::<&mut dyn for<'a> FnMut(NativeRlcTrialViewV1<'a>)->NativeRlcTrialDecisionV1>()
+    + size_of::<GmresPolicyV1>();
 pub const NATIVE_RLC_METADATA_ROLES_V1: [usize; 5] = [
     super::context_mna_compile::RLC_COMPILE_METADATA_BYTES_V1,
     max_role(
@@ -5383,53 +5546,62 @@ pub const NATIVE_RLC_METADATA_ROLES_V1: [usize; 5] = [
                 + size_of::<[usize; 40]>(),
         ),
     ),
-    size_of::<ContextInner>()
-        + size_of::<Draft<6>>()
-        + size_of::<Meter>()
-        + size_of::<NativeRlcErrorV1>()
-        + size_of::<NativeRlcRankNormalizeReceiptV1>()
-        + size_of::<NativeRlcCompileReceiptV1>()
-        + size_of::<ImplicitDiscretization>()
-        + size_of::<NativeRlcDiscretizationV1>()
-        + size_of::<NativeRlcHistoryV1>()
-        + size_of::<WorkPrepayReceiptV1>()
-        + size_of::<RlcCompiledOwners>()
-        + size_of::<CanonicalCscViewV1>()
-        + size_of::<RoleFailure>()
-        + size_of::<StageFailure>()
-        + 2 * size_of::<ResolvedResourcePolicyV1>()
-        + 2 * size_of::<JobEntry>()
-        + 4 * size_of::<ReservationEntry>()
-        + 4 * size_of::<OwnerEntry>()
-        + 4 * size_of::<PinEntry>()
-        + 2 * size_of::<PendingCommitMember>()
-        + 2 * size_of::<CommitKeyRecord>()
-        + size_of::<[usize; 48]>(),
-    size_of::<ContextInner>()
-        + size_of::<Draft<4>>()
-        + size_of::<Meter>()
-        + size_of::<NativeRlcErrorV1>()
-        + size_of::<Option<IndicatorTrialInputs>>()
-        + size_of::<&mut dyn for<'a> FnMut(NativeRlcTrialViewV1<'a>) -> NativeRlcTrialDecisionV1>()
-        + size_of::<NativeRlcHistoryV1>()
-        + size_of::<&NativeRlcStepPlanV1>()
-        + size_of::<NativeRlcRhsReceiptV1>()
-        + size_of::<NativeInterval>()
-        + size_of::<CompileSource>()
-        + size_of::<ResidualEvaluation>()
-        + size_of::<NativeMnaDevice>()
-        + size_of::<&NativeRlcPlanDescriptorV1>()
-        + 2 * size_of::<CanonicalCscViewV1>()
-        + size_of::<RoleFailure>()
-        + size_of::<StageFailure>()
-        + 2 * size_of::<ResolvedResourcePolicyV1>()
-        + 2 * size_of::<JobEntry>()
-        + 4 * size_of::<ReservationEntry>()
-        + 2 * size_of::<OwnerEntry>()
-        + 2 * size_of::<PinEntry>()
-        + 2 * size_of::<PendingCommitMember>()
-        + 2 * size_of::<CommitKeyRecord>()
-        + size_of::<[usize; 48]>(),
+    max_role(
+        max_role(max_role(RLC_CSC_INITIAL, RLC_CSC_PLAN), RLC_PLAN_PUBLISH),
+        size_of::<ContextInner>()
+            + size_of::<u128>()
+            + size_of::<Draft<6>>()
+            + size_of::<Meter>()
+            + size_of::<NativeRlcErrorV1>()
+            + size_of::<NativeRlcRankNormalizeReceiptV1>()
+            + size_of::<NativeRlcCompileReceiptV1>()
+            + size_of::<ImplicitDiscretization>()
+            + size_of::<NativeRlcDiscretizationV1>()
+            + size_of::<NativeRlcHistoryV1>()
+            + size_of::<WorkPrepayReceiptV1>()
+            + size_of::<RlcCompiledOwners>()
+            + size_of::<CanonicalCscViewV1>()
+            + size_of::<RoleFailure>()
+            + size_of::<StageFailure>()
+            + 2 * size_of::<ResolvedResourcePolicyV1>()
+            + 2 * size_of::<JobEntry>()
+            + 4 * size_of::<ReservationEntry>()
+            + 4 * size_of::<OwnerEntry>()
+            + 4 * size_of::<PinEntry>()
+            + 2 * size_of::<PendingCommitMember>()
+            + 2 * size_of::<CommitKeyRecord>()
+            + size_of::<[usize; 48]>(),
+    ),
+    max_role(
+        RLC_CSC_STEP,
+        size_of::<ContextInner>()
+            + size_of::<u128>()
+            + size_of::<Draft<4>>()
+            + size_of::<Meter>()
+            + size_of::<NativeRlcErrorV1>()
+            + size_of::<Option<IndicatorTrialInputs>>()
+            + size_of::<&mut dyn for<'a> FnMut(NativeRlcTrialViewV1<'a>) -> NativeRlcTrialDecisionV1>(
+            )
+            + size_of::<NativeRlcHistoryV1>()
+            + size_of::<&NativeRlcStepPlanV1>()
+            + size_of::<NativeRlcRhsReceiptV1>()
+            + size_of::<NativeInterval>()
+            + size_of::<CompileSource>()
+            + size_of::<ResidualEvaluation>()
+            + size_of::<NativeMnaDevice>()
+            + size_of::<&NativeRlcPlanDescriptorV1>()
+            + 2 * size_of::<CanonicalCscViewV1>()
+            + size_of::<RoleFailure>()
+            + size_of::<StageFailure>()
+            + 2 * size_of::<ResolvedResourcePolicyV1>()
+            + 2 * size_of::<JobEntry>()
+            + 4 * size_of::<ReservationEntry>()
+            + 2 * size_of::<OwnerEntry>()
+            + 2 * size_of::<PinEntry>()
+            + 2 * size_of::<PendingCommitMember>()
+            + 2 * size_of::<CommitKeyRecord>()
+            + size_of::<[usize; 48]>(),
+    ),
     max_role(
         max_role(
             max_role(
@@ -5735,7 +5907,16 @@ mod private_trial_regression {
             breakdown_tolerance: 1e-14,
             pivot_tolerance: 1e-14,
         };
-        let (initial, _) = job.initialize_native_rlc(&src, policy, &cancel).unwrap();
+        let (initial, initial_receipt) = job.initialize_native_rlc(&src, policy, &cancel).unwrap();
+        let NativeRlcSolvePreparationV1::Initial { compile, .. } = initial_receipt.preparation
+        else {
+            panic!("genuine initial receipt")
+        };
+        let csc_work = |n: u64, m: u64| 3 * u128::from(n) + 4 * u128::from(m) + 2;
+        assert_eq!(
+            initial_receipt.csc_validation_prepaid,
+            2 * csc_work(compile.unknowns, compile.nnz)
+        );
         let h0 = NativeRlcHistoryV1 {
             previous: &initial,
             older: None,
@@ -5743,11 +5924,19 @@ mod private_trial_regression {
         let be = job
             .prepare_native_rlc_step(&src, NativeRlcMethodV1::BackwardEuler, 1., h0, &cancel)
             .unwrap();
-        let (one, _, first) = job
+        assert_eq!(
+            be.receipt().csc_validation_prepaid,
+            csc_work(be.descriptor().unknowns, be.descriptor().nnz)
+        );
+        let (one, one_receipt, first) = job
             .step_native_rlc_with_storage_indicator(&be, h0, None, &tol_loose, policy, &cancel)
             .unwrap();
         assert_eq!(first.decision, NativeRlcStorageIndicatorDecisionV1::Accept);
         assert_eq!(first.work.authorized, 2160);
+        assert_eq!(
+            one_receipt.csc_validation_prepaid,
+            2 * be.receipt().csc_validation_prepaid
+        );
         assert!((f64::from_bits(first.squared_lower_bits) - 0.25).abs() <= 128. * f64::EPSILON);
         assert!((f64::from_bits(first.squared_upper_bits) - 0.25).abs() <= 128. * f64::EPSILON);
         assert!((one.as_slice()[0] - 0.5).abs() <= 128. * f64::EPSILON);
@@ -5766,10 +5955,26 @@ mod private_trial_regression {
             previous: &two,
             older: Some(&one),
         };
+        let before_plan = ctx.snapshot().unwrap();
         let bdf = job
             .prepare_native_rlc_step(&src, NativeRlcMethodV1::Bdf2, 1., history, &cancel)
             .unwrap();
         let before = ctx.snapshot().unwrap();
+        let plan_receipt = bdf.receipt();
+        assert_eq!(
+            plan_receipt.csc_validation_prepaid,
+            csc_work(
+                plan_receipt.descriptor.unknowns,
+                plan_receipt.descriptor.nnz
+            )
+        );
+        assert_eq!(
+            before.work_spent - before_plan.work_spent,
+            plan_receipt.coefficient_work.prepaid
+                + plan_receipt.compile.work.prepaid
+                + plan_receipt.rank_normalize.work.prepaid
+                + plan_receipt.csc_validation_prepaid
+        );
         let saved = [two.descriptor(), one.descriptor(), initial.descriptor()];
         let saved_raw = [
             two.as_slice().to_vec(),
@@ -5777,6 +5982,21 @@ mod private_trial_regression {
             initial.as_slice().to_vec(),
         ];
         let plan_before = bdf.descriptor();
+        use super::super::context_gmres::{
+            GmresRowProjectionObservationPhaseV1 as BPhase, TEST_GMRES_ROW_PROJECTION_PROBE,
+        };
+        let b_paid = std::rc::Rc::new(std::cell::Cell::new(0_u128));
+        let observed = std::rc::Rc::clone(&b_paid);
+        TEST_GMRES_ROW_PROJECTION_PROBE.with(|p| {
+            *p.borrow_mut() = Some(Box::new(move |o| {
+                let extra = match o.phase {
+                    BPhase::Proposal => o.selection.map_or(0, |s| s.work.prepaid),
+                    BPhase::Decision => o.proposed.map_or(0, |s| s.work.prepaid),
+                    _ => 0,
+                };
+                observed.set(observed.get() + extra);
+            }))
+        });
         let failure = job.step_native_rlc_with_storage_indicator(
             &bdf,
             history,
@@ -5785,6 +6005,7 @@ mod private_trial_regression {
             policy,
             &cancel,
         );
+        TEST_GMRES_ROW_PROJECTION_PROBE.with(|p| *p.borrow_mut() = None);
         let (trial, rejected) = match failure {
             Err(NativeRlcIndicatorTrialFailureV1::RejectThreshold { trial, indicator }) => {
                 (trial, indicator)
@@ -5814,12 +6035,25 @@ mod private_trial_regression {
                 before.live_pin_slots
             )
         );
-        assert!(
-            after.work_spent - before.work_spent
-                >= rejected.work.prepaid
-                    + trial.gmres.work.prepaid
-                    + trial.rhs.work.prepaid
-                    + trial.audit.work.prepaid
+        let a = trial.gmres.refinement.as_ref().expect("actual Stage A");
+        let b = trial.gmres.row_projection.as_ref().expect("actual Stage B");
+        assert_eq!(
+            trial.csc_validation_prepaid,
+            2 * plan_receipt.csc_validation_prepaid
+        );
+        assert_eq!(b.auxiliary_prepaid, b_paid.get());
+        let a_paid = a.current.work.prepaid
+            + a.proposed.as_ref().map_or(0, |r| r.work.prepaid)
+            + a.retained.as_ref().map_or(0, |r| r.work.prepaid);
+        assert_eq!(
+            after.work_spent - before.work_spent,
+            rejected.work.prepaid
+                + trial.gmres.work.prepaid
+                + trial.rhs.work.prepaid
+                + trial.audit.work.prepaid
+                + trial.csc_validation_prepaid
+                + a_paid
+                + b.auxiliary_prepaid
         );
         for (s, (d, raw)) in [&two, &one, &initial]
             .into_iter()
@@ -5844,6 +6078,7 @@ mod private_trial_regression {
             NativeRlcStorageIndicatorDecisionV1::Accept
         );
         assert_eq!(accepted.work, rejected.work);
+        assert_eq!(receipt.csc_validation_prepaid, trial.csc_validation_prepaid);
         assert_eq!(receipt.audit, trial.audit);
         assert_eq!(receipt.physical, trial.physical);
         assert_eq!(receipt.solver.progress, trial.gmres.progress);

@@ -157,7 +157,12 @@ struct ScanChunk {
     work: u128,
 }
 impl ScanChunk {
-    fn debit(self, job: &JobBudgetV1, cancel: &AtomicBool) -> Result<(), CscErrorV1> {
+    fn debit(
+        self,
+        job: &JobBudgetV1,
+        cancel: &AtomicBool,
+        prepaid: &mut u128,
+    ) -> Result<(), CscErrorV1> {
         #[cfg(test)]
         checkpoint(TestPoint::CscBeforeChunk {
             phase: self.phase.test(),
@@ -168,6 +173,9 @@ impl ScanChunk {
         });
         job.debit_work(self.work, cancel)
             .map_err(CscErrorV1::Ledger)?;
+        // The actual complete scan costs less than 2^68 (u64 counts).
+        // Retain each genuine debit before any subsequent read or hook.
+        *prepaid += self.work;
         #[cfg(test)]
         checkpoint(TestPoint::CscBeforeData {
             phase: self.phase.test(),
@@ -209,6 +217,18 @@ impl JobBudgetV1 {
         values: &'a PinnedF64V1<'_>,
         cancel: &AtomicBool,
     ) -> Result<CanonicalCscViewV1<'a>, CscErrorV1> {
+        self.validate_csc_accounted(shape, ptr, rows, values, cancel)
+            .map(|(view, _)| view)
+    }
+    // One actual scan and only a successfully completed debit scalar.
+    pub(super) fn validate_csc_accounted<'a>(
+        &'a self,
+        shape: CscShapeV1,
+        ptr: &'a PinnedU64V1<'_>,
+        rows: &'a PinnedU64V1<'_>,
+        values: &'a PinnedF64V1<'_>,
+        cancel: &AtomicBool,
+    ) -> Result<(CanonicalCscViewV1<'a>, u128), CscErrorV1> {
         let mut s = self.ctx.admission(cancel).map_err(CscErrorV1::Ledger)?;
         let job = s.job(self.key).map_err(CscErrorV1::Ledger)?;
         // Existing-source work is permitted even under observed pressure latch.
@@ -292,22 +312,26 @@ impl JobBudgetV1 {
         s.work(job, work, &s.active_policy)
             .map_err(CscErrorV1::Ledger)?;
         drop(s);
-        validate_pointers(self, ptr_words, nnz, cancel)?;
-        validate_rows(self, shape, ptr_words, row_words, cancel)?;
-        validate_values(self, value_words, cancel)?;
+        let mut prepaid = 0_u128;
+        validate_pointers(self, ptr_words, nnz, cancel, &mut prepaid)?;
+        validate_rows(self, shape, ptr_words, row_words, cancel, &mut prepaid)?;
+        validate_values(self, value_words, cancel, &mut prepaid)?;
         #[cfg(test)]
         checkpoint(TestPoint::CscBeforeView);
         check_cancel(cancel).map_err(CscErrorV1::Ledger)?;
-        Ok(CanonicalCscViewV1 {
-            _job: self,
-            descriptor,
-            ptr: ptr_words,
-            rows: row_words,
-            values: value_words,
-            ptr_pin: ptr,
-            row_pin: rows,
-            value_pin: values,
-        })
+        Ok((
+            CanonicalCscViewV1 {
+                _job: self,
+                descriptor,
+                ptr: ptr_words,
+                rows: row_words,
+                values: value_words,
+                ptr_pin: ptr,
+                row_pin: rows,
+                value_pin: values,
+            },
+            prepaid,
+        ))
     }
 }
 fn validate_pointers(
@@ -315,6 +339,7 @@ fn validate_pointers(
     ptr: &[u64],
     nnz: u64,
     cancel: &AtomicBool,
+    prepaid: &mut u128,
 ) -> Result<(), CscErrorV1> {
     let len = ptr.len() as u64;
     let mut start = 0_u64;
@@ -329,7 +354,7 @@ fn validate_pointers(
             elements,
             work: 2 * elements as u128,
         };
-        chunk.debit(job, cancel)?;
+        chunk.debit(job, cancel, prepaid)?;
         for index in start..end {
             chunk.actual_read(index);
             let value = ptr[index as usize];
@@ -358,6 +383,7 @@ fn validate_rows(
     ptr: &[u64],
     rows: &[u64],
     cancel: &AtomicBool,
+    prepaid: &mut u128,
 ) -> Result<(), CscErrorV1> {
     let mut start = 0_u64;
     for column in 0..shape.cols {
@@ -370,7 +396,7 @@ fn validate_rows(
             elements: 1,
             work: 1,
         };
-        end_chunk.debit(job, cancel)?;
+        end_chunk.debit(job, cancel, prepaid)?;
         end_chunk.actual_read(index);
         let end = ptr[index as usize];
         end_chunk.after();
@@ -385,7 +411,7 @@ fn validate_rows(
                 elements,
                 work: 2 * elements as u128,
             };
-            chunk.debit(job, cancel)?;
+            chunk.debit(job, cancel, prepaid)?;
             for index in start..chunk_end {
                 chunk.actual_read(index);
                 let value = rows[index as usize];
@@ -419,6 +445,7 @@ fn validate_values(
     job: &JobBudgetV1,
     values: &[f64],
     cancel: &AtomicBool,
+    prepaid: &mut u128,
 ) -> Result<(), CscErrorV1> {
     let len = values.len() as u64;
     let mut start = 0_u64;
@@ -432,7 +459,7 @@ fn validate_values(
             elements,
             work: 2 * elements as u128,
         };
-        chunk.debit(job, cancel)?;
+        chunk.debit(job, cancel, prepaid)?;
         for index in start..end {
             chunk.actual_read(index);
             let value = values[index as usize];
@@ -464,23 +491,23 @@ fn validate_values(
 // pending owner, or publication receipt. Count context, active accounting
 // and source binding records, borrowed source guards, descriptor/view/error
 // copies, scan chunk and bounded scalar metadata.
-const _: () = assert!(
-    size_of::<ContextInner>()
-        + size_of::<ResolvedResourcePolicyV1>() * 2
-        + size_of::<JobEntry>() * 2
-        + size_of::<PinEntry>() * 2
-        + size_of::<OwnerEntry>() * 2
-        + size_of::<JobBudgetV1>()
-        + size_of::<PinnedU64V1<'static>>() * 2
-        + size_of::<PinnedF64V1<'static>>()
-        + size_of::<NativeCscDescriptorV1>() * 2
-        + size_of::<CanonicalCscViewV1<'static>>()
-        + size_of::<CscShapeV1>()
-        + size_of::<SourceBindingError>() * 2
-        + size_of::<E>() * 3
-        + size_of::<CscErrorV1>() * 2
-        + size_of::<ScanChunk>() * 2
-        + size_of::<[u128; 8]>()
-        + size_of::<[usize; 24]>()
-        <= SHELL_BYTES as usize
-);
+pub(super) const CSC_VALIDATION_METADATA_BYTES_V1: usize = size_of::<ContextInner>()
+    + size_of::<ResolvedResourcePolicyV1>() * 2
+    + size_of::<JobEntry>() * 2
+    + size_of::<PinEntry>() * 2
+    + size_of::<OwnerEntry>() * 2
+    + size_of::<JobBudgetV1>()
+    + size_of::<PinnedU64V1<'static>>() * 2
+    + size_of::<PinnedF64V1<'static>>()
+    + size_of::<NativeCscDescriptorV1>() * 2
+    + size_of::<(CanonicalCscViewV1<'static>, u128)>()
+    + size_of::<u128>()
+    + size_of::<&mut u128>()
+    + size_of::<CscShapeV1>()
+    + size_of::<SourceBindingError>() * 2
+    + size_of::<E>() * 3
+    + size_of::<CscErrorV1>() * 2
+    + size_of::<ScanChunk>() * 2
+    + size_of::<[u128; 8]>()
+    + size_of::<[usize; 24]>();
+const _: () = assert!(CSC_VALIDATION_METADATA_BYTES_V1 <= SHELL_BYTES as usize);

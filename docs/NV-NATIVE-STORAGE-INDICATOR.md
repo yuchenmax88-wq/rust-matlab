@@ -126,7 +126,7 @@ includes the new indicator module. The preceding T2c2a Windows standard job
 was cancelled during a cold release compile at its 20-minute job deadline,
 not an observed assertion failure. The previous opt-in CI completed successfully. The standard Windows GNU job allowance
 is increased to 40 minutes without dropping quality commands. New push
-CI will determine actual Windows completion.
+CI subsequently completed successfully in both standard and opt-in Windows/Linux workflows.
 
 ## 中文说明
 
@@ -138,4 +138,4 @@ CI will determine actual Windows completion.
 
 拒绝和不确定返回真实已完成的指标审计及未封账主求解工作证据；算术/资源错误返回真实部分证据。判断后的实际取消屏障优先，但保留当时的完整/部分指标工作证据。拒绝实际释放未提交角色，不分配成功输出 owner、不修改已接受历史、已付工作不退款。逐储能量流式扫描，不创建额外数值数组；以真实额外历史/容差所有权计量。指标逻辑工量为 `header+16*d+lane*N+32`，BE header32/lane2048、BDF2 header3072/lane3072，容差配对8；这不是 CPU 周期、内存或耗时预测。后续时间戳/自动重试/步长控制必须独立设计验证。
 
-优化 O3 真正验证279组手动试步（208接受、71阈值拒绝）、12个缺真实最老历史的拒绝控制、23项实际算术与5项精确整数比较，5组真实资源/元数据验证。旧117状态/105计划外部评分保持逐项一致。角色计量 `[5712,2576,6032,5528,8176]` 字节是逻辑容量，不是进程 RSS 或物理栈实测。公开单 RC 回归可用上面 cargo test 命令复跑。Linux 默认1159/0/25、扩展1193/0/25、49/49验收、严格默认/扩展/无默认 Clippy、实际离线 WASM/Node 全通过。新增 Rust 模块已计入 Windows 便携清单。上一阶段 Windows 标准质量作业在冷编译中达到20分钟预算被取消，未观察到测试断言失败，上一阶段扩展 CI 全成功；本阶段 Windows GNU 标准质量预算调整40分钟，验收不删除。新远端 CI 待实测。
+优化 O3 真正验证279组手动试步（208接受、71阈值拒绝）、12个缺真实最老历史的拒绝控制、23项实际算术与5项精确整数比较，5组真实资源/元数据验证。旧117状态/105计划外部评分保持逐项一致。角色计量 `[5712,2576,6032,5528,8176]` 字节是逻辑容量，不是进程 RSS 或物理栈实测。公开单 RC 回归可用上面 cargo test 命令复跑。Linux 默认1159/0/25、扩展1193/0/25、49/49验收、严格默认/扩展/无默认 Clippy、实际离线 WASM/Node 全通过。新增 Rust 模块已计入 Windows 便携清单。上一阶段 Windows 标准质量作业在冷编译中达到20分钟预算被取消，未观察到测试断言失败，上一阶段扩展 CI 全成功；本阶段 Windows GNU 标准质量预算调整40分钟，验收不删除。T2c2b 新提交远端 Windows/Linux 标准与扩展 CI 均通过。

@@ -1312,6 +1312,7 @@ fn row_project<X>(
         unchanged_slots: 0,
         peak_selection_capacity_bytes: 0,
         peak_probe_capacity_bytes: 0,
+        auxiliary_prepaid: 0,
         selection_authorized: 0,
         selection_actions: 0,
         probe_authorized: 0,
@@ -1380,6 +1381,7 @@ fn row_project<X>(
         add!(changed_columns, selection.changed_columns);
         add!(unrepresentable_slots, selection.unrepresentable_slots);
         add!(unchanged_slots, selection.unchanged_slots);
+        add!(auxiliary_prepaid, selection.work.prepaid);
         add!(selection_authorized, selection.work.authorized);
         add!(selection_actions, selection.work.actions);
         out.peak_selection_capacity_bytes = out.peak_selection_capacity_bytes.max(
@@ -1418,6 +1420,7 @@ fn row_project<X>(
             )
             .map_err(GmresCheckedFailure::Check)?;
             out.proposal_probes += 1;
+            add!(auxiliary_prepaid, probe.work.prepaid);
             add!(probe_authorized, probe.work.authorized);
             add!(probe_actions, probe.work.actions);
             out.peak_probe_capacity_bytes = out.peak_probe_capacity_bytes.max(
