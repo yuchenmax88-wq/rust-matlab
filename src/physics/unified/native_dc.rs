@@ -166,7 +166,7 @@ fn unique(c: &Circuit<'_>, a: &BTreeMap<(usize, usize), f64>) -> D<()> {
 }
 fn stage_eval(
     c: &Circuit<'_>,
-    ctx: &Context<'_>,
+    ctx: &ResidualEvaluation<'_>,
     x: &[f64],
     counts: &mut Counts,
 ) -> Result<Assembled<BTreeMap<(usize, usize), f64>>> {
@@ -215,9 +215,9 @@ impl Physics {
         let n = c.dim;
         let eval = 1024 + 128 * n as u128 + 256 * c.slots.len() as u128;
         debit(job, cancel, S::Origin, eval)?;
-        let ctx = Context {
+        let ctx = ResidualEvaluation {
             time: 0.,
-            method: Method::Static,
+            method: ResidualMethod::Static,
             old: None,
             older: None,
             left_limit: false,

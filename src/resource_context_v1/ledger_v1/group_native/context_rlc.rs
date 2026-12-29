@@ -673,8 +673,8 @@ use super::context_mna_compile::{
 };
 use super::context_mna_solve::{PaidRankMeter, find, lookup, union};
 use crate::physics::{
-    JacobianEntries, Stamp, native_rlc_reading, native_rlc_stamp, normalized_value, stamp_sum,
-    upper_stamp_sum,
+    JacobianEntries, NativeMnaDevice, ResidualEvaluation, ResidualMethod, Stamp, native_mna_stamp,
+    native_rlc_reading, normalized_value, stamp_sum, upper_stamp_sum,
 };
 impl PaidRankMeter for Meter<'_, '_> {
     type Error = ErrV;
@@ -737,7 +737,7 @@ impl CompileMeter for Meter<'_, '_> {
     }
 }
 impl SourcePins<'_> {
-    fn view<'a>(&'a self, be: Option<(f64, &'a [f64])>) -> CompileSource<'a> {
+    fn view<'a>(&'a self, evaluation: ResidualEvaluation<'a>) -> CompileSource<'a> {
         // Slice lifetimes may be shortened to the actual call.
         CompileSource {
             nodes: self.receipt.nodes,
@@ -745,7 +745,7 @@ impl SourcePins<'_> {
             records: self.records.as_slice(),
             parameters: self.parameters.as_slice(),
             initials: Some(self.initials.as_slice()),
-            be,
+            evaluation,
         }
     }
 }
@@ -759,11 +759,11 @@ fn compile<'j>(
     job: &'j JobBudgetV1,
     source: &SourcePins<'_>,
     phase: P,
-    be: Option<(f64, &[f64])>,
+    evaluation: ResidualEvaluation<'_>,
     cancel: &AtomicBool,
 ) -> A<(RlcCompiledOwners<'j>, NativeRlcCompileReceiptV1)> {
     let mut m = Meter::new(job, cancel, phase, S::Count);
-    let parts = assemble_linear_mna(job, &mut m, &source.view(be), cancel)?;
+    let parts = assemble_linear_mna(job, &mut m, &source.view(evaluation), cancel)?;
     let src = &source.receipt;
     let receipt = NativeRlcCompileReceiptV1 {
         nodes: src.nodes,
@@ -1479,13 +1479,11 @@ fn validate_csc<'a>(
 fn make_rhs<'j>(
     job: &'j JobBudgetV1,
     plan: &NativeRlcBePlanV1<'_>,
-    history: &[f64],
+    evaluation: ResidualEvaluation<'_>,
     cancel: &AtomicBool,
 ) -> A<([PinnedF64V1<'j>; 2], NativeRlcRhsReceiptV1)> {
     let mut m = Meter::new(job, cancel, P::BeStep, S::Rhs);
-    let src = plan
-        .source
-        .view(Some((f64::from_bits(plan.descriptor().a0_bits), history)));
+    let src = plan.source.view(evaluation);
     let n = src.unknown;
     let mut d = Draft::new(job, &RHS, &RHS_ROLES, Group::Rhs, P::BeStep, S::Rhs);
     d.admit::<2, 0>(
@@ -1824,6 +1822,17 @@ fn storage_energy(
         allowance,
     })
 }
+#[derive(Clone, Copy)]
+struct NativeInterval<'a> {
+    h: f64,
+    evaluation: ResidualEvaluation<'a>,
+}
+#[derive(Clone, Copy)]
+enum NativeAuditView<'a> {
+    Initial(ResidualEvaluation<'a>),
+    Interval(NativeInterval<'a>),
+}
+
 #[allow(clippy::too_many_arguments)] // Borrowed original physical operands.
 fn audit(
     job: &JobBudgetV1,
@@ -1832,10 +1841,37 @@ fn audit(
     a: &CanonicalCscViewV1<'_>,
     b: &PinnedF64V1<'_>,
     x: &[f64],
-    history: Option<(f64, f64, &[f64])>,
+    evaluation: NativeAuditView<'_>,
     cancel: &AtomicBool,
 ) -> A<(NativeRlcAuditReceiptV1, NativeRlcPhysicalReceiptV1)> {
     let mut m = Meter::new(job, cancel, phase, S::Audit);
+    // Only the existing BE interval energy has a public audit today.
+    // A future method must supply its own energy identity, not inherit BE.
+    let (evaluation, history) = match evaluation {
+        NativeAuditView::Initial(ev) if matches!(ev.method, ResidualMethod::Initial) => (ev, None),
+        NativeAuditView::Interval(interval) => {
+            let ev = interval.evaluation;
+            match (ev.method, ev.old, ev.older) {
+                (ResidualMethod::BackwardEuler { inv_h }, Some(old), None) => {
+                    (ev, Some((interval.h, inv_h, old)))
+                }
+                _ => {
+                    return Err(m.phys(
+                        F::Invariant,
+                        None,
+                        "P_MNA unsupported native interval energy method".into(),
+                    ));
+                }
+            }
+        }
+        _ => {
+            return Err(m.phys(
+                F::Invariant,
+                None,
+                "P_MNA invalid native initial evaluation".into(),
+            ));
+        }
+    };
     let cr = &source.receipt;
     let (n, p) = (cr.unknowns as usize, cr.nodes as usize);
     let mut d = Draft::new(job, &AUDIT, &AUDIT_ROLES, Group::Audit, phase, S::Audit);
@@ -1856,7 +1892,7 @@ fn audit(
     }
     let [res, scale, kcl, kcl_scale] = &mut d.slots;
     let (res, scale, kcl, kcl_scale) = (res.stamp(), scale.f64(), kcl.stamp(), kcl_scale.f64());
-    let view = source.view(history.map(|(_, a0, old)| (a0, old)));
+    let view = source.view(evaluation);
     resize_residual(&mut m, res, &view, false)?;
     init(&mut m, scale, n, 0., false)?;
     init(&mut m, kcl, p, Stamp::default(), false)?;
@@ -1898,8 +1934,25 @@ fn audit(
         } else {
             None
         };
-        native_rlc_stamp(
-            kind, f, t, parameter, initial, col, x, res, &mut sink, p, view.be,
+        native_mna_stamp(
+            NativeMnaDevice {
+                kind,
+                from: f,
+                to: t,
+                sense: [p, p],
+                parameter,
+                initial: if matches!(kind, 4 | 5) {
+                    Some(initial)
+                } else {
+                    None
+                },
+                column: col,
+            },
+            &view.evaluation,
+            x,
+            res,
+            &mut sink,
+            p,
         )
         .map_err(|e| m.phys(stamp_fault(e.kind), idx, e.message))?;
         let measured =
@@ -2429,7 +2482,8 @@ impl JobBudgetV1 {
             bind_source_three!(self, &mut lock, m, source.source);
         }
         let (output, solver, projection, prior, audit, physical, preparation) = {
-            let (parts, compile) = compile(self, &source.source, phase, None, cancel)?;
+            let evaluation = ResidualEvaluation::native_initial();
+            let (parts, compile) = compile(self, &source.source, phase, evaluation, cancel)?;
             let n = source.source.receipt.unknowns;
             let original = validate_csc(
                 self,
@@ -2476,7 +2530,7 @@ impl JobBudgetV1 {
                             &original,
                             &parts.rhs,
                             x,
-                            None,
+                            NativeAuditView::Initial(evaluation),
                             cancel,
                         )
                     },
@@ -2568,7 +2622,7 @@ impl JobBudgetV1 {
             self,
             &source.source,
             phase,
-            Some((a0, initial.as_slice())),
+            ResidualEvaluation::native_backward_euler(a0, initial.as_slice()),
             cancel,
         )?;
         let RlcCompiledOwners {
@@ -2718,13 +2772,15 @@ impl JobBudgetV1 {
                 &plan.normal,
                 cancel,
             )?;
-            let ([rhs, normal_rhs], rr) = make_rhs(self, plan, previous.as_slice(), cancel)?;
+            let interval = NativeInterval {
+                h: f64::from_bits(pd.h_bits),
+                evaluation: ResidualEvaluation::native_backward_euler(
+                    f64::from_bits(pd.a0_bits),
+                    previous.as_slice(),
+                ),
+            };
+            let ([rhs, normal_rhs], rr) = make_rhs(self, plan, interval.evaluation, cancel)?;
             observe_rhs(phase, &rhs, &normal_rhs);
-            let history = Some((
-                f64::from_bits(pd.h_bits),
-                f64::from_bits(pd.a0_bits),
-                previous.as_slice(),
-            ));
             let (output, solver, projection, prior, (audit, physical)) = self
                 .gmres_csc_checked_exact_original(
                     &normal,
@@ -2742,7 +2798,7 @@ impl JobBudgetV1 {
                             &original,
                             &rhs,
                             x,
-                            history,
+                            NativeAuditView::Interval(interval),
                             cancel,
                         )
                     },
@@ -2779,6 +2835,7 @@ const fn max_role(a: usize, b: usize) -> usize {
     if a > b { a } else { b }
 }
 const RLC_AUDIT_OUTER: usize = size_of::<SourcePins>()
+    + size_of::<NativeAuditView>()
     + size_of::<RlcCompiledOwners>()
     + 2 * size_of::<PinnedF64V1>()
     + 2 * size_of::<CanonicalCscViewV1>()
@@ -2814,6 +2871,9 @@ const RLC_AUDIT_ARITHMETIC: usize = RLC_AUDIT_COMMON
     + size_of::<StorageStep>()
     + 16 * size_of::<Interval>()
     + size_of::<CompileSource>()
+    + size_of::<NativeAuditView>()
+    + size_of::<ResidualEvaluation>()
+    + size_of::<NativeMnaDevice>()
     + size_of::<NullSink>()
     + size_of::<ResolvedResourcePolicyV1>()
     + 2 * size_of::<JobEntry>()
@@ -2878,6 +2938,10 @@ pub const NATIVE_RLC_METADATA_ROLES_V1: [usize; 5] = [
         + size_of::<Meter>()
         + size_of::<NativeRlcErrorV1>()
         + size_of::<NativeRlcRhsReceiptV1>()
+        + size_of::<NativeInterval>()
+        + size_of::<CompileSource>()
+        + size_of::<ResidualEvaluation>()
+        + size_of::<NativeMnaDevice>()
         + size_of::<&NativeRlcPlanDescriptorV1>()
         + 2 * size_of::<CanonicalCscViewV1>()
         + size_of::<RoleFailure>()

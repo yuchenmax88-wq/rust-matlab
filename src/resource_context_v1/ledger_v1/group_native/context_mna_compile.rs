@@ -5,8 +5,8 @@
 use super::super::work_prepay::{WorkPrepayReceiptV1, WorkPrepayV1};
 use super::*;
 use crate::physics::{
-    JacobianEntries, LinearStampFaultKind, Stamp, check_jacobian_stamp, native_linear_stamp,
-    native_rlc_stamp, stamp_sum,
+    JacobianEntries, LinearStampFaultKind, NativeMnaDevice, ResidualEvaluation, Stamp,
+    check_jacobian_stamp, native_mna_stamp, stamp_sum,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -336,7 +336,7 @@ pub(super) struct CompileSource<'a> {
     pub records: &'a [u64],
     pub parameters: &'a [f64],
     pub initials: Option<&'a [f64]>,
-    pub be: Option<(f64, &'a [f64])>,
+    pub evaluation: ResidualEvaluation<'a>,
 }
 pub(super) struct CompiledParts<'j> {
     pub ptr: PinnedU64V1<'j>,
@@ -547,51 +547,42 @@ pub(super) fn traverse<M: CompileMeter>(
         } else {
             None
         };
-        if let Some(initials) = src.initials {
-            native_rlc_stamp(
-                kind,
-                r[1] as usize,
-                r[2] as usize,
-                src.parameters[k],
-                initials[k],
-                column,
-                z,
-                residual,
-                sink,
-                nodes,
-                src.be,
-            )
-            .map_err(|e| {
-                m.phys(
-                    if e.kind == LinearStampFaultKind::Derivative && m.stage() == St::Entry {
-                        NativeRlcPhysicsCodeV1::RhsDerivative
-                    } else {
-                        stamp_fault(e.kind)
-                    },
-                    Some(k as u64),
-                    e.message,
-                )
-            })?;
+        let sense = if kind == 3 {
+            [r[3] as usize, r[4] as usize]
         } else {
-            let sense = if kind == 3 {
-                [r[3] as usize, r[4] as usize]
-            } else {
-                [nodes, nodes]
-            };
-            native_linear_stamp(
+            [nodes, nodes]
+        };
+        let initial = if matches!(kind, 4 | 5) {
+            src.initials.map(|v| v[k])
+        } else {
+            None
+        };
+        native_mna_stamp(
+            NativeMnaDevice {
                 kind,
-                r[1] as usize,
-                r[2] as usize,
+                from: r[1] as usize,
+                to: r[2] as usize,
                 sense,
-                src.parameters[k],
+                parameter: src.parameters[k],
+                initial,
                 column,
-                z,
-                residual,
-                sink,
-                nodes,
-            )
-            .map_err(|e| m.phys(NativeRlcPhysicsCodeV1::Stamp, Some(k as u64), e))?;
-        }
+            },
+            &src.evaluation,
+            z,
+            residual,
+            sink,
+            nodes,
+        )
+        .map_err(|e| {
+            let code = if src.initials.is_none() {
+                NativeRlcPhysicsCodeV1::Stamp
+            } else if e.kind == LinearStampFaultKind::Derivative && m.stage() == St::Entry {
+                NativeRlcPhysicsCodeV1::RhsDerivative
+            } else {
+                stamp_fault(e.kind)
+            };
+            m.phys(code, Some(k as u64), e.message)
+        })?;
     }
     if next != src.unknown as usize {
         return Err(m.phys(
@@ -615,7 +606,7 @@ pub(super) fn resize_residual<M: CompileMeter>(
         let k = (n - i).min(256);
         m.pay(Some(i as u64), k as u64)?;
         for row in i..i + k {
-            let stamp = Stamp::native_residual(src.be.is_some() && row < p);
+            let stamp = Stamp::native_residual(src.evaluation.is_implicit() && row < p);
             if reset {
                 r[row] = stamp;
             } else {
@@ -830,7 +821,7 @@ impl JobBudgetV1 {
                 records: rec,
                 parameters: par,
                 initials: None,
-                be: None,
+                evaluation: ResidualEvaluation::native_static(),
             },
             cancel,
         )?;
@@ -1126,8 +1117,10 @@ const RLC_COMPILE_COMMON: usize = size_of::<ContextInner>()
     + size_of::<super::context_rlc::Meter>()
     + size_of::<NativeRlcErrorV1>()
     + size_of::<CompileSource>()
+    + size_of::<ResidualEvaluation>()
     + size_of::<NativeRlcSourceReceiptV1>();
 const RLC_COMPILE_ADMIT: usize = RLC_COMPILE_COMMON
+    + size_of::<NativeMnaDevice>()
     + size_of::<[MnaTerm; 4]>()
     + size_of::<RoleFailure>()
     + size_of::<StageFailure>()
@@ -1190,6 +1183,8 @@ pub const MNA_COMPILE_METADATA_ROLES_V2: [usize; 3] = [
         + size_of::<Draft>()
         + size_of::<Meter>()
         + size_of::<NativeDcCompileErrorV2>()
+        + size_of::<CompileSource>()
+        + size_of::<NativeMnaDevice>()
         + size_of::<[MnaTerm; 4]>()
         + size_of::<RoleFailure>()
         + size_of::<StageFailure>()
@@ -1208,6 +1203,7 @@ pub const MNA_COMPILE_METADATA_ROLES_V2: [usize; 3] = [
         + size_of::<Draft>()
         + size_of::<NativeDcCompiledV2>()
         + size_of::<NativeDcCompileErrorV2>()
+        + size_of::<CompileSource>()
         + 4 * size_of::<PendingCommitMember>()
         + 4 * size_of::<CommitKeyRecord>()
         + 4 * size_of::<RoleRecord>()

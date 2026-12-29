@@ -778,10 +778,10 @@ impl<'a> FeedbackPlant<'a> {
                 if dt <= 0. {
                     return Err("C7_CLOCK non-increasing time".into());
                 }
-                let method = Method::BackwardEuler {
+                let method = ResidualMethod::BackwardEuler {
                     inv_h: finite(dt.recip(), "coupled reciprocal time step")?,
                 };
-                let ctx = Context {
+                let ctx = ResidualEvaluation {
                     time: t,
                     method,
                     old: Some(&x),
@@ -866,9 +866,9 @@ impl<'a> FeedbackPlant<'a> {
             if update_drives || switch_event {
                 // Same native event solve holds C voltage or L current. All other
                 // algebraic unknowns are recomputed under the new voltage drive.
-                let ctx = Context {
+                let ctx = ResidualEvaluation {
                     time: t,
-                    method: Method::Event,
+                    method: ResidualMethod::Event,
                     old: Some(&x),
                     older: None,
                     left_limit: false,

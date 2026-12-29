@@ -364,3 +364,104 @@ fn public_grounded_rc_exact_prior_equilibrium() {
         base.committed_bytes
     );
 }
+// Append within tests/native_rlc_public_smoke.rs, use existing fixture helpers.
+#[test]
+fn public_shared_residual_lc_reusable_be_plan() {
+    let cancel = AtomicBool::new(false);
+    let ctx = context(&cancel);
+    let job = ctx.open_job(limits(), &cancel).unwrap();
+    let (records, _) = job
+        .import_u64(&[4, 0, 1, X, X, 5, 0, 1, X, X], &cancel)
+        .unwrap();
+    let (params, _) = job.import_f64(&[1., 1.], &cancel).unwrap();
+    let (initials, _) = job.import_f64(&[1., 0.], &cancel).unwrap();
+    let base = ctx.snapshot().unwrap();
+    let src = job
+        .bind_native_rlc_source(1, &records, &params, &initials, &cancel)
+        .unwrap();
+    let mut p = policy();
+    p.restart = 3;
+    let (mut state, initial) = job.initialize_native_rlc(&src, p, &cancel).unwrap();
+    assert_eq!(state.as_slice(), &[1., 0., 0.]);
+    assert!(initial.physical.energy.is_none() && initial.prior.is_none());
+    let plan = job
+        .prepare_native_rlc_be(&src, &state, 0.5, &cancel)
+        .unwrap();
+    let descriptor = plan.descriptor();
+    // KCL iC+iL=0; iC - 2*v = -2*v_old; v - 2*iL = -2*iL_old.
+    assert_eq!(plan.col_ptr().as_slice(), &[0, 2, 4, 6]);
+    assert_eq!(plan.row_idx().as_slice(), &[1, 2, 0, 1, 0, 2]);
+    assert_eq!(plan.values().as_slice(), &[-2., 1., 1., 1., 1., -2.]);
+    let raw = plan
+        .values()
+        .as_slice()
+        .iter()
+        .map(|v| v.to_bits())
+        .collect::<Vec<_>>();
+    for (k, (expected, energy)) in [
+        (
+            [4. / 5., -2. / 5., 2. / 5.],
+            [-9. / 50., 2. / 25., 1. / 50., 2. / 25.],
+        ),
+        (
+            [12. / 25., -16. / 25., 16. / 25.],
+            [-128. / 625., 78. / 625., 32. / 625., 18. / 625.],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let old_id = state.values().owner_id();
+        let old = state
+            .as_slice()
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>();
+        let (next, receipt) = job.step_native_rlc_be(&plan, &state, p, &cancel).unwrap();
+        for (&x, y) in next.as_slice().iter().zip(expected) {
+            close(x, y);
+        }
+        let prior = receipt.prior.unwrap();
+        assert_eq!(prior.prior_owner_id, old_id);
+        assert!(!prior.original_exact && !prior.reused);
+        assert_eq!(next.descriptor().step_index, k as u64 + 1);
+        assert_eq!(
+            next.descriptor().plan_owner_ids,
+            Some(descriptor.plan_owner_ids)
+        );
+        assert_ne!(next.values().owner_id(), old_id);
+        assert_eq!(
+            state
+                .as_slice()
+                .iter()
+                .map(|v| v.to_bits())
+                .collect::<Vec<_>>(),
+            old
+        );
+        assert_eq!(plan.descriptor(), descriptor);
+        assert_eq!(
+            plan.values()
+                .as_slice()
+                .iter()
+                .map(|v| v.to_bits())
+                .collect::<Vec<_>>(),
+            raw
+        );
+        close(receipt.physical.max_kcl_a, 0.);
+        close(receipt.physical.power_balance_w, 0.);
+        let e = receipt.physical.energy.unwrap();
+        close(e.capacitor_change_j, energy[0]);
+        close(e.inductor_change_j, energy[1]);
+        close(e.capacitor_be_damping_j, energy[2]);
+        close(e.inductor_be_damping_j, energy[3]);
+        close(e.energy_balance_j, 0.);
+        assert_eq!(ctx.snapshot().unwrap().pending_bytes, 0);
+        state = next;
+    }
+    drop(state);
+    drop(plan);
+    assert_eq!(
+        ctx.snapshot().unwrap().committed_bytes,
+        base.committed_bytes
+    );
+}

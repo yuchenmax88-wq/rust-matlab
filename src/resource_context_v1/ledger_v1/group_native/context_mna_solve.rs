@@ -5,8 +5,9 @@
 use super::super::work_prepay::{WorkPrepayReceiptV1, WorkPrepayV1};
 use super::*;
 use crate::physics::{
-    JacobianEntries, LinearPowerClass, NativeDcRankCodeV1, Stamp, mna_add, native_linear_reading,
-    native_linear_stamp, normalized_value, stamp_scale, upper_stamp_sum,
+    JacobianEntries, LinearPowerClass, NativeDcRankCodeV1, NativeMnaDevice, ResidualEvaluation,
+    Stamp, mna_add, native_linear_reading, native_mna_stamp, normalized_value, stamp_scale,
+    upper_stamp_sum,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -558,6 +559,7 @@ fn audit(
     let mut next = nodes;
     let records = compiled.source_records().as_slice();
     let parameters = compiled.source_parameters().as_slice();
+    let evaluation = ResidualEvaluation::native_static();
     let (
         mut source,
         mut resistor,
@@ -583,19 +585,23 @@ fn audit(
         } else {
             [nodes, nodes]
         };
-        native_linear_stamp(
-            kind,
-            p,
-            q,
-            sense,
-            parameters[k],
-            col,
+        native_mna_stamp(
+            NativeMnaDevice {
+                kind,
+                from: p,
+                to: q,
+                sense,
+                parameter: parameters[k],
+                initial: None,
+                column: col,
+            },
+            &evaluation,
             x,
             r,
             &mut sink,
             nodes,
         )
-        .map_err(|e| m.phys(Some(k as u64), e))?;
+        .map_err(|e| m.phys(Some(k as u64), e.message))?;
         let (i, power, class) =
             native_linear_reading(kind, p, q, sense, parameters[k], col, x, nodes)
                 .map_err(|e| m.phys(Some(k as u64), e))?;
@@ -951,6 +957,8 @@ pub const MNA_SOLVE_METADATA_ROLES_V2: [usize; 3] = [
         + size_of::<Meter>()
         + size_of::<NativeDcSolveReceiptV2>()
         + size_of::<NativeDcSolveErrorV2>()
+        + size_of::<NativeMnaDevice>()
+        + size_of::<ResidualEvaluation>()
         + size_of::<Audit>()
         + size_of::<Caps>()
         + 2 * size_of::<CanonicalCscViewV1>()

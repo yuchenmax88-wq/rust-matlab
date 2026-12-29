@@ -143,7 +143,7 @@ struct Reading {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Method {
+pub(crate) enum ResidualMethod {
     Static,
     Initial,
     /// Algebraic state-continuity solve at a switch event. Storage voltages
@@ -159,13 +159,45 @@ enum Method {
 }
 
 #[derive(Clone, Copy)]
-struct Context<'a> {
-    time: f64,
-    method: Method,
-    old: Option<&'a [f64]>,
-    older: Option<&'a [f64]>,
+pub(crate) struct ResidualEvaluation<'a> {
+    pub(crate) time: f64,
+    pub(crate) method: ResidualMethod,
+    pub(crate) old: Option<&'a [f64]>,
+    pub(crate) older: Option<&'a [f64]>,
     /// True only for the pre-event left limit; false for every right-continuous solve.
-    left_limit: bool,
+    pub(crate) left_limit: bool,
+}
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl<'a> ResidualEvaluation<'a> {
+    pub(crate) fn native_static() -> Self {
+        Self {
+            time: 0.,
+            method: ResidualMethod::Static,
+            old: None,
+            older: None,
+            left_limit: false,
+        }
+    }
+    pub(crate) fn native_initial() -> Self {
+        Self {
+            method: ResidualMethod::Initial,
+            ..Self::native_static()
+        }
+    }
+    pub(crate) fn native_backward_euler(inv_h: f64, old: &'a [f64]) -> Self {
+        Self {
+            method: ResidualMethod::BackwardEuler { inv_h },
+            old: Some(old),
+            ..Self::native_static()
+        }
+    }
+    pub(crate) fn is_implicit(self) -> bool {
+        matches!(
+            self.method,
+            ResidualMethod::BackwardEuler { .. } | ResidualMethod::Bdf2 { .. }
+        )
+    }
 }
 
 struct Assembled<J> {
@@ -186,7 +218,7 @@ trait NewtonBackend {
     fn evaluate(
         &self,
         c: &Circuit<'_>,
-        ctx: &Context<'_>,
+        ctx: &ResidualEvaluation<'_>,
         x: &[f64],
         counts: &mut Counts,
     ) -> Result<Assembled<Self::Matrix>>;
@@ -210,7 +242,7 @@ impl NewtonBackend for DenseBackend {
     fn evaluate(
         &self,
         c: &Circuit<'_>,
-        ctx: &Context<'_>,
+        ctx: &ResidualEvaluation<'_>,
         x: &[f64],
         counts: &mut Counts,
     ) -> Result<System> {
@@ -388,7 +420,7 @@ impl NewtonBackend for SparseBackend {
     fn evaluate(
         &self,
         c: &Circuit<'_>,
-        ctx: &Context<'_>,
+        ctx: &ResidualEvaluation<'_>,
         x: &[f64],
         counts: &mut Counts,
     ) -> Result<Assembled<Self::Matrix>> {
@@ -1396,7 +1428,7 @@ fn coefficient(value: f64, a0: f64, label: &str) -> std::result::Result<f64, Lin
 // circuits. The caller owns topology and scratch, not the formulas.
 fn linear_stamp(
     slot: &Slot<'_>,
-    ctx: &Context,
+    ctx: &ResidualEvaluation,
     x: &[f64],
     residual: &mut [Stamp],
     jac: &mut impl JacobianEntries,
@@ -1429,7 +1461,7 @@ fn linear_stamp(
             }
             if matches!(
                 ctx.method,
-                Method::BackwardEuler { .. } | Method::Bdf2 { .. }
+                ResidualMethod::BackwardEuler { .. } | ResidualMethod::Bdf2 { .. }
             ) {
                 // Correct the rounded voltage subtraction and the product by
                 // rounded reciprocal to (vp-vq)/r at the given stored state.
@@ -1492,7 +1524,7 @@ fn linear_stamp(
             let current = mul(gain, sensed, "unified VCCS current")?;
             if matches!(
                 ctx.method,
-                Method::BackwardEuler { .. } | Method::Bdf2 { .. }
+                ResidualMethod::BackwardEuler { .. } | ResidualMethod::Bdf2 { .. }
             ) {
                 let a = voltage_at(x, sp, ground);
                 let b = -voltage_at(x, sq, ground);
@@ -1537,7 +1569,7 @@ fn linear_stamp(
             )?;
             let dv = drop()?;
             match ctx.method {
-                Method::Initial => {
+                ResidualMethod::Initial => {
                     stamp_sum(
                         &mut residual[col],
                         finite(dv - initial, "unified capacitor initial residual")?,
@@ -1558,12 +1590,21 @@ fn linear_stamp(
                         )?;
                     }
                 }
-                Method::BackwardEuler { inv_h } => {
-                    // The initial-condition constraint fixes voltage and
-                    // deliberately has no branch-current term. Only a
-                    // dynamic law relates the branch current to dv/dt.
+                ResidualMethod::BackwardEuler { .. } | ResidualMethod::Bdf2 { .. } => {
+                    // Both implicit methods use the same constitutive and Jacobian body.
                     stamp_sum(jac.entry(col, col)?, 1., "unified capacitor current term")?;
-                    let old = ctx.old.ok_or("P_SOLVE_MODE missing backward-Euler state")?;
+                    let (old, older) = if matches!(ctx.method, ResidualMethod::BackwardEuler { .. })
+                    {
+                        (
+                            ctx.old.ok_or("P_SOLVE_MODE missing backward-Euler state")?,
+                            None,
+                        )
+                    } else {
+                        (
+                            ctx.old.ok_or("P_SOLVE_MODE missing BDF2 state")?,
+                            Some(ctx.older.ok_or("P_SOLVE_MODE missing second BDF2 state")?),
+                        )
+                    };
                     let old_drop = voltage_difference(
                         old,
                         p,
@@ -1571,56 +1612,22 @@ fn linear_stamp(
                         ground,
                         "unified capacitor previous voltage",
                     )?;
+                    let older_drop = older
+                        .map(|older| {
+                            voltage_difference(
+                                older,
+                                p,
+                                q,
+                                ground,
+                                "unified capacitor older voltage",
+                            )
+                        })
+                        .transpose()?;
                     let (a0, rate) = storage_rate(
                         ctx.method,
                         dv,
                         Some(old_drop),
-                        None,
-                        "unified capacitor voltage rate",
-                    )
-                    .map_err(derivative_fault)?;
-                    let cap_rate =
-                        mul(value, rate, "unified capacitor current").map_err(derivative_fault)?;
-                    stamp_sum(
-                        &mut residual[col],
-                        finite(current - cap_rate, "unified capacitor residual")?,
-                        "unified capacitor residual",
-                    )?;
-                    let coefficient = coefficient(value, a0, "unified capacitor Jacobian")?;
-                    if p != ground {
-                        stamp_sum(
-                            jac.entry(col, p)?,
-                            -coefficient,
-                            "unified capacitor Jacobian",
-                        )?;
-                    }
-                    if q != ground {
-                        stamp_sum(
-                            jac.entry(col, q)?,
-                            coefficient,
-                            "unified capacitor Jacobian",
-                        )?;
-                    }
-                    let _ = inv_h;
-                }
-                Method::Bdf2 { .. } => {
-                    stamp_sum(jac.entry(col, col)?, 1., "unified capacitor current term")?;
-                    let old = ctx.old.ok_or("P_SOLVE_MODE missing BDF2 state")?;
-                    let older = ctx.older.ok_or("P_SOLVE_MODE missing second BDF2 state")?;
-                    let old_drop = voltage_difference(
-                        old,
-                        p,
-                        q,
-                        ground,
-                        "unified capacitor previous voltage",
-                    )?;
-                    let older_drop =
-                        voltage_difference(older, p, q, ground, "unified capacitor older voltage")?;
-                    let (a0, rate) = storage_rate(
-                        ctx.method,
-                        dv,
-                        Some(old_drop),
-                        Some(older_drop),
+                        older_drop,
                         "unified capacitor voltage rate",
                     )
                     .map_err(derivative_fault)?;
@@ -1647,7 +1654,7 @@ fn linear_stamp(
                         )?;
                     }
                 }
-                Method::Event => {
+                ResidualMethod::Event => {
                     // At a discontinuity, the capacitor voltage is
                     // continuous. Its new branch current is an
                     // algebraic unknown, not a differentiated state.
@@ -1666,7 +1673,7 @@ fn linear_stamp(
                         stamp_sum(jac.entry(col, q)?, -1., "unified capacitor event law")?;
                     }
                 }
-                Method::Static => {
+                ResidualMethod::Static => {
                     return Err(
                         "P_SOLVE_MODE capacitor requires initial or transient equations".into(),
                     );
@@ -1686,7 +1693,7 @@ fn linear_stamp(
                 "unified inductor KCL",
             )?;
             match ctx.method {
-                Method::Initial => {
+                ResidualMethod::Initial => {
                     stamp_sum(
                         &mut residual[col],
                         finite(current - initial, "unified inductor initial residual")?,
@@ -1698,7 +1705,7 @@ fn linear_stamp(
                         "unified inductor initial constraint",
                     )?;
                 }
-                Method::BackwardEuler { .. } | Method::Bdf2 { .. } => {
+                ResidualMethod::BackwardEuler { .. } | ResidualMethod::Bdf2 { .. } => {
                     let old = ctx.old.ok_or("P_SOLVE_MODE missing transient state")?;
                     let older = ctx.older;
                     let (a0, rate) = storage_rate(
@@ -1729,7 +1736,7 @@ fn linear_stamp(
                         "unified inductor current term",
                     )?;
                 }
-                Method::Event => {
+                ResidualMethod::Event => {
                     // Inductor current is continuous at the event;
                     // its new voltage is an algebraic unknown.
                     let old = ctx.old.ok_or("P_SOLVE_MODE missing switch-event state")?;
@@ -1740,7 +1747,7 @@ fn linear_stamp(
                     )?;
                     stamp_sum(jac.entry(col, col)?, 1., "unified inductor event law")?;
                 }
-                Method::Static => {
+                ResidualMethod::Static => {
                     return Err(
                         "P_SOLVE_MODE inductor requires initial or transient equations".into(),
                     );
@@ -1787,71 +1794,38 @@ fn native_linear_slot(
     };
     Ok(slot)
 }
+/// One typed native record at the shared residual/Jacobian boundary.
+/// The actual parameter may later be an authenticated endpoint source value.
 #[cfg(feature = "runtime-scalable-value-experimental")]
-#[allow(clippy::too_many_arguments)] // fixed, borrowed typed device/stamp operands
-pub(crate) fn native_linear_stamp(
-    kind: u64,
-    from: usize,
-    to: usize,
-    sense: [usize; 2],
-    parameter: f64,
-    column: Option<usize>,
-    x: &[f64],
-    residual: &mut [Stamp],
-    jac: &mut impl JacobianEntries,
-    ground: usize,
-) -> Result<()> {
-    let slot = native_linear_slot(kind, from, to, sense, parameter, None, column)?;
-    let ctx = Context {
-        time: 0.,
-        method: Method::Static,
-        old: None,
-        older: None,
-        left_limit: false,
-    };
-    linear_stamp(&slot, &ctx, x, residual, jac, x.len(), ground).map_err(|e| e.message)
+#[derive(Clone, Copy)]
+pub(crate) struct NativeMnaDevice {
+    pub(crate) kind: u64,
+    pub(crate) from: usize,
+    pub(crate) to: usize,
+    pub(crate) sense: [usize; 2],
+    pub(crate) parameter: f64,
+    pub(crate) initial: Option<f64>,
+    pub(crate) column: Option<usize>,
 }
-
 #[cfg(feature = "runtime-scalable-value-experimental")]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn native_rlc_stamp(
-    kind: u64,
-    from: usize,
-    to: usize,
-    parameter: f64,
-    initial: f64,
-    column: Option<usize>,
+pub(crate) fn native_mna_stamp(
+    device: NativeMnaDevice,
+    evaluation: &ResidualEvaluation<'_>,
     x: &[f64],
     residual: &mut [Stamp],
     jac: &mut impl JacobianEntries,
     ground: usize,
-    be: Option<(f64, &[f64])>,
 ) -> std::result::Result<(), LinearStampFault> {
     let slot = native_linear_slot(
-        kind,
-        from,
-        to,
-        [ground, ground],
-        parameter,
-        if matches!(kind, 4 | 5) {
-            Some(initial)
-        } else {
-            None
-        },
-        column,
+        device.kind,
+        device.from,
+        device.to,
+        device.sense,
+        device.parameter,
+        device.initial,
+        device.column,
     )?;
-    let (method, old) = match be {
-        None => (Method::Initial, None),
-        Some((inv_h, history)) => (Method::BackwardEuler { inv_h }, Some(history)),
-    };
-    let ctx = Context {
-        time: 0.,
-        method,
-        old,
-        older: None,
-        left_limit: false,
-    };
-    linear_stamp(&slot, &ctx, x, residual, jac, x.len(), ground)
+    linear_stamp(&slot, evaluation, x, residual, jac, x.len(), ground)
 }
 #[derive(Clone, Copy)]
 pub(crate) enum LinearPowerClass {
@@ -2111,19 +2085,19 @@ fn voltage_difference(
 /// `y` is a capacitor voltage or inductor current. The history is the actual
 /// physical state, not an unrelated MNA branch-current unknown.
 fn storage_rate(
-    method: Method,
+    method: ResidualMethod,
     y: f64,
     previous: Option<f64>,
     older: Option<f64>,
     what: &str,
 ) -> Result<(f64, f64)> {
     match method {
-        Method::BackwardEuler { inv_h } => {
+        ResidualMethod::BackwardEuler { inv_h } => {
             let old = previous.ok_or("P_SOLVE_MODE missing backward-Euler history")?;
             let delta = finite(y - old, what)?;
             Ok((inv_h, mul(inv_h, delta, what)?))
         }
-        Method::Bdf2 {
+        ResidualMethod::Bdf2 {
             inv_h,
             step_ratio: r,
         } => {
@@ -2165,7 +2139,7 @@ fn storage_rate(
             let rate = finite(scaled_head + scaled_tail, what)?;
             Ok((a0, rate))
         }
-        Method::Static | Method::Initial | Method::Event => {
+        ResidualMethod::Static | ResidualMethod::Initial | ResidualMethod::Event => {
             Err(format!("P_SOLVE_MODE {what} needs a transient method"))
         }
     }
@@ -2768,13 +2742,13 @@ impl<'a> Circuit<'a> {
     }
 
     /// Evaluate the original circuit residual F(x)=0 and its Jacobian.
-    fn evaluate(&self, ctx: &Context, x: &[f64], counts: &mut Counts) -> Result<System> {
+    fn evaluate(&self, ctx: &ResidualEvaluation, x: &[f64], counts: &mut Counts) -> Result<System> {
         self.evaluate_with(ctx, x, counts, || DenseStamps::new(self.dim))
     }
 
     fn evaluate_with<J: JacobianStamps>(
         &self,
-        ctx: &Context,
+        ctx: &ResidualEvaluation,
         x: &[f64],
         counts: &mut Counts,
         make_jac: impl FnOnce() -> Result<J>,
@@ -2799,7 +2773,7 @@ impl<'a> Circuit<'a> {
         let mut residual = vec![Stamp::default(); n];
         if matches!(
             ctx.method,
-            Method::BackwardEuler { .. } | Method::Bdf2 { .. }
+            ResidualMethod::BackwardEuler { .. } | ResidualMethod::Bdf2 { .. }
         ) {
             for row in &mut residual[..ground] {
                 row.compensated_kcl = true;
@@ -3248,7 +3222,7 @@ impl<'a> Circuit<'a> {
     /// each equation; a previous-state guess is never an affine certificate.
     fn affine_state<B: NewtonBackend>(
         &self,
-        ctx: &Context,
+        ctx: &ResidualEvaluation,
         previous: &[f64],
         counts: &mut Counts,
         backend: &B,
@@ -3290,7 +3264,7 @@ impl<'a> Circuit<'a> {
 
     fn newton<B: NewtonBackend>(
         &self,
-        ctx: &Context,
+        ctx: &ResidualEvaluation,
         start: Vec<f64>,
         budget: usize,
         counts: &mut Counts,
@@ -3429,11 +3403,11 @@ impl<'a> Circuit<'a> {
         backend: &B,
     ) -> Result<Vec<f64>> {
         let method = if self.has_storage() {
-            Method::Initial
+            ResidualMethod::Initial
         } else {
-            Method::Static
+            ResidualMethod::Static
         };
-        let ctx = Context {
+        let ctx = ResidualEvaluation {
             time,
             method,
             old: None,
@@ -4014,7 +3988,7 @@ fn run_with<B: NewtonBackend>(model: &Physics, backend: &B) -> Result<PhysicsRun
             .is_ok();
         let is_output = times.binary_search_by(|&at| at.total_cmp(&time)).is_ok();
         let (method, older_state) = if !circuit.has_storage() {
-            (Method::Static, None)
+            (ResidualMethod::Static, None)
         } else if let (Some(last_h), Some(older_state)) = (previous_h, older.as_deref()) {
             // Variable-step BDF2 is used only for modest step ratios. A
             // sharp shortened sample/event interval and the first transient
@@ -4022,30 +3996,30 @@ fn run_with<B: NewtonBackend>(model: &Physics, backend: &B) -> Result<PhysicsRun
             let r = finite(h / last_h, "unified transient step ratio")?;
             if (0.5..=1.5).contains(&r) {
                 (
-                    Method::Bdf2 {
+                    ResidualMethod::Bdf2 {
                         inv_h,
                         step_ratio: r,
                     },
                     Some(older_state),
                 )
             } else {
-                (Method::BackwardEuler { inv_h }, None)
+                (ResidualMethod::BackwardEuler { inv_h }, None)
             }
         } else {
-            (Method::BackwardEuler { inv_h }, None)
+            (ResidualMethod::BackwardEuler { inv_h }, None)
         };
         match method {
-            Method::Bdf2 { .. } => methods.bdf2 += 1,
-            Method::BackwardEuler { .. } => methods.backward_euler += 1,
-            Method::Static => methods.algebraic += 1,
-            Method::Initial | Method::Event => {
+            ResidualMethod::Bdf2 { .. } => methods.bdf2 += 1,
+            ResidualMethod::BackwardEuler { .. } => methods.backward_euler += 1,
+            ResidualMethod::Static => methods.algebraic += 1,
+            ResidualMethod::Initial | ResidualMethod::Event => {
                 return Err("P_SOLVE_MODE invalid scheduled step method".into());
             }
         }
         // At an event arrival the old topology is integrated to the exact
         // event time first. Its readings supply the interval's left-limit
         // power and its storage state is the initial condition for switching.
-        let ctx = Context {
+        let ctx = ResidualEvaluation {
             time,
             method,
             old: Some(&previous),
@@ -4071,9 +4045,9 @@ fn run_with<B: NewtonBackend>(model: &Physics, backend: &B) -> Result<PhysicsRun
             // Right-continuous post-event algebraic state: V_C and I_L carry
             // over from the left limit; new switch currents are solved with
             // zero elapsed time and hence add no energy to the ledger.
-            let switch_ctx = Context {
+            let switch_ctx = ResidualEvaluation {
                 time,
-                method: Method::Event,
+                method: ResidualMethod::Event,
                 old: Some(&step_state),
                 older: None,
                 left_limit: false,
@@ -4319,7 +4293,7 @@ mod tiny_cell_certificate {
 mod jacobian_stamping_contract {
     use super::*;
 
-    fn compare(c: &Circuit, ctx: &Context, x: &[f64]) -> usize {
+    fn compare(c: &Circuit, ctx: &ResidualEvaluation, x: &[f64]) -> usize {
         let mut dense_counts = Counts::default();
         let mut sparse_counts = Counts::default();
         let dense = c.evaluate(ctx, x, &mut dense_counts).unwrap();
@@ -4399,20 +4373,20 @@ mod jacobian_stamping_contract {
             let mut counts = Counts::default();
             let x = c.initial_state(0., &mut counts).unwrap();
             for (time, method, left_limit) in [
-                (0., Method::Initial, false),
-                (0.0001, Method::BackwardEuler { inv_h: 1e4 }, false),
+                (0., ResidualMethod::Initial, false),
+                (0.0001, ResidualMethod::BackwardEuler { inv_h: 1e4 }, false),
                 (
                     0.0002,
-                    Method::Bdf2 {
+                    ResidualMethod::Bdf2 {
                         inv_h: 1e4,
                         step_ratio: 1.,
                     },
                     false,
                 ),
-                (0.001, Method::BackwardEuler { inv_h: 1e4 }, true),
-                (0.001, Method::Event, false),
+                (0.001, ResidualMethod::BackwardEuler { inv_h: 1e4 }, true),
+                (0.001, ResidualMethod::Event, false),
             ] {
-                let ctx = Context {
+                let ctx = ResidualEvaluation {
                     time,
                     method,
                     old: Some(&x),
@@ -4436,9 +4410,9 @@ mod jacobian_stamping_contract {
             let p = Physics::parse(model).unwrap();
             let c = Circuit::new(&p).unwrap();
             let x = c.initial_state(0., &mut Counts::default()).unwrap();
-            let ctx = Context {
+            let ctx = ResidualEvaluation {
                 time: 0.0001,
-                method: Method::Static,
+                method: ResidualMethod::Static,
                 old: None,
                 older: None,
                 left_limit: false,
@@ -4486,9 +4460,9 @@ mod jacobian_stamping_contract {
         }
         let p = Physics::parse(&deck).unwrap();
         let c = Circuit::new(&p).unwrap();
-        let ctx = Context {
+        let ctx = ResidualEvaluation {
             time: 0.,
-            method: Method::Static,
+            method: ResidualMethod::Static,
             old: None,
             older: None,
             left_limit: false,
@@ -4772,3 +4746,167 @@ mod feedback;
 pub(crate) use feedback::{
     BranchRead, FeedbackMode, FeedbackPlant, FeedbackProfile, FeedbackSensor,
 };
+// Append to physics/unified.rs as a separate public-source-only unit module.
+// Not an independent V/R fixture; this invokes the actual shared private seam.
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod native_residual_evaluation_public {
+    use super::*;
+
+    fn check<const N: usize>(
+        device: NativeMnaDevice,
+        evaluation: ResidualEvaluation<'_>,
+        x: [f64; N],
+        expected_residual: &[f64],
+        expected_jacobian: &[f64],
+    ) {
+        let ground = N - usize::from(device.column.is_some());
+        let mut r = vec![Stamp::default(); N];
+        for s in &mut r[..ground] {
+            *s = Stamp::native_residual(evaluation.is_implicit());
+        }
+        let mut jac = DenseStamps::new(N).unwrap();
+        native_mna_stamp(device, &evaluation, &x, &mut r, &mut jac, ground)
+            .unwrap_or_else(|e| panic!("{}", e.message));
+        for v in &mut r {
+            v.finalize_residual().unwrap();
+        }
+        let j = jac.finish(64. * f64::EPSILON).unwrap();
+        let near = |a: f64, b: f64| {
+            assert!(
+                a.is_finite() && (a - b).abs() <= 16. * f64::EPSILON * b.abs().max(1.),
+                "{a:.17e} vs independent analytical value {b:.17e}"
+            )
+        };
+        assert_eq!(r.len(), expected_residual.len());
+        assert_eq!(j.len(), expected_jacobian.len());
+        for (a, &b) in r.iter().zip(expected_residual) {
+            near(a.value, b);
+        }
+        for (&a, &b) in j.iter().zip(expected_jacobian) {
+            near(a, b);
+        }
+    }
+
+    fn device(
+        kind: u64,
+        parameter: f64,
+        initial: Option<f64>,
+        column: Option<usize>,
+    ) -> NativeMnaDevice {
+        NativeMnaDevice {
+            kind,
+            from: 0,
+            to: 1,
+            sense: [0, 1],
+            parameter,
+            initial,
+            column,
+        }
+    }
+
+    #[test]
+    fn actual_one_record_source_value_changes_residual_not_jacobian() {
+        let e = ResidualEvaluation::native_static();
+        check(device(0, 2., None, None), e, [4.], &[2.], &[0.5]);
+        check(device(2, 2., None, None), e, [4.], &[2.], &[0.]);
+        check(device(2, -3., None, None), e, [4.], &[-3.], &[0.]);
+        check(device(3, 2., None, None), e, [4.], &[8.], &[2.]);
+        check(
+            device(1, 2., None, Some(1)),
+            e,
+            [4., 5.],
+            &[5., 2.],
+            &[0., 1., 1., 0.],
+        );
+        check(
+            device(1, -3., None, Some(1)),
+            e,
+            [4., 5.],
+            &[5., 7.],
+            &[0., 1., 1., 0.],
+        );
+    }
+
+    #[test]
+    fn actual_one_storage_residual_initial_be_bdf2_and_event() {
+        let c = device(4, 3., Some(1.), Some(1));
+        check(
+            c,
+            ResidualEvaluation::native_initial(),
+            [4., 5.],
+            &[5., 3.],
+            &[0., 1., 1., 0.],
+        );
+        let old = [1., 123.];
+        check(
+            c,
+            ResidualEvaluation::native_backward_euler(2., &old),
+            [4., 5.],
+            &[5., -13.],
+            &[0., 1., -6., 1.],
+        );
+        for (ratio, older, residual, coefficient) in
+            [(1., [-1., 456.], -16., -9.), (0.5, [-5., 456.], -13., -8.)]
+        {
+            let e = ResidualEvaluation {
+                time: 2.,
+                method: ResidualMethod::Bdf2 {
+                    inv_h: 2.,
+                    step_ratio: ratio,
+                },
+                old: Some(&old),
+                older: Some(&older),
+                left_limit: false,
+            };
+            check(c, e, [4., 5.], &[5., residual], &[0., 1., coefficient, 1.]);
+        }
+        let e = ResidualEvaluation {
+            time: 2.,
+            method: ResidualMethod::Event,
+            old: Some(&old),
+            older: None,
+            left_limit: false,
+        };
+        check(c, e, [4., 5.], &[5., 3.], &[0., 1., 1., 0.]);
+        let l = device(5, 2., Some(2.), Some(1));
+        check(
+            l,
+            ResidualEvaluation::native_initial(),
+            [4., 5.],
+            &[5., 3.],
+            &[0., 1., 0., 1.],
+        );
+        let old = [123., 3.];
+        check(
+            l,
+            ResidualEvaluation::native_backward_euler(2., &old),
+            [4., 5.],
+            &[5., -4.],
+            &[0., 1., 1., -4.],
+        );
+        for (ratio, older, residual, coefficient) in [
+            (1., [456., 1.], -4., -6.),
+            (0.5, [456., -3.], -8. / 3., -16. / 3.),
+        ] {
+            let e = ResidualEvaluation {
+                time: 2.,
+                method: ResidualMethod::Bdf2 {
+                    inv_h: 2.,
+                    step_ratio: ratio,
+                },
+                old: Some(&old),
+                older: Some(&older),
+                left_limit: false,
+            };
+            check(l, e, [4., 5.], &[5., residual], &[0., 1., 1., coefficient]);
+        }
+        let e = ResidualEvaluation {
+            time: 2.,
+            method: ResidualMethod::Event,
+            old: Some(&old),
+            older: None,
+            left_limit: false,
+        };
+        check(l, e, [4., 5.], &[5., 2.], &[0., 1., 0., 1.]);
+    }
+}
