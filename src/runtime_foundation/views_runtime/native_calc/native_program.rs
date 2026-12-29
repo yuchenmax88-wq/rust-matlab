@@ -24,6 +24,7 @@ fn execute_native_registers(
     l: Limits,
     job: &JobBudgetV1,
     cancel: &AtomicBool,
+    audit: &mut GemmAudit,
 ) -> O<(Vec<Arc<Value>>, Receipt)> {
     let plan = &region.plan;
     verify_native_input_specs(plan, base).map_err(|f| from_failure(f, "compile"))?;
@@ -32,6 +33,7 @@ fn execute_native_registers(
         job,
         cancel,
         failure: None,
+        audit,
     };
     let (regs, receipt) = eval_verified_mode(
         plan,

@@ -47,6 +47,9 @@ pub struct GemmCoreSpanV1 {
     pub row: Option<usize>,
     pub col: Option<usize>,
     pub inner: Option<usize>,
+    pub row_count: Option<usize>,
+    pub col_count: Option<usize>,
+    pub inner_count: Option<usize>,
 }
 impl GemmCoreSpanV1 {
     #[cfg(feature = "runtime-scalable-value-experimental")]
@@ -105,6 +108,9 @@ fn linear_span(phase: GemmCorePhaseV1, offset: usize, elements: usize) -> GemmCo
         row: None,
         col: None,
         inner: None,
+        row_count: None,
+        col_count: None,
+        inner_count: None,
     }
 }
 pub(crate) fn scan_inputs<M: Monitor>(
@@ -195,6 +201,9 @@ pub(crate) fn multiply_into<M: Monitor>(
                             row: Some(ii),
                             col: Some(j),
                             inner: Some(k),
+                            row_count: None,
+                            col_count: None,
+                            inner_count: None,
                         };
                         meter.before(span).map_err(Error::Meter)?;
                         let bv = b[j * p.k + k];
@@ -245,3 +254,6 @@ pub(crate) fn finalize<M: Monitor>(
     }
     Ok(())
 }
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) mod fast;

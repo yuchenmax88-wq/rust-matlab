@@ -736,3 +736,62 @@ jobs:
             cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test nv_res_01a3a1_hierarchy
           fi
           cargo test --locked --offline --release --features runtime-linux-resource-observation-experimental --test nv_res_01a3a0_linux_probe
+
+  native-gemm-p2:
+    # Explicit opt-in only. No host-specific codegen flags or dependency fetch.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            toolchain: stable-x86_64-unknown-linux-gnu
+            suffix: ""
+          - os: windows-latest
+            toolchain: stable-x86_64-pc-windows-gnu
+            suffix: ".exe"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+      CARGO_NET_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare Rust
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
+      - name: Locked native profile and offline target isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc -Vv
+          rustc -Vv | tr -d '\r' | grep -Fx "host: ${RUSTUP_TOOLCHAIN#stable-}"
+          # Fresh Cargo home; only checked-in registries may satisfy resolution.
+          export CARGO_HOME="$(python -c 'from pathlib import Path; print(Path("p2-ci-empty-cargo-home").resolve())' | tr -d '\r')"
+          mkdir "$CARGO_HOME"
+          cargo metadata --locked --offline --format-version 1 --features native-gemm-pulp-experimental > p2-ci-metadata.json
+          cargo fmt --check
+          cargo fmt --manifest-path engine-backends/gemm-pulp/Cargo.toml --check
+          cargo clippy --locked --offline --all-targets --features native-gemm-pulp-experimental -- -D warnings
+          cargo clippy --locked --offline --no-default-features --bin ruat -- -D warnings
+          cargo check --locked --offline --no-default-features --features native-gemm-pulp-experimental --lib
+          cargo check --locked --offline --target wasm32-unknown-unknown --features native-gemm-pulp-experimental --lib
+          cargo tree --locked --offline --target wasm32-unknown-unknown --features native-gemm-pulp-experimental -e normal > p2-ci-wasm-tree.txt
+          if grep -E '(ruat-gemm-pulp|pulp v)' p2-ci-wasm-tree.txt; then echo "Native SIMD dependency leaked into WASM"; exit 1; fi
+          cargo tree --locked --offline -e normal > p2-ci-default-tree.txt
+          if grep -E '(ruat-gemm-pulp|pulp v)' p2-ci-default-tree.txt; then echo "Native SIMD dependency leaked into default build"; exit 1; fi
+          cargo test --locked --offline --features native-gemm-pulp-experimental
+          cargo build --locked --offline --release --features native-gemm-pulp-experimental --bin ruat --example native_gemm_p2_core
+          cargo build --locked --offline --release --target-dir target/p2-default --bin ruat
+          python -I -B validation/native-gemm-p2/public-smoke.py "target/release/ruat${{ matrix.suffix }}" "target/p2-default/release/ruat${{ matrix.suffix }}"
+      - name: Verify audited portable source fingerprint
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $a=Join-Path $env:RUNNER_TEMP 'p2-source-fingerprint-a.txt'
+          $b=Join-Path $env:RUNNER_TEMP 'p2-source-fingerprint-b.txt'
+          $r1=& ./desktop/fingerprint-portable-source.ps1 -OutputFile $a
+          $r2=& ./desktop/fingerprint-portable-source.ps1 -OutputFile $b
+          if($r1.files -ne $r2.files -or $r1.sha256 -cne $r2.sha256){throw 'Portable source fingerprint is not deterministic.'}
+          $r1 | ConvertTo-Json -Compress

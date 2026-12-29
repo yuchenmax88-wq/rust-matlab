@@ -136,6 +136,8 @@ pub struct NativeReplSession {
     owner_slots: u32,
     metadata_limit_bytes: u64,
     response_limit_bytes: usize,
+    gemm_profile: GemmExecutionProfileV2,
+    gemm_committed: u128,
 }
 #[derive(Clone, Copy, Default)]
 struct Counts {
@@ -170,7 +172,14 @@ impl LineReceipt {
         }
     }
 }
-fn begin(bound: usize, k: usize, digest: [u8; 32], structured: bool) -> O<public_api::BoundedJson> {
+fn begin(
+    bound: usize,
+    k: usize,
+    digest: [u8; 32],
+    structured: bool,
+    profile: GemmExecutionProfileV2,
+    committed: u128,
+) -> O<public_api::BoundedJson> {
     let writer = |_: std::fmt::Error| response_error("serialize", k);
     let mut out =
         public_api::BoundedJson::new(bound, k).map_err(|_| response_error("serialize", k))?;
@@ -179,7 +188,7 @@ fn begin(bound: usize, k: usize, digest: [u8; 32], structured: bool) -> O<public
     } else {
         "native-repl-v1"
     };
-    write!(out,r#"{{"schema":3,"status":"computed","scope":"typed-calc-v1","profile":"ordinary-f64-v1","plan":"{plan}","layout":"column-major","source_sha256":""#).map_err(writer)?;
+    write_header(&mut out, profile, committed, plan).map_err(writer)?;
     for b in digest {
         write!(&mut out, "{b:02x}").map_err(writer)?;
     }
@@ -314,6 +323,47 @@ impl NativeReplSession {
         inputs: &[(&str, &Path)],
         cancel: &AtomicBool,
     ) -> O<Self> {
+        Self::new_profiled(
+            limits,
+            owner_slots,
+            metadata_limit_bytes,
+            response_limit_bytes,
+            inputs,
+            GemmExecutionProfileV2::OrdinaryF64V1,
+            cancel,
+        )
+    }
+    pub fn new_profiled(
+        limits: ResourceLimitsV1,
+        owner_slots: u32,
+        metadata_limit_bytes: u64,
+        response_limit_bytes: usize,
+        inputs: &[(&str, &Path)],
+        profile: GemmExecutionProfileV2,
+        cancel: &AtomicBool,
+    ) -> O<Self> {
+        crate::runtime_experimental::validate_gemm_profile(profile)?;
+        let audit = GemmAudit::new(profile);
+        Self::new_inner(
+            limits,
+            owner_slots,
+            metadata_limit_bytes,
+            response_limit_bytes,
+            inputs,
+            profile,
+            cancel,
+        )
+        .map_err(|d| audit.diagnostic(d, 0))
+    }
+    fn new_inner(
+        limits: ResourceLimitsV1,
+        owner_slots: u32,
+        metadata_limit_bytes: u64,
+        response_limit_bytes: usize,
+        inputs: &[(&str, &Path)],
+        gemm_profile: GemmExecutionProfileV2,
+        cancel: &AtomicBool,
+    ) -> O<Self> {
         cancel_check(cancel, 0)?;
         if limits.workers != 1
             || !(1..=OWNER_MAX).contains(&owner_slots)
@@ -371,6 +421,8 @@ impl NativeReplSession {
             owner_slots,
             metadata_limit_bytes,
             response_limit_bytes,
+            gemm_profile,
+            gemm_committed: 0,
         })
     }
     fn snapshot(&self, stage: &'static str, k: usize) -> O<ResourceContextSnapshotV1> {
@@ -417,11 +469,23 @@ impl NativeReplSession {
         digest: [u8; 32],
         bound: usize,
         r: LineReceipt,
+        committed: u128,
         cancel: &AtomicBool,
     ) -> O<String> {
+        let bound = bound
+            .checked_add(fast_extra(self.gemm_profile))
+            .filter(|n| *n <= self.response_limit_bytes)
+            .ok_or_else(|| response_error("serialize", r.kernels))?;
         self.obs(SessionEvent::BeforeRecord, cancel);
         cancel_check(cancel, r.kernels)?;
-        let mut out = begin(bound, r.kernels, digest, r.control.is_some())?;
+        let mut out = begin(
+            bound,
+            r.kernels,
+            digest,
+            r.control.is_some(),
+            self.gemm_profile,
+            committed,
+        )?;
         let writer = |_: std::fmt::Error| response_error("serialize", r.kernels);
         for (i, (name, value)) in bindings.enumerate() {
             if i != 0 {
@@ -441,15 +505,22 @@ impl NativeReplSession {
         stage: Session,
         record: String,
         k: usize,
+        committed: u128,
         cancel: &AtomicBool,
     ) -> O<TypedReplReply> {
         self.obs(SessionEvent::BeforeStateSwap, cancel);
         cancel_check(cancel, k)?;
         self.session = stage;
+        self.gemm_committed = committed;
         self.obs(SessionEvent::AfterStateSwap, cancel);
         Ok(TypedReplReply::Record(record))
     }
-    fn program(&mut self, source: &str, cancel: &AtomicBool) -> O<TypedReplReply> {
+    fn program(
+        &mut self,
+        source: &str,
+        cancel: &AtomicBool,
+        audit: &mut GemmAudit,
+    ) -> O<TypedReplReply> {
         let l = native_limits();
         // Preflight-only actual snapshot and signature/owner tables end before
         // opening the numeric job. Retain only the narrow paid-counter receipt.
@@ -480,7 +551,7 @@ impl NativeReplSession {
             }
             let input_owners = owners.len();
             drop(owners);
-            let program = native_program::NativeProgram::compile(
+            let program = native_program::NativeProgram::compile_profiled(
                 source,
                 sig,
                 l,
@@ -490,6 +561,7 @@ impl NativeReplSession {
                 self.metadata_limit_bytes
                     .checked_sub(before.metadata_bytes)
                     .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?,
+                self.gemm_profile,
             )?;
             program.verify_witness()?;
             let last = program.last();
@@ -516,18 +588,25 @@ impl NativeReplSession {
                 work: program.quote.work,
                 ..Default::default()
             };
+            if bound
+                .checked_add(fast_extra(self.gemm_profile))
+                .is_none_or(|n| n > self.response_limit_bytes)
+            {
+                return Err(response_error("compile", 0));
+            }
             self.admit(need, &before)?;
             let r = (Counts::from(&before), input_owners);
             (program, bound, r)
         };
         let job = self.job(cancel)?;
-        let executed = program.execute(
+        let executed = program.execute_profiled(
             &self.session,
             l,
             &self.context,
             &job,
             cancel,
             program.quote.work,
+            audit,
         )?;
         let last = program.last();
         let (stage, k, ops, control) = (
@@ -538,6 +617,10 @@ impl NativeReplSession {
         );
         self.obs(SessionEvent::AfterNumericStage, cancel);
         cancel_check(cancel, k)?;
+        let committed = self
+            .gemm_committed
+            .checked_add(audit.completed)
+            .ok_or_else(overflow)?;
         let record = self.descriptor_record(
             std::iter::once((last, &stage.bindings[last])),
             program.digest,
@@ -550,10 +633,11 @@ impl NativeReplSession {
                 control,
                 program_metadata: program.metadata,
             },
+            committed,
             cancel,
         )?;
         drop(job);
-        self.publish(stage, record, k, cancel)
+        self.publish(stage, record, k, committed, cancel)
     }
     fn load(
         &mut self,
@@ -572,6 +656,12 @@ impl NativeReplSession {
             self.response_limit_bytes,
             "serialize",
         )?;
+        if bound
+            .checked_add(fast_extra(self.gemm_profile))
+            .is_none_or(|n| n > self.response_limit_bytes)
+        {
+            return Err(response_error("serialize", 0));
+        }
         self.admit(Need::ingress(file.shape.logical() as u128, 1)?, &before)?;
         let job = self.job(cancel)?;
         let value = import_opened(file, 0, &job, cancel)?;
@@ -586,10 +676,11 @@ impl NativeReplSession {
             digest,
             bound,
             LineReceipt::new(&before, 1),
+            self.gemm_committed,
             cancel,
         )?;
         drop(job);
-        self.publish(stage, record, 0, cancel)
+        self.publish(stage, record, 0, self.gemm_committed, cancel)
     }
     fn get(&self, name: &str, digest: [u8; 32], cancel: &AtomicBool) -> O<String> {
         let value = self.selected(name)?;
@@ -597,7 +688,8 @@ impl NativeReplSession {
             .map_err(|f| from_failure(f, "repl"))?
             .layout;
         let n = value.shape().logical() as u128;
-        let bound = 2048u128 + 384 + name.len() as u128 + 19 * n;
+        let bound =
+            2048u128 + 384 + name.len() as u128 + 19 * n + fast_extra(self.gemm_profile) as u128;
         if bound > self.response_limit_bytes as u128 {
             return Err(response_error("serialize", 0));
         }
@@ -613,7 +705,14 @@ impl NativeReplSession {
         let job = self.job(cancel)?;
         self.obs(SessionEvent::BeforeRecord, cancel);
         cancel_check(cancel, 0)?;
-        let mut out = begin(bound, 0, digest, false)?;
+        let mut out = begin(
+            bound,
+            0,
+            digest,
+            false,
+            self.gemm_profile,
+            self.gemm_committed,
+        )?;
         write_selected_logical(
             &mut out,
             name,
@@ -679,9 +778,19 @@ impl NativeReplSession {
             |bytes, hash, actual| {
                 self.obs(SessionEvent::BeforeRecord, cancel);
                 cancel_check(cancel, 0)?;
-                let bound = RESPONSE_MIN;
+                let bound = RESPONSE_MIN + fast_extra(self.gemm_profile);
+                if bound > self.response_limit_bytes {
+                    return Err(response_error("serialize", 0));
+                }
                 let writer = |_: std::fmt::Error| response_error("serialize", 0);
-                let mut out = begin(bound, 0, digest, false)?;
+                let mut out = begin(
+                    bound,
+                    0,
+                    digest,
+                    false,
+                    self.gemm_profile,
+                    self.gemm_committed,
+                )?;
                 write!(
                     &mut out,
                     r#""{name}":{{"kind":"dense","dtype":"f64","shape":"#
@@ -718,9 +827,19 @@ impl NativeReplSession {
             .context
             .snapshot()
             .map_err(|e| ledger(e, "serialize", 0))?;
-        let bound = RESPONSE_MIN;
+        let bound = RESPONSE_MIN + fast_extra(self.gemm_profile);
+        if bound > self.response_limit_bytes {
+            return Err(response_error("serialize", 0));
+        }
         let writer = |_: std::fmt::Error| response_error("serialize", 0);
-        let mut out = begin(bound, 0, digest, false)?;
+        let mut out = begin(
+            bound,
+            0,
+            digest,
+            false,
+            self.gemm_profile,
+            self.gemm_committed,
+        )?;
         finish_receipt(&mut out, bound, LineReceipt::new(&s, 0), &s)?;
         let health = match s.health {
             ResourceLedgerHealthV1::Ready => "ready",
@@ -735,6 +854,21 @@ impl NativeReplSession {
     /// A framed request with atomic state publication. Errors are recoverable
     /// and paid work/payload remain charged to the same context.
     pub fn submit(&mut self, source: &str, cancel: &AtomicBool) -> O<TypedReplReply> {
+        let prior = self.gemm_committed;
+        let mut audit = GemmAudit::new(self.gemm_profile);
+        self.submit_inner(source, cancel, &mut audit)
+            .map_err(|d| audit.diagnostic(d, prior))
+    }
+    /// Frame-level failure before submit uses the committed session counter.
+    pub fn decorate_frame_error(&self, d: CalcDiagnostic) -> CalcDiagnostic {
+        d.with_gemm_request(self.gemm_profile, self.gemm_committed)
+    }
+    fn submit_inner(
+        &mut self,
+        source: &str,
+        cancel: &AtomicBool,
+        audit: &mut GemmAudit,
+    ) -> O<TypedReplReply> {
         cancel_check(cancel, 0)?;
         if source.len() > SOURCE_MAX {
             return Err(diag("R_SOURCE", "compile", 0));
@@ -761,7 +895,7 @@ impl NativeReplSession {
             if !source.is_ascii() {
                 return Err(diag("R_SOURCE", "compile", 0));
             }
-            return self.program(source, cancel);
+            return self.program(source, cancel, audit);
         }
         if !source.is_ascii() {
             return Err(command_error());
@@ -784,6 +918,7 @@ impl NativeReplSession {
                     digest,
                     b,
                     LineReceipt::new(&before, 0),
+                    self.gemm_committed,
                     cancel,
                 )?
             }
@@ -797,6 +932,7 @@ impl NativeReplSession {
                     digest,
                     b,
                     LineReceipt::new(&before, 0),
+                    self.gemm_committed,
                     cancel,
                 )?
             }
@@ -810,9 +946,10 @@ impl NativeReplSession {
                     digest,
                     RESPONSE_MIN,
                     LineReceipt::new(&before, 0),
+                    self.gemm_committed,
                     cancel,
                 )?;
-                return self.publish(stage, record, 0, cancel);
+                return self.publish(stage, record, 0, self.gemm_committed, cancel);
             }
             _ => return Err(command_error()),
         };
@@ -876,6 +1013,10 @@ const _: () = assert!(
 );
 const _: () = assert!(
     SESSION_PROGRAM_ROLE + host::native_dense_v1::NATIVE_DENSE_GEMM_METADATA_ROLE_BYTES_V1
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
+);
+const _: () = assert!(
+    SESSION_PROGRAM_ROLE + host::native_dense_v1::NATIVE_DENSE_GEMM_METADATA_ROLE_BYTES_V2
         <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );
 const _: () = assert!(

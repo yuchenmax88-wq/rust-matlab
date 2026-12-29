@@ -1,7 +1,11 @@
 //! One native resource-scoped output for the shared ordinary F64 GEMM.
-#![allow(clippy::result_large_err)]
+#![allow(clippy::result_large_err, clippy::too_many_arguments)] // Explicit source/shape/profile/owner/monitor roles.
 use super::work_prepay::{WorkPrepayReceiptV1, WorkPrepayV1};
 use super::*;
+use crate::matrix::f3_ordinary::core::fast::PreparedGemm;
+pub use crate::matrix::f3_ordinary::core::fast::{
+    ActualGemmBackendV1, FastGemmBackendV1, GemmExecutionProfileV2, GemmUnavailableReasonV1,
+};
 use crate::matrix::f3_ordinary::core::{self, Error as CoreError, GemmCorePlanV1, Monitor};
 pub use crate::matrix::f3_ordinary::core::{GemmCorePhaseV1, GemmCoreRejectV1, GemmCoreSpanV1};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +31,7 @@ pub enum NativeGemmErrorKindV1 {
     Representation,
     Length,
     Kernel(GemmCoreRejectV1),
+    BackendUnavailable(GemmUnavailableReasonV1),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeGemmErrorV1 {
@@ -50,6 +55,69 @@ pub struct NativeGemmReceiptV1 {
     pub actual_capacity_bytes: u64,
     pub work: WorkPrepayReceiptV1,
     pub completed: [u128; 5],
+}
+/// Versioned profiled receipt, with the complete old receipt fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeGemmReceiptV2 {
+    pub shape: [u64; 2],
+    pub inner: u64,
+    pub owner: ResourceOwnerIdV1,
+    pub requested_bytes: u64,
+    pub actual_capacity_bytes: u64,
+    pub work: WorkPrepayReceiptV1,
+    pub completed: [u128; 5],
+    pub requested: GemmExecutionProfileV2,
+    pub actual: ActualGemmBackendV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeGemmErrorV2 {
+    pub kind: NativeGemmErrorKindV1,
+    pub phase: NativeGemmPhaseV1,
+    pub operand: Option<NativeGemmOperandV1>,
+    pub span: Option<GemmCoreSpanV1>,
+    pub need: Option<u128>,
+    pub cap: Option<u128>,
+    pub requested_bytes: Option<u64>,
+    pub actual_capacity_bytes: Option<u64>,
+    pub work: WorkPrepayReceiptV1,
+    pub completed: [u128; 5],
+    pub requested: GemmExecutionProfileV2,
+    pub actual: Option<ActualGemmBackendV1>,
+}
+impl NativeGemmErrorV2 {
+    fn from_v1(
+        e: NativeGemmErrorV1,
+        requested: GemmExecutionProfileV2,
+        actual: Option<ActualGemmBackendV1>,
+    ) -> Self {
+        Self {
+            kind: e.kind,
+            phase: e.phase,
+            operand: e.operand,
+            span: e.span,
+            need: e.need,
+            cap: e.cap,
+            requested_bytes: e.requested_bytes,
+            actual_capacity_bytes: e.actual_capacity_bytes,
+            work: e.work,
+            completed: e.completed,
+            requested,
+            actual,
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub(crate) struct PreparedNativeGemm {
+    requested: GemmExecutionProfileV2,
+    backend: PreparedGemm,
+}
+impl PreparedNativeGemm {
+    pub(crate) fn actual(self) -> ActualGemmBackendV1 {
+        self.backend.actual()
+    }
+    pub(crate) fn requested(self) -> GemmExecutionProfileV2 {
+        self.requested
+    }
 }
 fn failure(kind: NativeGemmErrorKindV1, phase: NativeGemmPhaseV1) -> NativeGemmErrorV1 {
     NativeGemmErrorV1 {
@@ -143,6 +211,7 @@ struct Strategy<'s, 'p, 'j, 'c> {
     a: &'s [f64],
     b: &'s [f64],
     paid: &'p mut Paid<'j, 'c>,
+    backend: PreparedGemm,
 }
 impl NativeInitializer for Strategy<'_, '_, '_, '_> {
     type Element = f64;
@@ -162,7 +231,8 @@ impl NativeInitializer for Strategy<'_, '_, '_, '_> {
             return Err(Self::ledger(invariant()));
         }
         core::initialize(self.p, out, self.paid).map_err(|e| self.paid.map(e))?;
-        core::multiply_into(self.p, self.a, self.b, out, self.paid)
+        self.backend
+            .multiply(self.p, self.a, self.b, out, self.paid)
             .map_err(|e| self.paid.map(e))?;
         core::finalize(self.p, out, self.paid).map_err(|e| self.paid.map(e))?;
         let p = self.p;
@@ -205,12 +275,153 @@ impl JobBudgetV1 {
         right_shape: [u64; 2],
         cancel: &AtomicBool,
     ) -> Result<(PinnedF64V1<'j>, NativeGemmReceiptV1), NativeGemmErrorV1> {
+        self.gemm_f64_common(
+            left,
+            left_shape,
+            right,
+            right_shape,
+            GemmExecutionProfileV2::OrdinaryF64V1,
+            None,
+            &mut None,
+            cancel,
+        )
+    }
+    /// Validate Entry and choose the exact requested backend before host pinning.
+    /// Token is crate-private and carries immutable requested/actual capability.
+    pub(crate) fn prepare_gemm_profiled(
+        &self,
+        requested: GemmExecutionProfileV2,
+        cancel: &AtomicBool,
+    ) -> Result<PreparedNativeGemm, NativeGemmErrorV2> {
+        let entry = |e| {
+            NativeGemmErrorV2::from_v1(
+                failure(NativeGemmErrorKindV1::Ledger(e), NativeGemmPhaseV1::Entry),
+                requested,
+                None,
+            )
+        };
+        let s = self.ctx.admission(cancel).map_err(entry)?;
+        s.job(self.key).map_err(entry)?;
+        drop(s);
+        let backend = PreparedGemm::prepare(requested).map_err(|e| {
+            NativeGemmErrorV2::from_v1(
+                failure(
+                    NativeGemmErrorKindV1::BackendUnavailable(e),
+                    NativeGemmPhaseV1::Admission,
+                ),
+                requested,
+                None,
+            )
+        })?;
+        Ok(PreparedNativeGemm { requested, backend })
+    }
+    pub fn gemm_f64_profiled<'j>(
+        &'j self,
+        left: &PinnedF64V1<'_>,
+        left_shape: [u64; 2],
+        right: &PinnedF64V1<'_>,
+        right_shape: [u64; 2],
+        requested: GemmExecutionProfileV2,
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedF64V1<'j>, NativeGemmReceiptV2), NativeGemmErrorV2> {
+        self.gemm_f64_profiled_common(
+            left,
+            left_shape,
+            right,
+            right_shape,
+            requested,
+            None,
+            cancel,
+        )
+    }
+    pub(crate) fn gemm_f64_prepared<'j>(
+        &'j self,
+        left: &PinnedF64V1<'_>,
+        left_shape: [u64; 2],
+        right: &PinnedF64V1<'_>,
+        right_shape: [u64; 2],
+        prepared: PreparedNativeGemm,
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedF64V1<'j>, NativeGemmReceiptV2), NativeGemmErrorV2> {
+        self.gemm_f64_profiled_common(
+            left,
+            left_shape,
+            right,
+            right_shape,
+            prepared.requested,
+            Some(prepared),
+            cancel,
+        )
+    }
+    fn gemm_f64_profiled_common<'j>(
+        &'j self,
+        left: &PinnedF64V1<'_>,
+        left_shape: [u64; 2],
+        right: &PinnedF64V1<'_>,
+        right_shape: [u64; 2],
+        requested: GemmExecutionProfileV2,
+        prepared: Option<PreparedNativeGemm>,
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedF64V1<'j>, NativeGemmReceiptV2), NativeGemmErrorV2> {
+        let mut actual = None;
+        let (out, r) = self
+            .gemm_f64_common(
+                left,
+                left_shape,
+                right,
+                right_shape,
+                requested,
+                prepared,
+                &mut actual,
+                cancel,
+            )
+            .map_err(|e| NativeGemmErrorV2::from_v1(e, requested, actual))?;
+        let actual = actual.expect("successful GEMM has actual selected backend");
+        Ok((
+            out,
+            NativeGemmReceiptV2 {
+                shape: r.shape,
+                inner: r.inner,
+                owner: r.owner,
+                requested_bytes: r.requested_bytes,
+                actual_capacity_bytes: r.actual_capacity_bytes,
+                work: r.work,
+                completed: r.completed,
+                requested,
+                actual,
+            },
+        ))
+    }
+    fn gemm_f64_common<'j>(
+        &'j self,
+        left: &PinnedF64V1<'_>,
+        left_shape: [u64; 2],
+        right: &PinnedF64V1<'_>,
+        right_shape: [u64; 2],
+        requested: GemmExecutionProfileV2,
+        prepared: Option<PreparedNativeGemm>,
+        actual: &mut Option<ActualGemmBackendV1>,
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedF64V1<'j>, NativeGemmReceiptV1), NativeGemmErrorV1> {
         let mut s = self
             .ctx
             .admission(cancel)
             .map_err(|e| failure(NativeGemmErrorKindV1::Ledger(e), NativeGemmPhaseV1::Entry))?;
         s.job(self.key)
             .map_err(|e| failure(NativeGemmErrorKindV1::Ledger(e), NativeGemmPhaseV1::Entry))?;
+        let backend = match prepared {
+            Some(p) => {
+                debug_assert_eq!(p.requested, requested);
+                p.backend
+            }
+            None => PreparedGemm::prepare(requested).map_err(|e| {
+                failure(
+                    NativeGemmErrorKindV1::BackendUnavailable(e),
+                    NativeGemmPhaseV1::Admission,
+                )
+            })?,
+        };
+        *actual = Some(backend.actual());
         let a = self
             .bind_source(&mut s, left.job, left.key, &left.owner.inner)
             .map_err(|e| source_binding(e, NativeGemmOperandV1::Left))?;
@@ -310,6 +521,7 @@ impl JobBudgetV1 {
                     a,
                     b,
                     paid: &mut paid,
+                    backend,
                 },
                 cancel,
                 &mut actual,
@@ -361,6 +573,32 @@ pub const NATIVE_GEMM_METADATA_ROLE_BYTES_V1: usize = size_of::<ContextInner>()
     + size_of::<[u128; 8]>()
     + size_of::<[usize; 32]>();
 const _: () = assert!(NATIVE_GEMM_METADATA_ROLE_BYTES_V1 <= SHELL_BYTES as usize);
+// The prepared dispatch remains live through both phases. The common numerical
+// transaction finishes before the profiled wrapper constructs its new receipt.
+const GEMM_PROFILE_DISPATCH_ROLE: usize = size_of::<Option<PreparedNativeGemm>>()
+    + size_of::<PreparedNativeGemm>()
+    + size_of::<GemmExecutionProfileV2>()
+    + size_of::<Option<ActualGemmBackendV1>>()
+    + size_of::<[usize; 8]>();
+const GEMM_PROFILE_ACTIVE_ROLE: usize = NATIVE_GEMM_METADATA_ROLE_BYTES_V1
+    + GEMM_PROFILE_DISPATCH_ROLE
+    + core::fast::FAST_GEMM_STACK_ROLE_BYTES_V2;
+// Result conversion may hold both old and new representations, but not the
+// finished Paid, strategy, reservation or numeric kernel stack.
+const GEMM_PROFILE_FINISH_ROLE: usize = GEMM_PROFILE_DISPATCH_ROLE
+    + 3 * size_of::<PinnedF64V1<'static>>()
+    + size_of::<NativeGemmErrorV1>()
+    + size_of::<NativeGemmErrorV2>()
+    + size_of::<NativeGemmReceiptV1>()
+    + size_of::<NativeGemmReceiptV2>()
+    + size_of::<[usize; 32]>();
+pub const NATIVE_GEMM_METADATA_ROLE_BYTES_V2: usize =
+    if GEMM_PROFILE_ACTIVE_ROLE > GEMM_PROFILE_FINISH_ROLE {
+        GEMM_PROFILE_ACTIVE_ROLE
+    } else {
+        GEMM_PROFILE_FINISH_ROLE
+    };
+const _: () = assert!(NATIVE_GEMM_METADATA_ROLE_BYTES_V2 <= SHELL_BYTES as usize);
 
 #[cfg(test)]
 #[path = "gemm_resource_r.rs"]

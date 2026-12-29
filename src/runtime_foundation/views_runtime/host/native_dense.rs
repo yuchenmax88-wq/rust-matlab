@@ -5,8 +5,9 @@
 #![allow(clippy::result_large_err)] // exact allocation-free native errors
 use super::*;
 use crate::resource_context_v1::ledger_v1::{
-    F64AllocationReceiptV1, F64ErrorV1, JobBudgetV1, NativeGemmErrorV1, NativeGemmReceiptV1,
-    PinnedF64V1, ResourceLedgerErrorV1, ResourceOwnerIdV1, TrackedF64V1,
+    ActualGemmBackendV1, F64AllocationReceiptV1, F64ErrorV1, GemmExecutionProfileV2, JobBudgetV1,
+    NativeGemmErrorV1, NativeGemmErrorV2, NativeGemmReceiptV1, NativeGemmReceiptV2, PinnedF64V1,
+    PreparedNativeGemm, ResourceLedgerErrorV1, ResourceOwnerIdV1, TrackedF64V1,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +27,22 @@ pub enum NativeDenseGemmErrorV1 {
     Dense(NativeDenseErrorV1),
     Gemm(NativeGemmErrorV1),
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeDenseGemmErrorV2 {
+    Dense {
+        error: NativeDenseErrorV1,
+        requested: GemmExecutionProfileV2,
+        actual: Option<ActualGemmBackendV1>,
+    },
+    Gemm(NativeGemmErrorV2),
+}
+impl fmt::Display for NativeDenseGemmErrorV2 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "native dense profiled GEMM: {self:?}")
+    }
+}
+impl std::error::Error for NativeDenseGemmErrorV2 {}
 impl From<NativeDenseErrorV1> for NativeDenseGemmErrorV1 {
     fn from(e: NativeDenseErrorV1) -> Self {
         Self::Dense(e)
@@ -237,6 +254,25 @@ impl NativeDenseHandleV1 {
         let right = rhs.pin(job, cancel)?;
         left.gemm(&right, job, cancel)
     }
+    pub fn gemm_profiled(
+        &self,
+        rhs: &Self,
+        job: &JobBudgetV1,
+        requested: GemmExecutionProfileV2,
+        cancel: &AtomicBool,
+    ) -> std::result::Result<(Self, NativeGemmReceiptV2), NativeDenseGemmErrorV2> {
+        let prepared = job
+            .prepare_gemm_profiled(requested, cancel)
+            .map_err(NativeDenseGemmErrorV2::Gemm)?;
+        let dense = |error| NativeDenseGemmErrorV2::Dense {
+            error,
+            requested,
+            actual: Some(prepared.actual()),
+        };
+        let left = self.pin(job, cancel).map_err(dense)?;
+        let right = rhs.pin(job, cancel).map_err(dense)?;
+        left.gemm_prepared(&right, job, prepared, cancel)
+    }
 }
 impl PinnedNativeDenseV1<'_> {
     pub fn gemm(
@@ -260,6 +296,49 @@ impl PinnedNativeDenseV1<'_> {
             .map_err(NativeDenseGemmErrorV1::Gemm)?;
         // Exact shape proven before transactional output publication. No
         // fallible scan, second allocation, or cancellation after commit.
+        Ok((
+            NativeDenseHandleV1(Dense::from_proven_tracked_f64(shape, output.share())),
+            receipt,
+        ))
+    }
+    pub fn gemm_profiled(
+        &self,
+        rhs: &Self,
+        job: &JobBudgetV1,
+        requested: GemmExecutionProfileV2,
+        cancel: &AtomicBool,
+    ) -> std::result::Result<(NativeDenseHandleV1, NativeGemmReceiptV2), NativeDenseGemmErrorV2>
+    {
+        let prepared = job
+            .prepare_gemm_profiled(requested, cancel)
+            .map_err(NativeDenseGemmErrorV2::Gemm)?;
+        self.gemm_prepared(rhs, job, prepared, cancel)
+    }
+    fn gemm_prepared(
+        &self,
+        rhs: &Self,
+        job: &JobBudgetV1,
+        prepared: PreparedNativeGemm,
+        cancel: &AtomicBool,
+    ) -> std::result::Result<(NativeDenseHandleV1, NativeGemmReceiptV2), NativeDenseGemmErrorV2>
+    {
+        let dense = |error| NativeDenseGemmErrorV2::Dense {
+            error,
+            requested: prepared.requested(),
+            actual: Some(prepared.actual()),
+        };
+        let left_axes = shape_axes(self.shape);
+        let right_axes = shape_axes(rhs.shape);
+        let axes = [left_axes[0], right_axes[1]];
+        let count = u128::from(axes[0]) * u128::from(axes[1]);
+        let cap = (isize::MAX as u128 / 8).min(u64::MAX as u128 / 8);
+        if count > cap {
+            return Err(dense(NativeDenseErrorV1::Extent { need: count, cap }));
+        }
+        let shape = checked_shape(axes, count as u64, (8 * count) as u64).map_err(dense)?;
+        let (output, receipt) = job
+            .gemm_f64_prepared(&self.pin, left_axes, &rhs.pin, right_axes, prepared, cancel)
+            .map_err(NativeDenseGemmErrorV2::Gemm)?;
         Ok((
             NativeDenseHandleV1(Dense::from_proven_tracked_f64(shape, output.share())),
             receipt,
@@ -334,6 +413,22 @@ pub const NATIVE_DENSE_GEMM_METADATA_ROLE_BYTES_V1: usize =
         + std::mem::size_of::<[usize; 16]>();
 const _: () = assert!(
     NATIVE_DENSE_GEMM_METADATA_ROLE_BYTES_V1
+        <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2 as usize
+);
+
+// The profiled host path constructs V2 wrappers directly rather than V1
+// wrappers, while retaining both genuine source guards and the dispatch token.
+pub const NATIVE_DENSE_GEMM_METADATA_ROLE_BYTES_V2: usize =
+    crate::resource_context_v1::ledger_v1::NATIVE_GEMM_METADATA_ROLE_BYTES_V2
+        + 2 * size_of::<NativeDenseHandleV1>()
+        + 2 * size_of::<PinnedNativeDenseV1<'static>>()
+        + size_of::<Shape>()
+        + size_of::<PreparedNativeGemm>()
+        + size_of::<NativeGemmReceiptV2>()
+        + size_of::<NativeDenseGemmErrorV2>()
+        + size_of::<[usize; 16]>();
+const _: () = assert!(
+    NATIVE_DENSE_GEMM_METADATA_ROLE_BYTES_V2
         <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2 as usize
 );
 

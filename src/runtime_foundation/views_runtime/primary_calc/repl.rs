@@ -1,5 +1,7 @@
 //! Stateful primary typed calculation. Shallow immutable binding staging
 //! only; the same primary compiler, verified execution and response writer.
+// Keep the shared bounded diagnostic inline, including on allocation refusal.
+#![allow(clippy::result_large_err)]
 use super::*;
 
 const RESPONSE_MAX: usize = 2 * 1024 * 1024;

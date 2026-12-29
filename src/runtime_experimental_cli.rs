@@ -1,4 +1,6 @@
 //! Feature-only CLI shell; no parser, conversion, or execution fallback here.
+// The bounded diagnostic remains inline on resource and option refusals.
+#![allow(clippy::result_large_err)]
 use ruat::runtime_experimental::{Diagnostic, run_branch_json, run_cow_json, run_ordinary_json};
 use std::{
     ffi::OsString,
@@ -221,6 +223,74 @@ pub(super) fn execute(args: &[OsString]) -> u8 {
     status
 }
 
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(super) fn gemm_options(
+    args: &[OsString],
+) -> Result<
+    (
+        ruat::runtime_experimental::GemmExecutionProfileV2,
+        Vec<OsString>,
+    ),
+    ruat::runtime_experimental::CalcDiagnostic,
+> {
+    use ruat::runtime_experimental::{
+        CalcDiagnostic, FastGemmBackendV1 as Backend, GemmExecutionProfileV2 as Profile,
+    };
+    let invalid = || CalcDiagnostic::new("R_NATIVE_GEMM_PROFILE", "options");
+    let mut profile = None;
+    let mut backend = None;
+    let mut remaining = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--gemm-profile" || args[i] == "--gemm-backend" {
+            let value = args
+                .get(i + 1)
+                .and_then(|v| v.to_str())
+                .ok_or_else(invalid)?;
+            if args[i] == "--gemm-profile" {
+                if profile.replace(value).is_some() {
+                    return Err(invalid());
+                }
+            } else if backend.replace(value).is_some() {
+                return Err(invalid());
+            }
+            i += 2;
+        } else {
+            remaining.push(args[i].clone());
+            if let Some(value) = args.get(i + 1) {
+                // A missing preceding ordinary flag value followed by a
+                // profile flag must not swallow the profile option.
+                if value == "--gemm-profile" || value == "--gemm-backend" {
+                    return Err(invalid());
+                }
+                remaining.push(value.clone());
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+    }
+    let selected = match (profile, backend) {
+        (None, None) | (Some("ordinary-f64-v1"), None) => Profile::OrdinaryF64V1,
+        (Some("ordinary-fast-fma-v1"), Some("scalar-fma")) => Profile::OrdinaryFastFmaV1 {
+            backend: Backend::ScalarFma,
+        },
+        (Some("ordinary-fast-fma-v1"), Some("x86-v3-fma")) => Profile::OrdinaryFastFmaV1 {
+            backend: Backend::X86V3Fma,
+        },
+        _ => return Err(invalid()),
+    };
+    if selected != Profile::OrdinaryF64V1
+        && remaining
+            .chunks(2)
+            .any(|p| p.first().is_some_and(|x| x == "--input"))
+    {
+        return Err(invalid());
+    }
+    ruat::runtime_experimental::validate_gemm_profile(selected)?;
+    Ok((selected, remaining))
+}
+
 /// Primary product route. Options name the new typed contract; old positional
 /// export/CSV syntax is intentionally rejected rather than sent to Workspace.
 pub(super) fn calc_execute(args: &[OsString]) -> u8 {
@@ -236,6 +306,20 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
         }
         s.parse().map_err(|_| usage())
     };
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    let (profile, filtered) = match args.split_first() {
+        Some((path, tail)) => match gemm_options(tail) {
+            Ok((p, rest)) => {
+                let mut filtered = vec![path.clone()];
+                filtered.extend(rest);
+                (p, filtered)
+            }
+            Err(e) => return emit_calc(Err(e)),
+        },
+        None => return emit_calc(Err(usage())),
+    };
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    let args = filtered.as_slice();
     let run = || {
         let (path, tail) = args.split_first().ok_or_else(usage)?;
         let mut result = None;
@@ -313,7 +397,7 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
                     .iter()
                     .map(|(name, path)| (name.as_str(), path.as_path()))
                     .collect::<Vec<_>>();
-                return ruat::runtime_experimental::calc_native_inputs_with_format_and_metadata_json(
+                return ruat::runtime_experimental::calc_native_inputs_profiled_json(
                     &text,
                     result,
                     &named,
@@ -324,7 +408,11 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
                         ruat::runtime_experimental::NativeOutputFormatV1::NvDense1
                     },
                     limits,
-                    metadata.unwrap_or(ruat::resource_context_v1::ledger_v1::NATIVE_PROGRAM_DEFAULT_METADATA_BYTES),
+                    metadata.unwrap_or(
+                        ruat::resource_context_v1::ledger_v1::NATIVE_PROGRAM_DEFAULT_METADATA_BYTES,
+                    ),
+                    ruat::runtime_experimental::NativePresentationLimitsV1::CLI,
+                    profile,
                     &cancel,
                 );
             }
@@ -356,6 +444,9 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
             &AtomicBool::new(false),
         )
     };
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    return emit_calc(run().map_err(|e| e.with_gemm_request(profile, 0)));
+    #[cfg(not(feature = "runtime-scalable-value-experimental"))]
     emit_calc(run())
 }
 pub(super) fn emit_calc(result: Result<String, ruat::runtime_experimental::CalcDiagnostic>) -> u8 {
@@ -442,11 +533,17 @@ pub(super) fn repl_execute(args: &[OsString]) -> u8 {
     {
         let explicit = args.first().is_some_and(|f| f == "--native-session");
         let args = if explicit { &args[1..] } else { args };
-        let mut session = match native_repl_session(args, explicit, &cancel) {
+        let (profile, args) = match gemm_options(args) {
+            Ok(v) => v,
+            Err(e) => return emit_calc(Err(e)),
+        };
+        let mut session = match native_repl_session(&args, explicit, profile, &cancel)
+            .map_err(|e| e.with_gemm_request(profile, 0))
+        {
             Ok(s) => s,
             Err(e) => return emit_calc(Err(e)),
         };
-        repl_loop(|source, cancel| session.submit(source, cancel), &cancel)
+        repl_loop(&mut session, &cancel)
     }
     #[cfg(not(feature = "runtime-scalable-value-experimental"))]
     {
@@ -459,19 +556,15 @@ pub(super) fn repl_execute(args: &[OsString]) -> u8 {
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 fn repl_loop(
-    mut submit: impl FnMut(
-        &str,
-        &AtomicBool,
-    ) -> Result<
-        ruat::runtime_experimental::TypedReplReply,
-        ruat::runtime_experimental::CalcDiagnostic,
-    >,
+    session: &mut ruat::runtime_experimental::NativeReplSession,
     cancel: &AtomicBool,
 ) -> u8 {
     use ruat::runtime_experimental::{CalcDiagnostic, TypedReplReply};
     let mut line = Vec::new();
     if line.try_reserve_exact(MAX_SOURCE + 1).is_err() {
-        return emit_calc(Err(CalcDiagnostic::new("R_REPL_IO", "repl")));
+        return emit_calc(Err(
+            session.decorate_frame_error(CalcDiagnostic::new("R_REPL_IO", "repl"))
+        ));
     }
     let mut input = io::stdin().lock();
     let mut out = io::stdout().lock();
@@ -480,12 +573,16 @@ fn repl_loop(
             Ok(ReplFrame::Eof) => return 0,
             Ok(ReplFrame::Oversized) => Err(CalcDiagnostic::new("R_SOURCE", "compile")),
             Ok(ReplFrame::Line) => match std::str::from_utf8(&line) {
-                Ok(source) => submit(source, cancel),
+                Ok(source) => session.submit(source, cancel),
                 Err(_) => Err(CalcDiagnostic::new("R_SOURCE", "compile")),
             },
             Err(_) => {
-                let _ =
-                    write_repl_record(&mut out, &CalcDiagnostic::new("R_REPL_IO", "repl").json());
+                let _ = write_repl_record(
+                    &mut out,
+                    &session
+                        .decorate_frame_error(CalcDiagnostic::new("R_REPL_IO", "repl"))
+                        .json(),
+                );
                 return 2;
             }
         };
@@ -493,7 +590,7 @@ fn repl_loop(
             Ok(TypedReplReply::Ignore) => continue,
             Ok(TypedReplReply::Quit) => return 0,
             Ok(TypedReplReply::Record(s)) => s,
-            Err(e) => e.json(),
+            Err(e) => session.decorate_frame_error(e).json(),
         };
         if write_repl_record(&mut out, &record).is_err() {
             return 2;
@@ -505,6 +602,7 @@ fn repl_loop(
 fn native_repl_session(
     args: &[OsString],
     explicit: bool,
+    profile: ruat::runtime_experimental::GemmExecutionProfileV2,
     cancel: &AtomicBool,
 ) -> Result<ruat::runtime_experimental::NativeReplSession, ruat::runtime_experimental::CalcDiagnostic>
 {
@@ -565,7 +663,7 @@ fn native_repl_session(
     {
         return Err(usage());
     }
-    NativeReplSession::new(
+    NativeReplSession::new_profiled(
         ResourceLimitsV1 {
             resident_bytes: b.unwrap_or(ruat::runtime_experimental::NATIVE_DEFAULT_RESIDENT_BYTES),
             work_credits: w.unwrap_or(ruat::runtime_experimental::NATIVE_DEFAULT_WORK_CREDITS),
@@ -577,6 +675,7 @@ fn native_repl_session(
         m.unwrap_or(ruat::resource_context_v1::ledger_v1::NATIVE_PROGRAM_DEFAULT_METADATA_BYTES),
         response.unwrap_or(2097152),
         &inputs,
+        profile,
         cancel,
     )
 }

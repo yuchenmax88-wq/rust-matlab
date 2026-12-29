@@ -1,0 +1,4 @@
+[source.crates-io]
+replace-with = "nv-vendored-sources"
+[source.nv-vendored-sources]
+directory = "vendor"

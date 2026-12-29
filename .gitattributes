@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.cmd text eol=crlf
 tests/v06_legacy_native_wide.csv -text !eol
+vendor/** -text !eol
+THIRD_PARTY_NOTICES/** -text !eol

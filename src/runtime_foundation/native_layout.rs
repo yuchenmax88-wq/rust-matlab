@@ -30,6 +30,7 @@ pub(super) enum NativeBindingPolicy {
 pub(super) struct NativeSignature {
     pub specs: Vec<NativeInputSpec>,
     pub binding: NativeBindingPolicy,
+    pub gemm_profile: GemmProfile,
 }
 fn addressable(n: u64) -> bool {
     u128::from(n) * 8
@@ -209,8 +210,11 @@ pub(super) fn infer(
         Op::GemmF64 {
             left,
             right,
-            profile: GemmProfile::OrdinaryF64V1,
+            profile,
         } => {
+            if *profile != sig.gemm_profile {
+                return Err(err("R_PLAN_PROFILE", s));
+            }
             let a = get(*left)?;
             let b = get(*right)?;
             require_canonical(a, s)?;

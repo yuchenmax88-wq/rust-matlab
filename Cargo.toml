@@ -23,8 +23,15 @@ runtime-sparse-llt-solve-experimental = ["runtime-sparse-llt-experimental"]
 runtime-resource-context-experimental = []
 runtime-scalable-value-experimental = ["runtime-resource-context-experimental", "runtime-sparse-llt-solve-experimental"]
 runtime-linux-resource-observation-experimental = ["runtime-resource-context-experimental"]
+native-gemm-pulp-experimental = ["runtime-scalable-value-experimental", "dep:ruat-gemm-pulp"]
 
 [dependencies]
+
+[target.x86_64-unknown-linux-gnu.dependencies]
+ruat-gemm-pulp = { path = "engine-backends/gemm-pulp", optional = true }
+
+[target.x86_64-pc-windows-gnu.dependencies]
+ruat-gemm-pulp = { path = "engine-backends/gemm-pulp", optional = true }
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -202,3 +209,8 @@ required-features = ["runtime-scalable-value-experimental"]
 [[test]]
 name = "native_dc_solve_large_v"
 required-features = ["runtime-scalable-value-experimental"]
+
+
+[[example]]
+name = "native_gemm_p2_core"
+required-features = ["native-gemm-pulp-experimental"]

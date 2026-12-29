@@ -666,6 +666,7 @@ struct CompileTree {
     live: Vec<bool>,
     defs: Vec<Option<Definition>>,
     functions: Vec<Option<FunctionPlan>>,
+    gemm_profile: GemmProfile,
 }
 #[cfg(test)]
 type FunctionCompileProbe = Box<dyn FnMut(usize, Span)>;
@@ -818,6 +819,7 @@ impl CompileTree {
                         inputs,
                         self.l,
                         NativeBindingPolicy::SessionMutable,
+                        self.gemm_profile,
                     )
                     .map_err(|f| from_failure(f, "compile"))?;
                     verify_compiler_witness(&plan).map_err(|f| from_failure(f, "compile"))?;
@@ -1376,9 +1378,11 @@ pub(in crate::runtime_foundation) struct StructuredProgram {
     frozen_inputs: bool,
     witness: [u8; 32],
     pub metadata: u64,
+    gemm_profile: GemmProfile,
 }
 impl StructuredProgram {
-    pub(in crate::runtime_foundation::views_runtime) fn compile(
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::runtime_foundation::views_runtime) fn compile_profiled(
         source: &str,
         inputs: Vec<(String, NativeInputSpec)>,
         l: Limits,
@@ -1386,6 +1390,7 @@ impl StructuredProgram {
         owners: &BTreeMap<String, OwnerSeed>,
         retired: u128,
         metadata_cap: u64,
+        gemm_profile: GemmProfile,
     ) -> O<Self> {
         let lexical = lexical_metadata(source, metadata_cap)?;
         let tokens = lex_mode(source, true).map_err(|f| from_failure(f, "compile"))?;
@@ -1428,6 +1433,7 @@ impl StructuredProgram {
                 live,
                 defs: defs.into_iter().map(Some).collect(),
                 functions,
+                gemm_profile,
             };
             let tree = c.block(ast, initial.clone(), true)?;
             (
@@ -1453,7 +1459,7 @@ impl StructuredProgram {
                 return Err(ctl_error("R_EMPTY_SOURCE", ROOT));
             }
             let origins: Vec<_> = ast.iter().map(|s| s.expr.span).collect();
-            let plan = compile_native_region(owned, digest, ast, inputs, l, binding)
+            let plan = compile_native_region(owned, digest, ast, inputs, l, binding, gemm_profile)
                 .map_err(|f| from_failure(f, "compile"))?;
             verify_compiler_witness(&plan).map_err(|f| from_failure(f, "compile"))?;
             let estimate = verify_signature_version(&plan, &plan.inputs, l, 10)
@@ -1570,6 +1576,7 @@ impl StructuredProgram {
             frozen_inputs: binding == NativeBindingPolicy::FreshInputsFrozen,
             witness: [0; 32],
             metadata,
+            gemm_profile,
         };
         if p.retained_metadata(source.len()) > metadata as u128 {
             return Err(metadata_refusal());
@@ -1773,6 +1780,7 @@ struct Run<'a> {
     ops: NativeOperationQuote,
     control: ControlReceipt,
     structured: bool,
+    audit: &'a mut GemmAudit,
 }
 impl Run<'_> {
     fn scope(&self) -> OwnerScope<'_> {
@@ -1991,16 +1999,21 @@ impl Run<'_> {
     ) -> O<()> {
         self.event(ControlPhase::BeforeRegion, span, None, None, None);
         self.alive()?;
-        let (regs, r) =
-            execute_native_registers(region, &self.stage, self.l, self.job, self.cancel).map_err(
-                |mut d| {
-                    d.kernels_started = d
-                        .kernels_started
-                        .checked_add(self.k)
-                        .expect("proved kernel bound");
-                    d
-                },
-            )?;
+        let (regs, r) = execute_native_registers(
+            region,
+            &self.stage,
+            self.l,
+            self.job,
+            self.cancel,
+            self.audit,
+        )
+        .map_err(|mut d| {
+            d.kernels_started = d
+                .kernels_started
+                .checked_add(self.k)
+                .expect("proved kernel bound");
+            d
+        })?;
         self.k = self.k.checked_add(r.kernels).expect("proved kernel bound");
         self.ops.scale_calls += ops.scale_calls;
         self.ops.gemm_calls += ops.gemm_calls;
@@ -2075,7 +2088,8 @@ impl<'a> CursorStack<'a> {
 }
 
 impl StructuredProgram {
-    pub(in crate::runtime_foundation::views_runtime) fn execute(
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::runtime_foundation::views_runtime) fn execute_profiled(
         &self,
         base: &Session,
         l: Limits,
@@ -2083,7 +2097,11 @@ impl StructuredProgram {
         job: &JobBudgetV1,
         cancel: &AtomicBool,
         work_bound: u128,
+        audit: &mut GemmAudit,
     ) -> O<ProgramExecution> {
+        if self.gemm_profile != audit.requested {
+            return Err(ctl_error("R_PLAN_PROFILE", ROOT));
+        }
         let mut r = Run {
             base,
             functions: &self.functions,
@@ -2105,6 +2123,7 @@ impl StructuredProgram {
                 ..Default::default()
             },
             structured: self.structured,
+            audit,
         };
         check_specs(&self.initial, &r.stage, ROOT, 0)?;
         self.root_owner
@@ -2424,6 +2443,9 @@ impl StructuredProgram {
         seal_u(&mut h, self.array as u128);
         seal_u(&mut h, self.frozen_inputs as u128);
         seal_u(&mut h, self.metadata as u128);
+        if self.gemm_profile != GemmProfile::OrdinaryF64V1 {
+            seal_u(&mut h, gemm_profile_tag(self.gemm_profile) as u128);
+        }
         // Root input set ordered and sealed; if frozen all original names
         // are frozen, otherwise none. Leaf native signature is separately sealed.
         seal_specs(&mut h, &self.initial);
@@ -2493,7 +2515,8 @@ pub(in crate::runtime_foundation::views_runtime) const NATIVE_PROGRAM_RUN_CALLER
         - std::mem::size_of::<NativeOperationQuote>()
         + std::mem::size_of::<StructuredProgram>()
         + std::mem::size_of::<Run<'static>>()
-        + std::mem::size_of::<CursorStack<'static>>();
+        + std::mem::size_of::<CursorStack<'static>>()
+        + std::mem::size_of::<GemmAudit>();
 
 // The actual lexical transition owns no active numeric VM/backend frame.
 // Price its additional simultaneously live fixed shells separately rather

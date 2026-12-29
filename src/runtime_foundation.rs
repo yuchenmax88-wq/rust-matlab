@@ -629,9 +629,26 @@ fn dense_desc(r: u64, c: u64, p: Policy, s: Span) -> R<Desc> {
     d.quote(p, s)?;
     Ok(d)
 }
+#[cfg(not(feature = "runtime-scalable-value-experimental"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GemmProfile {
     OrdinaryF64V1,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+type GemmProfile = crate::resource_context_v1::ledger_v1::GemmExecutionProfileV2;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+fn gemm_profile_tag(profile: GemmProfile) -> u8 {
+    use crate::resource_context_v1::ledger_v1::FastGemmBackendV1;
+    match profile {
+        GemmProfile::OrdinaryF64V1 => 1,
+        GemmProfile::OrdinaryFastFmaV1 {
+            backend: FastGemmBackendV1::ScalarFma,
+        } => 2,
+        GemmProfile::OrdinaryFastFmaV1 {
+            backend: FastGemmBackendV1::X86V3Fma,
+        } => 3,
+    }
 }
 
 const MAX_LITERAL_WORDS: u64 = 8192;
@@ -1125,6 +1142,8 @@ fn gemm_quote(a: Desc, b: Desc, p: Policy, s: Span) -> R<(Desc, ordinary::Ordina
             )?;
             (o, scratch, work, q.payload_bytes)
         }
+        #[cfg(feature="runtime-scalable-value-experimental")]
+        Op::GemmF64{profile:GemmProfile::OrdinaryFastFmaV1{..},..}=>return Err(err("R_PLAN_PROFILE",s)),
         Op::GemmF64 {
             left,
             right,
@@ -1261,7 +1280,7 @@ fn seal_step(state: &mut [u8; 32], tag: u8, index: u64, r: SealRecord) {
     head.uint(p.inputs.len() as u64);
     head.uint(p.inst.len() as u64);
     head.uint(p.binds.len() as u64);
-    #[cfg(feature="runtime-scalable-value-experimental")] if let Some(sig)=&p.native_signature{head.tag(match sig.binding{native_layout::NativeBindingPolicy::FreshInputsFrozen=>1,native_layout::NativeBindingPolicy::SessionMutable=>2});head.uint(sig.specs.len() as u64);}
+    #[cfg(feature="runtime-scalable-value-experimental")] if let Some(sig)=&p.native_signature{head.tag(match sig.binding{native_layout::NativeBindingPolicy::FreshInputsFrozen=>1,native_layout::NativeBindingPolicy::SessionMutable=>2});head.uint(sig.specs.len() as u64);if sig.gemm_profile!=GemmProfile::OrdinaryF64V1{head.tag(gemm_profile_tag(sig.gemm_profile));}}
     seal_step(&mut state, 0, 0, head);
     for (i, (name, d)) in p.inputs.iter().enumerate() {
         let mut r = SealRecord::new();
@@ -1346,9 +1365,10 @@ fn seal_step(state: &mut [u8; 32], tag: u8, index: u64, r: SealRecord) {
                 r.tag(8);
                 r.uint(*left as u64);
                 r.uint(*right as u64);
-                r.tag(match profile {
-                    GemmProfile::OrdinaryF64V1 => 1,
-                });
+                #[cfg(feature="runtime-scalable-value-experimental")]
+                r.tag(gemm_profile_tag(*profile));
+                #[cfg(not(feature="runtime-scalable-value-experimental"))]
+                r.tag(match profile { GemmProfile::OrdinaryF64V1=>1 });
             }
         }
         seal_step(&mut state, 2, i as u64, r);
@@ -1386,6 +1406,7 @@ impl Compiler {
         }
         #[cfg(feature = "runtime-mixed-csc-experimental")] if self.plan.version == 8 { csc_static_op(&op, &self.plan.inst, &self.plan.inputs, s)?; } #[cfg(feature="runtime-mixed-array-experimental")] if self.plan.version==9{array_static::check_op(&op,&self.plan.inst,&self.plan.inputs,self.p,s)?;} #[cfg(feature="runtime-scalable-value-experimental")]
         if let Some(sig)=&self.plan.native_signature{
+            let op=match op{Op::GemmF64{left,right,..}=>Op::GemmF64{left,right,profile:sig.gemm_profile},other=>other};
             let (desc,layout)=native_layout::infer(&op,&self.plan.inst,sig,s)?;
             let i=self.plan.inst.len();
             self.plan.inst.push(Inst{op,desc,span:s,native_layout:Some(layout)});
@@ -1654,7 +1675,7 @@ fn compile_signature(source: &str, inputs: Vec<(String, Desc)>, l: Limits) -> R<
     #[cfg(feature="runtime-scalable-value-experimental")]
     if version==10{
         let specs=inputs.iter().map(|(_,d)|Ok(native_layout::NativeInputSpec{desc:*d,layout:native_layout::from_shape(d.shape,ROOT)?})).collect::<R<Vec<_>>>()?;
-        return compile_ast_signature(source,ast,inputs,l,version,Some(native_layout::NativeSignature{specs,binding:native_layout::NativeBindingPolicy::FreshInputsFrozen}));
+        return compile_ast_signature(source,ast,inputs,l,version,Some(native_layout::NativeSignature{specs,binding:native_layout::NativeBindingPolicy::FreshInputsFrozen,gemm_profile:GemmProfile::OrdinaryF64V1}));
     }
     compile_ast_version(source, ast, inputs, l, version)
 }
@@ -1666,6 +1687,7 @@ fn compile_native_region(
     inputs: Vec<(String, native_layout::NativeInputSpec)>,
     l: Limits,
     binding: native_layout::NativeBindingPolicy,
+    gemm_profile: GemmProfile,
 ) -> R<Plan> {
     if inputs.len() > 128 {
         return Err(err("R_BINDINGS", ROOT));
@@ -1681,7 +1703,11 @@ fn compile_native_region(
         names,
         l,
         10,
-        Some(native_layout::NativeSignature { specs, binding }),
+        Some(native_layout::NativeSignature {
+            specs,
+            binding,
+            gemm_profile,
+        }),
     )
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
@@ -2246,7 +2272,9 @@ struct Receipt {
                         })?)
                     }
                     #[cfg(feature="runtime-scalable-value-experimental")]
-                    Op::GemmF64{left,right,profile:GemmProfile::OrdinaryF64V1} if plan.version==10=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.gemm(&regs[*left],&regs[*right],s,receipt.kernels)?,
+                    Op::GemmF64{left,right,profile} if plan.version==10=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.gemm_profiled(*profile,&regs[*left],&regs[*right],s,receipt.kernels)?,
+                    #[cfg(feature="runtime-scalable-value-experimental")]
+                    Op::GemmF64{profile:GemmProfile::OrdinaryFastFmaV1{..},..}=>return Err(err("R_PLAN_PROFILE",s)),
                     Op::GemmF64 {
                         left,
                         right,
@@ -2873,6 +2901,8 @@ mod array_static;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub(crate) use views_runtime::native_calc::run as run_native_calc;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) use views_runtime::native_calc::run_named_profiled as run_native_named_profiled_calc;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub(crate) use views_runtime::native_calc::run_file as run_native_file_calc;

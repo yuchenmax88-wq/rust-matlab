@@ -117,6 +117,8 @@ fn execute(
         1,
         0,
         flag,
+        GemmExecutionProfileV2::OrdinaryF64V1,
+        0,
     )
 }
 #[test]

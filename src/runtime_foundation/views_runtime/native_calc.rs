@@ -3,7 +3,8 @@
 #![allow(clippy::result_large_err)]
 use super::*;
 use crate::resource_context_v1::ledger_v1::{
-    F64ErrorV1, FileF64Error, GemmCorePhaseV1, GemmCoreRejectV1, JobBudgetV1, LedgerSlotsV1,
+    ActualGemmBackendV1, F64ErrorV1, FastGemmBackendV1, FileF64Error, GemmCorePhaseV1,
+    GemmCoreRejectV1, GemmExecutionProfileV2, JobBudgetV1, LedgerSlotsV1,
     NATIVE_PROGRAM_DEFAULT_METADATA_BYTES, NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3,
     NativeArrayMaterializeKindV1, NativeGemmErrorKindV1, ResourceLedgerCodeV1,
     ResourceLedgerDimensionV1, ResourceLedgerErrorV1, create_native_program_context_v1,
@@ -18,7 +19,9 @@ use crate::runtime_foundation::{
     native_layout::{self, NativeBindingPolicy, NativeInputSpec},
 };
 use host::native_array_v1::{NativeArrayErrorV1, NativeArrayHandleV1};
-use host::native_dense_v1::{NativeDenseErrorV1, NativeDenseGemmErrorV1, NativeDenseHandleV1};
+use host::native_dense_v1::{
+    NativeDenseErrorV1, NativeDenseGemmErrorV1, NativeDenseGemmErrorV2, NativeDenseHandleV1,
+};
 use std::{fmt::Write, fs::File, io::Read, path::Path};
 type O<T> = Result<T, CalcDiagnostic>;
 fn diag(code: &'static str, stage: &'static str, k: usize) -> CalcDiagnostic {
@@ -69,10 +72,95 @@ fn ledger(e: ResourceLedgerErrorV1, stage: &'static str, k: usize) -> CalcDiagno
 }
 mod carrier;
 mod native_program;
+const FAST_HEADER_BOUND: usize = 256;
+fn fast_extra(profile: GemmExecutionProfileV2) -> usize {
+    if matches!(profile, GemmExecutionProfileV2::OrdinaryFastFmaV1 { .. }) {
+        FAST_HEADER_BOUND
+    } else {
+        0
+    }
+}
+fn write_header(
+    out: &mut impl Write,
+    profile: GemmExecutionProfileV2,
+    committed: u128,
+    plan: &str,
+) -> std::fmt::Result {
+    match profile {
+        GemmExecutionProfileV2::OrdinaryF64V1 => write!(
+            out,
+            r#"{{"schema":3,"status":"computed","scope":"typed-calc-v1","profile":"ordinary-f64-v1","plan":"{plan}","layout":"column-major","source_sha256":""#
+        ),
+        GemmExecutionProfileV2::OrdinaryFastFmaV1 { backend } => {
+            write!(
+                out,
+                r#"{{"schema":4,"status":"computed","scope":"typed-calc-v1","profile":"ordinary-fast-fma-v1","requested_backend":"{}","actual_backend":"#,
+                backend.label()
+            )?;
+            if committed == 0 {
+                out.write_str("null")?;
+            } else {
+                write!(out, "\"{}\"", backend.label())?;
+            }
+            write!(
+                out,
+                r#","gemm_completed_calls":{committed},"plan":"{plan}","layout":"column-major","source_sha256":""#
+            )
+        }
+    }
+}
+impl GemmAudit {
+    fn diagnostic(&self, mut d: CalcDiagnostic, committed: u128) -> CalcDiagnostic {
+        if d.fast.is_none()
+            && let GemmExecutionProfileV2::OrdinaryFastFmaV1 { backend } = self.requested
+        {
+            d.fast = Some(crate::runtime_experimental::FastDiagnostic {
+                requested: backend,
+                actual: self.attempted,
+                committed,
+                paid: self.paid_work,
+                unavailable: None,
+            });
+        }
+        d
+    }
+}
+
+/// One bounded transaction audit. Successful staged counts are separate
+/// from the failing operation's actual authorized prefix. The ledger owns
+/// aggregate spent work; caller commits success count only after publication.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GemmAudit {
+    pub(super) requested: GemmExecutionProfileV2,
+    pub(super) attempted: Option<ActualGemmBackendV1>,
+    pub(super) completed: u128,
+    pub(super) paid_work: u128,
+}
+impl GemmAudit {
+    pub(super) fn new(requested: GemmExecutionProfileV2) -> Self {
+        Self {
+            requested,
+            attempted: None,
+            completed: 0,
+            paid_work: 0,
+        }
+    }
+    fn succeeded(&mut self, actual: ActualGemmBackendV1) {
+        self.attempted = Some(actual);
+        self.paid_work = 0;
+        self.completed = self.completed.checked_add(1).expect("proved kernel count");
+    }
+
+    fn failed(&mut self, actual: Option<ActualGemmBackendV1>, authorized: u128) {
+        self.attempted = actual;
+        self.paid_work = authorized;
+    }
+}
 pub(in crate::runtime_foundation) struct NativeExecution<'a> {
     job: &'a JobBudgetV1,
     cancel: &'a AtomicBool,
     failure: Option<CalcDiagnostic>,
+    audit: &'a mut GemmAudit,
 }
 impl NativeExecution<'_> {
     pub(in crate::runtime_foundation) fn literal(
@@ -385,6 +473,100 @@ impl NativeExecution<'_> {
             f
         })
     }
+    pub(in crate::runtime_foundation) fn gemm_profiled(
+        &mut self,
+        profile: GemmExecutionProfileV2,
+        left: &Value,
+        right: &Value,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        if profile != self.audit.requested {
+            self.audit.failed(None, 0);
+            return Err(err("R_PLAN_PROFILE", s));
+        }
+        if profile == GemmExecutionProfileV2::OrdinaryF64V1 {
+            return self.gemm(left, right, s, k);
+        }
+        let expected = match profile {
+            GemmExecutionProfileV2::OrdinaryFastFmaV1 {
+                backend: FastGemmBackendV1::ScalarFma,
+            } => ActualGemmBackendV1::ScalarFma,
+            GemmExecutionProfileV2::OrdinaryFastFmaV1 {
+                backend: FastGemmBackendV1::X86V3Fma,
+            } => ActualGemmBackendV1::X86V3Fma,
+            GemmExecutionProfileV2::OrdinaryF64V1 => unreachable!(),
+        };
+        let dense = |error| NativeDenseGemmErrorV2::Dense {
+            error,
+            requested: profile,
+            actual: None,
+        };
+        let result = (|| {
+            let a = NativeDenseHandleV1::from_value(left).map_err(dense)?;
+            let b = NativeDenseHandleV1::from_value(right).map_err(dense)?;
+            a.gemm_profiled(&b, self.job, profile, self.cancel)
+        })();
+        match result {
+            Ok((v, r)) => {
+                if r.actual != expected || r.requested != profile {
+                    self.audit.failed(Some(r.actual), r.work.authorized);
+                    return Err(err("R_PLAN_PROFILE", s));
+                }
+                self.audit.succeeded(r.actual);
+                Ok(v.into_value())
+            }
+            Err(e) => {
+                let mut d = match e {
+                    NativeDenseGemmErrorV2::Dense { error, actual, .. } => {
+                        self.audit.failed(actual, 0);
+                        match error {
+                            NativeDenseErrorV1::Ledger(e) => ledger(e, "execute", k),
+                            _ => diag("R_NATIVE_RESOURCE", "execute", k),
+                        }
+                    }
+                    NativeDenseGemmErrorV2::Gemm(e) => {
+                        self.audit.failed(e.actual, e.work.authorized);
+                        match e.kind {
+                            NativeGemmErrorKindV1::Ledger(e) => ledger(e, "execute", k),
+                            NativeGemmErrorKindV1::Kernel(GemmCoreRejectV1::NonFinite {
+                                phase,
+                                offset,
+                                raw_word,
+                                ..
+                            }) => CalcDiagnostic {
+                                element_index: Some(offset as u64),
+                                raw_bits: Some(raw_word),
+                                ..diag(
+                                    if phase == GemmCorePhaseV1::Finalize {
+                                        "R_NATIVE_GEMM_NONFINITE_OUTPUT"
+                                    } else {
+                                        "R_NATIVE_GEMM_NONFINITE_INPUT"
+                                    },
+                                    "execute",
+                                    k,
+                                )
+                            },
+                            NativeGemmErrorKindV1::Shape => diag("R4_GEMM_SHAPE", "execute", k),
+                            NativeGemmErrorKindV1::BackendUnavailable(_) => {
+                                diag("R_NATIVE_GEMM_BACKEND_UNAVAILABLE", "execute", k)
+                            }
+                            _ => diag("R_NATIVE_RESOURCE", "execute", k),
+                        }
+                    }
+                };
+                d.start = s.start;
+                d.end = s.end;
+                let f = Failure {
+                    kind: d.code,
+                    span: s,
+                    kernels_started: k,
+                };
+                self.failure = Some(d);
+                Err(f)
+            }
+        }
+    }
     pub(in crate::runtime_foundation) fn gemm(
         &mut self,
         left: &Value,
@@ -690,6 +872,61 @@ pub(crate) fn run_named_presented(
     presentation: NativePresentationLimitsV1,
     cancel: &AtomicBool,
 ) -> O<String> {
+    run_named_profiled(
+        source,
+        result,
+        inputs,
+        output,
+        format,
+        limits,
+        metadata_limit,
+        presentation,
+        GemmExecutionProfileV2::OrdinaryF64V1,
+        cancel,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_named_profiled(
+    source: &str,
+    result: Option<&str>,
+    inputs: &[(&str, &Path)],
+    output: Option<&Path>,
+    format: NativeOutputFormatV1,
+    limits: ResourceLimitsV1,
+    metadata_limit: u64,
+    presentation: NativePresentationLimitsV1,
+    profile: GemmExecutionProfileV2,
+    cancel: &AtomicBool,
+) -> O<String> {
+    crate::runtime_experimental::validate_gemm_profile(profile)?;
+    let mut audit = GemmAudit::new(profile);
+    run_named_inner(
+        source,
+        result,
+        inputs,
+        output,
+        format,
+        limits,
+        metadata_limit,
+        presentation,
+        cancel,
+        &mut audit,
+    )
+    .map_err(|d| audit.diagnostic(d, 0))
+}
+#[allow(clippy::too_many_arguments)]
+fn run_named_inner(
+    source: &str,
+    result: Option<&str>,
+    inputs: &[(&str, &Path)],
+    output: Option<&Path>,
+    format: NativeOutputFormatV1,
+    limits: ResourceLimitsV1,
+    metadata_limit: u64,
+    presentation: NativePresentationLimitsV1,
+    cancel: &AtomicBool,
+    audit: &mut GemmAudit,
+) -> O<String> {
     cancel_check(cancel, 0)?;
     if limits.workers != 1
         || output.is_none() && (limits.disk_bytes != 0 || format == NativeOutputFormatV1::NvArray1)
@@ -719,7 +956,7 @@ pub(crate) fn run_named_presented(
             )
         })
         .collect();
-    let program = native_program::NativeProgram::compile(
+    let program = native_program::NativeProgram::compile_profiled(
         source,
         signature,
         l,
@@ -729,6 +966,7 @@ pub(crate) fn run_named_presented(
         metadata_limit
             .checked_sub(NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3)
             .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?,
+        audit.requested,
     )?;
     drop(seeds);
     program.verify_witness()?;
@@ -768,7 +1006,8 @@ pub(crate) fn run_named_presented(
         .transpose()?;
     let overflow = || diag("R_NATIVE_RESOURCE", "admission", 0);
     let add = |a: u128, b: u128| a.checked_add(b).ok_or_else(overflow);
-    let mut bound = 512u128 + if program.structured { 1024 } else { 0 };
+    let mut bound =
+        512u128 + (if program.structured { 1024 } else { 0 }) + fast_extra(audit.requested) as u128;
     let mut presented = 0u128;
     let mut presentation_credits = 0u128;
     if file_bytes.is_none() {
@@ -858,7 +1097,7 @@ pub(crate) fn run_named_presented(
         &job,
         cancel,
     )?;
-    let executed = program.execute(&base, l, &context, &job, cancel, work)?;
+    let executed = program.execute_profiled(&base, l, &context, &job, cancel, work, audit)?;
     let (stage, k, ops, control) = (
         executed.stage,
         executed.kernels,
@@ -883,13 +1122,15 @@ pub(crate) fn run_named_presented(
             input_owners,
             k,
             cancel,
+            audit.requested,
+            audit.completed,
         );
     }
     let refusal = || diag("R5_RESPONSE_RESOURCE", "serialize", k);
     cancel_check(cancel, k)?;
     let mut out = public_api::BoundedJson::new(bound as usize, k).map_err(|_| refusal())?;
     let writer = |_: std::fmt::Error| refusal();
-    write!(&mut out,r#"{{"schema":3,"status":"computed","scope":"typed-calc-v1","profile":"ordinary-f64-v1","plan":"{plan_name}","layout":"column-major","source_sha256":""#).map_err(writer)?;
+    write_header(&mut out, audit.requested, audit.completed, plan_name).map_err(writer)?;
     for b in program.digest {
         write!(&mut out, "{b:02x}").map_err(writer)?;
     }
@@ -1061,6 +1302,11 @@ const _: () = assert!(
         <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );
 const _: () = assert!(
+    native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE
+        + host::native_dense_v1::NATIVE_DENSE_GEMM_METADATA_ROLE_BYTES_V2
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
+);
+const _: () = assert!(
     native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE + native_program::NATIVE_PROGRAM_CALL_EXTRA_ROLE
         <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );
@@ -1157,4 +1403,29 @@ fn native_index_assign_static_role() {
             + host::native_array_v1::NATIVE_INDEX_ASSIGN_HOST_ROLE,
         NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3
     );
+}
+
+#[cfg(test)]
+#[test]
+fn fast_gemm_audit_reports_failing_operation_not_transaction_sum() {
+    let profile = GemmExecutionProfileV2::OrdinaryFastFmaV1 {
+        backend: FastGemmBackendV1::ScalarFma,
+    };
+    let mut audit = GemmAudit::new(profile);
+    audit.succeeded(ActualGemmBackendV1::ScalarFma);
+    assert_eq!(audit.completed, 1);
+    assert_eq!(audit.paid_work, 0);
+    audit.failed(Some(ActualGemmBackendV1::ScalarFma), 6);
+    let d = audit.diagnostic(diag("R_NATIVE_WORK_LIMIT", "execute", 2), 4);
+    let f = d.fast.expect("fast diagnostic");
+    assert_eq!(f.committed, 4);
+    assert_eq!(f.paid, 6);
+    assert_eq!(f.actual, Some(ActualGemmBackendV1::ScalarFma));
+    assert_eq!(audit.completed, 1); // staged only, not committed
+    audit.failed(None, 0);
+    let f = audit
+        .diagnostic(diag("R_NATIVE_RESOURCE", "execute", 2), 4)
+        .fast
+        .unwrap();
+    assert_eq!((f.committed, f.paid, f.actual), (4, 0, None));
 }

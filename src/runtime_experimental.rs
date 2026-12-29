@@ -1,6 +1,9 @@
 //! Shared typed calculation runtime and explicit engineering-plan adapters.
 //! Primary calc is ordinary finite F64; no legacy Workspace fallback.
 //! Only the explicitly supplied native sparse carrier is read by calc.
+// Fixed, bounded diagnostic metadata stays inline so error reporting never
+// creates an unaccounted allocation on a resource-admission failure.
+#![allow(clippy::result_large_err)]
 use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +100,39 @@ pub fn run_branch_json(
 /// Immutable typed host binding and bounded two-case composition.
 pub use crate::runtime_foundation::host;
 
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use crate::resource_context_v1::ledger_v1::{
+    ActualGemmBackendV1, FastGemmBackendV1, GemmExecutionProfileV2, GemmUnavailableReasonV1,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FastDiagnostic {
+    pub(crate) requested: FastGemmBackendV1,
+    pub(crate) actual: Option<ActualGemmBackendV1>,
+    pub(crate) committed: u128,
+    pub(crate) paid: u128,
+    pub(crate) unavailable: Option<GemmUnavailableReasonV1>,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub fn validate_gemm_profile(profile: GemmExecutionProfileV2) -> Result<(), CalcDiagnostic> {
+    use crate::matrix::f3_ordinary::core::fast::PreparedGemm;
+    PreparedGemm::prepare(profile)
+        .map(|_| ())
+        .map_err(|reason| {
+            let GemmExecutionProfileV2::OrdinaryFastFmaV1 { backend } = profile else {
+                unreachable!()
+            };
+            let mut d = CalcDiagnostic::new("R_NATIVE_GEMM_BACKEND_UNAVAILABLE", "options");
+            d.fast = Some(FastDiagnostic {
+                requested: backend,
+                actual: None,
+                committed: 0,
+                paid: 0,
+                unavailable: Some(reason),
+            });
+            d
+        })
+}
 /// Product calculation protocol: real typed VM diagnostics with byte spans.
 /// No paths, source text, old-parser fallbacks or partial result records.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +149,8 @@ pub struct CalcDiagnostic {
     // Compact mutually-exclusive output detail: zero means absent,
     // MAX means cleanup pending, other values are byte offset + 1.
     pub(crate) output_detail: u64,
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub(crate) fast: Option<FastDiagnostic>,
 }
 impl CalcDiagnostic {
     pub fn new(code: &'static str, stage: &'static str) -> Self {
@@ -127,6 +165,8 @@ impl CalcDiagnostic {
             element_index: None,
             raw_bits: None,
             output_detail: 0,
+            #[cfg(feature = "runtime-scalable-value-experimental")]
+            fast: None,
         }
     }
     #[cfg(feature = "runtime-scalable-value-experimental")]
@@ -152,9 +192,28 @@ impl CalcDiagnostic {
     pub fn temporary_cleanup_pending(&self) -> bool {
         self.output_detail == u64::MAX
     }
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub fn with_gemm_request(mut self, profile: GemmExecutionProfileV2, committed: u128) -> Self {
+        if self.fast.is_none()
+            && let GemmExecutionProfileV2::OrdinaryFastFmaV1 { backend } = profile
+        {
+            self.fast = Some(FastDiagnostic {
+                requested: backend,
+                actual: None,
+                committed,
+                paid: 0,
+                unavailable: None,
+            });
+        }
+        self
+    }
     pub fn json(&self) -> String {
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        let schema = if self.fast.is_some() { 4 } else { 3 };
+        #[cfg(not(feature = "runtime-scalable-value-experimental"))]
+        let schema = 3;
         let mut json = format!(
-            r#"{{"schema":3,"status":"error","scope":"typed-calc-v1","code":{},"stage":{},"start":{},"end":{},"kernels_started":{},"case":{},"input_offset":{}}}"#,
+            r#"{{"schema":{schema},"status":"error","scope":"typed-calc-v1","code":{},"stage":{},"start":{},"end":{},"kernels_started":{},"case":{},"input_offset":{}}}"#,
             crate::report::quote(self.code),
             crate::report::quote(self.stage),
             self.start,
@@ -181,6 +240,30 @@ impl CalcDiagnostic {
         if self.temporary_cleanup_pending() {
             json.pop();
             json.push_str(",\"temporary_cleanup_pending\":true}");
+        }
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        if let Some(f) = self.fast {
+            use std::fmt::Write;
+            // Append bounded fixed fields, preserving existing diagnostic details.
+            json.pop();
+            let actual = f.actual.map_or("null", |_| "");
+            write!(&mut json,",\"profile\":\"ordinary-fast-fma-v1\",\"requested_backend\":\"{}\",\"actual_backend\":",f.requested.label()).expect("String write");
+            if let Some(a) = f.actual {
+                write!(&mut json, "\"{}\"", a.label()).expect("String write");
+            } else {
+                json.push_str(actual);
+            }
+            write!(
+                &mut json,
+                ",\"gemm_completed_calls\":{},\"paid_gemm_work\":{}",
+                f.committed, f.paid
+            )
+            .expect("String write");
+            if let Some(u) = f.unavailable {
+                write!(&mut json, ",\"unavailable_reason\":\"{}\"", u.label())
+                    .expect("String write");
+            }
+            json.push('}');
         }
         json
     }
@@ -298,6 +381,33 @@ pub fn calc_native_inputs_with_format_and_metadata_json(
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 #[allow(clippy::too_many_arguments)]
+pub fn calc_native_inputs_profiled_json(
+    source: &str,
+    result: Option<&str>,
+    inputs: &[(&str, &std::path::Path)],
+    output: Option<&std::path::Path>,
+    format: NativeOutputFormatV1,
+    limits: crate::resource_context_v1::ResourceLimitsV1,
+    metadata_bytes: u64,
+    presentation: NativePresentationLimitsV1,
+    profile: GemmExecutionProfileV2,
+    cancel: &AtomicBool,
+) -> Result<String, CalcDiagnostic> {
+    crate::runtime_foundation::run_native_named_profiled_calc(
+        source,
+        result,
+        inputs,
+        output,
+        format,
+        limits,
+        metadata_bytes,
+        presentation,
+        profile,
+        cancel,
+    )
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[allow(clippy::too_many_arguments)]
 pub fn calc_native_inputs_presented_json(
     source: &str,
     result: Option<&str>,
@@ -379,3 +489,83 @@ pub use crate::runtime_foundation::{TypedReplReply, TypedReplSession};
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use crate::runtime_foundation::NativeReplSession;
+
+// Benchmark-only entry: actual production shared core and actual adapter.
+// No separate copy of candidate arithmetic, no ledger bypass in user API.
+// This intentionally measures native core with bounded synthetic meter; the
+// real product CLI/VM/ledger performance gates are separate.
+#[cfg(feature = "native-gemm-pulp-experimental")]
+#[doc(hidden)]
+pub struct NativeGemmP2CoreBench {
+    pub output: Vec<f64>,
+    pub math_ns: u128,
+    pub whole_ns: u128,
+    pub before: u64,
+    pub after: u64,
+    pub paid_terms: u128,
+    pub actual: ActualGemmBackendV1,
+}
+#[cfg(feature = "native-gemm-pulp-experimental")]
+#[doc(hidden)]
+pub fn native_gemm_p2_core_bench(
+    m: usize,
+    k: usize,
+    n: usize,
+    a: &[f64],
+    b: &[f64],
+    profile: GemmExecutionProfileV2,
+) -> Result<NativeGemmP2CoreBench, &'static str> {
+    use crate::matrix::f3_ordinary::core::{
+        self, GemmCorePlanV1, GemmCoreSpanV1, Monitor, fast::PreparedGemm,
+    };
+    #[derive(Default)]
+    struct Probe {
+        before: u64,
+        after: u64,
+        terms: u128,
+    }
+    impl Monitor for Probe {
+        type Error = ();
+        #[inline]
+        fn before(&mut self, s: GemmCoreSpanV1) -> Result<(), ()> {
+            self.before += 1;
+            self.terms += s.elements as u128;
+            Ok(())
+        }
+        #[inline]
+        fn after(&mut self, _: GemmCoreSpanV1) {
+            self.after += 1;
+        }
+    }
+    let mut meter = Probe::default();
+    let mut output = Vec::with_capacity(m.checked_mul(n).ok_or("size")?);
+    let start = std::time::Instant::now();
+    let p = GemmCorePlanV1::new(m, k, n).ok_or("shape")?;
+    let prepared = PreparedGemm::prepare(profile).map_err(|_| "unavailable")?;
+    core::scan_inputs(
+        p,
+        std::hint::black_box(a),
+        std::hint::black_box(b),
+        &mut meter,
+    )
+    .map_err(|_| "scan")?;
+    core::initialize(p, &mut output, &mut meter).map_err(|_| "init")?;
+    let math = std::time::Instant::now();
+    prepared
+        .multiply(p, a, b, &mut output, &mut meter)
+        .map_err(|_| "multiply")?;
+    let math_ns = math.elapsed().as_nanos();
+    core::finalize(p, &mut output, &mut meter).map_err(|_| "finalize")?;
+    let whole_ns = start.elapsed().as_nanos();
+    std::hint::black_box(&output);
+    assert_eq!(meter.before, meter.after);
+    Ok(NativeGemmP2CoreBench {
+        output,
+        math_ns,
+        whole_ns,
+        before: meter.before,
+        after: meter.after,
+        paid_terms: meter.terms,
+        actual: prepared.actual(),
+    })
+}

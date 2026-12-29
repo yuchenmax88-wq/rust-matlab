@@ -1,4 +1,6 @@
 //! Primary typed calculation adapter. No new parser, lowering or numeric VM.
+// Keep the shared bounded diagnostic inline, including on allocation refusal.
+#![allow(clippy::result_large_err)]
 use super::*;
 use crate::runtime_experimental::CalcDiagnostic;
 use std::fmt::Write;
@@ -57,6 +59,8 @@ pub(crate) fn run_primary_calc(
             element_index: None,
             raw_bits: None,
             output_detail: 0,
+            #[cfg(feature = "runtime-scalable-value-experimental")]
+            fast: None,
         })?;
         (session, receipt, digest, "sparse-v1")
     } else {

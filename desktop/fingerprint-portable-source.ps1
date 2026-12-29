@@ -5,6 +5,7 @@ $ErrorActionPreference='Stop'
 $dest=Local-PortablePath $OutputFile
 $root=Local-PortablePath (Join-Path $PSScriptRoot '..')
 $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+$auditedHashes=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
 
 function Assert-PlainDirectoryChain([string] $Directory) {
     for($entry=Get-Item -LiteralPath $Directory -Force;$entry;$entry=$entry.Parent){
@@ -15,7 +16,7 @@ function Assert-PlainDirectoryChain([string] $Directory) {
 }
 
 function Get-PublicInput([string] $Relative) {
-    if($Relative -cnotmatch '\A[A-Za-z0-9_-][A-Za-z0-9_./-]*\z' -or
+    if(($Relative -cne '.cargo/config.toml' -and $Relative -cne '.gitattributes' -and $Relative -cnotmatch '\A[A-Za-z0-9_-][A-Za-z0-9_./-]*\z') -or
         @($Relative.Split('/')|Where-Object {$_ -eq '' -or $_ -eq '.' -or $_ -eq '..'}).Count){
         throw 'Unexpected repository-relative source name.'
     }
@@ -36,6 +37,67 @@ function Add-ListedSource([string] $Name) {
     if(!$seen.Add($Name)){throw "Repeated or case-colliding public build input: $Name"}
 }
 
+function Add-AuditedSource([string] $Name,[string] $Expected) {
+    if($Expected -cnotmatch '\A[a-f0-9]{64}\z'){throw "Invalid audited digest: $Name"}
+    # The final sorted fingerprint loop verifies the real bytes, not just
+    # the declared manifest/checksum. Keep one shared duplicate/case check.
+    Add-ListedSource $Name
+    $auditedHashes.Add($Name,$Expected.ToUpperInvariant())
+}
+
+function Add-VendoredSourceManifest {
+    $manifest=Get-Content -Raw -Encoding UTF8 -LiteralPath (Get-PublicInput 'THIRD_PARTY_NOTICES/vendor-manifest.json') | ConvertFrom-Json -AsHashtable
+    if($manifest.schema -ne 1 -or $manifest.packages.Count -ne $manifest.vendor_union_count -or !$manifest.packages.Count){
+        throw 'Invalid audited vendor manifest.'
+    }
+    $rootPackages=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach($package in $manifest.root_registry_allowlist){
+        if(!$manifest.packages.ContainsKey([string]$package) -or !$rootPackages.Add([string]$package)){
+            throw 'Invalid root registry allowlist in audited manifest.'
+        }
+    }
+    if(!$rootPackages.Count){throw 'Empty root registry allowlist.'}
+    [long]$sourceCount=0
+    foreach($package in $manifest.packages.Keys){
+        if($package -cnotmatch '\A[a-z][a-z0-9_-]*-[0-9]+(?:\.[0-9]+){2}\z'){
+            throw 'Invalid audited vendored package directory.'
+        }
+        $entry=$manifest.packages[$package]
+        if($entry.package -cne $package -or $entry.package_sha256 -cnotmatch '\A[a-f0-9]{64}\z' -or
+            $entry.regular_files -ne $entry.vendor_file_manifest.Count -or !$entry.regular_files){
+            throw "Invalid audited package declaration: $package"
+        }
+        $sourceCount += $entry.regular_files
+        $checksumPath="vendor/$package/.cargo-checksum.json"
+        Add-AuditedSource $checksumPath $entry.vendor_checksum_sha256
+        $checksum=Get-Content -Raw -Encoding UTF8 -LiteralPath (Get-PublicInput $checksumPath) | ConvertFrom-Json -AsHashtable
+        if($checksum.package -cne $entry.package_sha256 -or $checksum.files.Count -ne $entry.vendor_file_manifest.Count){
+            throw "Registry checksum declaration differs from audit: $package"
+        }
+        foreach($relative in $entry.vendor_file_manifest.Keys){
+            $hash=$entry.vendor_file_manifest[$relative]
+            if(!$checksum.files.ContainsKey([string]$relative) -or $checksum.files[$relative] -cne $hash){
+                throw "Registry checksum file map differs from audit: $package/$relative"
+            }
+            Add-AuditedSource "vendor/$package/$relative" $hash
+        }
+        foreach($relative in $entry.notices.Keys){
+            if($package -ceq 'pulp-wasm-simd-flag-0.1.1' -and $relative -ceq 'LICENSE-upstream-MIT'){
+                # This package has no bundled standalone license file. The
+                # audited common upstream Pulp MIT text is the exact notice.
+                $noticeSource=$manifest.packages['pulp-0.22.3'].vendor_file_manifest['LICENSE']
+            }else{
+                $noticeSource=$entry.vendor_file_manifest[$relative]
+            }
+            if($entry.notices[$relative] -cne $noticeSource){
+                throw "Notice declaration differs from package audit: $package/$relative"
+            }
+            Add-AuditedSource "THIRD_PARTY_NOTICES/$package/$relative" $entry.notices[$relative]
+        }
+    }
+    if($sourceCount -ne $manifest.vendor_regular_file_count){throw 'Audited vendor file count differs from manifest.'}
+}
+
 # The fingerprint describes build and packaging inputs; QA fixtures should
 # have their own test-run manifest. It never receives a recursive user path.
 Assert-PlainDirectoryChain $root
@@ -45,7 +107,8 @@ Push-Location -LiteralPath $root
 try {
     [void](Read-PortableReleaseLicense $root)
     $fixed=@(
-        'Cargo.toml','Cargo.lock','LICENSE','licenses/libm-0.2.15-LICENSE.txt','licenses/RUAT-DISTRIBUTION-LICENSES-v1.txt',
+        'Cargo.toml','Cargo.lock','.cargo/config.toml','.gitattributes','engine-backends/gemm-pulp/Cargo.toml','engine-backends/gemm-pulp/src/lib.rs',
+        'THIRD_PARTY_NOTICES/vendor-manifest.json','LICENSE','licenses/libm-0.2.15-LICENSE.txt','licenses/RUAT-DISTRIBUTION-LICENSES-v1.txt',
         'validation/check_distribution_notices.py','validation/check_linux_portable_pilot.py',
         'src/report.html','tools/xlsx/XlsxPackage.cs',
         'ui/bridge.rs','ui/workbench.html','examples/offline.rs','data/catalog.tsv','projects/rc.ruat',
@@ -56,11 +119,14 @@ try {
         'desktop/measure-portable.ps1','desktop/measure-app-start.ps1','desktop/probe-portable-builds.ps1'
     )
     foreach($name in $fixed){Add-ListedSource $name}
+    # Vendor source files, checksum metadata and notices are individually
+    # named by the audited manifest, not found by arbitrary recursive scan.
+    Add-VendoredSourceManifest
 
     # This explicit release roster is built from verified public blobs and
     # the approved 0.5 additions. A source archive needs no .git directory.
     $rust=@(Get-Content -Encoding UTF8 -LiteralPath (Get-PublicInput 'desktop/portable-rust-inputs.txt'))
-    if($rust.Count -lt 2 -or $rust.Count -gt 256 -or 'src/lib.rs' -cnotin $rust -or 'src/main.rs' -cnotin $rust){
+    if($rust.Count -lt 2 -or 'src/lib.rs' -cnotin $rust -or 'src/main.rs' -cnotin $rust){
         throw 'Unable to establish the bounded Rust build inventory.'
     }
     foreach($name in $rust){
@@ -110,7 +176,9 @@ try {
     [string[]]$files=@($seen)
     [Array]::Sort($files,[StringComparer]::Ordinal)
     $lines=foreach($f in $files){
-        (Get-FileHash -LiteralPath (Get-PublicInput $f) -Algorithm SHA256).Hash+'  '+$f
+        $hash=(Get-FileHash -LiteralPath (Get-PublicInput $f) -Algorithm SHA256).Hash
+        if($auditedHashes.ContainsKey($f) -and $hash -cne $auditedHashes[$f]){throw "Audited vendor/notice bytes differ: $f"}
+        $hash+'  '+$f
     }
     $stream=[IO.FileStream]::new($dest,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try {

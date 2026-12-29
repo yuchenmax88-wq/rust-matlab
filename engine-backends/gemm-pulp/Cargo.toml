@@ -1,0 +1,11 @@
+[package]
+name = "ruat-gemm-pulp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+pulp = { version = "=0.22.3", default-features = false, features = ["std", "x86-v3"] }
+
+[lints.rust]
+unsafe_code = "forbid"

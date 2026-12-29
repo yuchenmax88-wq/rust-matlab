@@ -358,6 +358,8 @@ pub(super) fn complete(
     input_owners: usize,
     k: usize,
     cancel: &AtomicBool,
+    profile: GemmExecutionProfileV2,
+    committed: u128,
 ) -> O<String> {
     complete_with_records(
         value,
@@ -372,9 +374,10 @@ pub(super) fn complete(
             let shape = value.shape();
             let refusal = || diag("R5_RESPONSE_RESOURCE", "serialize", k);
             let writer = |_: std::fmt::Error| refusal();
-            let response_bound = RESPONSE_BOUND + if control.is_some() { 1024 } else { 0 };
+            let response_bound =
+                RESPONSE_BOUND + (if control.is_some() { 1024 } else { 0 }) + fast_extra(profile);
             let mut out = public_api::BoundedJson::new(response_bound, k).map_err(|_| refusal())?;
-            write!(&mut out,r#"{{"schema":3,"status":"computed","scope":"typed-calc-v1","profile":"ordinary-f64-v1","plan":"{plan_name}","layout":"column-major","source_sha256":""#).map_err(writer)?;
+            write_header(&mut out, profile, committed, plan_name).map_err(writer)?;
             for b in source_digest {
                 write!(&mut out, "{b:02x}").map_err(writer)?;
             }

@@ -112,7 +112,7 @@ fn byte_bound_nul_arity_and_output_budget_fail_closed() {
             b"",
             None,
         ),
-        "standalone RUAT script",
+        "R_CLI_USAGE",
     );
     let literal = |n: usize| {
         format!(
