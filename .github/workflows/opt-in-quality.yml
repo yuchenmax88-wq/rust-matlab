@@ -784,8 +784,14 @@ jobs:
           cargo build --locked --offline --release --features native-gemm-pulp-experimental --bin ruat --example native_gemm_p2_core
           cargo build --locked --offline --release --target-dir target/p2-default --bin ruat
           python -I -B validation/native-gemm-p2/public-smoke.py "target/release/ruat${{ matrix.suffix }}" "target/p2-default/release/ruat${{ matrix.suffix }}"
+  portable-source-fingerprint:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       - name: Verify audited portable source fingerprint
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'

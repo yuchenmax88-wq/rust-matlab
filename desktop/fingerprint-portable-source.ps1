@@ -130,7 +130,7 @@ try {
         throw 'Unable to establish the bounded Rust build inventory.'
     }
     foreach($name in $rust){
-        if($name -cnotmatch '\Asrc/(?:[a-z0-9_]+/)*[a-z0-9_]+\.rs\z'){
+        if($name -cnotmatch '\Asrc/(?:[a-z0-9_-]+/)*[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.rs\z'){
             throw 'Unsupported name in public Rust build inventory.'
         }
         Add-ListedSource $name
