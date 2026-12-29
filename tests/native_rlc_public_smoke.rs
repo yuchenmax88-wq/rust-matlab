@@ -818,3 +818,147 @@ fn public_nonuniform_two_capacitor_network() {
     );
     assert_eq!(ctx.snapshot().unwrap().pending_bytes, 0);
 }
+
+#[test]
+fn public_adaptive_rc_single_advance_rejection_and_retry() {
+    let cancel = AtomicBool::new(false);
+    let request = ResourceRequestV1::ExplicitV1(limits());
+    let slots = LedgerSlotsV1 {
+        jobs: 2,
+        owners: 48,
+        reservations: 24,
+        pins: 48,
+        metadata_bytes: 1_000_000,
+    };
+    let quote = quote_native_rlc_adaptive_context_v1(request, slots).unwrap();
+    let ordinary = quote_resource_context_v1(request, slots).unwrap();
+    assert_eq!(ordinary.metadata.shell_bytes, 8192);
+    assert!(quote.metadata.shell_bytes >= ordinary.metadata.shell_bytes);
+    let exact = LedgerSlotsV1 {
+        metadata_bytes: quote.metadata.metadata_bytes,
+        ..slots
+    };
+    let (ctx, permit) = create_native_rlc_adaptive_context_v1(request, exact, &cancel).unwrap();
+    let job = ctx.open_job(limits(), &cancel).unwrap();
+    let (records, _) = job
+        .import_u64(&[0, 0, 1, X, X, 4, 0, 1, X, X, 2, 1, 0, X, X], &cancel)
+        .unwrap();
+    let (params, _) = job.import_f64(&[1., 1., 1.], &cancel).unwrap();
+    let (initials, _) = job.import_f64(&[0., 0., 0.], &cancel).unwrap();
+    let source = job
+        .bind_native_rlc_source(1, &records, &params, &initials, &cancel)
+        .unwrap();
+    let (tolerances, _) = job.import_f64(&[1. / 16., 0.], &cancel).unwrap();
+    let tolerance = job
+        .bind_native_rlc_storage_tolerances(&source, &tolerances, &cancel)
+        .unwrap();
+    let p = GmresPolicyV1 {
+        restart: 2,
+        max_iterations: 100,
+        relative_tolerance: 1e-12,
+        orthogonality_tolerance: 1e-10,
+        ..policy()
+    };
+    let (initial, _) = job.initialize_native_rlc(&source, p, &cancel).unwrap();
+    let initial_id = initial.values().owner_id();
+    let base = ctx.snapshot().unwrap();
+    let mut ctl = job
+        .bind_native_rlc_adaptive_controller(
+            permit,
+            &source,
+            initial,
+            &tolerance,
+            NativeRlcAdaptivePolicyV1 {
+                start_time: 0.,
+                stop_time: 0.75,
+                h_initial: 0.5,
+                h_min: 0.125,
+                h_max: 0.5,
+                max_accepted_steps: 4,
+                max_attempts_per_step: 4,
+                max_total_attempts: 8,
+                solver: p,
+            },
+            &cancel,
+        )
+        .unwrap();
+    assert_eq!(ctl.bind_work().prepaid, 256);
+    let b = job.snapshot().unwrap().work_spent;
+    let NativeRlcAdaptiveAdvanceV1::RejectedThreshold(r) =
+        job.advance_native_rlc_adaptive(&mut ctl, &cancel).unwrap()
+    else {
+        panic!("expected genuine threshold rejection at h=0.5");
+    };
+    assert_eq!(r.attempt.actual_h_bits, 0.5_f64.to_bits());
+    let a = r.trial.gmres.refinement.unwrap();
+    let row = r.trial.gmres.row_projection.unwrap();
+    let paid = r.attempt.work.prepaid
+        + r.plan.coefficient_work.prepaid
+        + r.plan.compile.work.prepaid
+        + r.plan.rank_normalize.work.prepaid
+        + r.plan.csc_validation_prepaid
+        + r.trial.csc_validation_prepaid
+        + r.trial.rhs.work.prepaid
+        + r.trial.gmres.work.prepaid
+        + a.current.work.prepaid
+        + a.proposed.map_or(0, |p| p.work.prepaid)
+        + a.retained.map_or(0, |p| p.work.prepaid)
+        + row.auxiliary_prepaid
+        + r.trial.audit.work.prepaid
+        + r.indicator.work.prepaid;
+    assert_eq!(r.rejected_prepaid, paid);
+    assert_eq!(job.snapshot().unwrap().work_spent - b, paid);
+    assert_eq!(ctl.stats().rejected_prepaid, paid);
+    assert_eq!(ctl.stats().attempts_started, 1);
+    assert_eq!(ctl.stats().accepted_steps, 0);
+    assert_eq!(ctl.current_state().values().owner_id(), initial_id);
+    assert_eq!(ctl.current_time_bits(), 0_f64.to_bits());
+    assert_eq!(
+        ctx.snapshot().unwrap().committed_bytes,
+        base.committed_bytes
+    );
+    for (i, t) in [0.375_f64, 0.75].into_iter().enumerate() {
+        let predecessor = ctl.current_state().values().owner_id();
+        let NativeRlcAdaptiveAdvanceV1::Accepted(a) =
+            job.advance_native_rlc_adaptive(&mut ctl, &cancel).unwrap()
+        else {
+            panic!("expected one accepted smaller BE interval");
+        };
+        assert_eq!(a.attempt.method, NativeRlcMethodV1::BackwardEuler);
+        assert_eq!(a.attempt.actual_h_bits, 0.375_f64.to_bits());
+        assert_eq!(a.attempt.trial_time_bits, t.to_bits());
+        assert_eq!(a.solve.state.predecessor_owner_id, Some(predecessor));
+        assert_eq!(a.solve.state, ctl.current_state().descriptor());
+        assert_eq!(ctl.stats().attempts_started, i as u64 + 2);
+        assert_eq!(ctl.stats().accepted_steps, i as u64 + 1);
+        assert_eq!(ctl.stats().rejected_prepaid, paid);
+        assert_eq!(ctl.stats().attempts_since_accept, 0);
+        close(
+            ctl.current_state().as_slice()[0],
+            1. - (1.375_f64).powi(-(i as i32 + 1)),
+        );
+        let s = ctx.snapshot().unwrap();
+        assert_eq!(
+            s.committed_bytes,
+            base.committed_bytes + 16 * (i as u64 + 1)
+        );
+        assert_eq!((s.pending_bytes, s.live_reservations), (0, 0));
+    }
+    let before = ctx.snapshot().unwrap();
+    assert!(
+        matches!(job.advance_native_rlc_adaptive(&mut ctl, &cancel).unwrap(),
+        NativeRlcAdaptiveAdvanceV1::Completed { time_bits, .. } if time_bits == 0.75_f64.to_bits())
+    );
+    assert_eq!(ctx.snapshot().unwrap(), before);
+    let id = ctl.current_state().values().owner_id();
+    let state = ctl.into_current_state();
+    assert_eq!(state.values().owner_id(), id);
+    assert_eq!(
+        ctx.snapshot().unwrap().committed_bytes,
+        base.committed_bytes
+    );
+    assert_eq!(
+        ctx.snapshot().unwrap().metadata_bytes,
+        quote.metadata.metadata_bytes
+    );
+}

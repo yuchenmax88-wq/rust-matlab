@@ -4197,6 +4197,9 @@ macro_rules! bind_source_three {
         let _ = bind_pin!($job, $lock, $meter, src.initials, O::Initials);
     }};
 }
+#[path = "context_rlc_adaptive.rs"]
+mod adaptive;
+pub use adaptive::*;
 #[path = "context_rlc_indicator.rs"]
 mod storage_indicator;
 use storage_indicator::{

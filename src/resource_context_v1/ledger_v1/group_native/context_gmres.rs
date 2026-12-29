@@ -178,7 +178,7 @@ fn binding(op: Op, e: SourceBindingError) -> ErrV {
         },
     )
 }
-fn policy(n: u64, p: GmresPolicyV1) -> A<()> {
+pub(super) fn policy(n: u64, p: GmresPolicyV1) -> A<()> {
     if p.max_iterations == 0 {
         return Err(ErrV::Policy {
             field: PF::MaxIterations,

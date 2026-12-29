@@ -2769,6 +2769,47 @@ enum CscScanPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAdaptiveBeforeAction {
+        phase: NativeRlcAdaptivePhaseV1,
+        stage: NativeRlcAdaptiveStageV1,
+        cost: u64,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAdaptiveAfterAction {
+        phase: NativeRlcAdaptivePhaseV1,
+        stage: NativeRlcAdaptiveStageV1,
+        cost: u64,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAdaptiveAfterScheduleSeal {
+        phase: NativeRlcAdaptivePhaseV1,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAdaptiveBeforeIssue {
+        attempt: NativeRlcAdaptiveAttemptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAdaptiveAfterIssue {
+        attempt: NativeRlcAdaptiveAttemptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAdaptiveAfterAccept {
+        time_bits: u64,
+        history_owner_ids: [Option<ResourceOwnerIdV1>; 3],
+        stats: NativeRlcAdaptiveStatsV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAdaptiveAfterReject {
+        time_bits: u64,
+        history_owner_ids: [Option<ResourceOwnerIdV1>; 3],
+        stats: NativeRlcAdaptiveStatsV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     RlcBeforeAction {
         phase: NativeRlcPhaseV1,
         stage: NativeRlcStageV1,
@@ -4298,12 +4339,19 @@ pub(crate) use group_native::{
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
-    GmresPrivatePrefixV1, GmresTrialCheckBoundaryV1, NATIVE_RLC_METADATA_ROLES_V1,
-    NativeRlcAuditReceiptV1, NativeRlcAuditedTrialPrefixV1, NativeRlcBdf2EnergyV1,
-    NativeRlcBePlanV1, NativeRlcCommitGroupV1, NativeRlcCompileReceiptV1,
-    NativeRlcCorrectionRhsStatusV1, NativeRlcDiscretizationV1, NativeRlcEnergyV1,
-    NativeRlcEquationCorrectionReceiptV1, NativeRlcEquationCorrectionStatusV1,
-    NativeRlcEquationProbeKindV1, NativeRlcEquationProbeLayoutV1, NativeRlcEquationProbeReceiptV1,
+    GmresPrivatePrefixV1, GmresTrialCheckBoundaryV1, NATIVE_RLC_ADAPTIVE_METADATA_ROLES_V1,
+    NATIVE_RLC_ADAPTIVE_METADATA_SHELL_BYTES_V1, NATIVE_RLC_METADATA_ROLES_V1,
+    NativeRlcAdaptiveAcceptedReceiptV1, NativeRlcAdaptiveAdvanceV1, NativeRlcAdaptiveAttemptV1,
+    NativeRlcAdaptiveBindErrorV1, NativeRlcAdaptiveBindFailureV1, NativeRlcAdaptiveBindInputCodeV1,
+    NativeRlcAdaptiveControllerV1, NativeRlcAdaptiveEntryErrorV1, NativeRlcAdaptivePermitV1,
+    NativeRlcAdaptivePhaseV1, NativeRlcAdaptivePolicyV1, NativeRlcAdaptiveRejectedReceiptV1,
+    NativeRlcAdaptiveStageV1, NativeRlcAdaptiveStatsV1, NativeRlcAdaptiveStatusV1,
+    NativeRlcAdaptiveTerminalCodeV1, NativeRlcAdaptiveTerminalEvidenceV1, NativeRlcAuditReceiptV1,
+    NativeRlcAuditedTrialPrefixV1, NativeRlcBdf2EnergyV1, NativeRlcBePlanV1,
+    NativeRlcCommitGroupV1, NativeRlcCompileReceiptV1, NativeRlcCorrectionRhsStatusV1,
+    NativeRlcDiscretizationV1, NativeRlcEnergyV1, NativeRlcEquationCorrectionReceiptV1,
+    NativeRlcEquationCorrectionStatusV1, NativeRlcEquationProbeKindV1,
+    NativeRlcEquationProbeLayoutV1, NativeRlcEquationProbeReceiptV1,
     NativeRlcEquationRefinementAlgorithmV1, NativeRlcErrorV1, NativeRlcHistoryV1,
     NativeRlcIndicatorArithmeticOperationV1, NativeRlcIndicatorErrorV1,
     NativeRlcIndicatorInputCodeV1, NativeRlcIndicatorOperandV1, NativeRlcIndicatorPhaseV1,
@@ -4321,6 +4369,7 @@ pub use group_native::{
     NativeRlcStorageIndicatorInputsV1, NativeRlcStorageIndicatorPartialV1,
     NativeRlcStorageIndicatorReceiptV1, NativeRlcStorageToleranceDescriptorV1,
     NativeRlcStorageToleranceV1, NativeRlcVariableBdf2EnergyV1,
+    create_native_rlc_adaptive_context_v1, quote_native_rlc_adaptive_context_v1,
 };
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]

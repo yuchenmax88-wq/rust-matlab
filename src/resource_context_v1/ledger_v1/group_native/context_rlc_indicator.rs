@@ -54,7 +54,7 @@ enumeration!(NativeRlcStorageIndicatorDecisionV1 {
 });
 receipt!(NativeRlcStorageToleranceDescriptorV1,source_owner_ids:[Key;3],nodes:u64,unknowns:u64,devices:u64,storage_count:u64,tolerance_owner_id:Key,tolerance_capacity_bytes:u64,work:WorkPrepayReceiptV1);
 pub struct NativeRlcStorageToleranceV1<'j> {
-    values: &'j PinnedF64V1<'j>,
+    pub(super) values: &'j PinnedF64V1<'j>,
     descriptor: NativeRlcStorageToleranceDescriptorV1,
 }
 impl NativeRlcStorageToleranceV1<'_> {
@@ -677,7 +677,7 @@ pub(super) fn storage_indicator_lane(
     let sum = ip_nonnegative(ip_add(sum, component, AO::Accumulate)?);
     Ok((component, sum))
 }
-fn compare_count(x: f64, n: u64) -> Result<std::cmp::Ordering, AO> {
+pub(super) fn compare_count(x: f64, n: u64) -> Result<std::cmp::Ordering, AO> {
     use std::cmp::Ordering;
     if !x.is_finite() || x < 0. {
         return Err(AO::Finalize);

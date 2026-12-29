@@ -32,7 +32,7 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最近完整通过 GitHub 门禁的检查点 | [`95299b4`](https://github.com/yuchenmax88-wq/rust-matlab/commit/95299b4b3e0fce908ef14571fb844aba2ac90486)：原生索引赋值与写时复制，Linux 扩展1182项通过；[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52513670012) 与 [可选功能 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52513669920) 在 Linux/Windows GNU 均通过。 |
+| 最近完整通过 GitHub 门禁的检查点 | [`9fe0829`](https://github.com/yuchenmax88-wq/rust-matlab/commit/9fe082994597a63252ffe916e68037042f205520)：原生手动储能指标，Linux 扩展1193项通过；[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52567383731) 和 [扩展 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52567383962) 的 Linux 与 Windows GNU 全通过。 |
 | **原生索引赋值与写时复制（C3c2）** | 同一类型化 VM 支持 `A(2)=9`、`A(:,2)=[9;8]`、负步长范围以及多轴静态索引赋值。非空赋值只写一次新的规范逻辑目标数组；已保存的别名和视图仍指向原有所有者，合规空赋值不新建目标所有者。标量扩展，线性赋值检查元素数，多轴赋值检查确切形状。独立 Linux O3 的81/81单次用例、20条持久记录全部通过；8/8组真实资源测试及1182项扩展测试通过；暂不支持动态选择器、扩容/删除元素或直接输出非连续文件。[范围与公开复跑](docs/TYPED-CALC.md#native-indexed-assignment-and-copy-on-write-c3c2) |
 | **实验性原生 GEMM（P2）** | 同一类型化 VM 明确选择 scalar-FMA 或 x86-V3 FMA，默认普通 F64 不变；Linux 独立 V133/R12 与性能门禁通过（512/1024阶全流程1.62/1.85倍）；Windows GNU 单独实际验收，其他目标明确拒绝快速模式。[范围和离线运行](docs/NV-P2-OPT-IN-GEMM.md#中文说明) |
 | **原生一基索引与逻辑视图（C3c1）** | 列主序线性及多轴静态索引、`end`、冒号与正负步长范围；仿射取值共享真实所有者，非仿射才执行一次受计量聚集。JSON/REPL 直接按逻辑顺序读取视图，不需完整复制。独立 Linux O3 90/90单次用例、3持久会话17记录，真实资源8/8组含21个聚集/读取取消切点通过；索引赋值见上方 C3c2；直接非连续文件输出仍属后续阶段。[范围与复跑](docs/NV-C3C1-NATIVE-INDEXING.md) |
@@ -42,6 +42,7 @@
 | **共享物理元件印章** | 将电容、电感的 Initial/BE/BDF2/Event 印章、有符号储能读数及残差收尾收口到共享实现。独立 Linux O3 有理数对拍四个合成网络、119条实际审计记录通过，V/A/W 各自绝对误差均不超过8.89e-16。现有直流路径保持静态语义。[复跑](validation/native-transient-t0/README.md) |
 | **原生被动瞬态宿主（T1）** | 正值 R/C/L 与恒定独立 V/I 的真实不可变源、初始化和可复用固定步长 BE 计划；共享物理印章及唯一原生 CSC GMRES，显式精确前态/单未知量行证明，原始分量残差/KCL/构成方程/功率/BE 能量审计后才提交。实验性类型化宿主，非通用 DAE/Simulink，不宣称 MATLAB 性能优势。[范围与公开复跑](docs/NV-NATIVE-RLC-TRANSIENT.md#中文说明) |
 | **共享残差/线性化底座（T2a）** | 唯一明确方法/时间/历史视图及类型化元件印章入口，共用物理残差与雅可比内核；原生 RHS 与审计共用真实借用区间，电容 BE/BDF2 隐式印章收口，不伪造能量。独立 Linux O3 的28个接口例、68条原生瞬态状态记录、92,715个实际资源标记及188个预付取消切点通过，扩展测试1186项通过、0失败。T2a 当时的公开原生瞬态仅初始化/固定步长 BE。[范围与复跑](docs/NV-NATIVE-RESIDUAL-FOUNDATION.md#中文说明) |
+| **原生 RLC 单次自适应控制器（T2c2c2）** | 每次推进一个真实审计计划/试步，前两次接受BE、随后BDF2；精确表示时间步长、真实三态环及拒绝分项计费。专用资源报价与唯一许可，无隐藏重试或降级。Linux O3 独立29场景/7资源组通过，扩展1195项零失败。[范围与复跑](docs/NV-NATIVE-ADAPTIVE-RLC.md#中文说明) |
 | **原生真实分项预付计费（T2c2c1）** | 真实成功 CSC 校验及 B 行修正辅助预付收据，不重复计费或伪造部分失败总账。独立接受、阈值拒绝、不确定用例通过，旧数值完全一致。[范围与复跑](docs/NV-NATIVE-DISJOINT-PREPAID.md#中文说明) |
 | **原生手动储能误差指示器（T2c2b）** | 实际源绑定容差与真实历史，同一 BE/BDF2 审计试步；平方指标外包界、类型化接受/拒绝/不确定及回滚。独立279组手动试步：208接受、71阈值拒绝；默认1159/0/25、扩展1193/0/25、完整离线WASM通过。尚非自动控制器或全局误差证明。[范围与复跑](docs/NV-NATIVE-STORAGE-INDICATOR.md#中文说明) |
 | **共享私有试步事务（T2c2a）** | 一次真实隐式求解与严格物理审计，提交前真实判断、取消优先、拒绝的未封账工作证据。独立 O3 44步/21拒绝重试；默认1158/0/25、扩展1192/0/25、完整离线WASM通过。没有公开回调、自动重试或自适应误差控制器。[范围与复跑](docs/NV-NATIVE-PRIVATE-TRIAL.md#中文说明) |
