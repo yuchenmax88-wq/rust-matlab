@@ -211,7 +211,7 @@ use crate::value_foundation::views::{
     NativeAssignmentPlan, NativeBinaryF64, NativeIndexAxis, NativeIndexPlan, StridedLayout,
     binary_broadcast_shape, index_assign_lane_work,
 };
-const BINARY_POLICY: Policy = Policy {
+pub(super) const BINARY_POLICY: Policy = Policy {
     max_axis: u64::MAX,
     max_logical: u64::MAX,
     max_dense: u64::MAX,

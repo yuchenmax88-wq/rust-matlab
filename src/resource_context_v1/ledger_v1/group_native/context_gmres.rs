@@ -726,16 +726,19 @@ pub(super) fn exact_product_equal(a: f64, b: f64, c: f64) -> bool {
     (product >> tp) == u128::from(mc >> tc)
         && ea as i32 + eb as i32 - 2148 + tp as i32 == ec as i32 - 1074 + tc as i32
 }
-pub(super) fn exact_subtract(a: f64, b: f64) -> Option<f64> {
+pub(super) fn finite_sum_with_roundoff(a: f64, b: f64) -> Option<(f64, f64)> {
     // FastTwoSum in magnitude order. Finite binary64 addition errors cannot
     // be nonzero smaller than minsub (gradual underflow).
-    let b = -b;
     let (hi, lo) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
     let sum = hi + lo;
     if !sum.is_finite() {
         return None;
     }
     let rem = lo - (sum - hi);
+    Some((sum, rem))
+}
+pub(super) fn exact_subtract(a: f64, b: f64) -> Option<f64> {
+    let (sum, rem) = finite_sum_with_roundoff(a, -b)?;
     (rem == 0.).then_some(sum)
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1850,6 +1853,10 @@ pub(super) enum GmresTrialFailure<X, R, T, D> {
         decision: Option<Result<D, R>>,
     },
 }
+type GmresGenericTrialResult<'j, R, D> = Result<
+    (PinnedF64V1<'j>, GmresReceiptV1, D),
+    GmresTrialFailure<std::convert::Infallible, R, (), D>,
+>;
 impl<X, R, T, D> From<GmresCheckedFailure<X>> for GmresTrialFailure<X, R, T, D> {
     fn from(e: GmresCheckedFailure<X>) -> Self {
         Self::Failed(e)
@@ -2026,6 +2033,33 @@ impl JobBudgetV1 {
             row_projection.expect("explicit row projection"),
             checked,
             decision.expect("explicit trial decision"),
+        ))
+    }
+    /// One generic private correction trial, without an original/RLC
+    /// projection policy. Existing real pre/post decision barriers and
+    /// terminal solver prefix are preserved.
+    pub(super) fn gmres_csc_checked_trial<'j, R, D>(
+        &'j self,
+        matrix: &CanonicalCscViewV1<'_>,
+        rhs: &PinnedF64V1<'_>,
+        p: GmresPolicyV1,
+        cancel: &AtomicBool,
+        decide: impl FnOnce(&[f64], &()) -> Result<D, R>,
+    ) -> GmresGenericTrialResult<'j, R, D> {
+        let (x, receipt, _, _, _, _, (), decision) = self.gmres_csc_checked_policy(
+            matrix,
+            rhs,
+            None,
+            None,
+            p,
+            cancel,
+            |_| Ok::<_, std::convert::Infallible>(()),
+            Some(decide),
+        )?;
+        Ok((
+            x,
+            receipt,
+            decision.expect("explicit generic trial decision"),
         ))
     }
     #[allow(clippy::type_complexity, clippy::too_many_arguments)] // One checked solver, optional original-equation profile.

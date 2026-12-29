@@ -156,6 +156,7 @@ src/resource_context_v1/ledger_v1/group_native/context_factor.rs
 src/resource_context_v1/ledger_v1/group_native/context_factor_resource_r.rs
 src/resource_context_v1/ledger_v1/group_native/context_gmres.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_compile.rs
+src/resource_context_v1/ledger_v1/group_native/context_mna_correction.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_evaluation.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_structure.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_solve.rs

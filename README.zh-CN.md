@@ -33,6 +33,7 @@
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最近完整通过 GitHub 门禁的检查点 | [`e8aa527`](https://github.com/yuchenmax88-wq/rust-matlab/commit/e8aa52774c4fe7b20fe805c19efd537111751784)：原生动态标量读取，扩展1195项通过；[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52583873770) 与 [扩展 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52583874132) Linux/Windows GNU 全通过。 |
+| **原生静态 MNA 修正（N0c）** | 同一认证源及元件残差/雅可比、共享 GMRES 单次修正、原始表示方程包络和真实重评价后的 A/V 残差检查。实际十万节点、20万器件对角修正，一次迭代、候选逐位一致且该算例 KCL 上界为零；不作秩、唯一性、非线性收敛、DAE 或性能声明。[接口与证据](docs/NV-NATIVE-MNA-CORRECTION.md#中文说明) |
 | **原生静态 MNA 评价（N0b）** | 已认证 R/V/I/VCCS 源与任意合法迭代向量直接计算元件方程残差、戳累加误差及数值雅可比；非零完整时复用结构所有者，精确零抵消时独立数值紧凑化。实际 Linux O3 独立49数学、资源5/5及十万节点对角和宽单列评价通过；扩展1199项零失败，远端待核验。不代表求解、DAE 或 MATLAB 对比。[说明](docs/NV-NATIVE-MNA-EVALUATION.md#中文说明) |
 | **原生静态 MNA 结构（N0a）** | 真实认证 R/V/I/VCCS 源与可复用结构CSC，独立于数值非零；保留零值/抵消坐标，严格区分参考地端子与真实电压支路。实际 Linux O3 独立54结构（1,888触及/1,535唯一）、资源7/7及真实十万阶对角/宽单列结构通过。未新增数值求解/秩/DAE，不宣称性能，扩展1197项零失败，远端待验。[接口及范围](docs/NV-NATIVE-MNA-STRUCTURE.md#中文说明) |
 | **原生动态标量读取（C3d1）** | 共用类型化VM执行一基动态索引、真实数组归约循环和词法函数；精确有限整数边界、实际独立单字结果、不整数组物化。独立 Linux O3 34成功/20拒绝、3会话23记录，巨大零步长逻辑视图峰值数值驻留24 B。资源6/6、扩展1195项零失败，远端平台待验，动态赋值与范围另行开发。[范围与示例](docs/NV-C3D1-NATIVE-DYNAMIC-INDEXING.md#中文说明) |

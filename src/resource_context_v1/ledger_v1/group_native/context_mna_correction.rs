@@ -1,0 +1,1571 @@
+//! One actual generic private correction, original center-equation enclosure,
+//! same authored evaluator and explicit unit-qualified represented tolerance.
+//! No rank, unique solution, full physical-law certificate or fallback.
+#![allow(clippy::result_large_err)]
+use super::super::work_prepay::{WorkPrepayReceiptV1, WorkPrepayV1};
+use super::context_gmres::{
+    GmresCheckedFailure, GmresTrialFailure, exact_product_equal, finite_sum_with_roundoff,
+    policy as gmres_policy,
+};
+use super::context_mna_solve::accumulate_row_max;
+use super::*;
+use crate::physics::normalized_value;
+use crate::value_foundation::{
+    Shape,
+    views::{NativeBinaryF64, StridedLayout},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaCorrectionToleranceV1 {
+    pub kcl_absolute_a: f64,
+    pub branch_absolute_v: f64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaCorrectionStageV1 {
+    Entry,
+    Bind,
+    Validate,
+    OriginalCsc,
+    NegativeRhs,
+    Normalize,
+    NormalizedCsc,
+    Solve,
+    OriginalAudit,
+    CandidateAdd,
+    Reevaluate,
+    Verify,
+    Seal,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaCorrectionRoleV1 {
+    RowScale,
+    NormalizedValues,
+    NormalizedRhs,
+    OriginalAuditRows,
+}
+impl NativeMnaCorrectionRoleV1 {
+    const ALL: [Self; 4] = [
+        Self::RowScale,
+        Self::NormalizedValues,
+        Self::NormalizedRhs,
+        Self::OriginalAuditRows,
+    ];
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaCorrectionOperandV1 {
+    Topology,
+    Parameters,
+    Structure,
+    Iterate,
+    Residual,
+    ResidualSumError,
+    JacobianValue,
+    NumericCoordinates,
+    KclTolerance,
+    BranchTolerance,
+    Evaluation,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaCorrectionCodeV1 {
+    ForeignContext,
+    WrongJob,
+    WrongSource,
+    Shape,
+    InvalidTolerance,
+    InconsistentZeroRow,
+    NormalizationArithmetic,
+    ResidualArithmetic,
+    ToleranceExceeded,
+    Invariant,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct NativeMnaCorrectionPaidV1 {
+    pub original_csc: Option<u128>,
+    pub negative_rhs: Option<u128>,
+    pub normalization: Option<u128>,
+    pub normalized_csc: Option<u128>,
+    pub solver: Option<u128>,
+    pub original_audit: Option<u128>,
+    pub candidate_add: Option<u128>,
+    pub reevaluation: Option<u128>,
+    pub verification: Option<u128>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaNormalizationReceiptV1 {
+    pub owner_ids: [ResourceOwnerIdV1; 2],
+    pub lengths: [u64; 3],
+    pub requested_bytes: [u128; 3],
+    pub actual_capacity_bytes: [u64; 3],
+    pub work: WorkPrepayReceiptV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaCorrectionAuditReceiptV1 {
+    pub checked_rows: u64,
+    pub requested_bytes: u128,
+    pub actual_capacity_bytes: u64,
+    pub work: WorkPrepayReceiptV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaCorrectionVerifyReceiptV1 {
+    pub checked_rows: u64,
+    pub max_kcl_upper_bits: u64,
+    pub max_branch_upper_bits: u64,
+    pub work: WorkPrepayReceiptV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaCorrectionSolverPrefixV1 {
+    pub n: u64,
+    pub nnz: u64,
+    pub restart: u64,
+    pub progress: GmresProgressV1,
+    pub work: WorkPrepayReceiptV1,
+    pub lengths: [u64; 2],
+    pub requested_bytes: [u128; 2],
+    pub actual_capacity_bytes: [u64; 2],
+    pub distinct_input_bytes: u128,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaCorrectionReceiptV1 {
+    pub input: NativeMnaEvaluationDescriptorV1,
+    pub candidate_owner_id: ResourceOwnerIdV1,
+    pub tolerance: NativeMnaCorrectionToleranceV1,
+    pub original_csc_prepaid: u128,
+    pub negative_rhs: F64AllocationReceiptV1,
+    pub normalization: NativeMnaNormalizationReceiptV1,
+    pub normalized_csc_prepaid: u128,
+    pub solver: GmresReceiptV1,
+    pub original_audit: NativeMnaCorrectionAuditReceiptV1,
+    pub candidate_add: F64AllocationReceiptV1,
+    pub reevaluation: NativeMnaEvaluationReceiptV1,
+    pub verification: NativeMnaCorrectionVerifyReceiptV1,
+}
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeMnaCorrectionAuditErrorV1 {
+    Ledger {
+        index: Option<u64>,
+        error: E,
+        work: WorkPrepayReceiptV1,
+    },
+    Native {
+        role: Option<NativeMnaCorrectionRoleV1>,
+        native_phase: Phase,
+        error: E,
+        requested_bytes: u128,
+        actual_capacity_bytes: Option<u64>,
+        work: WorkPrepayReceiptV1,
+    },
+    Arithmetic {
+        row: Option<u64>,
+        column: Option<u64>,
+        slot: Option<u64>,
+        work: WorkPrepayReceiptV1,
+    },
+    Residual {
+        row: u64,
+        lower_bits: u64,
+        upper_bits: u64,
+        scale_lower_bits: u64,
+        threshold_bits: u64,
+        work: WorkPrepayReceiptV1,
+    },
+}
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeMnaCorrectionCauseV1 {
+    Input {
+        operand: NativeMnaCorrectionOperandV1,
+        code: NativeMnaCorrectionCodeV1,
+        index: Option<u64>,
+        raw_word: Option<u64>,
+        need: Option<u128>,
+        cap: Option<u128>,
+    },
+    Ledger {
+        index: Option<u64>,
+        error: E,
+        work: WorkPrepayReceiptV1,
+    },
+    Native {
+        role: Option<NativeMnaCorrectionRoleV1>,
+        native_phase: Phase,
+        error: E,
+        lengths: [u64; 4],
+        requested_bytes: [u128; 4],
+        actual_capacity_bytes: [Option<u64>; 4],
+        work: WorkPrepayReceiptV1,
+    },
+    Csc(CscErrorV1),
+    F64(F64ErrorV1),
+    Gmres(GmresErrorV1),
+    OriginalAudit {
+        error: NativeMnaCorrectionAuditErrorV1,
+        solver_prefix: NativeMnaCorrectionSolverPrefixV1,
+    },
+    TrialLedger {
+        when: GmresTrialCheckBoundaryV1,
+        error: E,
+        solver_prefix: NativeMnaCorrectionSolverPrefixV1,
+        audit: Option<Result<NativeMnaCorrectionAuditReceiptV1, NativeMnaCorrectionAuditErrorV1>>,
+    },
+    Evaluation(NativeMnaErrorV1),
+    FinalResidual {
+        code: NativeMnaCorrectionCodeV1,
+        row: u64,
+        center_bits: u64,
+        error_bits: u64,
+        bound_bits: Option<u64>,
+        tolerance_bits: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    Normalize {
+        code: NativeMnaCorrectionCodeV1,
+        row: Option<u64>,
+        slot: Option<u64>,
+        raw_word: Option<u64>,
+        work: WorkPrepayReceiptV1,
+    },
+}
+#[derive(Debug, PartialEq)]
+pub struct NativeMnaCorrectionErrorV1 {
+    pub stage: NativeMnaCorrectionStageV1,
+    pub completed: NativeMnaCorrectionPaidV1,
+    pub cause: NativeMnaCorrectionCauseV1,
+}
+use NativeMnaCorrectionAuditErrorV1 as AuditError;
+use NativeMnaCorrectionCauseV1 as Cause;
+use NativeMnaCorrectionCodeV1 as Code;
+use NativeMnaCorrectionOperandV1 as Op;
+use NativeMnaCorrectionRoleV1 as RoleC;
+use NativeMnaCorrectionStageV1 as St;
+type A<T> = Result<T, NativeMnaCorrectionErrorV1>;
+type CResult<T> = Result<T, Cause>;
+fn input(
+    operand: Op,
+    code: Code,
+    raw_word: Option<u64>,
+    need: Option<u128>,
+    cap: Option<u128>,
+) -> Cause {
+    Cause::Input {
+        operand,
+        code,
+        index: None,
+        raw_word,
+        need,
+        cap,
+    }
+}
+fn bind(op: Op, e: SourceBindingError) -> Cause {
+    match e {
+        SourceBindingError::ForeignContext => input(op, Code::ForeignContext, None, None, None),
+        SourceBindingError::WrongJob => input(op, Code::WrongJob, None, None, None),
+        SourceBindingError::Ledger(error) => Cause::Ledger {
+            index: None,
+            error,
+            work: WorkPrepayReceiptV1::default(),
+        },
+    }
+}
+fn prefix(p: GmresPrivatePrefixV1) -> NativeMnaCorrectionSolverPrefixV1 {
+    NativeMnaCorrectionSolverPrefixV1 {
+        n: p.n,
+        nnz: p.nnz,
+        restart: p.restart,
+        progress: p.progress,
+        work: p.work,
+        lengths: p.lengths,
+        requested_bytes: p.requested_bytes,
+        actual_capacity_bytes: p.actual_capacity_bytes,
+        distinct_input_bytes: p.distinct_input_bytes,
+    }
+}
+struct Meter<'j, 'c> {
+    stage: St,
+    work: Option<WorkPrepayV1<'j, 'c>>,
+    sealed: Option<WorkPrepayReceiptV1>,
+}
+impl<'j, 'c> Meter<'j, 'c> {
+    fn new(job: &'j JobBudgetV1, cancel: &'c AtomicBool, stage: St, work: u128) -> Self {
+        Self {
+            stage,
+            work: Some(WorkPrepayV1::with_ceiling(job, cancel, work)),
+            sealed: None,
+        }
+    }
+    fn receipt(&self) -> WorkPrepayReceiptV1 {
+        self.sealed
+            .unwrap_or_else(|| self.work.as_ref().expect("live correction meter").receipt())
+    }
+    fn barrier(&mut self, floor: u128) -> R<()> {
+        self.work.as_mut().unwrap().barrier(floor)
+    }
+    fn additional(&self, floor: u128) -> u128 {
+        self.work.as_ref().unwrap().additional_needed(floor)
+    }
+    fn pay(&mut self, index: Option<u64>, cost: u64) -> R<()> {
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaCorrectionBeforeAction {
+            stage: self.stage,
+            index,
+            cost,
+            authorized: self.receipt().authorized,
+            prepaid: self.receipt().prepaid,
+        });
+        self.work.as_mut().unwrap().charge(cost)?;
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaCorrectionAfterAction {
+            stage: self.stage,
+            index,
+            cost,
+            authorized: self.receipt().authorized,
+            prepaid: self.receipt().prepaid,
+        });
+        #[cfg(not(test))]
+        let _ = index;
+        Ok(())
+    }
+    fn seal(&mut self) -> R<WorkPrepayReceiptV1> {
+        // On failure retain the actual already-accrued work prefix.
+        let prior = self.receipt();
+        self.sealed = Some(prior);
+        let work = self.work.take().unwrap().seal()?;
+        self.sealed = Some(work);
+        Ok(work)
+    }
+    fn ledger(&self, index: Option<u64>, error: E) -> Cause {
+        Cause::Ledger {
+            index,
+            error,
+            work: self.receipt(),
+        }
+    }
+    fn audit_ledger(&self, index: Option<u64>, error: E) -> AuditError {
+        AuditError::Ledger {
+            index,
+            error,
+            work: self.receipt(),
+        }
+    }
+    fn paid(&mut self, index: u64, cost: u64) -> CResult<()> {
+        self.pay(Some(index), cost)
+            .map_err(|e| self.ledger(Some(index), e))
+    }
+}
+const NORMAL_TABLE: [RoleSpec; 3] = [
+    RoleSpec::new(NativePrimitive::F64, false),
+    RoleSpec::new(NativePrimitive::F64, true),
+    RoleSpec::new(NativePrimitive::F64, true),
+];
+struct NormalDraft<'j> {
+    res: PhaseReservation<'j, 3>,
+    lengths: [u64; 3],
+    requested: [u128; 3],
+    actual: [Option<u64>; 3],
+    scale: Option<NativeBuffer<f64>>,
+    values: Option<NativeBuffer<f64>>,
+    rhs: Option<NativeBuffer<f64>>,
+    vv: Option<Arc<OwnerInner<f64>>>,
+    bb: Option<Arc<OwnerInner<f64>>>,
+}
+impl Drop for NormalDraft<'_> {
+    fn drop(&mut self) {
+        if self.res.active == 0 {
+            return;
+        }
+        drop_shared(norm_op(0), &mut self.scale, &mut None);
+        drop_shared(norm_op(1), &mut self.values, &mut self.vv);
+        drop_shared(norm_op(2), &mut self.rhs, &mut self.bb);
+        if self.res.release_roles(self.res.active).is_ok() {
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaCorrectionAfterRollback);
+        }
+    }
+}
+fn norm_op(role: usize) -> RoleOp {
+    RoleOp::mna_correction(RoleC::ALL[role], role)
+}
+impl NormalDraft<'_> {
+    fn error(
+        &self,
+        m: &Meter<'_, '_>,
+        role: Option<usize>,
+        native_phase: Phase,
+        error: E,
+        cap: Option<u64>,
+    ) -> Cause {
+        let mut actual = [self.actual[0], self.actual[1], self.actual[2], None];
+        if let Some(r) = role
+            && cap.is_some()
+        {
+            actual[r] = cap;
+        }
+        Cause::Native {
+            role: role.map(|r| RoleC::ALL[r]),
+            native_phase,
+            error,
+            lengths: [self.lengths[0], self.lengths[1], self.lengths[2], 0],
+            requested_bytes: [self.requested[0], self.requested[1], self.requested[2], 0],
+            actual_capacity_bytes: actual,
+            work: m.receipt(),
+        }
+    }
+    fn admit<const N: usize, const F: usize>(
+        &mut self,
+        m: &Meter<'_, '_>,
+        roles: [usize; N],
+        lengths: [u64; N],
+        floor: u128,
+        cancel: &AtomicBool,
+    ) -> CResult<()> {
+        for (r, n) in roles.into_iter().zip(lengths) {
+            self.lengths[r] = n;
+            self.requested[r] = NORMAL_TABLE[r].bytes(n);
+        }
+        self.res
+            .admit_stage::<N, F>(roles, lengths, m.additional(floor), cancel)
+            .map_err(|e| self.error(m, e.role, e.phase, e.error, None))
+    }
+}
+struct Normalized<'j> {
+    values: PinnedF64V1<'j>,
+    rhs: PinnedF64V1<'j>,
+    receipt: NativeMnaNormalizationReceiptV1,
+}
+fn normalize<'j>(
+    job: &'j JobBudgetV1,
+    a: &CanonicalCscViewV1<'_>,
+    rhs: &PinnedF64V1<'_>,
+    cancel: &AtomicBool,
+) -> CResult<Normalized<'j>> {
+    let n = a.descriptor().shape.rows;
+    let k = a.descriptor().nnz;
+    let floor = 4 * u128::from(n) + 2 * u128::from(k);
+    let mut m = Meter::new(job, cancel, St::Normalize, floor);
+    m.barrier(floor).map_err(|e| m.ledger(None, e))?;
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaCorrectionAfterScratchFloor {
+        stage: m.stage,
+        work: m.receipt(),
+    });
+    let mut d = NormalDraft {
+        res: PhaseReservation::new(job, &NORMAL_TABLE),
+        lengths: [0; 3],
+        requested: [0; 3],
+        actual: [None; 3],
+        scale: None,
+        values: None,
+        rhs: None,
+        vv: None,
+        bb: None,
+    };
+    macro_rules! alloc {
+        ($r:literal,$f:ident) => {{
+            let (_, cap) = allocate_shared(&d.res, norm_op($r), &mut d.$f, cancel)
+                .map_err(|e| d.error(&m, Some($r), e.phase, e.error, e.actual))?;
+            d.actual[$r] = Some(cap);
+        }};
+    }
+    d.admit::<1, 0>(&m, [0], [n], floor, cancel)?;
+    alloc!(0, scale);
+    let upper = d.scale.as_mut().unwrap().get_mut();
+    let mut start = 0usize;
+    while start < n as usize {
+        let count = (n as usize - start).min(256);
+        m.paid(start as u64, count as u64)?;
+        upper.resize(start + count, 0.);
+        start += count;
+    }
+    accumulate_row_max(a, upper, |idx| m.paid(idx, 1))?;
+    let b = rhs.as_slice();
+    for (row, s) in upper.iter_mut().enumerate() {
+        m.paid(row as u64, 1)?;
+        if *s == 0. {
+            let raw = b[row];
+            if raw != 0. {
+                return Err(Cause::Normalize {
+                    code: Code::InconsistentZeroRow,
+                    row: Some(row as u64),
+                    slot: None,
+                    raw_word: Some(raw.to_bits()),
+                    work: m.receipt(),
+                });
+            }
+            // Identity scaling only; the true numerical row is still empty.
+            *s = 1.;
+        }
+    }
+    d.admit::<2, 2>(&m, [1, 2], [k, n], u128::from(k) + u128::from(n), cancel)?;
+    alloc!(1, values);
+    alloc!(2, rhs);
+    let upper = d.scale.as_mut().unwrap().get_mut();
+    let values = d.values.as_mut().unwrap().get_mut();
+    let out_rhs = d.rhs.as_mut().unwrap().get_mut();
+    for slot in 0..k as usize {
+        m.paid(slot as u64, 1)?;
+        let row = a.row_idx()[slot] as usize;
+        let raw = a.values()[slot];
+        values.push(
+            normalized_value(raw, upper[row], false).map_err(|_| Cause::Normalize {
+                code: Code::NormalizationArithmetic,
+                row: Some(row as u64),
+                slot: Some(slot as u64),
+                raw_word: Some(raw.to_bits()),
+                work: m.receipt(),
+            })?,
+        );
+    }
+    for (row, s) in upper.iter().enumerate() {
+        m.paid(row as u64, 1)?;
+        let raw = b[row];
+        out_rhs.push(
+            normalized_value(raw, *s, true).map_err(|_| Cause::Normalize {
+                code: Code::NormalizationArithmetic,
+                row: Some(row as u64),
+                slot: None,
+                raw_word: Some(raw.to_bits()),
+                work: m.receipt(),
+            })?,
+        );
+    }
+    let work = m.seal().map_err(|e| m.ledger(None, e))?;
+    release_scratch_shared(&mut d.res, norm_op(0), &mut d.scale, d.actual[0], cancel)
+        .map_err(|e| d.error(&m, Some(0), e.phase, e.error, e.actual))?;
+    prepare_shared(
+        &d.res,
+        norm_op(1),
+        &mut d.values,
+        &mut d.vv,
+        d.actual[1],
+        cancel,
+    )
+    .map_err(|e| d.error(&m, Some(1), e.phase, e.error, e.actual))?;
+    prepare_shared(
+        &d.res,
+        norm_op(2),
+        &mut d.rhs,
+        &mut d.bb,
+        d.actual[2],
+        cancel,
+    )
+    .map_err(|e| d.error(&m, Some(2), e.phase, e.error, e.actual))?;
+    let vv = Arc::get_mut(d.vv.as_mut().unwrap()).unwrap();
+    let bb = Arc::get_mut(d.bb.as_mut().unwrap()).unwrap();
+    let ids = [vv.id, bb.id];
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaCorrectionBeforeCommit);
+    let keys = d
+        .res
+        .commit_set(
+            [
+                PendingCommitMember::from_unique(1, vv),
+                PendingCommitMember::from_unique(2, bb),
+            ],
+            cancel,
+        )
+        .map_err(|e| d.error(&m, None, Phase::Commit, e, None))?;
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaCorrectionAfterCommit);
+    Ok(Normalized {
+        values: PinnedF64V1 {
+            job,
+            key: keys[0],
+            owner: TrackedF64V1 {
+                inner: d.vv.take().unwrap(),
+            },
+        },
+        rhs: PinnedF64V1 {
+            job,
+            key: keys[1],
+            owner: TrackedF64V1 {
+                inner: d.bb.take().unwrap(),
+            },
+        },
+        receipt: NativeMnaNormalizationReceiptV1 {
+            owner_ids: ids,
+            lengths: d.lengths,
+            requested_bytes: d.requested,
+            actual_capacity_bytes: d.actual.map(|x| x.expect("accepted normalization role")),
+            work,
+        },
+    })
+}
+// Directed endpoints use the shared represented addition error and exact
+// dyadic product equality; no gratuitous widening of an exact point.
+fn directed_add(a: f64, b: f64, up: bool) -> Option<f64> {
+    let (q, rem) = finite_sum_with_roundoff(a, b)?;
+    let out = if up && rem > 0. {
+        q.next_up()
+    } else if !up && rem < 0. {
+        q.next_down()
+    } else {
+        q
+    };
+    out.is_finite().then_some(out)
+}
+fn product_interval(a: f64, b: f64) -> Option<(f64, f64)> {
+    let q = a * b;
+    if !q.is_finite() {
+        return None;
+    }
+    if exact_product_equal(a, b, q) {
+        return Some((q, q));
+    }
+    let lo = q.next_down();
+    let hi = q.next_up();
+    (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
+}
+fn audit_threshold(scale: f64) -> Option<f64> {
+    if !scale.is_finite() || scale < 0. {
+        return None;
+    }
+    let t = 64. * f64::EPSILON;
+    let q = t * scale;
+    if !q.is_finite() {
+        return None;
+    }
+    if exact_product_equal(t, scale, q) {
+        Some(q)
+    } else {
+        Some(q.next_down().max(0.))
+    }
+}
+fn final_bound(center: f64, error: f64) -> Option<f64> {
+    if !center.is_finite() || !error.is_finite() || error < 0. {
+        return None;
+    }
+    directed_add(center.abs(), error, true)
+}
+const AUDIT_TABLE: [RoleSpec; 1] = [RoleSpec::new(NativePrimitive::MnaAuditRow, false)];
+const _: () = assert!(size_of::<AuditRow>() == 24);
+fn audit_op() -> RoleOp {
+    RoleOp::mna_correction(RoleC::OriginalAuditRows, 0)
+}
+struct AuditDraft<'j> {
+    res: PhaseReservation<'j, 1>,
+    rows: Option<NativeBuffer<AuditRow>>,
+    requested: u128,
+    actual: Option<u64>,
+}
+impl Drop for AuditDraft<'_> {
+    fn drop(&mut self) {
+        if self.res.active == 0 {
+            return;
+        }
+        drop_shared(audit_op(), &mut self.rows, &mut None);
+        if self.res.release_roles(self.res.active).is_ok() {
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaCorrectionAfterRollback);
+        }
+    }
+}
+impl AuditDraft<'_> {
+    fn error(
+        &self,
+        m: &Meter<'_, '_>,
+        role: Option<RoleC>,
+        native_phase: Phase,
+        error: E,
+        cap: Option<u64>,
+    ) -> AuditError {
+        AuditError::Native {
+            role,
+            native_phase,
+            error,
+            requested_bytes: self.requested,
+            actual_capacity_bytes: cap.or(self.actual),
+            work: m.receipt(),
+        }
+    }
+}
+#[cfg(test)]
+pub(crate) struct MnaCorrectionAuditObservationV1<'a> {
+    pub candidate: &'a [f64],
+    pub rows: &'a [AuditRow],
+}
+#[cfg(test)]
+type AuditObserver = Option<Box<dyn for<'a> FnMut(MnaCorrectionAuditObservationV1<'a>)>>;
+#[cfg(test)]
+thread_local! {pub(crate) static TEST_MNA_CORRECTION_AUDIT_PROBE:std::cell::RefCell<AuditObserver>=const{std::cell::RefCell::new(None)};}
+fn audit(
+    job: &JobBudgetV1,
+    a: &CanonicalCscViewV1<'_>,
+    f: &[f64],
+    delta: &[f64],
+    cancel: &AtomicBool,
+) -> Result<NativeMnaCorrectionAuditReceiptV1, AuditError> {
+    let n = a.descriptor().shape.rows;
+    let k = a.descriptor().nnz;
+    let floor = 36 * u128::from(n) + 256 * u128::from(k);
+    let mut m = Meter::new(job, cancel, St::OriginalAudit, floor);
+    m.barrier(floor).map_err(|e| m.audit_ledger(None, e))?;
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaCorrectionAfterScratchFloor {
+        stage: m.stage,
+        work: m.receipt(),
+    });
+    let mut d = AuditDraft {
+        res: PhaseReservation::new(job, &AUDIT_TABLE),
+        rows: None,
+        requested: 24 * u128::from(n),
+        actual: None,
+    };
+    d.res
+        .admit_stage::<1, 0>([0], [n], m.additional(floor), cancel)
+        .map_err(|e| {
+            d.error(
+                &m,
+                e.role.map(|_| RoleC::OriginalAuditRows),
+                e.phase,
+                e.error,
+                None,
+            )
+        })?;
+    let (_, cap) = allocate_shared(&d.res, audit_op(), &mut d.rows, cancel).map_err(|e| {
+        d.error(
+            &m,
+            Some(RoleC::OriginalAuditRows),
+            e.phase,
+            e.error,
+            e.actual,
+        )
+    })?;
+    d.actual = Some(cap);
+    let rows = d.rows.as_mut().unwrap().get_mut();
+    macro_rules! pay {
+        ($idx:expr,$cost:expr) => {{
+            let idx = $idx;
+            m.pay(Some(idx), $cost)
+                .map_err(|e| m.audit_ledger(Some(idx), e))?;
+        }};
+    }
+    let mut start = 0usize;
+    while start < n as usize {
+        let count = (n as usize - start).min(256);
+        pay!(start as u64, 3 * count as u64);
+        for &v in &f[start..start + count] {
+            rows.push(AuditRow {
+                lo: v,
+                hi: v,
+                scale_lower: v.abs(),
+            });
+        }
+        start += count;
+    }
+    // The shared checked solver returns exactly the canonical column count.
+    for (col, delta_value) in delta[..n as usize].iter().enumerate() {
+        pay!(col as u64, 1);
+        for slot in a.col_ptr()[col] as usize..a.col_ptr()[col + 1] as usize {
+            pay!(slot as u64, 256);
+            let row = a.row_idx()[slot] as usize;
+            let fail = || AuditError::Arithmetic {
+                row: Some(row as u64),
+                column: Some(col as u64),
+                slot: Some(slot as u64),
+                work: m.receipt(),
+            };
+            let (lo, hi) = product_interval(a.values()[slot], *delta_value).ok_or_else(fail)?;
+            let r = &mut rows[row];
+            let lower = directed_add(r.lo, lo, false).ok_or_else(fail)?;
+            let upper = directed_add(r.hi, hi, true).ok_or_else(fail)?;
+            let min_abs = lo.max(-hi).max(0.);
+            let scale_lower = directed_add(r.scale_lower, min_abs, false)
+                .ok_or_else(fail)?
+                .max(0.);
+            *r = AuditRow {
+                lo: lower,
+                hi: upper,
+                scale_lower,
+            };
+        }
+    }
+    #[cfg(test)]
+    TEST_MNA_CORRECTION_AUDIT_PROBE.with(|p| {
+        if let Some(probe) = p.borrow_mut().as_mut() {
+            probe(MnaCorrectionAuditObservationV1 {
+                candidate: delta,
+                rows,
+            });
+        }
+    });
+    for (row, r) in rows.iter().enumerate() {
+        pay!(row as u64, 32);
+        let threshold = audit_threshold(r.scale_lower).ok_or_else(|| AuditError::Arithmetic {
+            row: Some(row as u64),
+            column: None,
+            slot: None,
+            work: m.receipt(),
+        })?;
+        if r.lo.abs().max(r.hi.abs()) > threshold {
+            return Err(AuditError::Residual {
+                row: row as u64,
+                lower_bits: r.lo.to_bits(),
+                upper_bits: r.hi.to_bits(),
+                scale_lower_bits: r.scale_lower.to_bits(),
+                threshold_bits: threshold.to_bits(),
+                work: m.receipt(),
+            });
+        }
+    }
+    let work = m.seal().map_err(|e| m.audit_ledger(None, e))?;
+    release_scratch_shared(&mut d.res, audit_op(), &mut d.rows, d.actual, cancel).map_err(|e| {
+        d.error(
+            &m,
+            Some(RoleC::OriginalAuditRows),
+            e.phase,
+            e.error,
+            e.actual,
+        )
+    })?;
+    Ok(NativeMnaCorrectionAuditReceiptV1 {
+        checked_rows: n,
+        requested_bytes: d.requested,
+        actual_capacity_bytes: cap,
+        work,
+    })
+}
+fn verify(
+    job: &JobBudgetV1,
+    evaluation: &NativeMnaEvaluationV1<'_>,
+    tolerance: NativeMnaCorrectionToleranceV1,
+    cancel: &AtomicBool,
+    completed: NativeMnaCorrectionPaidV1,
+) -> A<NativeMnaCorrectionVerifyReceiptV1> {
+    let desc = evaluation.receipt().descriptor.source;
+    let n = desc.unknowns;
+    let floor = 16 * u128::from(n);
+    let mut m = Meter::new(job, cancel, St::Verify, floor);
+    let wrap = |stage, cause| NativeMnaCorrectionErrorV1 {
+        stage,
+        completed,
+        cause,
+    };
+    m.barrier(floor)
+        .map_err(|e| wrap(St::Verify, m.ledger(None, e)))?;
+    let f = evaluation.residual().as_slice();
+    let e = evaluation.residual_sum_error().as_slice();
+    let (mut max_kcl, mut max_branch) = (0f64, 0f64);
+    for row in 0..n as usize {
+        m.paid(row as u64, 16)
+            .map_err(|cause| wrap(St::Verify, cause))?;
+        let (center, error) = (f[row], e[row]);
+        let tol = if row < desc.nodes as usize {
+            tolerance.kcl_absolute_a
+        } else {
+            tolerance.branch_absolute_v
+        };
+        let bound = final_bound(center, error);
+        if bound.is_none_or(|b| b > tol) {
+            return Err(wrap(
+                St::Verify,
+                Cause::FinalResidual {
+                    code: if bound.is_some() {
+                        Code::ToleranceExceeded
+                    } else {
+                        Code::ResidualArithmetic
+                    },
+                    row: row as u64,
+                    center_bits: center.to_bits(),
+                    error_bits: error.to_bits(),
+                    bound_bits: bound.map(f64::to_bits),
+                    tolerance_bits: tol.to_bits(),
+                    work: m.receipt(),
+                },
+            ));
+        }
+        if row < desc.nodes as usize {
+            max_kcl = max_kcl.max(bound.unwrap());
+        } else {
+            max_branch = max_branch.max(bound.unwrap());
+        }
+    }
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaCorrectionBeforeVerifySeal);
+    let work = m.seal().map_err(|e| wrap(St::Seal, m.ledger(None, e)))?;
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaCorrectionAfterVerifySeal);
+    Ok(NativeMnaCorrectionVerifyReceiptV1 {
+        checked_rows: n,
+        max_kcl_upper_bits: max_kcl.to_bits(),
+        max_branch_upper_bits: max_branch.to_bits(),
+        work,
+    })
+}
+struct SolvedReceiptPrefix {
+    original_csc_prepaid: u128,
+    negative_rhs: F64AllocationReceiptV1,
+    normalization: NativeMnaNormalizationReceiptV1,
+    normalized_csc_prepaid: u128,
+    solver: GmresReceiptV1,
+    original_audit: NativeMnaCorrectionAuditReceiptV1,
+}
+impl SolvedReceiptPrefix {
+    fn paid(&self) -> NativeMnaCorrectionPaidV1 {
+        NativeMnaCorrectionPaidV1 {
+            original_csc: Some(self.original_csc_prepaid),
+            negative_rhs: Some(self.negative_rhs.work_credits),
+            normalization: Some(self.normalization.work.prepaid),
+            normalized_csc: Some(self.normalized_csc_prepaid),
+            solver: Some(self.solver.work.prepaid),
+            original_audit: Some(self.original_audit.work.prepaid),
+            ..NativeMnaCorrectionPaidV1::default()
+        }
+    }
+    fn paid_after_add(&self, add: &F64AllocationReceiptV1) -> NativeMnaCorrectionPaidV1 {
+        NativeMnaCorrectionPaidV1 {
+            candidate_add: Some(add.work_credits),
+            ..self.paid()
+        }
+    }
+}
+impl JobBudgetV1 {
+    // Authentication, normalization, both real CSC validations, generic
+    // private trial and its original audit end in this scoped function.
+    // The temporary pins, policy, source descriptor copy and partial paid
+    // summary do not cross its return into a new evaluator transaction.
+    fn correct_mna_solve_prefix<'j>(
+        &'j self,
+        evaluation: &NativeMnaEvaluationV1<'j>,
+        policy: GmresPolicyV1,
+        tolerance: NativeMnaCorrectionToleranceV1,
+        cancel: &AtomicBool,
+    ) -> A<(PinnedF64V1<'j>, SolvedReceiptPrefix)> {
+        let mut completed = NativeMnaCorrectionPaidV1::default();
+        macro_rules! wrap {
+            ($stage:expr,$cause:expr) => {
+                NativeMnaCorrectionErrorV1 {
+                    stage: $stage,
+                    completed,
+                    cause: $cause,
+                }
+            };
+        }
+        let entry = |error| Cause::Ledger {
+            index: None,
+            error,
+            work: WorkPrepayReceiptV1::default(),
+        };
+        let mut state = self
+            .ctx
+            .admission(cancel)
+            .map_err(|e| wrap!(St::Entry, entry(e)))?;
+        state
+            .job(self.key)
+            .map_err(|e| wrap!(St::Entry, entry(e)))?;
+        let structure = evaluation.structure();
+        macro_rules! authenticate {
+            ($pin:expr,$operand:expr) => {{
+                let pin = $pin;
+                self.bind_source(&mut state, pin.job, pin.key, &pin.owner.inner)
+                    .map_err(|e| wrap!(St::Bind, bind($operand, e)))?;
+            }};
+        }
+        authenticate!(structure.source_records(), Op::Topology);
+        authenticate!(structure.source_parameters(), Op::Parameters);
+        authenticate!(structure.col_ptr(), Op::Structure);
+        authenticate!(structure.row_idx(), Op::Structure);
+        authenticate!(evaluation.iterate(), Op::Iterate);
+        authenticate!(evaluation.residual(), Op::Residual);
+        authenticate!(evaluation.residual_sum_error(), Op::ResidualSumError);
+        authenticate!(evaluation.jacobian_values(), Op::JacobianValue);
+        if evaluation.col_ptr().owner_id() != structure.col_ptr().owner_id() {
+            authenticate!(evaluation.col_ptr(), Op::NumericCoordinates);
+        }
+        if evaluation.row_idx().owner_id() != structure.row_idx().owner_id() {
+            authenticate!(evaluation.row_idx(), Op::NumericCoordinates);
+        }
+        drop(state);
+        let input_desc = evaluation.receipt().descriptor;
+        let sr = structure.receipt();
+        let n = input_desc.source.unknowns;
+        if input_desc.source != sr.source
+            || input_desc.structure_owner_ids != sr.owner_ids
+            || input_desc.structural_nnz != sr.structural_nnz
+            || input_desc.x_owner_id != evaluation.iterate().owner_id()
+            || input_desc.output_owner_ids
+                != [
+                    evaluation.residual().owner_id(),
+                    evaluation.residual_sum_error().owner_id(),
+                    evaluation.jacobian_values().owner_id(),
+                ]
+            || input_desc.numeric_coordinate_owner_ids
+                != [
+                    evaluation.col_ptr().owner_id(),
+                    evaluation.row_idx().owner_id(),
+                ]
+            || input_desc.source.source_owner_ids
+                != [
+                    structure.source_records().owner_id(),
+                    structure.source_parameters().owner_id(),
+                ]
+            || input_desc.numeric_nnz > input_desc.structural_nnz
+            || (input_desc.coordinate_storage == NativeMnaCoordinateStorageV1::BorrowedStructure)
+                != (input_desc.numeric_coordinate_owner_ids == input_desc.structure_owner_ids)
+            || input_desc.numeric_nnz != evaluation.jacobian_values().len()
+            || evaluation.row_idx().len() != input_desc.numeric_nnz
+            || evaluation.iterate().len() != n
+            || evaluation.residual().len() != n
+            || evaluation.residual_sum_error().len() != n
+            || n.checked_add(1) != Some(evaluation.col_ptr().len())
+        {
+            return Err(wrap!(
+                St::Validate,
+                input(Op::Evaluation, Code::WrongSource, None, None, None)
+            ));
+        }
+        for (op, value) in [
+            (Op::KclTolerance, tolerance.kcl_absolute_a),
+            (Op::BranchTolerance, tolerance.branch_absolute_v),
+        ] {
+            if !value.is_finite() || value < 0. {
+                return Err(wrap!(
+                    St::Validate,
+                    input(
+                        op,
+                        Code::InvalidTolerance,
+                        Some(value.to_bits()),
+                        None,
+                        None
+                    )
+                ));
+            }
+        }
+        gmres_policy(n, policy).map_err(|e| wrap!(St::Validate, Cause::Gmres(e)))?;
+        let shape = CscShapeV1 { rows: n, cols: n };
+        let (original, original_csc_prepaid) = self
+            .validate_csc_accounted(
+                shape,
+                evaluation.col_ptr(),
+                evaluation.row_idx(),
+                evaluation.jacobian_values(),
+                cancel,
+            )
+            .map_err(|e| wrap!(St::OriginalCsc, Cause::Csc(e)))?;
+        completed.original_csc = Some(original_csc_prepaid);
+        let (negative, negative_rhs) = self
+            .scale_f64(evaluation.residual(), -1., cancel)
+            .map_err(|e| wrap!(St::NegativeRhs, Cause::F64(e)))?;
+        completed.negative_rhs = Some(negative_rhs.work_credits);
+        let Normalized {
+            values,
+            rhs,
+            receipt: normalization,
+        } = normalize(self, &original, &negative, cancel).map_err(|e| wrap!(St::Normalize, e))?;
+        completed.normalization = Some(normalization.work.prepaid);
+        // The genuine negative RHS receipt remains; its numeric pin has no
+        // further consumer after normalization.
+        drop(negative);
+        let (normal, normalized_csc_prepaid) = self
+            .validate_csc_accounted(
+                shape,
+                evaluation.col_ptr(),
+                evaluation.row_idx(),
+                &values,
+                cancel,
+            )
+            .map_err(|e| wrap!(St::NormalizedCsc, Cause::Csc(e)))?;
+        completed.normalized_csc = Some(normalized_csc_prepaid);
+        // Completed audit prepaid may survive a subsequent real solver
+        // cancellation or native commit failure. Never invent solver success.
+        let audited_paid = std::cell::Cell::new(None);
+        let f = evaluation.residual().as_slice();
+        let solved = self.gmres_csc_checked_trial(&normal, &rhs, policy, cancel, |delta, _| {
+            let result = audit(self, &original, f, delta, cancel);
+            if let Ok(r) = &result {
+                audited_paid.set(Some(r.work.prepaid));
+            }
+            result
+        });
+        completed.original_audit = audited_paid.get();
+        let (delta, solver, original_audit) = match solved {
+            Ok(result) => result,
+            Err(GmresTrialFailure::Failed(GmresCheckedFailure::Solve(e))) => {
+                return Err(wrap!(St::Solve, Cause::Gmres(e)));
+            }
+            Err(GmresTrialFailure::Failed(GmresCheckedFailure::Check(never))) => match never {},
+            Err(GmresTrialFailure::CheckRejected {
+                reason, prefix: p, ..
+            }) => {
+                return Err(wrap!(
+                    St::OriginalAudit,
+                    Cause::OriginalAudit {
+                        error: reason,
+                        solver_prefix: prefix(p)
+                    }
+                ));
+            }
+            Err(GmresTrialFailure::TrialCheckLedger {
+                when,
+                error,
+                prefix: p,
+                decision,
+                ..
+            }) => {
+                return Err(wrap!(
+                    St::OriginalAudit,
+                    Cause::TrialLedger {
+                        when,
+                        error,
+                        solver_prefix: prefix(p),
+                        audit: decision
+                    }
+                ));
+            }
+        };
+        drop(values);
+        drop(rhs);
+        Ok((
+            delta,
+            SolvedReceiptPrefix {
+                original_csc_prepaid,
+                negative_rhs,
+                normalization,
+                normalized_csc_prepaid,
+                solver,
+                original_audit,
+            },
+        ))
+    }
+    pub fn correct_native_mna_once_v1<'j>(
+        &'j self,
+        evaluation: &NativeMnaEvaluationV1<'j>,
+        policy: GmresPolicyV1,
+        tolerance: NativeMnaCorrectionToleranceV1,
+        cancel: &AtomicBool,
+    ) -> A<(PinnedF64V1<'j>, NativeMnaCorrectionReceiptV1)> {
+        let (delta, prefix) =
+            self.correct_mna_solve_prefix(evaluation, policy, tolerance, cancel)?;
+        let n = evaluation.iterate().len();
+        // Only borrowed fixed receipt fields are needed to construct an
+        // actual partial summary if the rank-one addition refuses.
+        macro_rules! wrap {
+            ($stage:expr,$cause:expr) => {
+                NativeMnaCorrectionErrorV1 {
+                    stage: $stage,
+                    completed: prefix.paid(),
+                    cause: $cause,
+                }
+            };
+        }
+        let rank1 = Shape::new(&[n], super::super::f64_native::BINARY_POLICY).map_err(|_| {
+            wrap!(
+                St::CandidateAdd,
+                input(Op::Iterate, Code::Shape, None, None, None)
+            )
+        })?;
+        let layout = StridedLayout::canonical(rank1, n).map_err(|_| {
+            wrap!(
+                St::CandidateAdd,
+                input(Op::Iterate, Code::Shape, None, None, None)
+            )
+        })?;
+        let (candidate, candidate_add) = self
+            .binary_strided_f64(
+                evaluation.iterate(),
+                layout,
+                &delta,
+                layout,
+                NativeBinaryF64::Add,
+                cancel,
+            )
+            .map_err(|e| wrap!(St::CandidateAdd, Cause::F64(e)))?;
+        drop(delta);
+        let (reevaluation, verification) = {
+            // No full paid-summary copy lives during the numeric evaluator.
+            // Its terminal error is converted only after that call returns.
+            let evaluated =
+                match self.evaluate_native_mna_v1(evaluation.structure(), &candidate, cancel) {
+                    Ok(value) => value,
+                    Err(e) => {
+                        return Err(NativeMnaCorrectionErrorV1 {
+                            stage: St::Reevaluate,
+                            completed: prefix.paid_after_add(&candidate_add),
+                            cause: Cause::Evaluation(e),
+                        });
+                    }
+                };
+            let re = evaluated.receipt();
+            let completed = NativeMnaCorrectionPaidV1 {
+                reevaluation: Some(re.work.prepaid),
+                ..prefix.paid_after_add(&candidate_add)
+            };
+            let verification = verify(self, &evaluated, tolerance, cancel, completed)?;
+            (re, verification)
+        };
+        // After the actual final verification seal only infallible moves and
+        // cleanup remain. There is no additional fake outer commit/charge.
+        let receipt = NativeMnaCorrectionReceiptV1 {
+            // Same immutable authenticated descriptor; no duplicate copy
+            // was retained through the independent N0b evaluator.
+            input: evaluation.receipt().descriptor,
+            candidate_owner_id: candidate.owner_id(),
+            tolerance,
+            original_csc_prepaid: prefix.original_csc_prepaid,
+            negative_rhs: prefix.negative_rhs,
+            normalization: prefix.normalization,
+            normalized_csc_prepaid: prefix.normalized_csc_prepaid,
+            solver: prefix.solver,
+            original_audit: prefix.original_audit,
+            candidate_add,
+            reevaluation,
+            verification,
+        };
+        Ok((candidate, receipt))
+    }
+}
+
+// Price actual simultaneous roles, not the sum of sequential numerical
+// operations. Error envelopes form only when their active ledger call has
+// returned; the callback sees the already retained private GMRES frame.
+const fn max_role(a: usize, b: usize) -> usize {
+    if a > b { a } else { b }
+}
+const fn max3(a: [usize; 3]) -> usize {
+    max_role(a[0], max_role(a[1], a[2]))
+}
+const fn max4(a: [usize; 4]) -> usize {
+    max_role(a[0], max_role(a[1], max_role(a[2], a[3])))
+}
+const OUTER: usize = size_of::<&NativeMnaEvaluationV1>()
+    + size_of::<NativeMnaEvaluationDescriptorV1>()
+    + size_of::<NativeMnaCorrectionToleranceV1>()
+    + size_of::<NativeMnaCorrectionPaidV1>()
+    + size_of::<GmresPolicyV1>()
+    + size_of::<&JobBudgetV1>()
+    + size_of::<&AtomicBool>();
+const NORMAL_OUTER: usize = OUTER
+    + size_of::<CanonicalCscViewV1>()
+    + size_of::<PinnedF64V1>()
+    + size_of::<F64AllocationReceiptV1>()
+    + size_of::<u128>();
+const NORMAL_ACTIVE: usize = NORMAL_OUTER
+    + size_of::<NormalDraft>()
+    + size_of::<Meter>()
+    + size_of::<ContextInner>()
+    + size_of::<[usize; 24]>();
+const NORM_ADMIT: usize = NORMAL_ACTIVE
+    + max_role(size_of::<RoleFailure>(), size_of::<StageFailure>())
+    + 2 * size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + 3 * size_of::<ReservationEntry>()
+    + 2 * size_of::<OwnerEntry>()
+    + 2 * size_of::<PinEntry>()
+    + size_of::<OwnerInner<f64>>()
+    + size_of::<MutexGuard<'static, LedgerState>>()
+    + size_of::<[usize; 24]>();
+const NORM_COMMIT: usize = NORMAL_ACTIVE
+    + 2 * size_of::<PendingCommitMember>()
+    + 2 * size_of::<CommitKeyRecord>()
+    + 2 * size_of::<RoleRecord>()
+    + size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + 2 * size_of::<ReservationEntry>()
+    + 2 * size_of::<OwnerEntry>()
+    + 2 * size_of::<PinEntry>()
+    + size_of::<Normalized>()
+    + size_of::<[usize; 24]>();
+const SOLVE_OUTER: usize = OUTER
+    + size_of::<NativeMnaNormalizationReceiptV1>()
+    + size_of::<F64AllocationReceiptV1>()
+    + 2 * size_of::<u128>()
+    + size_of::<CanonicalCscViewV1>()
+    + size_of::<std::cell::Cell<Option<u128>>>();
+const SOLVER_ACTIVE: usize =
+    SOLVE_OUTER + size_of::<PinnedF64V1>() + max3(super::context_gmres::GMRES_METADATA_ROLES_V2);
+const AUDIT_OUTER: usize = SOLVE_OUTER
+    + size_of::<CanonicalCscViewV1>()
+    + 2 * size_of::<PinnedF64V1>()
+    + super::context_gmres::GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2
+    + super::context_gmres::GMRES_TRIAL_DECIDER_BYTES_V1
+    + 2 * size_of::<&[f64]>();
+const AUDIT_ACTIVE: usize = AUDIT_OUTER
+    + size_of::<AuditDraft>()
+    + size_of::<Meter>()
+    + size_of::<ContextInner>()
+    + size_of::<std::iter::Enumerate<std::slice::Iter<'static, f64>>>()
+    + size_of::<[usize; 24]>();
+const AUDIT_ADMIT: usize = AUDIT_ACTIVE
+    + max_role(size_of::<RoleFailure>(), size_of::<StageFailure>())
+    + 2 * size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + size_of::<ReservationEntry>()
+    + size_of::<MutexGuard<'static, LedgerState>>()
+    + size_of::<[usize; 24]>();
+const AUDIT_ERROR: usize = AUDIT_ACTIVE
+    + size_of::<NativeMnaCorrectionAuditErrorV1>()
+    + size_of::<RoleFailure>()
+    + size_of::<ReservationEntry>()
+    + size_of::<[usize; 24]>();
+// The returned trial enum is constructed while the actual private
+// GMRES draft/meter is still live; the meter then ends before rollback.
+// Its caller keeps both normalized pins and actual canonical views, not
+// a second already-formed correction error. Generic inner proof constants
+// account the real distinct retained or cleanup phases.
+type CorrectionTrialFailure = GmresTrialFailure<
+    std::convert::Infallible,
+    NativeMnaCorrectionAuditErrorV1,
+    (),
+    NativeMnaCorrectionAuditReceiptV1,
+>;
+const TRIAL_CALLER: usize = SOLVE_OUTER
+    + size_of::<CanonicalCscViewV1>()
+    + 2 * size_of::<PinnedF64V1>()
+    + super::context_gmres::GMRES_TRIAL_DECIDER_BYTES_V1;
+const TRIAL_TERMINAL: usize = size_of::<ContextInner>()
+    + TRIAL_CALLER
+    + max_role(
+        super::context_gmres::GMRES_TRIAL_TERMINAL_RETAINED_BYTES_V1,
+        super::context_gmres::GMRES_TRIAL_TERMINAL_DROP_BYTES_V1,
+    )
+    + size_of::<CorrectionTrialFailure>()
+    + size_of::<[usize; 16]>();
+const TRIAL_ACCEPT: usize = size_of::<ContextInner>()
+    + TRIAL_CALLER
+    + max_role(
+        super::context_gmres::GMRES_TRIAL_ACCEPT_SEAL_BYTES_V1,
+        super::context_gmres::GMRES_TRIAL_ACCEPT_FINAL_BYTES_V1,
+    )
+    + size_of::<NativeMnaCorrectionAuditReceiptV1>()
+    + size_of::<[usize; 16]>();
+// Actual F64 pin cleanup: the pin ledger pass finishes before the
+// last-owner destructor. Its owner shell was already accounted at the
+// genuine allocation; here price the moved vector/control frame, not
+// a second numerical owner or simultaneous duplicate lock.
+const NORMAL_PIN_CLEANUP: usize = max_role(
+    size_of::<Option<Vec<f64>>>() + size_of::<&mut OwnerInner<f64>>(),
+    size_of::<MutexGuard<'static, LedgerState>>()
+        + max_role(
+            size_of::<PinEntry>()
+                + size_of::<&mut JobEntry>()
+                + 2 * size_of::<Key>()
+                + size_of::<[u64; 3]>(),
+            size_of::<&OwnerEntry>() + size_of::<&mut OwnerInner<f64>>() + size_of::<[u64; 2]>(),
+        )
+        + size_of::<[usize; 8]>(),
+);
+// After private rollback the returned error moves into a domain envelope,
+// then the two normalized pins drop sequentially. Count the greater true
+// phase rather than add two envelopes that do not coexist.
+const DOMAIN_TERMINAL_INPUT: usize = size_of::<ContextInner>()
+    + SOLVE_OUTER
+    + 2 * size_of::<PinnedF64V1>()
+    + size_of::<CorrectionTrialFailure>()
+    + size_of::<[usize; 24]>();
+const DOMAIN_TERMINAL_DROP: usize = size_of::<ContextInner>()
+    + size_of::<NativeMnaCorrectionErrorV1>()
+    + 2 * size_of::<PinnedF64V1>()
+    + size_of::<&JobBudgetV1>()
+    + size_of::<&AtomicBool>()
+    + NORMAL_PIN_CLEANUP
+    + size_of::<[usize; 16]>();
+const DOMAIN_SUCCESS_DROP: usize = size_of::<ContextInner>()
+    + SOLVE_OUTER
+    + 3 * size_of::<PinnedF64V1>()
+    + size_of::<GmresReceiptV1>()
+    + size_of::<NativeMnaCorrectionAuditReceiptV1>()
+    + NORMAL_PIN_CLEANUP
+    + size_of::<[usize; 16]>();
+const AFTER_SOLVE: usize =
+    SOLVE_OUTER - size_of::<CanonicalCscViewV1>() - size_of::<std::cell::Cell<Option<u128>>>()
+        + size_of::<GmresReceiptV1>()
+        + size_of::<NativeMnaCorrectionAuditReceiptV1>()
+        + size_of::<F64AllocationReceiptV1>()
+        + size_of::<PinnedF64V1>();
+const VERIFY_ACTIVE: usize = AFTER_SOLVE
+    + size_of::<NativeMnaEvaluationV1>()
+    + size_of::<NativeMnaEvaluationReceiptV1>()
+    + size_of::<NativeMnaCorrectionVerifyReceiptV1>()
+    + size_of::<Meter>()
+    + size_of::<[usize; 32]>()
+    + size_of::<ContextInner>()
+    + size_of::<JobEntry>()
+    + size_of::<ResolvedResourcePolicyV1>()
+    + size_of::<MutexGuard<'static, LedgerState>>();
+const REEVALUATION_OUTER: usize = size_of::<SolvedReceiptPrefix>()
+    + size_of::<F64AllocationReceiptV1>()
+    + size_of::<PinnedF64V1>()
+    + size_of::<NativeMnaCorrectionToleranceV1>()
+    + size_of::<&NativeMnaEvaluationV1>()
+    + size_of::<&JobBudgetV1>()
+    + size_of::<&AtomicBool>();
+pub const MNA_CORRECTION_METADATA_ROLES_V1: [usize; 8] = [
+    OUTER
+        + size_of::<NativeMnaStructureReceiptV1>()
+        + size_of::<ContextInner>()
+        + size_of::<MutexGuard<'static, LedgerState>>()
+        + size_of::<JobEntry>()
+        + size_of::<SourceBindingError>()
+        + size_of::<PinEntry>()
+        + size_of::<OwnerEntry>()
+        + size_of::<NativeMnaCorrectionErrorV1>()
+        + size_of::<[usize; 32]>(),
+    max_role(
+        NORM_ADMIT,
+        max_role(
+            NORM_COMMIT,
+            NORMAL_ACTIVE
+                + size_of::<NativeMnaCorrectionCauseV1>()
+                + size_of::<RoleFailure>()
+                + size_of::<[usize; 24]>(),
+        ),
+    ),
+    max_role(SOLVER_ACTIVE, max_role(TRIAL_ACCEPT, DOMAIN_SUCCESS_DROP)),
+    max_role(
+        AUDIT_ADMIT,
+        max_role(
+            AUDIT_ERROR,
+            AUDIT_ACTIVE
+                + size_of::<[AuditRow; 2]>()
+                + size_of::<[f64; 8]>()
+                + size_of::<NativeMnaCorrectionAuditReceiptV1>(),
+        ),
+    ),
+    max_role(
+        TRIAL_TERMINAL,
+        max_role(DOMAIN_TERMINAL_INPUT, DOMAIN_TERMINAL_DROP),
+    ),
+    AFTER_SOLVE
+        + super::super::F64_BINARY_ROLE_BYTES_V1
+        + 2 * size_of::<StridedLayout>()
+        + size_of::<Shape>(),
+    max_role(
+        REEVALUATION_OUTER + max4(MNA_EVALUATION_METADATA_ROLES_V1),
+        REEVALUATION_OUTER
+            + size_of::<NativeMnaErrorV1>()
+            + size_of::<NativeMnaCorrectionErrorV1>(),
+    ),
+    max_role(
+        VERIFY_ACTIVE + size_of::<NativeMnaCorrectionCauseV1>(),
+        AFTER_SOLVE
+            + size_of::<NativeMnaEvaluationReceiptV1>()
+            + size_of::<NativeMnaCorrectionReceiptV1>(),
+    ),
+];
+const _: () = {
+    let roles = MNA_CORRECTION_METADATA_ROLES_V1;
+    let mut i = 0;
+    while i < roles.len() {
+        assert!(roles[i] <= SHELL_BYTES as usize);
+        i += 1;
+    }
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_mna_correction_public_smoke() {
+        let cancel = AtomicBool::new(false);
+        let limits = ResourceLimitsV1 {
+            resident_bytes: 1_000_000,
+            work_credits: 1_000_000,
+            payload_bytes: 1_000_000,
+            disk_bytes: 0,
+            workers: 1,
+        };
+        let ctx = create_resource_context_v1(
+            ResourceRequestV1::ExplicitV1(limits),
+            LedgerSlotsV1 {
+                jobs: 2,
+                owners: 64,
+                reservations: 24,
+                pins: 64,
+                metadata_bytes: 1_000_000,
+            },
+            &cancel,
+        )
+        .unwrap();
+        let job = ctx.open_job(limits, &cancel).unwrap();
+        // Mixed source with independent branch current and nonsymmetric VCCS.
+        let na = u64::MAX;
+        let (r, _) = job
+            .import_u64(
+                &[
+                    0, 0, 1, na, na, 0, 1, 2, na, na, 1, 0, 2, na, na, 3, 1, 2, 0, 2, 2, 2, 1, na,
+                    na,
+                ],
+                &cancel,
+            )
+            .unwrap();
+        let (p, _) = job.import_f64(&[2., 1., 2., 0.25, 0.25], &cancel).unwrap();
+        let (x, _) = job.import_f64(&[1., 1., 0.125], &cancel).unwrap();
+        let source = job.bind_native_mna_source_v1(2, &r, &p, &cancel).unwrap();
+        let structure = job
+            .compile_native_mna_structure_v1(&source, &cancel)
+            .unwrap();
+        let evaluation = job.evaluate_native_mna_v1(&structure, &x, &cancel).unwrap();
+        let before = ctx.snapshot().unwrap();
+        let policy = GmresPolicyV1 {
+            restart: 3,
+            max_iterations: 9,
+            relative_tolerance: 1e-15,
+            absolute_tolerance: 0.,
+            orthogonality_tolerance: 1e-6,
+            breakdown_tolerance: 0.,
+            pivot_tolerance: 0.,
+        };
+        let tolerance = NativeMnaCorrectionToleranceV1 {
+            kcl_absolute_a: 2f64.powi(-38),
+            branch_absolute_v: 2f64.powi(-38),
+        };
+        // An explicitly zero breakdown threshold requires an exactly zero
+        // fourth Arnoldi vector in dimension three. A rounded nonzero vector
+        // must not be accepted when it fails the basis orthogonality check.
+        let error = job
+            .correct_native_mna_once_v1(&evaluation, policy, tolerance, &cancel)
+            .err()
+            .expect("zero breakdown policy must refuse rounded nonorthogonal basis");
+        assert_eq!(error.stage, NativeMnaCorrectionStageV1::Solve);
+        assert!(matches!(
+            error.cause,
+            NativeMnaCorrectionCauseV1::Gmres(GmresErrorV1::Numerical {
+                code: GmresNumericalCodeV1::Orthogonality,
+                operation: "basis_dot",
+                ..
+            })
+        ));
+        assert_eq!(error.completed.solver, None);
+        assert_eq!(error.completed.original_audit, None);
+        assert_eq!(error.completed.candidate_add, None);
+        assert_eq!(error.completed.reevaluation, None);
+        assert_eq!(x.as_slice(), &[1., 1., 0.125]);
+        let refused = ctx.snapshot().unwrap();
+        assert_eq!(refused.committed_bytes, before.committed_bytes);
+        assert_eq!(refused.live_owners, before.live_owners);
+        assert_eq!(refused.live_reservations, before.live_reservations);
+        assert_eq!(refused.live_pin_slots, before.live_pin_slots);
+        // Separate explicit caller policy from the independently preregistered
+        // numerical case: positive relative breakdown threshold handles
+        // rounding-scale happy breakdown. No automatic solver retry/fallback.
+        let policy = GmresPolicyV1 {
+            restart: 3,
+            max_iterations: 100,
+            relative_tolerance: 2e-14,
+            absolute_tolerance: 0.,
+            orthogonality_tolerance: 1e-10,
+            breakdown_tolerance: 1e-14,
+            pivot_tolerance: 1e-14,
+        };
+        let (candidate, receipt) = job
+            .correct_native_mna_once_v1(&evaluation, policy, tolerance, &cancel)
+            .unwrap();
+        for (&actual, want) in candidate.as_slice().iter().zip([2., 0.5, -0.75]) {
+            assert!((actual - want).abs() < 1e-12);
+        }
+        assert_eq!(receipt.candidate_owner_id, candidate.owner_id());
+        assert_eq!(receipt.original_audit.checked_rows, 3);
+        assert!(
+            f64::from_bits(receipt.verification.max_kcl_upper_bits) <= tolerance.kcl_absolute_a
+        );
+        assert!(
+            f64::from_bits(receipt.verification.max_branch_upper_bits)
+                <= tolerance.branch_absolute_v
+        );
+        assert_eq!(x.as_slice(), &[1., 1., 0.125]);
+        drop(candidate);
+        assert_eq!(
+            ctx.snapshot().unwrap().committed_bytes,
+            before.committed_bytes
+        );
+    }
+}

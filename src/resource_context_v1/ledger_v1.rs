@@ -277,6 +277,7 @@ enum NativePrimitive {
     MnaStamp,
     MnaTerm,
     MnaCoordinate,
+    MnaAuditRow,
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 impl NativePrimitive {
@@ -288,6 +289,7 @@ impl NativePrimitive {
             Self::MnaStamp => size_of::<crate::physics::Stamp>() as u128,
             Self::MnaTerm => size_of::<MnaTerm>() as u128,
             Self::MnaCoordinate => size_of::<MnaCoordinate>() as u128,
+            Self::MnaAuditRow => size_of::<AuditRow>() as u128,
         }
     }
 }
@@ -349,6 +351,19 @@ const _: () = assert!(size_of::<MnaCoordinate>() == 16);
 #[cfg(feature = "runtime-scalable-value-experimental")]
 impl NativeElement for MnaCoordinate {
     const PRIMITIVE: NativePrimitive = NativePrimitive::MnaCoordinate;
+    const IS_BYTE: bool = false;
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct AuditRow {
+    pub(crate) lo: f64,
+    pub(crate) hi: f64,
+    pub(crate) scale_lower: f64,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeElement for AuditRow {
+    const PRIMITIVE: NativePrimitive = NativePrimitive::MnaAuditRow;
     const IS_BYTE: bool = false;
 }
 trait NativeInitializer {
@@ -3119,6 +3134,64 @@ enum TestPoint {
     },
 
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaCorrectionAfterScratchFloor {
+        stage: NativeMnaCorrectionStageV1,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaCorrectionBeforeAction {
+        stage: NativeMnaCorrectionStageV1,
+        index: Option<u64>,
+        cost: u64,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaCorrectionAfterAction {
+        stage: NativeMnaCorrectionStageV1,
+        index: Option<u64>,
+        cost: u64,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaCorrectionBeforeNative {
+        role: NativeMnaCorrectionRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaCorrectionAfterNative {
+        role: NativeMnaCorrectionRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaCorrectionAfterScratchRelease {
+        role: NativeMnaCorrectionRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaCorrectionBeforeOwnerShell {
+        role: NativeMnaCorrectionRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaCorrectionAfterOwnerShell {
+        role: NativeMnaCorrectionRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaCorrectionBeforeCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaCorrectionAfterCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaCorrectionAfterRollback,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaCorrectionBeforeVerifySeal,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaCorrectionAfterVerifySeal,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaEvaluationBeforeAction {
         phase: NativeMnaPhaseV1,
         stage: NativeMnaStageV1,
@@ -4519,12 +4592,17 @@ mod dc1_resource_r;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
-    MNA_EVALUATION_METADATA_ROLES_V1, MNA_STRUCTURE_METADATA_ROLES_V1,
-    NativeMnaCoordinateStorageV1, NativeMnaErrorV1, NativeMnaEvaluationDescriptorV1,
-    NativeMnaEvaluationPhysicsCodeV1, NativeMnaEvaluationReceiptV1, NativeMnaEvaluationRoleV1,
-    NativeMnaEvaluationV1, NativeMnaInputCodeV1, NativeMnaInvariantCodeV1, NativeMnaOperandV1,
-    NativeMnaPhaseV1, NativeMnaSourceDescriptorV1, NativeMnaSourceReceiptV1, NativeMnaSourceV1,
-    NativeMnaStageV1, NativeMnaStructureFamilyV1, NativeMnaStructureReceiptV1,
+    MNA_CORRECTION_METADATA_ROLES_V1, MNA_EVALUATION_METADATA_ROLES_V1,
+    MNA_STRUCTURE_METADATA_ROLES_V1, NativeMnaCoordinateStorageV1, NativeMnaCorrectionAuditErrorV1,
+    NativeMnaCorrectionAuditReceiptV1, NativeMnaCorrectionCauseV1, NativeMnaCorrectionCodeV1,
+    NativeMnaCorrectionErrorV1, NativeMnaCorrectionOperandV1, NativeMnaCorrectionPaidV1,
+    NativeMnaCorrectionReceiptV1, NativeMnaCorrectionRoleV1, NativeMnaCorrectionSolverPrefixV1,
+    NativeMnaCorrectionStageV1, NativeMnaCorrectionToleranceV1, NativeMnaCorrectionVerifyReceiptV1,
+    NativeMnaErrorV1, NativeMnaEvaluationDescriptorV1, NativeMnaEvaluationPhysicsCodeV1,
+    NativeMnaEvaluationReceiptV1, NativeMnaEvaluationRoleV1, NativeMnaEvaluationV1,
+    NativeMnaInputCodeV1, NativeMnaInvariantCodeV1, NativeMnaNormalizationReceiptV1,
+    NativeMnaOperandV1, NativeMnaPhaseV1, NativeMnaSourceDescriptorV1, NativeMnaSourceReceiptV1,
+    NativeMnaSourceV1, NativeMnaStageV1, NativeMnaStructureFamilyV1, NativeMnaStructureReceiptV1,
     NativeMnaStructureRoleV1, NativeMnaStructureV1,
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
@@ -4581,6 +4659,9 @@ pub use group_native::{
     NativeRlcStorageToleranceV1, NativeRlcVariableBdf2EnergyV1,
     create_native_rlc_adaptive_context_v1, quote_native_rlc_adaptive_context_v1,
 };
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[allow(unused_imports)]
+pub(crate) use group_native::{MnaCorrectionAuditObservationV1, TEST_MNA_CORRECTION_AUDIT_PROBE};
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[allow(unused_imports)]

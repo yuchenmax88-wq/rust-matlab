@@ -693,6 +693,23 @@ fn audit(
         values: [max_kcl, total_power, source, resistor, controlled],
     })
 }
+/// Actual row-max normalization scan shared by authenticated DC and MNA
+/// correction. A separate caller chooses how a genuine zero row is handled.
+pub(super) fn accumulate_row_max<E>(
+    a: &CanonicalCscViewV1<'_>,
+    upper: &mut [f64],
+    mut pay: impl FnMut(u64) -> Result<(), E>,
+) -> Result<(), E> {
+    for col in 0..upper.len() {
+        pay(col as u64)?;
+        for slot in a.col_ptr()[col] as usize..a.col_ptr()[col + 1] as usize {
+            pay(slot as u64)?;
+            let row = a.row_idx()[slot] as usize;
+            upper[row] = upper[row].max(a.values()[slot].abs());
+        }
+    }
+    Ok(())
+}
 impl JobBudgetV1 {
     pub fn solve_native_dc_v2<'j>(
         &'j self,
@@ -789,14 +806,7 @@ impl JobBudgetV1 {
             m.stage = St::Normalize;
             let upper = d.upper.as_mut().unwrap().get_mut();
             init(&mut m, upper, n, 0., true)?;
-            for col in 0..n {
-                m.pay(Some(col as u64), 1)?;
-                for slot in a.col_ptr()[col] as usize..a.col_ptr()[col + 1] as usize {
-                    m.pay(Some(slot as u64), 1)?;
-                    let row = a.row_idx()[slot] as usize;
-                    upper[row] = upper[row].max(a.values()[slot].abs());
-                }
-            }
+            accumulate_row_max(&a, upper, |idx| m.pay(Some(idx), 1))?;
             // Every row of a proven unique represented matrix must have an equation.
             for row in 0..n {
                 m.pay(Some(row as u64), 1)?;
