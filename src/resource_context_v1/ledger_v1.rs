@@ -2762,6 +2762,110 @@ enum CscScanPhase {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcBeforeAction {
+        phase: NativeRlcPhaseV1,
+        stage: NativeRlcStageV1,
+        index: Option<u64>,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAfterAction {
+        phase: NativeRlcPhaseV1,
+        stage: NativeRlcStageV1,
+        index: Option<u64>,
+        cost: u64,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcBeforeNative {
+        phase: NativeRlcPhaseV1,
+        stage: NativeRlcStageV1,
+        role: NativeRlcRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAfterNative {
+        phase: NativeRlcPhaseV1,
+        stage: NativeRlcStageV1,
+        role: NativeRlcRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAfterVecDrop {
+        phase: NativeRlcPhaseV1,
+        stage: NativeRlcStageV1,
+        role: NativeRlcRoleV1,
+        prepared: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcBeforeInternalCommit {
+        phase: NativeRlcPhaseV1,
+        group: NativeRlcCommitGroupV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAfterInternalCommit {
+        phase: NativeRlcPhaseV1,
+        group: NativeRlcCommitGroupV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAfterRollback {
+        phase: NativeRlcPhaseV1,
+        stage: NativeRlcStageV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcBeforeGmres {
+        phase: NativeRlcPhaseV1,
+        rhs_owner_ids: [ResourceOwnerIdV1; 2],
+        rhs_ptrs: [usize; 2],
+        len: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcBeforePlanPublish,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAfterPlanPublish,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAfterMaterialization {
+        phase: NativeRlcPhaseV1,
+        stage: NativeRlcStageV1,
+        role: NativeRlcRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcBeforeScratchDrop {
+        phase: NativeRlcPhaseV1,
+        stage: NativeRlcStageV1,
+        role: NativeRlcRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAfterScratchDrop {
+        phase: NativeRlcPhaseV1,
+        stage: NativeRlcStageV1,
+        role: NativeRlcRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAfterScratchRelease {
+        phase: NativeRlcPhaseV1,
+        stage: NativeRlcStageV1,
+        role: NativeRlcRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcBeforeShell {
+        phase: NativeRlcPhaseV1,
+        stage: NativeRlcStageV1,
+        role: NativeRlcRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    RlcAfterShell {
+        phase: NativeRlcPhaseV1,
+        stage: NativeRlcStageV1,
+        role: NativeRlcRoleV1,
+    },
     #[cfg(all(
         test,
         feature = "runtime-scalable-value-experimental",
@@ -2969,6 +3073,52 @@ enum TestPoint {
     GmresAfterCommit,
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     GmresAfterRollback,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresBeforeExactPrior {
+        prior_owner_id: ResourceOwnerIdV1,
+        prior_ptr: usize,
+        candidate_ptr: usize,
+        scratch_ptr: usize,
+        len: u64,
+        scratch_prefix_elements: u64,
+        workspace_elements: u64,
+        scratch_capacity_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresAfterExactPrior {
+        prior_owner_id: ResourceOwnerIdV1,
+        prior_ptr: usize,
+        candidate_ptr: usize,
+        scratch_ptr: usize,
+        len: u64,
+        scratch_prefix_elements: u64,
+        workspace_elements: u64,
+        scratch_capacity_bytes: u64,
+        original_exact: bool,
+        reused: bool,
+        normalized_residual_bits: Option<u64>,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresBeforeExactProjection {
+        candidate_ptr: usize,
+        scratch_ptr: usize,
+        len: u64,
+        scratch_prefix_elements: u64,
+        workspace_elements: u64,
+        scratch_capacity_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresAfterExactProjection {
+        candidate_ptr: usize,
+        scratch_ptr: usize,
+        len: u64,
+        scratch_prefix_elements: u64,
+        workspace_elements: u64,
+        scratch_capacity_bytes: u64,
+        sweeps: u64,
+        proved_columns: u64,
+        changed_columns: u64,
+    },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     GmresBeforeAction {
         operation: &'static str,
@@ -3962,3 +4112,32 @@ pub use group_native::{
 pub(crate) fn session_test_reserve_extra(n: usize) {
     TEST_RESERVE_EXTRA.with(|x| x.set(n));
 }
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NATIVE_RLC_METADATA_ROLES_V1, NativeRlcAuditReceiptV1, NativeRlcBePlanV1,
+    NativeRlcCommitGroupV1, NativeRlcCompileReceiptV1, NativeRlcEnergyV1, NativeRlcErrorV1,
+    NativeRlcInputCodeV1, NativeRlcOperandV1, NativeRlcPhaseV1, NativeRlcPhysicalReceiptV1,
+    NativeRlcPhysicsCodeV1, NativeRlcPlanDescriptorV1, NativeRlcPlanReceiptV1,
+    NativeRlcPriorAlgorithmV1, NativeRlcPriorReceiptV1, NativeRlcProjectionAlgorithmV1,
+    NativeRlcProjectionReceiptV1, NativeRlcRankCodeV1, NativeRlcRankNormalizeReceiptV1,
+    NativeRlcRhsReceiptV1, NativeRlcRoleCapsV1, NativeRlcRoleV1, NativeRlcSolvePreparationV1,
+    NativeRlcSolveReceiptV1, NativeRlcSourceReceiptV1, NativeRlcSourceV1, NativeRlcStageV1,
+    NativeRlcStateDescriptorV1, NativeRlcStatePhaseV1, NativeRlcStateV1,
+};
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[allow(unused_imports)]
+pub(crate) use group_native::{RlcRhsObservationV1, TEST_RLC_RHS_PROBE};
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[allow(unused_imports)]
+pub(crate) use group_native::{
+    GmresProjectionObservationPhaseV1, GmresProjectionObservationV1, TEST_GMRES_PROJECTION_PROBE,
+};
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[allow(unused_imports)]
+pub(crate) use group_native::{
+    GmresPriorObservationPhaseV1, GmresPriorObservationV1, TEST_GMRES_PRIOR_PROBE,
+};

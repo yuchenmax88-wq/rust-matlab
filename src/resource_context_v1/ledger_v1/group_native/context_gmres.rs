@@ -122,6 +122,35 @@ pub struct GmresReceiptV1 {
     pub actual_capacity_bytes: [u64; 2],
     pub distinct_input_bytes: u128,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeRlcProjectionAlgorithmV1 {
+    ExactOriginalSingletonV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeRlcProjectionReceiptV1 {
+    pub algorithm: NativeRlcProjectionAlgorithmV1,
+    pub sweeps: u64,
+    pub proved_columns: u64,
+    pub changed_columns: u64,
+    pub authorized_delta: u128,
+    pub actions_delta: u128,
+    pub final_normalized_residual_bits: u64,
+    pub rechecked: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeRlcPriorAlgorithmV1 {
+    ExactOriginalPriorV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeRlcPriorReceiptV1 {
+    pub algorithm: NativeRlcPriorAlgorithmV1,
+    pub prior_owner_id: ResourceOwnerIdV1,
+    pub original_exact: bool,
+    pub reused: bool,
+    pub normalized_residual_bits: Option<u64>,
+    pub authorized_delta: u128,
+    pub actions_delta: u128,
+}
 use GmresErrorV1 as ErrV;
 use GmresInputCodeV1 as IC;
 use GmresNumericalCodeV1 as Num;
@@ -471,6 +500,16 @@ fn residual(
     Ok(r)
 }
 
+fn residual_tolerance(c: &mut Meter<'_, '_>, b: &[f64], p: GmresPolicyV1) -> A<f64> {
+    let bn = norm(c, b, "rhs_norm")?;
+    c.progress.rhs_norm_bits = Some(bn.to_bits());
+    c.pay("tolerance", None, 1)?;
+    let tol = p
+        .absolute_tolerance
+        .max(c.finite(p.relative_tolerance * bn, "tolerance", None)?);
+    c.progress.tolerance_bits = Some(tol.to_bits());
+    Ok(tol)
+}
 fn run(
     c: &mut Meter<'_, '_>,
     job: &JobBudgetV1,
@@ -490,13 +529,7 @@ fn run(
     let (sn, rest) = rest.split_at_mut(m);
     let (g, y) = rest.split_at_mut(ld);
     debug_assert_eq!(y.len(), m);
-    let bn = norm(c, b, "rhs_norm")?;
-    c.progress.rhs_norm_bits = Some(bn.to_bits());
-    c.pay("tolerance", None, 1)?;
-    let tol = p
-        .absolute_tolerance
-        .max(c.finite(p.relative_tolerance * bn, "tolerance", None)?);
-    c.progress.tolerance_bits = Some(tol.to_bits());
+    let tol = residual_tolerance(c, b, p)?;
     let mut beta = residual(c, job, a, b, x, w)?;
     // No estimated residual may authorize success, even for initial zero RHS.
     if beta <= tol {
@@ -668,6 +701,501 @@ fn run(
     ))
 }
 
+// Exact represented multiplication equality, including subnormals.
+// parts() uses mantissa * 2^(shift-1074). Strip powers of two, compare the
+// odd significands and their exponents with no rounded-underflow loophole.
+fn exact_product_equal(a: f64, b: f64, c: f64) -> bool {
+    if !a.is_finite() || !b.is_finite() || !c.is_finite() {
+        return false;
+    }
+    if a == 0. || b == 0. {
+        return c == 0.;
+    }
+    if c == 0. {
+        return false;
+    }
+    let (sa, ma, ea) = crate::dyadic::parts(a);
+    let (sb, mb, eb) = crate::dyadic::parts(b);
+    let (sc, mc, ec) = crate::dyadic::parts(c);
+    if (sa ^ sb) != sc {
+        return false;
+    }
+    let product = u128::from(ma) * u128::from(mb);
+    let tp = product.trailing_zeros();
+    let tc = mc.trailing_zeros();
+    (product >> tp) == u128::from(mc >> tc)
+        && ea as i32 + eb as i32 - 2148 + tp as i32 == ec as i32 - 1074 + tc as i32
+}
+fn exact_subtract(a: f64, b: f64) -> Option<f64> {
+    // FastTwoSum in magnitude order. Finite binary64 addition errors cannot
+    // be nonzero smaller than minsub (gradual underflow).
+    let b = -b;
+    let (hi, lo) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
+    let sum = hi + lo;
+    if !sum.is_finite() {
+        return None;
+    }
+    let rem = lo - (sum - hi);
+    (rem == 0.).then_some(sum)
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ExactProjection {
+    sweeps: u64,
+    proved_columns: u64,
+    changed_columns: u64,
+    authorized_delta: u128,
+    actions_delta: u128,
+}
+#[derive(Clone, Copy)]
+struct ExactPriorInput<'a> {
+    owner: ResourceOwnerIdV1,
+    values: &'a [f64],
+}
+#[derive(Clone, Copy)]
+struct ExactOriginalInputs<'a> {
+    matrix: Matrix<'a>,
+    rhs: &'a [f64],
+    prior: Option<ExactPriorInput<'a>>,
+    distinct: u128,
+}
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GmresPriorObservationPhaseV1 {
+    Before,
+    After,
+}
+#[cfg(test)]
+pub(crate) struct GmresPriorObservationV1<'a> {
+    pub phase: GmresPriorObservationPhaseV1,
+    pub prior: &'a [f64],
+    pub candidate: &'a [f64],
+    pub scratch_prefix: &'a [f64],
+}
+#[cfg(test)]
+type GmresPriorProbe = Option<Box<dyn for<'a> FnMut(GmresPriorObservationV1<'a>)>>;
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_GMRES_PRIOR_PROBE:std::cell::RefCell<GmresPriorProbe>=const{std::cell::RefCell::new(None)};
+}
+#[cfg(test)]
+fn observe_prior(
+    phase: GmresPriorObservationPhaseV1,
+    prior: &[f64],
+    candidate: &[f64],
+    prefix: &[f64],
+) {
+    TEST_GMRES_PRIOR_PROBE.with(|p| {
+        if let Some(f) = p.borrow_mut().as_mut() {
+            f(GmresPriorObservationV1 {
+                phase,
+                prior,
+                candidate,
+                scratch_prefix: prefix,
+            });
+        }
+    });
+}
+// Conservative exact real proof over represented original CSC words. The
+// scratch prefix is borrowed from real private GMRES scratch; blocked rows
+// cannot become a proof despite later cancellation of rounded terms.
+fn exact_prior_original(
+    c: &mut Meter<'_, '_>,
+    a: Matrix<'_>,
+    b: &[f64],
+    prior: &[f64],
+    prefix: &mut [f64],
+) -> A<bool> {
+    let n = prior.len();
+    let need = n
+        .checked_mul(2)
+        .ok_or_else(|| c.failure(Num::Invariant, "exact_prior_layout", None, None))?;
+    if prefix.len() != need || b.len() != n {
+        return Err(c.failure(Num::Invariant, "exact_prior_layout", None, None));
+    }
+    let (blocked, remaining) = prefix.split_at_mut(n);
+    for offset in (0..n).step_by(256) {
+        let count = (n - offset).min(256);
+        c.pay("prior_row_init", ix(offset), 2 * count as u64)?;
+        blocked[offset..offset + count].fill(0.);
+        remaining[offset..offset + count].copy_from_slice(&b[offset..offset + count]);
+    }
+    for col in 0..n {
+        c.pay("prior_exact_column", ix(col), 1)?;
+        let value = prior[col];
+        for slot in a.ptr[col] as usize..a.ptr[col + 1] as usize {
+            c.pay("prior_exact_slot", ix(slot), 8)?;
+            let row = a.rows[slot] as usize;
+            if blocked[row] != 0. {
+                continue;
+            }
+            let coeff = a.values[slot];
+            let product = coeff * value;
+            if exact_product_equal(coeff, value, product)
+                && let Some(rest) = exact_subtract(remaining[row], product)
+            {
+                remaining[row] = rest;
+            } else {
+                blocked[row] = 1.;
+            }
+        }
+    }
+    let mut exact = true;
+    for row in 0..n {
+        c.pay("prior_row_check", ix(row), 1)?;
+        let flag = blocked[row];
+        let value = remaining[row];
+        exact &= flag == 0. && value == 0.;
+    }
+    Ok(exact)
+}
+#[allow(clippy::too_many_arguments)] // Borrowed original/normalized equation owners, one actual solver meter.
+fn exact_prior_gate(
+    c: &mut Meter<'_, '_>,
+    job: &JobBudgetV1,
+    original: Matrix<'_>,
+    original_b: &[f64],
+    prior: ExactPriorInput<'_>,
+    normalized: Matrix<'_>,
+    normal_b: &[f64],
+    candidate: &mut [f64],
+    scratch: &mut [f64],
+    p: GmresPolicyV1,
+) -> A<NativeRlcPriorReceiptV1> {
+    let n = candidate.len();
+    let prefix_len = n
+        .checked_mul(2)
+        .ok_or_else(|| c.failure(Num::Invariant, "exact_prior_layout", None, None))?;
+    if prefix_len > scratch.len() || prior.values.len() != n {
+        return Err(c.failure(Num::Invariant, "exact_prior_layout", None, None));
+    }
+    let workspace_elements = scratch.len() as u64;
+    let before = c.work.receipt();
+    #[cfg(test)]
+    {
+        checkpoint(TestPoint::GmresBeforeExactPrior {
+            prior_owner_id: prior.owner,
+            prior_ptr: prior.values.as_ptr() as usize,
+            candidate_ptr: candidate.as_ptr() as usize,
+            scratch_ptr: scratch.as_ptr() as usize,
+            len: n as u64,
+            scratch_prefix_elements: prefix_len as u64,
+            workspace_elements,
+            scratch_capacity_bytes: c.actual_capacity_bytes[1],
+        });
+        observe_prior(
+            GmresPriorObservationPhaseV1::Before,
+            prior.values,
+            candidate,
+            &scratch[..prefix_len],
+        );
+    }
+    let _ = workspace_elements;
+    let original_exact = exact_prior_original(
+        c,
+        original,
+        original_b,
+        prior.values,
+        &mut scratch[..prefix_len],
+    )?;
+    let mut reused = false;
+    let mut normalized_residual_bits = None;
+    if original_exact {
+        let tolerance = residual_tolerance(c, normal_b, p)?;
+        let offset = (p.restart as usize + 1) * n;
+        let beta = residual(
+            c,
+            job,
+            normalized,
+            normal_b,
+            prior.values,
+            &mut scratch[offset..offset + n],
+        )?;
+        normalized_residual_bits = Some(beta.to_bits());
+        c.pay("prior_normalized_decision", None, 1)?;
+        if beta <= tolerance {
+            for offset in (0..n).step_by(256) {
+                let count = (n - offset).min(256);
+                c.pay("prior_copy", ix(offset), count as u64)?;
+                candidate[offset..offset + count]
+                    .copy_from_slice(&prior.values[offset..offset + count]);
+            }
+            reused = true;
+        }
+    }
+    let after = c.work.receipt();
+    #[cfg(test)]
+    {
+        checkpoint(TestPoint::GmresAfterExactPrior {
+            prior_owner_id: prior.owner,
+            prior_ptr: prior.values.as_ptr() as usize,
+            candidate_ptr: candidate.as_ptr() as usize,
+            scratch_ptr: scratch.as_ptr() as usize,
+            len: n as u64,
+            scratch_prefix_elements: prefix_len as u64,
+            workspace_elements,
+            scratch_capacity_bytes: c.actual_capacity_bytes[1],
+            original_exact,
+            reused,
+            normalized_residual_bits,
+        });
+        observe_prior(
+            GmresPriorObservationPhaseV1::After,
+            prior.values,
+            candidate,
+            &scratch[..prefix_len],
+        );
+    }
+    Ok(NativeRlcPriorReceiptV1 {
+        algorithm: NativeRlcPriorAlgorithmV1::ExactOriginalPriorV1,
+        prior_owner_id: prior.owner,
+        original_exact,
+        reused,
+        normalized_residual_bits,
+        authorized_delta: after.authorized - before.authorized,
+        actions_delta: after.actions - before.actions,
+    })
+}
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GmresProjectionObservationPhaseV1 {
+    Before,
+    After,
+}
+#[cfg(test)]
+pub(crate) struct GmresProjectionObservationV1<'a> {
+    pub phase: GmresProjectionObservationPhaseV1,
+    pub candidate: &'a [f64],
+    pub scratch_prefix: &'a [f64],
+}
+#[cfg(test)]
+type GmresProjectionProbe = Option<Box<dyn for<'a> FnMut(GmresProjectionObservationV1<'a>)>>;
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_GMRES_PROJECTION_PROBE:std::cell::RefCell<GmresProjectionProbe>=const{std::cell::RefCell::new(None)};
+}
+#[cfg(test)]
+fn observe_projection(phase: GmresProjectionObservationPhaseV1, x: &[f64], prefix: &[f64]) {
+    TEST_GMRES_PROJECTION_PROBE.with(|p| {
+        if let Some(f) = p.borrow_mut().as_mut() {
+            f(GmresProjectionObservationV1 {
+                phase,
+                candidate: x,
+                scratch_prefix: prefix,
+            });
+        }
+    });
+}
+// This exact operation is partial constraint propagation, NOT a general
+// equation solver. Only a row's mathematically forced, exactly representable
+// variable is written; a known column is never overwritten. Candidate values
+// from ordinary GMRES do not count as proved values.
+fn exact_singleton_projection(
+    c: &mut Meter<'_, '_>,
+    a: Matrix<'_>,
+    b: &[f64],
+    x: &mut [f64],
+    scratch_prefix: &mut [f64],
+    max_sweeps: u64,
+) -> A<ExactProjection> {
+    let n = x.len();
+    let need = n
+        .checked_mul(3)
+        .ok_or_else(|| c.failure(Num::Invariant, "exact_projection_layout", None, None))?;
+    if scratch_prefix.len() != need || b.len() != n || max_sweeps == 0 {
+        return Err(c.failure(Num::Invariant, "exact_projection_layout", None, None));
+    }
+    let (known, rest) = scratch_prefix.split_at_mut(n);
+    let (states, remaining) = rest.split_at_mut(n);
+    let before = c.work.receipt();
+    for (k, chunk) in known.chunks_mut(256).enumerate() {
+        c.pay("exact_known_init", ix(k * 256), chunk.len() as u64)?;
+        chunk.fill(0.);
+    }
+    let mut out = ExactProjection::default();
+    while out.sweeps < max_sweeps {
+        for offset in (0..n).step_by(256) {
+            let count = (n - offset).min(256);
+            c.pay("exact_row_init", ix(offset), 2 * count as u64)?;
+            states[offset..offset + count].fill(0.);
+            remaining[offset..offset + count].copy_from_slice(&b[offset..offset + count]);
+        }
+        for col in 0..n {
+            c.pay("exact_count_column", ix(col), 1)?;
+            let is_known = known[col] == 1.;
+            for slot in a.ptr[col] as usize..a.ptr[col + 1] as usize {
+                c.pay("exact_count_slot", ix(slot), 8)?;
+                let row = a.rows[slot] as usize;
+                if states[row] == 3. {
+                    continue;
+                }
+                if !is_known {
+                    states[row] = (states[row] + 1_f64).min(2.);
+                } else {
+                    let coeff = a.values[slot];
+                    let term = coeff * x[col];
+                    if exact_product_equal(coeff, x[col], term)
+                        && let Some(sum) = exact_subtract(remaining[row], term)
+                    {
+                        remaining[row] = sum;
+                    } else {
+                        states[row] = 3.;
+                    }
+                }
+            }
+        }
+        let mut newly = 0_u64;
+        for col in 0..n {
+            c.pay("exact_propose_column", ix(col), 1)?;
+            if known[col] == 1. {
+                continue;
+            }
+            let mut proposal: Option<f64> = None;
+            for slot in a.ptr[col] as usize..a.ptr[col + 1] as usize {
+                c.pay("exact_propose_slot", ix(slot), 8)?;
+                let row = a.rows[slot] as usize;
+                if states[row] != 1. {
+                    continue;
+                }
+                let coeff = a.values[slot];
+                let q = remaining[row] / coeff;
+                if !exact_product_equal(coeff, q, remaining[row]) {
+                    continue;
+                }
+                if let Some(prior) = proposal {
+                    if prior != q {
+                        return Err(c.failure(
+                            Num::Invariant,
+                            "exact_proposal_conflict",
+                            ix(col),
+                            Some(q.to_bits()),
+                        ));
+                    }
+                } else {
+                    proposal = Some(q);
+                }
+            }
+            if let Some(q) = proposal {
+                c.pay("exact_prove_write", ix(col), 1)?;
+                out.changed_columns += u64::from(x[col].to_bits() != q.to_bits());
+                x[col] = q;
+                known[col] = 1.;
+                newly += 1;
+                out.proved_columns += 1;
+            }
+        }
+        c.pay("exact_sweep_finish", None, 1)?;
+        out.sweeps += 1;
+        if newly == 0 || out.proved_columns == n as u64 {
+            break;
+        }
+    }
+    let after = c.work.receipt();
+    out.authorized_delta = after.authorized - before.authorized;
+    out.actions_delta = after.actions - before.actions;
+    Ok(out)
+}
+#[allow(clippy::too_many_arguments)] // Borrowed actual original and normalized inputs plus one live meter.
+fn polish_candidate(
+    c: &mut Meter<'_, '_>,
+    job: &JobBudgetV1,
+    original: ExactOriginalInputs<'_>,
+    normalized: Matrix<'_>,
+    normal_b: &[f64],
+    x: &mut [f64],
+    scratch: &mut [f64],
+    p: GmresPolicyV1,
+) -> A<NativeRlcProjectionReceiptV1> {
+    let n = x.len();
+    let prefix_len = n
+        .checked_mul(3)
+        .ok_or_else(|| c.failure(Num::Invariant, "exact_projection_layout", None, None))?;
+    if prefix_len > scratch.len() {
+        return Err(c.failure(Num::Invariant, "exact_projection_layout", None, None));
+    }
+    let workspace_elements = scratch.len() as u64;
+    #[cfg(test)]
+    {
+        checkpoint(TestPoint::GmresBeforeExactProjection {
+            candidate_ptr: x.as_ptr() as usize,
+            scratch_ptr: scratch.as_ptr() as usize,
+            len: n as u64,
+            scratch_prefix_elements: prefix_len as u64,
+            workspace_elements,
+            scratch_capacity_bytes: c.actual_capacity_bytes[1],
+        });
+        observe_projection(
+            GmresProjectionObservationPhaseV1::Before,
+            x,
+            &scratch[..prefix_len],
+        );
+    }
+    let _ = workspace_elements;
+    let proof = exact_singleton_projection(
+        c,
+        original.matrix,
+        original.rhs,
+        x,
+        &mut scratch[..prefix_len],
+        (n as u64).min(p.max_iterations),
+    )?;
+    #[cfg(test)]
+    {
+        checkpoint(TestPoint::GmresAfterExactProjection {
+            candidate_ptr: x.as_ptr() as usize,
+            scratch_ptr: scratch.as_ptr() as usize,
+            len: n as u64,
+            scratch_prefix_elements: prefix_len as u64,
+            workspace_elements,
+            scratch_capacity_bytes: c.actual_capacity_bytes[1],
+            sweeps: proof.sweeps,
+            proved_columns: proof.proved_columns,
+            changed_columns: proof.changed_columns,
+        });
+        observe_projection(
+            GmresProjectionObservationPhaseV1::After,
+            x,
+            &scratch[..prefix_len],
+        );
+    }
+    let rechecked = proof.changed_columns != 0;
+    if rechecked {
+        let offset = (p.restart as usize + 1) * n;
+        let beta = residual(
+            c,
+            job,
+            normalized,
+            normal_b,
+            x,
+            &mut scratch[offset..offset + n],
+        )?;
+        let tolerance =
+            f64::from_bits(c.progress.tolerance_bits.ok_or_else(|| {
+                c.failure(Num::Invariant, "exact_candidate_residual", None, None)
+            })?);
+        if beta > tolerance {
+            return Err(c.failure(
+                Num::NoConvergence,
+                "exact_candidate_residual",
+                None,
+                Some(beta.to_bits()),
+            ));
+        }
+    }
+    let final_normalized_residual_bits = c
+        .progress
+        .residual_norm_bits
+        .ok_or_else(|| c.failure(Num::Invariant, "exact_candidate_residual", None, None))?;
+    Ok(NativeRlcProjectionReceiptV1 {
+        algorithm: NativeRlcProjectionAlgorithmV1::ExactOriginalSingletonV1,
+        sweeps: proof.sweeps,
+        proved_columns: proof.proved_columns,
+        changed_columns: proof.changed_columns,
+        authorized_delta: proof.authorized_delta,
+        actions_delta: proof.actions_delta,
+        final_normalized_residual_bits,
+        rechecked,
+    })
+}
 #[allow(clippy::large_enum_variant)] // retain native error by value
 pub(crate) enum GmresCheckedFailure<X> {
     Solve(GmresErrorV1),
@@ -703,6 +1231,71 @@ impl JobBudgetV1 {
         cancel: &AtomicBool,
         check: impl FnOnce(&[f64]) -> Result<T, X>,
     ) -> Result<(PinnedF64V1<'j>, GmresReceiptV1, T), GmresCheckedFailure<X>> {
+        let (x, receipt, _, _, checked) =
+            self.gmres_csc_checked_policy(matrix, rhs, None, p, cancel, check)?;
+        Ok((x, receipt, checked))
+    }
+    #[allow(clippy::too_many_arguments)] // Explicit original equation owners, no second validator.
+    #[allow(clippy::type_complexity)] // Explicit projection and prior receipts from the one private solver.
+    pub(crate) fn gmres_csc_checked_exact_original<'j, T, X>(
+        &'j self,
+        matrix: &CanonicalCscViewV1<'_>,
+        rhs: &PinnedF64V1<'_>,
+        original: &CanonicalCscViewV1<'_>,
+        original_rhs: &PinnedF64V1<'_>,
+        prior: Option<&PinnedF64V1<'_>>,
+        p: GmresPolicyV1,
+        cancel: &AtomicBool,
+        check: impl FnOnce(&[f64]) -> Result<T, X>,
+    ) -> Result<
+        (
+            PinnedF64V1<'j>,
+            GmresReceiptV1,
+            NativeRlcProjectionReceiptV1,
+            Option<NativeRlcPriorReceiptV1>,
+            T,
+        ),
+        GmresCheckedFailure<X>,
+    > {
+        let (x, receipt, projection, prior_receipt, checked) = self.gmres_csc_checked_policy(
+            matrix,
+            rhs,
+            Some((original, original_rhs, prior)),
+            p,
+            cancel,
+            check,
+        )?;
+        Ok((
+            x,
+            receipt,
+            projection.expect("explicit exact original candidate policy"),
+            prior_receipt,
+            checked,
+        ))
+    }
+    #[allow(clippy::type_complexity)] // Optional fixed policy receipt without an independent solver path.
+    fn gmres_csc_checked_policy<'j, T, X>(
+        &'j self,
+        matrix: &CanonicalCscViewV1<'_>,
+        rhs: &PinnedF64V1<'_>,
+        original: Option<(
+            &CanonicalCscViewV1<'_>,
+            &PinnedF64V1<'_>,
+            Option<&PinnedF64V1<'_>>,
+        )>,
+        p: GmresPolicyV1,
+        cancel: &AtomicBool,
+        check: impl FnOnce(&[f64]) -> Result<T, X>,
+    ) -> Result<
+        (
+            PinnedF64V1<'j>,
+            GmresReceiptV1,
+            Option<NativeRlcProjectionReceiptV1>,
+            Option<NativeRlcPriorReceiptV1>,
+            T,
+        ),
+        GmresCheckedFailure<X>,
+    > {
         let mut s = self
             .ctx
             .admission(cancel)
@@ -745,6 +1338,101 @@ impl JobBudgetV1 {
             .bind_source(&mut s, rhs.job, rhs.key, &rhs.owner.inner)
             .map_err(|e| binding(Op::Rhs, e))?;
         let d = matrix.descriptor;
+        let original = if let Some((o, ob, prior)) = original {
+            let optr = self
+                .bind_source(&mut s, o.ptr_pin.job, o.ptr_pin.key, &o.ptr_pin.owner.inner)
+                .map_err(|e| binding(Op::Matrix, e))?;
+            let orows = self
+                .bind_source(&mut s, o.row_pin.job, o.row_pin.key, &o.row_pin.owner.inner)
+                .map_err(|e| binding(Op::Matrix, e))?;
+            let oval = self
+                .bind_source(
+                    &mut s,
+                    o.value_pin.job,
+                    o.value_pin.key,
+                    &o.value_pin.owner.inner,
+                )
+                .map_err(|e| binding(Op::Matrix, e))?;
+            let ob_words = self
+                .bind_source(&mut s, ob.job, ob.key, &ob.owner.inner)
+                .map_err(|e| binding(Op::Rhs, e))?;
+            if !matrix_consistent(&s, o)
+                || !std::ptr::eq(optr, o.ptr)
+                || !std::ptr::eq(orows, o.rows)
+                || !std::ptr::eq(oval, o.values)
+                || !std::ptr::eq(optr, ptr)
+                || !std::ptr::eq(orows, rows)
+                || o.descriptor.shape != d.shape
+                || o.descriptor.nnz != d.nnz
+                || o.descriptor.ptr_owner != d.ptr_owner
+                || o.descriptor.row_owner != d.row_owner
+            {
+                s.health = H::InvariantUnavailable;
+                return Err(bad(Op::Matrix, IC::Invariant).into());
+            }
+            if ob_words.len() as u128 != u128::from(d.shape.rows) {
+                return Err(input(
+                    Op::Rhs,
+                    IC::Length,
+                    Some(d.shape.rows as u128),
+                    Some(ob_words.len() as u128),
+                )
+                .into());
+            }
+            let prior_input = if let Some(prior) = prior {
+                let values = self
+                    .bind_source(&mut s, prior.job, prior.key, &prior.owner.inner)
+                    .map_err(|e| binding(Op::Rhs, e))?;
+                if values.len() as u128 != u128::from(d.shape.rows) {
+                    return Err(input(
+                        Op::Rhs,
+                        IC::Length,
+                        Some(d.shape.rows as u128),
+                        Some(values.len() as u128),
+                    )
+                    .into());
+                }
+                Some(ExactPriorInput {
+                    owner: prior.owner_id(),
+                    values,
+                })
+            } else {
+                None
+            };
+            // Fixed six-role metadata dedup, plus actual previous-state
+            // owner if this is a BE Step. Shared pointer/row roles once.
+            let roles = [
+                (d.ptr_owner, d.ptr_capacity_bytes),
+                (d.row_owner, d.row_capacity_bytes),
+                (d.value_owner, d.value_capacity_bytes),
+                (rhs.owner_id(), rhs.capacity_bytes()),
+                (o.descriptor.value_owner, o.descriptor.value_capacity_bytes),
+                (ob.owner_id(), ob.capacity_bytes()),
+            ];
+            let mut distinct = 0_u128;
+            for (i, (id, cap)) in roles.iter().enumerate() {
+                if !roles[..i].iter().any(|(prior, _)| prior == id) {
+                    distinct += u128::from(*cap);
+                }
+            }
+            if let Some(prior) = prior
+                && !roles.iter().any(|(id, _)| *id == prior.owner_id())
+            {
+                distinct += u128::from(prior.capacity_bytes());
+            }
+            Some(ExactOriginalInputs {
+                matrix: Matrix {
+                    ptr: optr,
+                    rows: orows,
+                    values: oval,
+                },
+                rhs: ob_words,
+                prior: prior_input,
+                distinct,
+            })
+        } else {
+            None
+        };
         drop(s);
         let n = d.shape.rows;
         if n == 0 {
@@ -797,7 +1485,47 @@ impl JobBudgetV1 {
         let scratch = draft.scratch.as_mut().expect("accepted scratch").get_mut();
         zero_vec(&mut c, x, lengths[0] as usize)?;
         zero_vec(&mut c, scratch, lengths[1] as usize)?;
-        run(&mut c, self, Matrix { ptr, rows, values }, b, x, scratch, p)?;
+        let prior_receipt = if let Some(original) = original
+            && let Some(prior) = original.prior
+        {
+            Some(exact_prior_gate(
+                &mut c,
+                self,
+                original.matrix,
+                original.rhs,
+                prior,
+                Matrix { ptr, rows, values },
+                b,
+                x,
+                scratch,
+                p,
+            )?)
+        } else {
+            None
+        };
+        if !prior_receipt.is_some_and(|r| r.reused) {
+            // Exact proof declined or actual normalized check did not meet
+            // the unchanged tolerance: output is still its initial +0 words.
+            run(&mut c, self, Matrix { ptr, rows, values }, b, x, scratch, p)?;
+        }
+        let (projection, distinct) = if let Some(original) = original {
+            let distinct = original.distinct;
+            (
+                Some(polish_candidate(
+                    &mut c,
+                    self,
+                    original,
+                    Matrix { ptr, rows, values },
+                    b,
+                    x,
+                    scratch,
+                    p,
+                )?),
+                Some(distinct),
+            )
+        } else {
+            (None, None)
+        };
         // A domain may independently validate the private candidate. No
         // physical output owner exists until this check succeeds and the
         // regular final health/cancellation barrier and commit pass.
@@ -834,12 +1562,14 @@ impl JobBudgetV1 {
         let pending = Arc::get_mut(draft.pending.as_mut().expect("prepared output"))
             .expect("unique pending owner");
         let owner = pending.id;
-        let distinct = u128::from(d.distinct_backing_bytes)
-            + if [d.ptr_owner, d.row_owner, d.value_owner].contains(&rhs.owner_id()) {
-                0
-            } else {
-                u128::from(rhs.capacity_bytes())
-            };
+        let distinct = distinct.unwrap_or_else(|| {
+            u128::from(d.distinct_backing_bytes)
+                + if [d.ptr_owner, d.row_owner, d.value_owner].contains(&rhs.owner_id()) {
+                    0
+                } else {
+                    u128::from(rhs.capacity_bytes())
+                }
+        });
         let receipt = GmresReceiptV1 {
             owner,
             n,
@@ -869,6 +1599,8 @@ impl JobBudgetV1 {
                 },
             },
             receipt,
+            projection,
+            prior_receipt,
             checked,
         ))
     }
@@ -882,7 +1614,37 @@ pub(super) const GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2: usize = size_of::<Draft<
     + size_of::<GmresPolicyV1>()
     + size_of::<GmresErrorV1>()
     + size_of::<NativeCscDescriptorV1>()
+    + size_of::<Option<NativeRlcProjectionReceiptV1>>()
+    + size_of::<Option<NativeRlcPriorReceiptV1>>()
+    + size_of::<Option<u128>>()
     + size_of::<[usize; 24]>();
+pub(super) const GMRES_EXACT_PROJECTION_EXTRA_BYTES_V1: usize = size_of::<ExactOriginalInputs>()
+    + size_of::<Matrix>()
+    + size_of::<ExactProjection>()
+    + size_of::<Option<f64>>()
+    + size_of::<NativeRlcProjectionReceiptV1>()
+    + 3 * size_of::<&mut [f64]>()
+    + 2 * size_of::<u128>()
+    + 2 * size_of::<WorkPrepayReceiptV1>()
+    + size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + 2 * size_of::<E>()
+    + size_of::<[u128; 12]>()
+    + size_of::<[usize; 32]>();
+pub(super) const GMRES_EXACT_PRIOR_EXTRA_BYTES_V1: usize = size_of::<ExactOriginalInputs>()
+    + size_of::<ExactPriorInput>()
+    + 2 * size_of::<Matrix>()
+    + size_of::<NativeRlcPriorReceiptV1>()
+    + 2 * size_of::<&mut [f64]>()
+    + size_of::<Option<u64>>()
+    + 2 * size_of::<WorkPrepayReceiptV1>()
+    + size_of::<SpmvStrategy>()
+    + size_of::<SpmvErrorV1>()
+    + size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + 2 * size_of::<E>()
+    + size_of::<[u128; 12]>()
+    + size_of::<[usize; 32]>();
 pub const GMRES_METADATA_ROLES_V2: [usize; 3] = {
     let outer = size_of::<ContextInner>()
         + size_of::<JobBudgetV1>()
@@ -890,13 +1652,21 @@ pub const GMRES_METADATA_ROLES_V2: [usize; 3] = {
         + size_of::<PinnedF64V1<'static>>()
         + size_of::<GmresPolicyV1>()
         + size_of::<GmresErrorV1>()
+        + size_of::<Option<ExactOriginalInputs>>()
+        + size_of::<Option<NativeRlcProjectionReceiptV1>>()
+        + size_of::<Option<NativeRlcPriorReceiptV1>>()
+        + size_of::<Option<u128>>()
         + size_of::<[usize; 32]>();
     let ingress = outer
         + size_of::<NativeCscDescriptorV1>()
         + 2 * size_of::<JobEntry>()
         + size_of::<PinEntry>()
         + size_of::<OwnerEntry>()
-        + size_of::<[u128; 12]>();
+        + size_of::<[u128; 12]>()
+        + size_of::<NativeCscDescriptorV1>()
+        + size_of::<[(ResourceOwnerIdV1, u64); 6]>()
+        + size_of::<PinEntry>()
+        + size_of::<OwnerEntry>();
     let active = outer
         + size_of::<Draft<'static>>()
         + size_of::<Meter<'static, 'static>>()

@@ -977,6 +977,7 @@ enum Lane {
     Iterative,
     Mna,
     MnaSolve,
+    Rlc(NativeRlcPhaseV1, NativeRlcStageV1, NativeRlcRoleV1),
 }
 #[derive(Clone, Copy)]
 struct RoleOp {
@@ -1020,9 +1021,27 @@ impl RoleOp {
             role,
         }
     }
+    fn rlc(
+        phase: NativeRlcPhaseV1,
+        stage: NativeRlcStageV1,
+        public_role: NativeRlcRoleV1,
+        role: usize,
+    ) -> Self {
+        Self {
+            lane: Lane::Rlc(phase, stage, public_role),
+            role,
+        }
+    }
     #[cfg(test)]
     fn before_native(self, requested_elements: u64, requested_bytes: u64) {
         match self.lane {
+            Lane::Rlc(phase, stage, role) => checkpoint(TestPoint::RlcBeforeNative {
+                phase,
+                stage,
+                role,
+                requested_elements,
+                requested_bytes,
+            }),
             Lane::Prototype => checkpoint(TestPoint::GroupBeforeNative {
                 role: Role::ALL[self.role],
                 requested_elements,
@@ -1066,6 +1085,16 @@ impl RoleOp {
         ptr: usize,
     ) {
         match self.lane {
+            Lane::Rlc(phase, stage, role) => checkpoint(TestPoint::RlcAfterNative {
+                phase,
+                stage,
+                role,
+                requested_elements,
+                requested_bytes,
+                actual_capacity_elements,
+                actual_capacity_bytes,
+                ptr,
+            }),
             Lane::Prototype => checkpoint(TestPoint::GroupAfterNative {
                 role: Role::ALL[self.role],
                 requested_elements,
@@ -1120,6 +1149,9 @@ impl RoleOp {
     #[cfg(test)]
     fn materialized(self) {
         match self.lane {
+            Lane::Rlc(phase, stage, role) => {
+                checkpoint(TestPoint::RlcAfterMaterialization { phase, stage, role })
+            }
             Lane::Prototype => checkpoint(TestPoint::GroupAfterMaterialization {
                 role: Role::ALL[self.role],
             }),
@@ -1153,7 +1185,7 @@ impl RoleOp {
                 elements,
                 work,
             }),
-            Lane::Iterative | Lane::Mna | Lane::MnaSolve => {
+            Lane::Iterative | Lane::Mna | Lane::MnaSolve | Lane::Rlc(..) => {
                 unreachable!("GMRES/MNA have own paid scratch initialization")
             }
             Lane::Numeric => checkpoint(TestPoint::ContextLltBeforeWrite {
@@ -1180,7 +1212,7 @@ impl RoleOp {
                 elements,
                 work,
             }),
-            Lane::Iterative | Lane::Mna | Lane::MnaSolve => {
+            Lane::Iterative | Lane::Mna | Lane::MnaSolve | Lane::Rlc(..) => {
                 unreachable!("GMRES/MNA have own paid scratch initialization")
             }
             Lane::Numeric => checkpoint(TestPoint::ContextLltBeforeWrite {
@@ -1207,7 +1239,7 @@ impl RoleOp {
                 elements,
                 work,
             }),
-            Lane::Iterative | Lane::Mna | Lane::MnaSolve => {
+            Lane::Iterative | Lane::Mna | Lane::MnaSolve | Lane::Rlc(..) => {
                 unreachable!("GMRES/MNA have own paid scratch initialization")
             }
             Lane::Numeric => checkpoint(TestPoint::ContextLltAfterWrite {
@@ -1221,6 +1253,9 @@ impl RoleOp {
     #[cfg(test)]
     fn before_scratch_drop(self) {
         match self.lane {
+            Lane::Rlc(phase, stage, role) => {
+                checkpoint(TestPoint::RlcBeforeScratchDrop { phase, stage, role })
+            }
             Lane::Prototype => checkpoint(TestPoint::GroupBeforeScratchDrop),
             Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicBeforeScratchDrop {
                 stage,
@@ -1235,6 +1270,9 @@ impl RoleOp {
     #[cfg(test)]
     fn after_scratch_drop(self) {
         match self.lane {
+            Lane::Rlc(phase, stage, role) => {
+                checkpoint(TestPoint::RlcAfterScratchDrop { phase, stage, role })
+            }
             Lane::Prototype => checkpoint(TestPoint::GroupAfterScratchDrop),
             Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicAfterScratchDrop {
                 stage,
@@ -1249,6 +1287,9 @@ impl RoleOp {
     #[cfg(test)]
     fn after_scratch_release(self) {
         match self.lane {
+            Lane::Rlc(phase, stage, role) => {
+                checkpoint(TestPoint::RlcAfterScratchRelease { phase, stage, role })
+            }
             Lane::Prototype => checkpoint(TestPoint::GroupAfterScratchRelease),
             Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicAfterScratchRelease {
                 stage,
@@ -1267,6 +1308,9 @@ impl RoleOp {
     #[cfg(test)]
     fn before_shell(self) {
         match self.lane {
+            Lane::Rlc(phase, stage, role) => {
+                checkpoint(TestPoint::RlcBeforeShell { phase, stage, role })
+            }
             Lane::Prototype => checkpoint(TestPoint::GroupBeforeShell {
                 role: Role::ALL[self.role],
             }),
@@ -1282,6 +1326,9 @@ impl RoleOp {
     #[cfg(test)]
     fn after_shell(self) {
         match self.lane {
+            Lane::Rlc(phase, stage, role) => {
+                checkpoint(TestPoint::RlcAfterShell { phase, stage, role })
+            }
             Lane::Prototype => checkpoint(TestPoint::GroupAfterShell {
                 role: Role::ALL[self.role],
             }),
@@ -1297,6 +1344,12 @@ impl RoleOp {
     #[cfg(test)]
     fn after_drop(self, prepared: bool) {
         match self.lane {
+            Lane::Rlc(phase, stage, role) => checkpoint(TestPoint::RlcAfterVecDrop {
+                phase,
+                stage,
+                role,
+                prepared,
+            }),
             Lane::Prototype => checkpoint(TestPoint::GroupAfterVecDrop {
                 role: Role::ALL[self.role],
                 prepared,
@@ -1412,7 +1465,7 @@ fn fill_shared<T: NativeElement, const N: usize>(
                 elements,
                 ptr: buffer.as_ptr() as usize,
             }),
-            Lane::Numeric | Lane::Iterative | Lane::Mna | Lane::MnaSolve => {
+            Lane::Numeric | Lane::Iterative | Lane::Mna | Lane::MnaSolve | Lane::Rlc(..) => {
                 unreachable!("numeric uses shared paid initialization")
             }
             Lane::Symbolic(stage) => checkpoint(TestPoint::SymbolicActualWrite {
@@ -2193,3 +2246,6 @@ pub use context_mna_solve::*;
 
 #[cfg(test)]
 mod dc2_resource_r;
+
+mod context_rlc;
+pub use context_rlc::*;

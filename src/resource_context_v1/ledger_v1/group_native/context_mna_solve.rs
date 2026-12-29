@@ -359,7 +359,21 @@ fn init<T: NativeElement>(
     }
     Ok(())
 }
-fn find(m: &mut Meter<'_, '_>, p: &mut [u64], mut i: usize) -> A<usize> {
+pub(super) trait PaidRankMeter {
+    type Error;
+    fn pay(&mut self, index: Option<u64>, cost: u64) -> Result<(), Self::Error>;
+}
+impl PaidRankMeter for Meter<'_, '_> {
+    type Error = ErrV;
+    fn pay(&mut self, index: Option<u64>, cost: u64) -> A<()> {
+        self.pay(index, cost)
+    }
+}
+pub(super) fn find<M: PaidRankMeter>(
+    m: &mut M,
+    p: &mut [u64],
+    mut i: usize,
+) -> Result<usize, M::Error> {
     loop {
         m.pay(Some(i as u64), 1)?;
         let a = p[i] as usize;
@@ -371,7 +385,13 @@ fn find(m: &mut Meter<'_, '_>, p: &mut [u64], mut i: usize) -> A<usize> {
         i = b as usize;
     }
 }
-fn union(m: &mut Meter<'_, '_>, p: &mut [u64], rank: &mut [u8], a: usize, b: usize) -> A<bool> {
+pub(super) fn union<M: PaidRankMeter>(
+    m: &mut M,
+    p: &mut [u64],
+    rank: &mut [u8],
+    a: usize,
+    b: usize,
+) -> Result<bool, M::Error> {
     let a = find(m, p, a)?;
     let b = find(m, p, b)?;
     m.pay(Some(a as u64), 1)?;
@@ -389,12 +409,12 @@ fn union(m: &mut Meter<'_, '_>, p: &mut [u64], rank: &mut [u8], a: usize, b: usi
     }
     Ok(true)
 }
-fn lookup(
-    m: &mut Meter<'_, '_>,
+pub(super) fn lookup<M: PaidRankMeter>(
+    m: &mut M,
     a: &CanonicalCscViewV1<'_>,
     row: u64,
     col: usize,
-) -> A<Option<f64>> {
+) -> Result<Option<f64>, M::Error> {
     m.pay(Some(col as u64), 1)?;
     let mut lo = a.col_ptr()[col] as usize;
     let mut hi = a.col_ptr()[col + 1] as usize;

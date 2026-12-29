@@ -1184,7 +1184,7 @@ pub(crate) use unified::{
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub(crate) use unified::{
-    JacobianEntries, LinearPowerClass, Stamp, add as mna_add, check_jacobian_stamp,
-    native_linear_reading, native_linear_stamp, normalized_value, stamp_scale, stamp_sum,
-    upper_stamp_sum,
+    JacobianEntries, LinearPowerClass, LinearStampFaultKind, Stamp, add as mna_add,
+    check_jacobian_stamp, native_linear_reading, native_linear_stamp, native_rlc_reading,
+    native_rlc_stamp, normalized_value, stamp_scale, stamp_sum, upper_stamp_sum,
 };

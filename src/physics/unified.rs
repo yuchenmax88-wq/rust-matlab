@@ -949,6 +949,13 @@ pub(crate) struct Stamp {
 }
 
 impl Stamp {
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub(crate) fn native_residual(compensated_kcl: bool) -> Self {
+        Self {
+            compensated_kcl,
+            ..Self::default()
+        }
+    }
     pub(crate) fn finalize_residual(&mut self) -> Result<()> {
         if self.compensated_kcl {
             self.value = finite(self.value + self.signed_tail, "compensated KCL")?;
@@ -1342,6 +1349,49 @@ fn branch_current_column(slot: &Slot<'_>) -> Result<usize> {
         .ok_or_else(|| format!("P_MNA {}: missing branch current column", slot.label))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LinearStampFaultKind {
+    Stamp,
+    CoefficientOverflow,
+    CoefficientErasure,
+    Derivative,
+}
+#[cfg_attr(not(feature = "runtime-scalable-value-experimental"), allow(dead_code))]
+pub(crate) struct LinearStampFault {
+    pub(crate) kind: LinearStampFaultKind,
+    pub(crate) message: String,
+}
+impl From<String> for LinearStampFault {
+    fn from(message: String) -> Self {
+        Self {
+            kind: LinearStampFaultKind::Stamp,
+            message,
+        }
+    }
+}
+impl From<&str> for LinearStampFault {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+fn derivative_fault(message: String) -> LinearStampFault {
+    LinearStampFault {
+        kind: LinearStampFaultKind::Derivative,
+        message,
+    }
+}
+fn coefficient(value: f64, a0: f64, label: &str) -> std::result::Result<f64, LinearStampFault> {
+    // Preserve the common checked mul operation. On refusal only, classify
+    // the exact primitive failure using its represented operands.
+    mul(value, a0, label).map_err(|message| LinearStampFault {
+        kind: if (value * a0).is_finite() {
+            LinearStampFaultKind::CoefficientErasure
+        } else {
+            LinearStampFaultKind::CoefficientOverflow
+        },
+        message,
+    })
+}
 // One actual linear-device stamp body for parsed, typed dynamic, and transient
 // circuits. The caller owns topology and scratch, not the formulas.
 fn linear_stamp(
@@ -1352,14 +1402,22 @@ fn linear_stamp(
     jac: &mut impl JacobianEntries,
     n: usize,
     ground: usize,
-) -> Result<()> {
+) -> std::result::Result<(), LinearStampFault> {
     let [p, q, _] = slot.ports;
     let drop = || voltage_difference(x, p, q, ground, "unified branch voltage");
     match slot.device {
         Device::Resistor(r) => {
-            let g = finite(r.recip(), "unified resistor conductance")?;
+            let g = finite(r.recip(), "unified resistor conductance").map_err(|message| {
+                LinearStampFault {
+                    kind: LinearStampFaultKind::CoefficientOverflow,
+                    message,
+                }
+            })?;
             if g == 0. {
-                return Err("P_NUMERIC resistor conductance underflows".into());
+                return Err(LinearStampFault {
+                    kind: LinearStampFaultKind::CoefficientErasure,
+                    message: "P_NUMERIC resistor conductance underflows".into(),
+                });
             }
             let dv = drop()?;
             let current = mul(dv, g, "unified resistor current")?;
@@ -1519,14 +1577,16 @@ fn linear_stamp(
                         Some(old_drop),
                         None,
                         "unified capacitor voltage rate",
-                    )?;
-                    let cap_rate = mul(value, rate, "unified capacitor current")?;
+                    )
+                    .map_err(derivative_fault)?;
+                    let cap_rate =
+                        mul(value, rate, "unified capacitor current").map_err(derivative_fault)?;
                     stamp_sum(
                         &mut residual[col],
                         finite(current - cap_rate, "unified capacitor residual")?,
                         "unified capacitor residual",
                     )?;
-                    let coefficient = mul(value, a0, "unified capacitor Jacobian")?;
+                    let coefficient = coefficient(value, a0, "unified capacitor Jacobian")?;
                     if p != ground {
                         stamp_sum(
                             jac.entry(col, p)?,
@@ -1562,14 +1622,16 @@ fn linear_stamp(
                         Some(old_drop),
                         Some(older_drop),
                         "unified capacitor voltage rate",
-                    )?;
-                    let cap_rate = mul(value, rate, "unified capacitor current")?;
+                    )
+                    .map_err(derivative_fault)?;
+                    let cap_rate =
+                        mul(value, rate, "unified capacitor current").map_err(derivative_fault)?;
                     stamp_sum(
                         &mut residual[col],
                         finite(current - cap_rate, "unified capacitor residual")?,
                         "unified capacitor residual",
                     )?;
-                    let coefficient = mul(value, a0, "unified capacitor Jacobian")?;
+                    let coefficient = coefficient(value, a0, "unified capacitor Jacobian")?;
                     if p != ground {
                         stamp_sum(
                             jac.entry(col, p)?,
@@ -1645,9 +1707,11 @@ fn linear_stamp(
                         Some(old[col]),
                         older.map(|s| s[col]),
                         "unified inductor current rate",
-                    )?;
+                    )
+                    .map_err(derivative_fault)?;
                     let dv = drop()?;
-                    let back_emf = mul(value, rate, "unified inductor voltage")?;
+                    let back_emf =
+                        mul(value, rate, "unified inductor voltage").map_err(derivative_fault)?;
                     stamp_sum(
                         &mut residual[col],
                         finite(dv - back_emf, "unified inductor residual")?,
@@ -1661,7 +1725,7 @@ fn linear_stamp(
                     }
                     stamp_sum(
                         jac.entry(col, col)?,
-                        -mul(value, a0, "unified inductor Jacobian")?,
+                        -coefficient(value, a0, "unified inductor Jacobian")?,
                         "unified inductor current term",
                     )?;
                 }
@@ -1745,9 +1809,50 @@ pub(crate) fn native_linear_stamp(
         older: None,
         left_limit: false,
     };
-    linear_stamp(&slot, &ctx, x, residual, jac, x.len(), ground)
+    linear_stamp(&slot, &ctx, x, residual, jac, x.len(), ground).map_err(|e| e.message)
 }
 
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn native_rlc_stamp(
+    kind: u64,
+    from: usize,
+    to: usize,
+    parameter: f64,
+    initial: f64,
+    column: Option<usize>,
+    x: &[f64],
+    residual: &mut [Stamp],
+    jac: &mut impl JacobianEntries,
+    ground: usize,
+    be: Option<(f64, &[f64])>,
+) -> std::result::Result<(), LinearStampFault> {
+    let slot = native_linear_slot(
+        kind,
+        from,
+        to,
+        [ground, ground],
+        parameter,
+        if matches!(kind, 4 | 5) {
+            Some(initial)
+        } else {
+            None
+        },
+        column,
+    )?;
+    let (method, old) = match be {
+        None => (Method::Initial, None),
+        Some((inv_h, history)) => (Method::BackwardEuler { inv_h }, Some(history)),
+    };
+    let ctx = Context {
+        time: 0.,
+        method,
+        old,
+        older: None,
+        left_limit: false,
+    };
+    linear_stamp(&slot, &ctx, x, residual, jac, x.len(), ground)
+}
 #[derive(Clone, Copy)]
 pub(crate) enum LinearPowerClass {
     Resistor,
@@ -1823,9 +1928,12 @@ struct StorageReading {
 
 impl StorageReading {
     fn stored_energy(&self) -> Result<f64> {
+        self.stored_energy_with_half(|| 0.5 * self.value)
+    }
+    fn stored_energy_with_half(&self, half: impl FnOnce() -> f64) -> Result<f64> {
         let label = self.class.energy_label();
         let squared = mul(self.state, self.state, label)?;
-        mul(0.5 * self.value, squared, label)
+        mul(half(), squared, label)
     }
 }
 
@@ -1874,6 +1982,63 @@ pub(crate) fn native_linear_reading(
     let slot = native_linear_slot(kind, from, to, sense, parameter, None, column)?;
     let dv = voltage_difference(x, from, to, ground, "unified measured branch voltage")?;
     linear_reading(&slot, x, ground, dv)
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) struct NativeRlcReading {
+    pub(crate) voltage: f64,
+    pub(crate) current: f64,
+    pub(crate) power: f64,
+    pub(crate) stored: Option<f64>,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn native_rlc_reading(
+    kind: u64,
+    from: usize,
+    to: usize,
+    parameter: f64,
+    initial: f64,
+    column: Option<usize>,
+    x: &[f64],
+    ground: usize,
+) -> Result<NativeRlcReading> {
+    let slot = native_linear_slot(
+        kind,
+        from,
+        to,
+        [ground, ground],
+        parameter,
+        if matches!(kind, 4 | 5) {
+            Some(initial)
+        } else {
+            None
+        },
+        column,
+    )?;
+    let voltage = voltage_difference(x, from, to, ground, "unified measured branch voltage")?;
+    if matches!(kind, 4 | 5) {
+        let r = storage_reading(&slot, x, voltage)?;
+        // Native strict mode also guards the half coefficient before the
+        // original shared stored-energy operation.
+        let half = mul(0.5, parameter, "native storage half coefficient")?;
+        let stored = r.stored_energy_with_half(|| half)?;
+        return Ok(NativeRlcReading {
+            voltage,
+            current: r.current,
+            power: r.power,
+            stored: Some(stored),
+        });
+    }
+    let (current, power, _) = linear_reading(&slot, x, ground, voltage)?;
+    if kind == 0 && voltage != 0. && current == 0. {
+        return Err("P_NUMERIC unified measured resistor current underflows".into());
+    }
+    Ok(NativeRlcReading {
+        voltage,
+        current,
+        power,
+        stored: None,
+    })
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub(crate) fn upper_stamp_sum(a: f64, b: f64) -> f64 {
@@ -2663,7 +2828,8 @@ impl<'a> Circuit<'a> {
                 | Device::Vccs { .. }
                 | Device::Capacitor { .. }
                 | Device::Inductor { .. } => {
-                    linear_stamp(slot, ctx, x, &mut residual, &mut jac, n, ground)?;
+                    linear_stamp(slot, ctx, x, &mut residual, &mut jac, n, ground)
+                        .map_err(|e| e.message)?;
                 }
 
                 Device::CurrentSine(wave) => {
