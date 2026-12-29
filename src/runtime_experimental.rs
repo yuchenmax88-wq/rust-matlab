@@ -245,8 +245,38 @@ pub fn calc_native_inputs_with_format_json(
     limits: crate::resource_context_v1::ResourceLimitsV1,
     cancel: &AtomicBool,
 ) -> Result<String, CalcDiagnostic> {
+    calc_native_inputs_with_format_and_metadata_json(
+        source,
+        result,
+        inputs,
+        output,
+        format,
+        limits,
+        crate::resource_context_v1::ledger_v1::NATIVE_PROGRAM_DEFAULT_METADATA_BYTES,
+        cancel,
+    )
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[allow(clippy::too_many_arguments)]
+pub fn calc_native_inputs_with_format_and_metadata_json(
+    source: &str,
+    result: Option<&str>,
+    inputs: &[(&str, &std::path::Path)],
+    output: Option<&std::path::Path>,
+    format: NativeOutputFormatV1,
+    limits: crate::resource_context_v1::ResourceLimitsV1,
+    metadata_bytes: u64,
+    cancel: &AtomicBool,
+) -> Result<String, CalcDiagnostic> {
     crate::runtime_foundation::run_native_named_calc(
-        source, result, inputs, output, format, limits, cancel,
+        source,
+        result,
+        inputs,
+        output,
+        format,
+        limits,
+        metadata_bytes,
+        cancel,
     )
 }
 /// Run a fresh ordinary-F64 typed calculation through the shared verified VM.

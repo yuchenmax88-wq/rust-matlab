@@ -636,6 +636,11 @@ struct Reservation<'j> {
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub const SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2: u64 = 8192;
 #[cfg(feature = "runtime-scalable-value-experimental")]
+pub const NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3: u64 = 16384;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub const NATIVE_PROGRAM_DEFAULT_METADATA_BYTES: u64 = 256 * 1024 * 1024;
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
 const SHELL_BYTES: u64 = SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2;
 #[cfg(not(feature = "runtime-scalable-value-experimental"))]
 const SHELL_BYTES: u64 = 4096;
@@ -764,6 +769,20 @@ pub fn quote_resource_context_v1(
     request: ResourceRequestV1,
     slots: LedgerSlotsV1,
 ) -> R<ResourceContextQuoteV1> {
+    quote_context_with_shell(request, slots, SHELL_BYTES)
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) fn quote_native_program_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> R<ResourceContextQuoteV1> {
+    quote_context_with_shell(request, slots, NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3)
+}
+fn quote_context_with_shell(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    shell_bytes: u64,
+) -> R<ResourceContextQuoteV1> {
     let policy = resolve_resource_policy_v1(request).map_err(|e| E {
         policy_error: Some(e),
         ..error(C::Policy)
@@ -775,7 +794,7 @@ pub fn quote_resource_context_v1(
     let table_bytes =
         jobs_bytes as u128 + owners_bytes as u128 + reservations_bytes as u128 + pins_bytes as u128;
     let owner_shell_bytes = (slots.owners as u128) * OWNER_SHELL_BYTES as u128;
-    let total = table_bytes + SHELL_BYTES as u128 + owner_shell_bytes;
+    let total = table_bytes + shell_bytes as u128 + owner_shell_bytes;
     if total > u64::MAX as u128 {
         return Err(limit(
             C::Representation,
@@ -810,7 +829,7 @@ pub fn quote_resource_context_v1(
             reservations_bytes,
             pins_bytes,
             table_bytes: table_bytes as u64,
-            shell_bytes: SHELL_BYTES,
+            shell_bytes,
             owner_shell_bytes: owner_shell_bytes as u64,
             metadata_bytes: total as u64,
         },
@@ -883,8 +902,29 @@ pub fn create_resource_context_v1(
     slots: LedgerSlotsV1,
     cancel: &AtomicBool,
 ) -> R<ResourceContextV1> {
+    create_context_with_shell(request, slots, cancel, SHELL_BYTES)
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) fn create_native_program_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> R<ResourceContextV1> {
+    create_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3,
+    )
+}
+fn create_context_with_shell(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+    shell_bytes: u64,
+) -> R<ResourceContextV1> {
     check_cancel(cancel)?;
-    let quote = quote_resource_context_v1(request, slots)?;
+    let quote = quote_context_with_shell(request, slots, shell_bytes)?;
     let jobs = make_table(
         TableKind::Jobs,
         slots.jobs,

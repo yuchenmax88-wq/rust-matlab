@@ -353,6 +353,8 @@ pub(super) fn complete(
     job: &JobBudgetV1,
     source_digest: [u8; 32],
     ops: NativeOperationQuote,
+    control: Option<native_program::ControlReceipt>,
+    program_metadata: u64,
     input_owners: usize,
     k: usize,
     cancel: &AtomicBool,
@@ -370,7 +372,8 @@ pub(super) fn complete(
             let shape = value.shape();
             let refusal = || diag("R5_RESPONSE_RESOURCE", "serialize", k);
             let writer = |_: std::fmt::Error| refusal();
-            let mut out = public_api::BoundedJson::new(RESPONSE_BOUND, k).map_err(|_| refusal())?;
+            let response_bound = RESPONSE_BOUND + if control.is_some() { 1024 } else { 0 };
+            let mut out = public_api::BoundedJson::new(response_bound, k).map_err(|_| refusal())?;
             write!(&mut out,r#"{{"schema":3,"status":"computed","scope":"typed-calc-v1","profile":"ordinary-f64-v1","plan":"{plan_name}","layout":"column-major","source_sha256":""#).map_err(writer)?;
             for b in source_digest {
                 write!(&mut out, "{b:02x}").map_err(writer)?;
@@ -391,11 +394,24 @@ pub(super) fn complete(
             for b in digest {
                 write!(&mut out, "{b:02x}").map_err(writer)?;
             }
-            write!(&mut out,r#""}}}},"receipt":{{"kernels_started":{k},"scale_calls":{},"gemm_calls":{},"view_calls":{},"materialize_calls":{},"input_owners":{input_owners},"accepted_allocations":{},"resident_peak_bytes":{},"work_spent":{},"payload_spent":{},"response_bound_bytes":{RESPONSE_BOUND},"metadata_bytes":{},"output_bytes":{},"disk_reserved_bytes":{},"temporary_cleanup_pending":"#,ops.scale_calls,ops.gemm_calls,ops.view_calls,ops.materialize_calls,actual.accepted_allocations,actual.peak_resident_bytes,actual.work_spent,actual.payload_spent,actual.metadata_bytes,bytes,actual.disk_reserved).map_err(writer)?;
+            write!(&mut out,r#""}}}},"receipt":{{"kernels_started":{k},"scale_calls":{},"gemm_calls":{},"view_calls":{},"materialize_calls":{},"input_owners":{input_owners},"accepted_allocations":{},"resident_peak_bytes":{},"work_spent":{},"payload_spent":{},"response_bound_bytes":{response_bound},"metadata_bytes":{},"output_bytes":{},"disk_reserved_bytes":{}"#,ops.scale_calls,ops.gemm_calls,ops.view_calls,ops.materialize_calls,actual.accepted_allocations,actual.peak_resident_bytes,actual.work_spent,actual.payload_spent,actual.metadata_bytes,bytes,actual.disk_reserved).map_err(writer)?;
+            write!(
+                out,
+                r#","program_metadata_bytes":{},"effective_metadata_bytes":{}"#,
+                program_metadata,
+                actual
+                    .metadata_bytes
+                    .checked_add(program_metadata)
+                    .ok_or_else(refusal)?
+            )
+            .map_err(writer)?;
+            native_program::write_control(&mut out, control).map_err(writer)?;
+            out.write_str(r#","temporary_cleanup_pending":"#)
+                .map_err(writer)?;
             // Both bounded records allocated/formatted before commit; only choose
             // which one to return after cleanup status is actually known.
             let mut pending =
-                public_api::BoundedJson::new(RESPONSE_BOUND, k).map_err(|_| refusal())?;
+                public_api::BoundedJson::new(response_bound, k).map_err(|_| refusal())?;
             pending.write_str(&out.text).map_err(writer)?;
             pending.write_str("true}}").map_err(writer)?;
             out.write_str("false}}").map_err(writer)?;
@@ -447,8 +463,8 @@ pub(super) const EXPORT_ROLE_BYTES: usize =
         + std::mem::size_of::<[u64; 16]>()
         + std::mem::size_of::<ResourceContextSnapshotV1>();
 const _: () = assert!(
-    EXPORT_ROLE_BYTES + super::NATIVE_CALC_CALLER_ROLE
-        <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2 as usize
+    EXPORT_ROLE_BYTES + super::native_program::NATIVE_PROGRAM_PRESENT_CALLER_ROLE
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );
 
 #[cfg(test)]
@@ -579,8 +595,8 @@ mod tests {
         assert_eq!((work, payload), (LIMITS.work_credits, LIMITS.payload_bytes));
         println!(
             "stream_output_static_logical_role={EXPORT_ROLE_BYTES} caller={} simultaneous={} pin_disk={} inst={} signature={}",
-            super::super::NATIVE_CALC_CALLER_ROLE,
-            EXPORT_ROLE_BYTES + super::super::NATIVE_CALC_CALLER_ROLE,
+            super::super::native_program::NATIVE_PROGRAM_PRESENT_CALLER_ROLE,
+            EXPORT_ROLE_BYTES + super::super::native_program::NATIVE_PROGRAM_PRESENT_CALLER_ROLE,
             crate::resource_context_v1::ledger_v1::F64_EXPORT_PIN_LEDGER_ROLE_BYTES_V1,
             std::mem::size_of::<Inst>(),
             std::mem::size_of::<NativeInputSpec>()

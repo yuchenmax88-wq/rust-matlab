@@ -1,4 +1,5 @@
 use super::*;
+use crate::resource_context_v1::ledger_v1::create_resource_context_v1;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 static RSEQ: AtomicU64 = AtomicU64::new(0);
@@ -111,6 +112,8 @@ fn execute(
         j,
         [0; 32],
         NativeOperationQuote::default(),
+        None,
+        0,
         1,
         0,
         flag,

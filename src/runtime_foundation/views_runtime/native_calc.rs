@@ -4,9 +4,10 @@
 use super::*;
 use crate::resource_context_v1::ledger_v1::{
     F64ErrorV1, FileF64Error, GemmCorePhaseV1, GemmCoreRejectV1, JobBudgetV1, LedgerSlotsV1,
+    NATIVE_PROGRAM_DEFAULT_METADATA_BYTES, NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3,
     NativeArrayMaterializeKindV1, NativeGemmErrorKindV1, ResourceLedgerCodeV1,
-    ResourceLedgerDimensionV1, ResourceLedgerErrorV1, create_resource_context_v1,
-    quote_resource_context_v1,
+    ResourceLedgerDimensionV1, ResourceLedgerErrorV1, create_native_program_context_v1,
+    quote_native_program_context_v1,
 };
 use crate::resource_context_v1::{ResourceLimitsV1, ResourceRequestV1};
 use crate::runtime_experimental::{CalcDiagnostic, NativeOutputFormatV1};
@@ -247,6 +248,7 @@ pub(crate) fn run(
         None,
         NativeOutputFormatV1::NvDense1,
         limits,
+        NATIVE_PROGRAM_DEFAULT_METADATA_BYTES,
         cancel,
     )
 }
@@ -265,6 +267,7 @@ pub(crate) fn run_file(
         Some(output),
         NativeOutputFormatV1::NvDense1,
         limits,
+        NATIVE_PROGRAM_DEFAULT_METADATA_BYTES,
         cancel,
     )
 }
@@ -425,6 +428,7 @@ fn write_canonical_selected(
     out.write_str("]}").map_err(writer)?;
     Ok(())
 }
+#[allow(clippy::too_many_arguments)] // Explicit independent resource limits at this entry boundary.
 pub(crate) fn run_named(
     source: &str,
     result: Option<&str>,
@@ -432,6 +436,7 @@ pub(crate) fn run_named(
     output: Option<&Path>,
     format: NativeOutputFormatV1,
     limits: ResourceLimitsV1,
+    metadata_limit: u64,
     cancel: &AtomicBool,
 ) -> O<String> {
     cancel_check(cancel, 0)?;
@@ -450,50 +455,57 @@ pub(crate) fn run_named(
         signature,
         source_slots,
     } = open_inputs(checked_input_names(inputs, false)?, cancel)?;
+    let seeds: BTreeMap<_, _> = signature
+        .iter()
+        .zip(&source_slots)
+        .map(|((n, spec), slot)| {
+            (
+                n.clone(),
+                native_program::OwnerSeed {
+                    class: *slot,
+                    bytes: spec.layout.backing_len * 8,
+                },
+            )
+        })
+        .collect();
     let program = native_program::NativeProgram::compile(
         source,
         signature,
         l,
         NativeBindingPolicy::FreshInputsFrozen,
+        &seeds,
+        0,
+        metadata_limit
+            .checked_sub(NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3)
+            .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?,
     )?;
-    let plan = program.plan();
-    let mut names = BTreeMap::new();
-    for (i, (name, _)) in plan.inputs.iter().enumerate() {
-        names.insert(name.clone(), i);
-    }
-    for (name, r) in &plan.binds {
-        names.insert(name.clone(), *r);
-    }
+    drop(seeds);
+    program.verify_witness()?;
+    let mut names = program.final_specs().clone();
     if let Some(name) = result {
         if !names.contains_key(name) {
             return Err(diag("R5_RESULT_NAME", "compile", 0));
         }
         names.retain(|key, _| key == name);
     }
-    let logical = |r: usize| plan.inst[r].desc.shape.logical();
-    for &r in names.values() {
-        let ins = &plan.inst[r];
-        native_layout::require_canonical(
-            ins.native_layout.expect("verified native proof"),
-            ins.span,
-        )
-        .map_err(|f| from_failure(f, "compile"))?;
+    for (spec, span) in names.values() {
+        native_layout::require_canonical(spec.layout, *span)
+            .map_err(|f| from_failure(f, "compile"))?;
     }
     let selected_shape = names
         .values()
         .next()
-        .map(|&r| plan.inst[r].desc.shape)
+        .map(|(s, _)| s.desc.shape)
         .ok_or(diag("R5_RESULT_NAME", "compile", 0))?;
     let selected_n = selected_shape.logical();
     let array_plan = files
         .iter()
         .any(|(f, _)| f.format == NativeOutputFormatV1::NvArray1)
-        || plan
-            .inst
-            .iter()
-            .any(|i| matches!(i.op, Op::ArrayTransform { .. }))
+        || program.array
         || output.is_some() && format == NativeOutputFormatV1::NvArray1;
-    let plan_name = if array_plan {
+    let plan_name = if program.structured {
+        "native-control-v1"
+    } else if array_plan {
         "native-array-v1"
     } else {
         "native-dense-v1"
@@ -503,11 +515,11 @@ pub(crate) fn run_named(
         .transpose()?;
     let overflow = || diag("R_NATIVE_RESOURCE", "admission", 0);
     let add = |a: u128, b: u128| a.checked_add(b).ok_or_else(overflow);
-    let mut bound = 512u128;
+    let mut bound = 512u128 + if program.structured { 1024 } else { 0 };
     let mut presented = 0u128;
     if file_bytes.is_none() {
-        for (name, &r) in &names {
-            let n = u128::from(logical(r));
+        for (name, (spec, _)) in &names {
+            let n = u128::from(spec.desc.shape.logical());
             presented = add(presented, n)?;
             bound = add(bound, 384 + name.len() as u128 + 19 * n)?;
         }
@@ -520,11 +532,11 @@ pub(crate) fn run_named(
         source_words = add(source_words, u128::from(f.shape.logical()))?;
     }
     let input_owners = files.len();
-    let mut resident = source_words.checked_mul(8).ok_or_else(overflow)?;
-    let mut work = source_words.checked_mul(3).ok_or_else(overflow)?;
-    let ops = quote_native_plan_ops(plan)?;
-    resident = add(resident, ops.new_words.checked_mul(8).ok_or_else(overflow)?)?;
-    work = add(work, ops.work)?;
+    let resident = program.quote.resident;
+    let mut work = add(
+        source_words.checked_mul(3).ok_or_else(overflow)?,
+        program.quote.work,
+    )?;
     let export_work = if file_bytes.is_some() {
         3 * u128::from(selected_n)
             + u128::from(format.header(selected_shape).expect("preflight").words())
@@ -560,14 +572,17 @@ pub(crate) fn run_named(
     }
     let slots = LedgerSlotsV1 {
         jobs: 1,
-        owners: u32::try_from(input_owners + ops.new_owners).map_err(|_| overflow())?,
+        owners: u32::try_from(program.quote.owners).map_err(|_| overflow())?,
         reservations: 1,
-        pins: if ops.gemm_calls == 0 { 2 } else { 3 },
-        metadata_bytes: u64::MAX,
+        pins: if program.quote.gemm { 3 } else { 2 },
+        metadata_bytes: metadata_limit
+            .checked_sub(program.metadata)
+            .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?,
     };
     let request = ResourceRequestV1::ExplicitV1(limits);
-    let quote = quote_resource_context_v1(request, slots).map_err(|e| ledger(e, "admission", 0))?;
-    let context = create_resource_context_v1(
+    let quote =
+        quote_native_program_context_v1(request, slots).map_err(|e| ledger(e, "admission", 0))?;
+    let context = create_native_program_context_v1(
         request,
         LedgerSlotsV1 {
             metadata_bytes: quote.metadata.metadata_bytes,
@@ -581,13 +596,18 @@ pub(crate) fn run_named(
         .map_err(|e| ledger(e, "admission", 0))?;
     let base = build_inputs(
         files,
-        plan.inputs.iter().map(|(name, _)| name.clone()),
+        program.input_names().cloned(),
         source_slots,
         &job,
         cancel,
     )?;
-    let (stage, receipt) = program.execute(&base, l, &job, cancel)?;
-    let k = receipt.kernels;
+    let executed = program.execute(&base, l, &context, &job, cancel, work)?;
+    let (stage, k, ops, control) = (
+        executed.stage,
+        executed.kernels,
+        executed.ops,
+        executed.control,
+    );
     if let (Some(path), Some(bytes)) = (output, file_bytes) {
         let (name, _) = names.iter().next().expect("selected binding proved");
         return stream_output::complete(
@@ -599,8 +619,10 @@ pub(crate) fn run_named(
             plan_name,
             &context,
             &job,
-            plan.source_digest,
+            program.digest,
             ops,
+            control,
+            program.metadata,
             input_owners,
             k,
             cancel,
@@ -611,7 +633,7 @@ pub(crate) fn run_named(
     let mut out = public_api::BoundedJson::new(bound as usize, k).map_err(|_| refusal())?;
     let writer = |_: std::fmt::Error| refusal();
     write!(&mut out,r#"{{"schema":3,"status":"computed","scope":"typed-calc-v1","profile":"ordinary-f64-v1","plan":"{plan_name}","layout":"column-major","source_sha256":""#).map_err(writer)?;
-    for b in plan.source_digest {
+    for b in program.digest {
         write!(&mut out, "{b:02x}").map_err(writer)?;
     }
     out.write_str(r#"","variables":{"#).map_err(writer)?;
@@ -632,7 +654,19 @@ pub(crate) fn run_named(
     }
     cancel_check(cancel, k)?;
     let actual = context.snapshot().map_err(|e| ledger(e, "serialize", k))?;
-    write!(&mut out,r#"}},"receipt":{{"kernels_started":{},"scale_calls":{},"gemm_calls":{},"view_calls":{},"materialize_calls":{},"input_owners":{},"accepted_allocations":{},"resident_peak_bytes":{},"work_spent":{},"payload_spent":{},"response_bound_bytes":{},"metadata_bytes":{}}}}}"#,k,ops.scale_calls,ops.gemm_calls,ops.view_calls,ops.materialize_calls,input_owners,actual.accepted_allocations,actual.peak_resident_bytes,actual.work_spent,actual.payload_spent,bound,actual.metadata_bytes).map_err(writer)?;
+    write!(&mut out,r#"}},"receipt":{{"kernels_started":{},"scale_calls":{},"gemm_calls":{},"view_calls":{},"materialize_calls":{},"input_owners":{},"accepted_allocations":{},"resident_peak_bytes":{},"work_spent":{},"payload_spent":{},"response_bound_bytes":{},"metadata_bytes":{}"#,k,ops.scale_calls,ops.gemm_calls,ops.view_calls,ops.materialize_calls,input_owners,actual.accepted_allocations,actual.peak_resident_bytes,actual.work_spent,actual.payload_spent,bound,actual.metadata_bytes).map_err(writer)?;
+    write!(
+        out,
+        r#","program_metadata_bytes":{},"effective_metadata_bytes":{}"#,
+        program.metadata,
+        actual
+            .metadata_bytes
+            .checked_add(program.metadata)
+            .ok_or_else(refusal)?
+    )
+    .map_err(writer)?;
+    native_program::write_control(&mut out, control).map_err(writer)?;
+    out.write_str("}}").map_err(writer)?;
     cancel_check(cancel, k)?;
     Ok(out.text)
 }
@@ -721,13 +755,15 @@ const _: () = assert!(
     NATIVE_CALC_CALLER_ROLE
         + 2 * std::mem::size_of::<NativeInputSpec>()
         + 2 * std::mem::size_of::<native_layout::NativeLayout>()
-        <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2 as usize
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );
 const _: () = assert!(
-    NATIVE_CALC_CALLER_ROLE + host::native_array_v1::NATIVE_ARRAY_HOST_METADATA_ROLE_BYTES_V1
-        <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2 as usize
+    native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE
+        + host::native_array_v1::NATIVE_ARRAY_HOST_METADATA_ROLE_BYTES_V1
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );
 const _: () = assert!(
-    NATIVE_CALC_CALLER_ROLE + host::native_dense_v1::NATIVE_DENSE_GEMM_METADATA_ROLE_BYTES_V1
-        <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2 as usize
+    native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE
+        + host::native_dense_v1::NATIVE_DENSE_GEMM_METADATA_ROLE_BYTES_V1
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );

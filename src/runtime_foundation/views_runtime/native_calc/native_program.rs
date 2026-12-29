@@ -7,47 +7,15 @@ struct VerifiedNativeRegion {
     estimate: Estimate,
 }
 
-pub(super) struct NativeProgram {
-    region: VerifiedNativeRegion,
-}
+mod structured;
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(super) use structured::{ControlEvent, ControlPhase, set_control_probe};
+pub(super) use structured::{
+    ControlReceipt, NATIVE_PROGRAM_PRESENT_CALLER_ROLE, NATIVE_PROGRAM_RUN_CALLER_ROLE, OwnerSeed,
+    StructuredProgram as NativeProgram, write_control,
+};
 
-impl NativeProgram {
-    pub(super) fn compile(
-        source: &str,
-        inputs: Vec<(String, NativeInputSpec)>,
-        l: Limits,
-        binding: NativeBindingPolicy,
-    ) -> O<Self> {
-        let plan = compile_native_plan(source, inputs, l, binding)
-            .map_err(|f| from_failure(f, "compile"))?;
-        verify_compiler_witness(&plan).map_err(|f| from_failure(f, "compile"))?;
-        let estimate = verify_signature_version(&plan, &plan.inputs, l, 10)
-            .map_err(|f| from_failure(f, "compile"))?;
-        Ok(Self {
-            region: VerifiedNativeRegion { plan, estimate },
-        })
-    }
-
-    pub(super) fn plan(&self) -> &Plan {
-        &self.region.plan
-    }
-
-    pub(super) fn execute(
-        &self,
-        base: &Session,
-        l: Limits,
-        job: &JobBudgetV1,
-        cancel: &AtomicBool,
-    ) -> O<(Session, Receipt)> {
-        let mut stage = Session {
-            bindings: base.bindings.clone(),
-        };
-        let (regs, receipt) = execute_native_registers(&self.region, &stage, l, job, cancel)?;
-        region_execution::bind_numeric_registers(&self.region.plan, &mut stage, &regs);
-        drop(regs);
-        Ok((stage, receipt))
-    }
-}
 fn execute_native_registers(
     region: &VerifiedNativeRegion,
     base: &Session,

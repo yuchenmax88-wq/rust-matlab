@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Independent tracked REPL synthetic session model and exact carrier references."""
 from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from metadata import decorate_session,quote,context
 from math import prod
 from itertools import product
 import hashlib,json,struct
@@ -180,5 +183,10 @@ for label,cap,flags,code,stage in [
  ('short_metadata',caps(M=0),[],'R_NATIVE_METADATA_LIMIT','admission'),
  ('response_below_floor',caps(R=2047),[],'R_CLI_USAGE','cli')
  ]:C.append(case(label,cap,{},[bad('',code,stage)],exit=2,flags=flags,quit=False))
+# Separate exact/one-short metadata-only cases. Existing 22 sessions unchanged.
+qcap=context(16,3)+quote('B=A;',1)['program']
+C.append(case('metadata_program_exact',caps(M=qcap),inputs(source=(sa,'nvdense1')),[success(':load A @source',{'A':s0},work=3,payload=8,alloc=1,input_owners=1,precommit=8,live=1),success('B=A;',{'B':s0},input_owners=1,precommit=8,live=1),budget(':budget',8,1,3,8,1,8)]))
+C.append(case('metadata_program_one_short',caps(M=qcap-1),inputs(source=(sa,'nvdense1')),[success(':load A @source',{'A':s0},work=3,payload=8,alloc=1,input_owners=1,precommit=8,live=1),bad('B=A;','R_NATIVE_METADATA_LIMIT'),bad(':describe B','R5_RESULT_NAME','serialize'),budget(':budget',8,1,3,8,1,8)]))
+decorate_session(C)
 if __name__=='__main__':
  (P/'reference.json').write_bytes((json.dumps(C,sort_keys=True,separators=(',',':'))+'\n').encode());print(len(C),sum(len(c['records'])for c in C))

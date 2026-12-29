@@ -1391,17 +1391,6 @@ fn compile_signature(source: &str, inputs: Vec<(String, Desc)>, l: Limits) -> R<
     compile_ast_version(source, ast, inputs, l, version)
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
-fn compile_native_plan(
-    source: &str,
-    inputs: Vec<(String, native_layout::NativeInputSpec)>,
-    l: Limits,
-    binding: native_layout::NativeBindingPolicy,
-) -> R<Plan> {
-    let ast = parse_plan_source(source, 10)?;
-    let (source, digest) = own_source(source);
-    compile_native_region(source, digest, ast, inputs, l, binding)
-}
-#[cfg(feature = "runtime-scalable-value-experimental")]
 fn compile_native_region(
     source: Arc<str>,
     digest: [u8; 32],

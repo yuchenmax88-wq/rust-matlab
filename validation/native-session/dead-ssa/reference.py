@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Independent symbolic owner-lifetime case for the sole native REPL R2 amendment."""
 from pathlib import Path
-import json,struct
+import json,struct,sys
 P=Path(__file__).resolve().parent
 def bits(x):return '%016x'%struct.unpack('<Q',struct.pack('<d',float(x)))[0]
 a=dict(shape=[1,1],bits=[bits(1.)]);y=dict(shape=[1,1],bits=[bits(6.)])
@@ -32,6 +32,9 @@ C=[dict(label='dead_ssa_transient_peak_vs_precommit',cap=dict(resident=24,work=1
  record(':clear',{},16,2,24),
  budget(':budget',0,0,12,8,3,24)
  ])]
+sys.path.insert(0,str(P.parent))
+from metadata import decorate_session
+decorate_session(C)
 if __name__=='__main__':
  (P/'reference.json').write_bytes((json.dumps(C,sort_keys=True,separators=(',',':'))+'\n').encode())
  print(len(C),sum(len(c['records'])for c in C))

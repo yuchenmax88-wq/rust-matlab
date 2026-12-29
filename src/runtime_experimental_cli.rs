@@ -33,15 +33,30 @@ fn source(path: &Path) -> Result<String, Diagnostic> {
     if metadata.len() > MAX_SOURCE as u64 {
         return Err(diagnostic("R_CLI_SOURCE_LIMIT"));
     }
+    // Source acquisition is a separately bounded input-framing role, before
+    // the native compiler's logical metadata lease. Reserve the known file
+    // length plus one bounded sentinel rather than 128 KiB for every script.
+    // Inspect actual capacity both after reserve and after the bounded read;
+    // this is an accepted capacity envelope, not a physical RSS guarantee.
+    let requested = usize::try_from(metadata.len())
+        .ok()
+        .and_then(|n| n.checked_add(1))
+        .ok_or_else(|| diagnostic("R_CLI_SOURCE_LIMIT"))?;
     let mut bytes = Vec::new();
     bytes
-        .try_reserve_exact(MAX_SOURCE + 1)
+        .try_reserve_exact(requested)
         .map_err(|_| diagnostic("R_CLI_ALLOCATION"))?;
+    if bytes.capacity() > MAX_SOURCE + 1 {
+        return Err(diagnostic("R_CLI_ALLOCATION"));
+    }
     file.take((MAX_SOURCE + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| diagnostic("R_CLI_IO"))?;
     if bytes.len() > MAX_SOURCE {
         return Err(diagnostic("R_CLI_SOURCE_LIMIT"));
+    }
+    if bytes.capacity() > MAX_SOURCE + 1 {
+        return Err(diagnostic("R_CLI_ALLOCATION"));
     }
     String::from_utf8(bytes).map_err(|_| diagnostic("R_CLI_SOURCE_UTF8"))
 }
@@ -229,6 +244,7 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
         let mut output = None;
         let mut disk = None;
         let mut native_format = None;
+        let mut metadata = None;
         for pair in tail.chunks(2) {
             let [flag, value] = pair else {
                 return Err(usage());
@@ -256,6 +272,8 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
                     return Err(usage());
                 }
                 native_format = Some(fmt);
+            } else if flag == "--metadata-bytes" && metadata.is_none() {
+                metadata = Some(u64::try_from(number(value)?).map_err(|_| usage())?);
             } else if flag == "--disk-bytes" && disk.is_none() {
                 disk = Some(u64::try_from(number(value)?).map_err(|_| usage())?);
             } else if flag == "--work-credits" && work.is_none() {
@@ -293,7 +311,7 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
                     .iter()
                     .map(|(name, path)| (name.as_str(), path.as_path()))
                     .collect::<Vec<_>>();
-                return ruat::runtime_experimental::calc_native_inputs_with_format_json(
+                return ruat::runtime_experimental::calc_native_inputs_with_format_and_metadata_json(
                     &text,
                     result,
                     &named,
@@ -304,6 +322,7 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
                         ruat::runtime_experimental::NativeOutputFormatV1::NvDense1
                     },
                     limits,
+                    metadata.unwrap_or(ruat::resource_context_v1::ledger_v1::NATIVE_PROGRAM_DEFAULT_METADATA_BYTES),
                     &cancel,
                 );
             }
@@ -314,6 +333,7 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
             }
         }
         if work.is_some()
+            || metadata.is_some()
             || payload.is_some()
             || disk.is_some()
             || native_format.is_some()

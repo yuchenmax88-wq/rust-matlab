@@ -82,14 +82,6 @@ impl Need {
             ..Default::default()
         })
     }
-    fn operations(ops: NativeOperationQuote) -> O<Self> {
-        Ok(Self {
-            resident: ops.new_words.checked_mul(8).ok_or_else(overflow)?,
-            work: ops.work,
-            owners: ops.new_owners as u128,
-            ..Default::default()
-        })
-    }
     fn admit(
         self,
         limits: ResourceLimitsV1,
@@ -166,6 +158,8 @@ struct LineReceipt {
     kernels: usize,
     ops: NativeOperationQuote,
     input_owners: usize,
+    control: Option<native_program::ControlReceipt>,
+    program_metadata: u64,
 }
 impl LineReceipt {
     fn new(before: &ResourceContextSnapshotV1, input_owners: usize) -> Self {
@@ -176,11 +170,16 @@ impl LineReceipt {
         }
     }
 }
-fn begin(bound: usize, k: usize, digest: [u8; 32]) -> O<public_api::BoundedJson> {
+fn begin(bound: usize, k: usize, digest: [u8; 32], structured: bool) -> O<public_api::BoundedJson> {
     let writer = |_: std::fmt::Error| response_error("serialize", k);
     let mut out =
         public_api::BoundedJson::new(bound, k).map_err(|_| response_error("serialize", k))?;
-    out.write_str(r#"{"schema":3,"status":"computed","scope":"typed-calc-v1","profile":"ordinary-f64-v1","plan":"native-repl-v1","layout":"column-major","source_sha256":""#).map_err(writer)?;
+    let plan = if structured {
+        "native-control-v1"
+    } else {
+        "native-repl-v1"
+    };
+    write!(out,r#"{{"schema":3,"status":"computed","scope":"typed-calc-v1","profile":"ordinary-f64-v1","plan":"{plan}","layout":"column-major","source_sha256":""#).map_err(writer)?;
     for b in digest {
         write!(&mut out, "{b:02x}").map_err(writer)?;
     }
@@ -207,7 +206,17 @@ fn finish_receipt(
         .payload_spent
         .checked_sub(r.before.payload)
         .ok_or_else(invalid)?;
-    write!(out,r#"}},"receipt":{{"kernels_started":{},"scale_calls":{},"gemm_calls":{},"view_calls":{},"materialize_calls":{},"input_owners":{},"accepted_allocations":{},"operation_accepted_allocations":{},"resident_peak_bytes":{},"committed_bytes_precommit":{},"live_owners_precommit":{},"work_spent":{},"payload_spent":{},"operation_work_spent":{},"operation_payload_spent":{},"metadata_bytes":{},"response_bound_bytes":{}"#,r.kernels,r.ops.scale_calls,r.ops.gemm_calls,r.ops.view_calls,r.ops.materialize_calls,r.input_owners,s.accepted_allocations,allocations,s.peak_resident_bytes,s.committed_bytes,s.live_owners,s.work_spent,s.payload_spent,work,payload,s.metadata_bytes,bound).map_err(writer)
+    write!(out,r#"}},"receipt":{{"kernels_started":{},"scale_calls":{},"gemm_calls":{},"view_calls":{},"materialize_calls":{},"input_owners":{},"accepted_allocations":{},"operation_accepted_allocations":{},"resident_peak_bytes":{},"committed_bytes_precommit":{},"live_owners_precommit":{},"work_spent":{},"payload_spent":{},"operation_work_spent":{},"operation_payload_spent":{},"metadata_bytes":{},"response_bound_bytes":{}"#,r.kernels,r.ops.scale_calls,r.ops.gemm_calls,r.ops.view_calls,r.ops.materialize_calls,r.input_owners,s.accepted_allocations,allocations,s.peak_resident_bytes,s.committed_bytes,s.live_owners,s.work_spent,s.payload_spent,work,payload,s.metadata_bytes,bound).map_err(writer)?;
+    write!(
+        out,
+        r#","program_metadata_bytes":{},"effective_metadata_bytes":{}"#,
+        r.program_metadata,
+        s.metadata_bytes
+            .checked_add(r.program_metadata)
+            .ok_or_else(invalid)?
+    )
+    .map_err(writer)?;
+    native_program::write_control(out, r.control).map_err(writer)
 }
 fn descriptor(out: &mut public_api::BoundedJson, name: &str, value: &Value, k: usize) -> O<()> {
     let writer = |_: std::fmt::Error| response_error("serialize", k);
@@ -322,7 +331,7 @@ impl NativeReplSession {
             metadata_bytes: metadata_limit_bytes,
         };
         let request = ResourceRequestV1::ExplicitV1(limits);
-        quote_resource_context_v1(request, slots).map_err(|e| ledger(e, "admission", 0))?;
+        quote_native_program_context_v1(request, slots).map_err(|e| ledger(e, "admission", 0))?;
         let OpenedInputs {
             files,
             signature,
@@ -332,7 +341,7 @@ impl NativeReplSession {
             .iter()
             .try_fold(0u128, |acc, (f, _)| add(acc, f.shape.logical() as u128))?;
         Need::ingress(words, files.len())?.admit(limits, owner_slots, None)?;
-        let context = create_resource_context_v1(request, slots, cancel)
+        let context = create_native_program_context_v1(request, slots, cancel)
             .map_err(|e| ledger(e, "admission", 0))?;
         let session = if files.is_empty() {
             Session::default()
@@ -412,7 +421,7 @@ impl NativeReplSession {
     ) -> O<String> {
         self.obs(SessionEvent::BeforeRecord, cancel);
         cancel_check(cancel, r.kernels)?;
-        let mut out = begin(bound, r.kernels, digest)?;
+        let mut out = begin(bound, r.kernels, digest, r.control.is_some())?;
         let writer = |_: std::fmt::Error| response_error("serialize", r.kernels);
         for (i, (name, value)) in bindings.enumerate() {
             if i != 0 {
@@ -447,7 +456,8 @@ impl NativeReplSession {
         let (program, bound, r) = {
             let before = self.before()?;
             let mut sig = Vec::with_capacity(self.session.bindings.len());
-            let mut owners = BTreeSet::new();
+            let mut owners = BTreeMap::new();
+            let mut seeds = BTreeMap::new();
             for (n, v) in &self.session.bindings {
                 sig.push((
                     n.clone(),
@@ -456,7 +466,17 @@ impl NativeReplSession {
                 let d = NativeArrayHandleV1::from_value(v)
                     .map_err(|_| overflow())?
                     .descriptor();
-                owners.insert((d.owner.slot, d.owner.generation));
+                let next = owners.len();
+                let class = *owners
+                    .entry((d.owner.slot, d.owner.generation))
+                    .or_insert(next);
+                seeds.insert(
+                    n.clone(),
+                    native_program::OwnerSeed {
+                        class,
+                        bytes: d.backing_bytes,
+                    },
+                );
             }
             let input_owners = owners.len();
             drop(owners);
@@ -465,38 +485,71 @@ impl NativeReplSession {
                 sig,
                 l,
                 NativeBindingPolicy::SessionMutable,
+                &seeds,
+                before.retired_owners as u128,
+                self.metadata_limit_bytes
+                    .checked_sub(before.metadata_bytes)
+                    .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?,
             )?;
-            let plan = program.plan();
-            let last = &plan
-                .binds
-                .last()
-                .ok_or_else(|| diag("R_EMPTY_SOURCE", "compile", 0))?
-                .0;
-            let bound = descriptor_bound(
-                std::iter::once(last.as_str()),
-                self.response_limit_bytes,
-                "compile",
-            )?;
-            let ops = quote_native_plan_ops(plan)?;
-            self.admit(Need::operations(ops)?, &before)?;
-            let r = LineReceipt {
-                ops,
-                ..LineReceipt::new(&before, input_owners)
+            program.verify_witness()?;
+            let last = program.last();
+            let bound =
+                descriptor_bound(std::iter::once(last), self.response_limit_bytes, "compile")?
+                    .checked_add(if program.structured { 1024 } else { 0 })
+                    .filter(|n| *n <= self.response_limit_bytes)
+                    .ok_or_else(|| response_error("compile", 0))?;
+            // Absolute retained+prospective owner bound; Need::admit adds the
+            // current snapshot once, so convert to the incremental requirement.
+            let base_bytes = add(before.committed_bytes as u128, before.pending_bytes as u128)?;
+            let base_owners = add(before.live_owners as u128, before.retired_owners as u128)?;
+            let need = Need {
+                resident: program
+                    .quote
+                    .resident
+                    .checked_sub(base_bytes)
+                    .ok_or_else(overflow)?,
+                owners: program
+                    .quote
+                    .owners
+                    .checked_sub(base_owners)
+                    .ok_or_else(overflow)?,
+                work: program.quote.work,
+                ..Default::default()
             };
+            self.admit(need, &before)?;
+            let r = (Counts::from(&before), input_owners);
             (program, bound, r)
         };
         let job = self.job(cancel)?;
-        let (stage, receipt) = program.execute(&self.session, l, &job, cancel)?;
-        let plan = program.plan();
-        let last = &plan.binds.last().expect("verified nonempty bind").0;
-        let k = receipt.kernels;
+        let executed = program.execute(
+            &self.session,
+            l,
+            &self.context,
+            &job,
+            cancel,
+            program.quote.work,
+        )?;
+        let last = program.last();
+        let (stage, k, ops, control) = (
+            executed.stage,
+            executed.kernels,
+            executed.ops,
+            executed.control,
+        );
         self.obs(SessionEvent::AfterNumericStage, cancel);
         cancel_check(cancel, k)?;
         let record = self.descriptor_record(
-            std::iter::once((last.as_str(), &stage.bindings[last])),
-            plan.source_digest,
+            std::iter::once((last, &stage.bindings[last])),
+            program.digest,
             bound,
-            LineReceipt { kernels: k, ..r },
+            LineReceipt {
+                before: r.0,
+                input_owners: r.1,
+                kernels: k,
+                ops,
+                control,
+                program_metadata: program.metadata,
+            },
             cancel,
         )?;
         drop(job);
@@ -558,7 +611,7 @@ impl NativeReplSession {
         let job = self.job(cancel)?;
         self.obs(SessionEvent::BeforeRecord, cancel);
         cancel_check(cancel, 0)?;
-        let mut out = begin(bound, 0, digest)?;
+        let mut out = begin(bound, 0, digest, false)?;
         write_canonical_selected(
             &mut out,
             name,
@@ -626,7 +679,7 @@ impl NativeReplSession {
                 cancel_check(cancel, 0)?;
                 let bound = RESPONSE_MIN;
                 let writer = |_: std::fmt::Error| response_error("serialize", 0);
-                let mut out = begin(bound, 0, digest)?;
+                let mut out = begin(bound, 0, digest, false)?;
                 write!(
                     &mut out,
                     r#""{name}":{{"kind":"dense","dtype":"f64","shape":"#
@@ -665,7 +718,7 @@ impl NativeReplSession {
             .map_err(|e| ledger(e, "serialize", 0))?;
         let bound = RESPONSE_MIN;
         let writer = |_: std::fmt::Error| response_error("serialize", 0);
-        let mut out = begin(bound, 0, digest)?;
+        let mut out = begin(bound, 0, digest, false)?;
         finish_receipt(&mut out, bound, LineReceipt::new(&s, 0), &s)?;
         let health = match s.health {
             ResourceLedgerHealthV1::Ready => "ready",
@@ -773,9 +826,9 @@ impl NativeReplSession {
 // session context/state + narrow preflight counters. Other shells live in
 // preflight or post-VM stages and are checked independently, never overlap
 // a materialization/GEMM backend call.
-const SESSION_PROGRAM_ROLE: usize = super::NATIVE_CALC_CALLER_ROLE
+const SESSION_PROGRAM_ROLE: usize = super::native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE
     + std::mem::size_of::<NativeReplSession>()
-    + std::mem::size_of::<LineReceipt>();
+    + std::mem::size_of::<(Counts, usize)>();
 const SESSION_PROGRAM_CONTROL_ROLE: usize = SESSION_PROGRAM_ROLE
     + std::mem::size_of::<ResourceContextSnapshotV1>()
     + std::mem::size_of::<Session>()
@@ -785,10 +838,8 @@ const SESSION_PROGRAM_CONTROL_ROLE: usize = SESSION_PROGRAM_ROLE
     + 2 * std::mem::size_of::<native_layout::NativeLayout>()
     + std::mem::size_of::<Need>()
     + std::mem::size_of::<public_api::BoundedJson>();
-const _: () = assert!(
-    SESSION_PROGRAM_CONTROL_ROLE
-        <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2 as usize
-);
+const _: () =
+    assert!(SESSION_PROGRAM_CONTROL_ROLE <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize);
 const SESSION_EXPORT_CALLER_ROLE: usize = std::mem::size_of::<NativeReplSession>()
     + std::mem::size_of::<ResourceContextSnapshotV1>()
     + std::mem::size_of::<LineReceipt>()
@@ -799,15 +850,24 @@ const SESSION_EXPORT_CALLER_ROLE: usize = std::mem::size_of::<NativeReplSession>
     + std::mem::size_of::<[usize; 32]>();
 const _: () = assert!(
     SESSION_PROGRAM_ROLE + host::native_array_v1::NATIVE_ARRAY_HOST_METADATA_ROLE_BYTES_V1
-        <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2 as usize
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );
 const _: () = assert!(
     SESSION_PROGRAM_ROLE + host::native_dense_v1::NATIVE_DENSE_GEMM_METADATA_ROLE_BYTES_V1
-        <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2 as usize
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );
 const _: () = assert!(
     SESSION_EXPORT_CALLER_ROLE + stream_output::EXPORT_ROLE_BYTES
-        <= crate::resource_context_v1::ledger_v1::SCALABLE_CONTEXT_METADATA_SHELL_BYTES_V2 as usize
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
+);
+
+const _: () = assert!(
+    super::native_program::NATIVE_PROGRAM_PRESENT_CALLER_ROLE
+        + std::mem::size_of::<NativeReplSession>()
+        + std::mem::size_of::<LineReceipt>()
+        + std::mem::size_of::<ResourceContextSnapshotV1>()
+        + std::mem::size_of::<public_api::BoundedJson>()
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );
 
 #[cfg(test)]
@@ -866,7 +926,15 @@ mod tests {
         )
         .unwrap();
         let old = s.session.bindings["A"].clone();
+        let ledger_metadata = s.context.snapshot().unwrap().metadata_bytes;
         let text = reply(&mut s, "Y=scale_f64(A,2);Y=scale_f64(Y,3);", &cancel);
+        // Source 34 bytes, 18 tokens, 2 assigns, one initial name.
+        // Independent frozen source-derived logical allowance = 77,858.
+        assert!(text.contains("\"program_metadata_bytes\":77858"));
+        assert!(text.contains(&format!(
+            "\"effective_metadata_bytes\":{}",
+            ledger_metadata + 77_858
+        )));
         assert!(text.contains("\"committed_bytes_precommit\":16"));
         assert!(text.contains("\"resident_peak_bytes\":24"));
         assert!(text.contains("\"work_spent\":11"));
@@ -899,8 +967,70 @@ mod tests {
         assert_eq!(s.context.snapshot().unwrap().work_spent, 11);
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn native_program_metadata_lease_exact_and_short_before_job() {
+        let (dir, path) = disk_file();
+        let cancel = AtomicBool::new(false);
+        let limits = ResourceLimitsV1 {
+            resident_bytes: 24,
+            work_credits: 100,
+            payload_bytes: 8,
+            disk_bytes: 0,
+            workers: 1,
+        };
+        let slots = LedgerSlotsV1 {
+            jobs: 1,
+            owners: 3,
+            reservations: 1,
+            pins: 3,
+            metadata_bytes: u64::MAX,
+        };
+        let quote =
+            quote_native_program_context_v1(ResourceRequestV1::ExplicitV1(limits), slots).unwrap();
+        assert_eq!(quote.metadata.shell_bytes, 16_384);
+        // Q for the exact source below was independently evaluated using
+        // 34 original ASCII bytes, 18 lex tokens, A=2, V=3, R=2, K=1.
+        let q = 77_858u64;
+        let total = quote.metadata.metadata_bytes + q;
+        let source = "Y=scale_f64(A,2);Y=scale_f64(Y,3);";
+        let mut s = NativeReplSession::new(limits, 3, total - 1, 2097152, &[("A", &path)], &cancel)
+            .unwrap();
+        let before = s.context.snapshot().unwrap();
+        set_probe(Some(Box::new(|event, _, _| {
+            assert!(
+                !matches!(
+                    event,
+                    SessionEvent::BeforeRequestJob | SessionEvent::AfterRequestJob
+                ),
+                "no job on refused metadata lease"
+            );
+        })));
+        let guard = Guard;
+        let e = s.submit(source, &cancel).unwrap_err();
+        assert_eq!(
+            (e.code, e.stage, e.kernels_started),
+            ("R_NATIVE_METADATA_LIMIT", "admission", 0)
+        );
+        assert_eq!(s.context.snapshot().unwrap(), before);
+        assert_eq!(s.session.bindings.len(), 1);
+        drop(guard);
+        drop(s);
+        let mut s =
+            NativeReplSession::new(limits, 3, total, 2097152, &[("A", &path)], &cancel).unwrap();
+        let text = reply(&mut s, source, &cancel);
+        assert!(text.contains(&format!("\"program_metadata_bytes\":{q}")));
+        assert!(text.contains(&format!("\"effective_metadata_bytes\":{total}")));
+        assert_eq!(s.context.snapshot().unwrap().work_spent, 11);
+        assert_eq!(s.context.snapshot().unwrap().active_jobs, 0);
+        drop(s);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[cfg(test)]
 #[path = "session_resource_r.rs"]
 mod resource_r;
+
+#[cfg(test)]
+#[path = "control_resource_r.rs"]
+mod control_resource_r;

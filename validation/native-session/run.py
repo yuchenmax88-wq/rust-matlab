@@ -3,6 +3,7 @@
 from pathlib import Path
 import hashlib,importlib.util,json,os,subprocess,sys,tempfile,re
 P=Path(__file__).resolve().parent
+sys.path.insert(0,str(P))
 sp=importlib.util.spec_from_file_location('ref',P/'reference.py');ref=importlib.util.module_from_spec(sp);sp.loader.exec_module(ref)
 def check(x,msg):assert x,msg
 def obj(xs):
@@ -30,7 +31,7 @@ def check_success(g,w,raw,owners,counters,caps):
  for k,v in [('schema',3),('status','computed'),('scope','typed-calc-v1'),('profile','ordinary-f64-v1'),('plan','native-repl-v1'),('layout','column-major'),('source_sha256',sha(raw))]:check(g.get(k)==v,('header',k,g.get(k),v))
  check(g['variables'].keys()==w['variables'].keys(),'binding keys')
  for n,a in g['variables'].items():verify_desc(a,w['variables'][n],owners)
- rr=g['receipt'];expected_keys={'kernels_started','scale_calls','gemm_calls','view_calls','materialize_calls','input_owners','accepted_allocations','operation_accepted_allocations','resident_peak_bytes','committed_bytes_precommit','live_owners_precommit','work_spent','payload_spent','operation_work_spent','operation_payload_spent','metadata_bytes','response_bound_bytes'}
+ rr=g['receipt'];expected_keys={'kernels_started','scale_calls','gemm_calls','view_calls','materialize_calls','input_owners','accepted_allocations','operation_accepted_allocations','resident_peak_bytes','committed_bytes_precommit','live_owners_precommit','work_spent','payload_spent','operation_work_spent','operation_payload_spent','metadata_bytes','program_metadata_bytes','effective_metadata_bytes','response_bound_bytes'}
  if w['kind']=='save':expected_keys|={'output_bytes','disk_reserved_bytes','temporary_cleanup_pending'}
  check(rr.keys()==expected_keys,('receipt keys',rr.keys(),expected_keys))
  for k,v in w['op'].items():check(type(rr[k])is type(v)and rr[k]==v,('operation receipt',k,rr[k],v))
@@ -43,7 +44,8 @@ def check_success(g,w,raw,owners,counters,caps):
  for k,v in counters.items():check(rr[k]==v,('cumulative receipt',k,rr[k],v))
  for k,v in [('response_bound_bytes',w['bound']),('committed_bytes_precommit',w['precommit']),('live_owners_precommit',w['live'])]:check(rr[k]==v,('receipt',k,rr[k],v))
  check(rr['resident_peak_bytes']>=rr['committed_bytes_precommit'] and rr['resident_peak_bytes']<=caps['resident'],'actual resident peak bounded')
- check(8192<=rr['metadata_bytes']<=caps['metadata'],'metadata actual')
+ for k,v in [('metadata_bytes',w['metadata_context_expected']),('program_metadata_bytes',w['program_metadata_expected']),('effective_metadata_bytes',w['effective_metadata_expected'])]:check(rr[k]==v,('independent exact metadata',k,rr[k],v))
+ check(rr['effective_metadata_bytes']<=caps['metadata'],'effective metadata cap')
  if w['kind']=='save':
   for k in ('output_bytes','disk_reserved_bytes','temporary_cleanup_pending'):check(rr[k]==w[k],('save receipt',k,rr,k))
  if w['kind']=='budget':

@@ -64,7 +64,7 @@ jobs:
           cmp native-array-cli-reference-check/reference.json validation/native-array-cli/reference.json
           python -I -B validation/native-array-cli/run.py "$binary"
           mkdir -p native-session-reference-check/dead-ssa
-          cp validation/native-session/reference.py native-session-reference-check/
+          cp validation/native-session/reference.py validation/native-session/metadata.py native-session-reference-check/
           cp validation/native-session/dead-ssa/reference.py native-session-reference-check/dead-ssa/
           python -I -B native-session-reference-check/reference.py
           python -I -B native-session-reference-check/dead-ssa/reference.py
@@ -72,5 +72,14 @@ jobs:
           cmp native-session-reference-check/dead-ssa/reference.json validation/native-session/dead-ssa/reference.json
           python -I -B validation/native-session/run.py "$binary"
           python -I -B validation/native-session/dead-ssa/run.py "$binary"
+          mkdir -p native-control-reference-check
+          cp validation/native-control/reference.py validation/native-control/metadata.py native-control-reference-check/
+          python -I -B native-control-reference-check/reference.py
+          cmp native-control-reference-check/reference.json validation/native-control/reference.json
+          cmp native-control-reference-check/persistent.json validation/native-control/persistent.json
+          python -I -B validation/native-control/run.py "$binary"
+          python -I -B validation/native-control/run-persistent.py "$binary"
       - name: Verify native session actual resource and cancellation contracts
         run: cargo test --locked --offline --release --lib session_resource_public -- --test-threads=1
+      - name: Verify native structured control actual resource and cancellation contracts
+        run: cargo test --locked --offline --release --lib c1_resource_r_ -- --test-threads=1
