@@ -149,13 +149,50 @@ pub(crate) enum ResidualMethod {
     /// Algebraic state-continuity solve at a switch event. Storage voltages
     /// and inductor currents are held at the left-limit solution.
     Event,
-    BackwardEuler {
-        inv_h: f64,
-    },
-    Bdf2 {
-        inv_h: f64,
-        step_ratio: f64,
-    },
+    Implicit(ImplicitDiscretization),
+}
+
+/// The only represented implicit derivative coefficient object.
+/// A ratio is present exactly for BDF2; absence means backward Euler.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ImplicitDiscretization {
+    pub(crate) inv_h: f64,
+    pub(crate) a0: f64,
+    pub(crate) ratio: Option<f64>,
+    pub(crate) an: f64,
+    pub(crate) ap: f64,
+}
+impl ImplicitDiscretization {
+    pub(crate) fn new(inv_h: f64, ratio: Option<f64>) -> Result<Self> {
+        if !inv_h.is_finite() || inv_h <= 0. {
+            return Err("P_SOLVE_MODE invalid implicit reciprocal".into());
+        }
+        let (a0, an, ap) = if let Some(r) = ratio {
+            if !r.is_finite() || !(0.5..=1.5).contains(&r) {
+                return Err("P_SOLVE_MODE invalid BDF2 step ratio".into());
+            }
+            let denom = finite(1. + r, "BDF2 step ratio denominator")?;
+            let an = finite((1. + 2. * r) / denom, "BDF2 leading coefficient")?;
+            let ap = finite(-(r * r / denom), "BDF2 previous coefficient")?;
+            let a0 = mul(inv_h, an, "BDF2 leading coefficient")?;
+            if a0 <= 0. || an <= 0. || ap >= 0. {
+                return Err("P_NUMERIC BDF2 required coefficient erasure".into());
+            }
+            (a0, an, ap)
+        } else {
+            (inv_h, 1., 0.)
+        };
+        Ok(Self {
+            inv_h,
+            a0,
+            ratio,
+            an,
+            ap,
+        })
+    }
+    pub(crate) fn is_bdf2(self) -> bool {
+        self.ratio.is_some()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -185,18 +222,20 @@ impl<'a> ResidualEvaluation<'a> {
             ..Self::native_static()
         }
     }
-    pub(crate) fn native_backward_euler(inv_h: f64, old: &'a [f64]) -> Self {
+    pub(crate) fn native_implicit(
+        c: ImplicitDiscretization,
+        old: &'a [f64],
+        older: Option<&'a [f64]>,
+    ) -> Self {
         Self {
-            method: ResidualMethod::BackwardEuler { inv_h },
+            method: ResidualMethod::Implicit(c),
             old: Some(old),
+            older,
             ..Self::native_static()
         }
     }
     pub(crate) fn is_implicit(self) -> bool {
-        matches!(
-            self.method,
-            ResidualMethod::BackwardEuler { .. } | ResidualMethod::Bdf2 { .. }
-        )
+        matches!(self.method, ResidualMethod::Implicit(_))
     }
 }
 
@@ -1459,10 +1498,7 @@ fn linear_stamp(
             if q != ground {
                 stamp_sum(&mut residual[q], -current, "unified resistor KCL")?;
             }
-            if matches!(
-                ctx.method,
-                ResidualMethod::BackwardEuler { .. } | ResidualMethod::Bdf2 { .. }
-            ) {
+            if matches!(ctx.method, ResidualMethod::Implicit(_)) {
                 // Correct the rounded voltage subtraction and the product by
                 // rounded reciprocal to (vp-vq)/r at the given stored state.
                 let a = voltage_at(x, p, ground);
@@ -1522,10 +1558,7 @@ fn linear_stamp(
         } => {
             let sensed = voltage_difference(x, sp, sq, ground, "unified VCCS sensed voltage")?;
             let current = mul(gain, sensed, "unified VCCS current")?;
-            if matches!(
-                ctx.method,
-                ResidualMethod::BackwardEuler { .. } | ResidualMethod::Bdf2 { .. }
-            ) {
+            if matches!(ctx.method, ResidualMethod::Implicit(_)) {
                 let a = voltage_at(x, sp, ground);
                 let b = -voltage_at(x, sq, ground);
                 let (hi, lo) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
@@ -1590,11 +1623,10 @@ fn linear_stamp(
                         )?;
                     }
                 }
-                ResidualMethod::BackwardEuler { .. } | ResidualMethod::Bdf2 { .. } => {
+                ResidualMethod::Implicit(c) => {
                     // Both implicit methods use the same constitutive and Jacobian body.
                     stamp_sum(jac.entry(col, col)?, 1., "unified capacitor current term")?;
-                    let (old, older) = if matches!(ctx.method, ResidualMethod::BackwardEuler { .. })
-                    {
+                    let (old, older) = if !c.is_bdf2() {
                         (
                             ctx.old.ok_or("P_SOLVE_MODE missing backward-Euler state")?,
                             None,
@@ -1705,7 +1737,7 @@ fn linear_stamp(
                         "unified inductor initial constraint",
                     )?;
                 }
-                ResidualMethod::BackwardEuler { .. } | ResidualMethod::Bdf2 { .. } => {
+                ResidualMethod::Implicit(_) => {
                     let old = ctx.old.ok_or("P_SOLVE_MODE missing transient state")?;
                     let older = ctx.older;
                     let (a0, rate) = storage_rate(
@@ -2092,29 +2124,18 @@ fn storage_rate(
     what: &str,
 ) -> Result<(f64, f64)> {
     match method {
-        ResidualMethod::BackwardEuler { inv_h } => {
+        ResidualMethod::Implicit(c) if !c.is_bdf2() => {
             let old = previous.ok_or("P_SOLVE_MODE missing backward-Euler history")?;
             let delta = finite(y - old, what)?;
-            Ok((inv_h, mul(inv_h, delta, what)?))
+            Ok((c.a0, mul(c.inv_h, delta, what)?))
         }
-        ResidualMethod::Bdf2 {
-            inv_h,
-            step_ratio: r,
-        } => {
+        ResidualMethod::Implicit(c) => {
+            let ImplicitDiscretization {
+                inv_h, a0, an, ap, ..
+            } = c;
             let old = previous.ok_or("P_SOLVE_MODE missing BDF2 history")?;
             let old2 = older.ok_or("P_SOLVE_MODE missing second BDF2 history")?;
-            // Variable-step BDF2 at t_n for r = h_n / h_{n-1}. Both
-            // intervals used by this formula really have their stated
-            // endpoints; a changed grid does not silently reuse equal-step
-            // coefficients. The caller restricts r to the zero-stable range.
-            let denom = finite(1. + r, "BDF2 step ratio denominator")?;
-            // Lagrange differentiation at t_n through (t_n, y_n),
-            // (t_n - h, y_{n-1}), (t_n - h(1 + 1/r), y_{n-2}).
-            let a0 = mul(
-                inv_h,
-                finite((1. + 2. * r) / denom, "BDF2 leading coefficient")?,
-                what,
-            )?;
+            // Coefficients were constructed once in the canonical implicit object.
             // Equivalent variable-step weights applied to first differences;
             // large common state offsets no longer enter the three products.
             // Carry rounding remainders for the differences, products and
@@ -2126,8 +2147,6 @@ fn storage_rate(
             };
             let (dn, en) = two_sum(y, -old)?;
             let (dp, ep) = two_sum(old, -old2)?;
-            let an = finite((1. + 2. * r) / denom, what)?;
-            let ap = finite(-(r * r / denom), what)?;
             let pn = mul(an, dn, what)?;
             let pp = mul(ap, dp, what)?;
             let (sum, tail) = two_sum(pn, pp)?;
@@ -2771,10 +2790,7 @@ impl<'a> Circuit<'a> {
         let n = self.dim;
         let ground = self.names.len() - 1;
         let mut residual = vec![Stamp::default(); n];
-        if matches!(
-            ctx.method,
-            ResidualMethod::BackwardEuler { .. } | ResidualMethod::Bdf2 { .. }
-        ) {
+        if matches!(ctx.method, ResidualMethod::Implicit(_)) {
             for row in &mut residual[..ground] {
                 row.compensated_kcl = true;
             }
@@ -3996,21 +4012,24 @@ fn run_with<B: NewtonBackend>(model: &Physics, backend: &B) -> Result<PhysicsRun
             let r = finite(h / last_h, "unified transient step ratio")?;
             if (0.5..=1.5).contains(&r) {
                 (
-                    ResidualMethod::Bdf2 {
-                        inv_h,
-                        step_ratio: r,
-                    },
+                    ResidualMethod::Implicit(ImplicitDiscretization::new(inv_h, Some(r))?),
                     Some(older_state),
                 )
             } else {
-                (ResidualMethod::BackwardEuler { inv_h }, None)
+                (
+                    ResidualMethod::Implicit(ImplicitDiscretization::new(inv_h, None)?),
+                    None,
+                )
             }
         } else {
-            (ResidualMethod::BackwardEuler { inv_h }, None)
+            (
+                ResidualMethod::Implicit(ImplicitDiscretization::new(inv_h, None)?),
+                None,
+            )
         };
         match method {
-            ResidualMethod::Bdf2 { .. } => methods.bdf2 += 1,
-            ResidualMethod::BackwardEuler { .. } => methods.backward_euler += 1,
+            ResidualMethod::Implicit(c) if c.is_bdf2() => methods.bdf2 += 1,
+            ResidualMethod::Implicit(_) => methods.backward_euler += 1,
             ResidualMethod::Static => methods.algebraic += 1,
             ResidualMethod::Initial | ResidualMethod::Event => {
                 return Err("P_SOLVE_MODE invalid scheduled step method".into());
@@ -4374,16 +4393,21 @@ mod jacobian_stamping_contract {
             let x = c.initial_state(0., &mut counts).unwrap();
             for (time, method, left_limit) in [
                 (0., ResidualMethod::Initial, false),
-                (0.0001, ResidualMethod::BackwardEuler { inv_h: 1e4 }, false),
                 (
-                    0.0002,
-                    ResidualMethod::Bdf2 {
-                        inv_h: 1e4,
-                        step_ratio: 1.,
-                    },
+                    0.0001,
+                    ResidualMethod::Implicit(ImplicitDiscretization::new(1e4, None).unwrap()),
                     false,
                 ),
-                (0.001, ResidualMethod::BackwardEuler { inv_h: 1e4 }, true),
+                (
+                    0.0002,
+                    ResidualMethod::Implicit(ImplicitDiscretization::new(1e4, Some(1.)).unwrap()),
+                    false,
+                ),
+                (
+                    0.001,
+                    ResidualMethod::Implicit(ImplicitDiscretization::new(1e4, None).unwrap()),
+                    true,
+                ),
                 (0.001, ResidualMethod::Event, false),
             ] {
                 let ctx = ResidualEvaluation {
@@ -4840,7 +4864,11 @@ mod native_residual_evaluation_public {
         let old = [1., 123.];
         check(
             c,
-            ResidualEvaluation::native_backward_euler(2., &old),
+            ResidualEvaluation::native_implicit(
+                ImplicitDiscretization::new(2., None).unwrap(),
+                &old,
+                None,
+            ),
             [4., 5.],
             &[5., -13.],
             &[0., 1., -6., 1.],
@@ -4850,10 +4878,9 @@ mod native_residual_evaluation_public {
         {
             let e = ResidualEvaluation {
                 time: 2.,
-                method: ResidualMethod::Bdf2 {
-                    inv_h: 2.,
-                    step_ratio: ratio,
-                },
+                method: ResidualMethod::Implicit(
+                    ImplicitDiscretization::new(2., Some(ratio)).unwrap(),
+                ),
                 old: Some(&old),
                 older: Some(&older),
                 left_limit: false,
@@ -4879,7 +4906,11 @@ mod native_residual_evaluation_public {
         let old = [123., 3.];
         check(
             l,
-            ResidualEvaluation::native_backward_euler(2., &old),
+            ResidualEvaluation::native_implicit(
+                ImplicitDiscretization::new(2., None).unwrap(),
+                &old,
+                None,
+            ),
             [4., 5.],
             &[5., -4.],
             &[0., 1., 1., -4.],
@@ -4890,10 +4921,9 @@ mod native_residual_evaluation_public {
         ] {
             let e = ResidualEvaluation {
                 time: 2.,
-                method: ResidualMethod::Bdf2 {
-                    inv_h: 2.,
-                    step_ratio: ratio,
-                },
+                method: ResidualMethod::Implicit(
+                    ImplicitDiscretization::new(2., Some(ratio)).unwrap(),
+                ),
                 old: Some(&old),
                 older: Some(&older),
                 left_limit: false,

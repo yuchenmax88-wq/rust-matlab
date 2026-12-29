@@ -778,9 +778,10 @@ impl<'a> FeedbackPlant<'a> {
                 if dt <= 0. {
                     return Err("C7_CLOCK non-increasing time".into());
                 }
-                let method = ResidualMethod::BackwardEuler {
-                    inv_h: finite(dt.recip(), "coupled reciprocal time step")?,
-                };
+                let method = ResidualMethod::Implicit(ImplicitDiscretization::new(
+                    finite(dt.recip(), "coupled reciprocal time step")?,
+                    None,
+                )?);
                 let ctx = ResidualEvaluation {
                     time: t,
                     method,

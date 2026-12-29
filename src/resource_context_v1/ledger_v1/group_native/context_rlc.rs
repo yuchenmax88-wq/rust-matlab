@@ -15,7 +15,9 @@ enumeration!(NativeRlcPhaseV1 {
     Source,
     Initial,
     BePlan,
-    BeStep
+    BeStep,
+    Bdf2Plan,
+    Bdf2Step
 });
 enumeration!(NativeRlcStageV1 {
     Entry,
@@ -29,6 +31,11 @@ enumeration!(NativeRlcStageV1 {
     Rank,
     Normalize,
     Rhs,
+    EquationProbeCurrent,
+    EquationProbeProposed,
+    EquationProbeRetained,
+    EquationRowProposal,
+    EquationProbeRowProposal,
     Audit,
     Publish
 });
@@ -43,6 +50,7 @@ enumeration!(NativeRlcOperandV1 {
     InitialState,
     Plan,
     PreviousState,
+    OlderState,
     Pointer,
     Rows,
     Values,
@@ -68,7 +76,12 @@ enumeration!(NativeRlcInputCodeV1 {
     WrongHistory,
     StepOverflow,
     InvalidStepSize,
-    Reciprocal
+    Reciprocal,
+    MissingHistory,
+    UnexpectedHistory,
+    IntervalMismatch,
+    CoefficientOverflow,
+    CoefficientErasure
 });
 enumeration!(NativeRlcRankCodeV1 {
     ConstraintLoop,
@@ -97,7 +110,8 @@ enumeration!(NativeRlcPhysicsCodeV1 {
 });
 enumeration!(NativeRlcStatePhaseV1 {
     Initial,
-    BackwardEuler
+    BackwardEuler,
+    Bdf2
 });
 enumeration!(NativeRlcRoleV1 {
     CompileResidual,
@@ -116,6 +130,12 @@ enumeration!(NativeRlcRoleV1 {
     RhsResidual,
     RhsZero,
     OriginalRhs,
+    ProbeResidual,
+    ProbeRowScale,
+    ProbeKcl,
+    ProbeKclScale,
+    RowProposalWinner,
+    RowProposalMerge,
     AuditResidual,
     AuditRowScale,
     AuditKcl,
@@ -152,6 +172,14 @@ pub enum NativeRlcRoleCapsV1 {
     Audit {
         requested_bytes: [u128; 4],
         actual_capacity_bytes: [Option<u64>; 4],
+    },
+    EquationProbe {
+        requested_bytes: [u128; 4],
+        actual_capacity_bytes: [Option<u64>; 4],
+    },
+    RowProposal {
+        requested_bytes: [u128; 2],
+        actual_capacity_bytes: [Option<u64>; 2],
     },
 }
 #[derive(Debug, PartialEq)]
@@ -215,13 +243,19 @@ macro_rules! receipt {
     };
 }
 receipt!(NativeRlcSourceReceiptV1, nodes:u64, unknowns:u64, devices:u64, voltage_sources:u64, capacitors:u64, inductors:u64, source_owner_ids:[Key;3], actual_capacity_bytes:[u64;3], distinct_source_bytes:u128, work:WorkPrepayReceiptV1);
-receipt!(NativeRlcPlanDescriptorV1, nodes:u64, unknowns:u64, devices:u64, nnz:u64, source_owner_ids:[Key;3], plan_owner_ids:[Key;5], capacity_bytes:[u64;5], distinct_source_bytes:u128, h_bits:u64, a0_bits:u64);
-receipt!(NativeRlcStateDescriptorV1, phase:NativeRlcStatePhaseV1, unknowns:u64, source_owner_ids:[Key;3], plan_owner_ids:Option<[Key;5]>, step_index:u64, h_bits:Option<u64>, a0_bits:Option<u64>, owner_id:Key, capacity_bytes:u64);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeRlcMethodV1 {
+    BackwardEuler,
+    Bdf2,
+}
+receipt!(NativeRlcDiscretizationV1, method:NativeRlcMethodV1, h_bits:u64, inv_h_bits:u64, a0_bits:u64, ratio_bits:Option<u64>, an_bits:u64, ap_bits:u64);
+receipt!(NativeRlcPlanDescriptorV1, nodes:u64, unknowns:u64, devices:u64, nnz:u64, source_owner_ids:[Key;3], plan_owner_ids:[Key;5], capacity_bytes:[u64;5], distinct_source_bytes:u128, h_bits:u64, a0_bits:u64, discretization:NativeRlcDiscretizationV1);
+receipt!(NativeRlcStateDescriptorV1, phase:NativeRlcStatePhaseV1, unknowns:u64, source_owner_ids:[Key;3], plan_owner_ids:Option<[Key;5]>, step_index:u64, h_bits:Option<u64>, a0_bits:Option<u64>, owner_id:Key, capacity_bytes:u64, predecessor_owner_id:Option<Key>, discretization:Option<NativeRlcDiscretizationV1>);
 receipt!(NativeRlcCompileReceiptV1, nodes:u64, unknowns:u64, devices:u64, voltage_sources:u64, capacitors:u64, inductors:u64, terms:u64, nnz:u64, source_owner_ids:[Key;3], owner_ids:[Key;4], lengths:[u64;7], requested_bytes:[u128;7], actual_capacity_bytes:[u64;7], work:WorkPrepayReceiptV1);
 receipt!(NativeRlcRankNormalizeReceiptV1, lengths:[u64;6], requested_bytes:[u128;6], actual_capacity_bytes:[Option<u64>;6], work:WorkPrepayReceiptV1, normalized_owner_ids:[Key;2]);
-receipt!(NativeRlcRhsReceiptV1, lengths:[u64;4], requested_bytes:[u128;4], actual_capacity_bytes:[u64;4], owner_ids:[Key;2], work:WorkPrepayReceiptV1);
-receipt!(NativeRlcAuditReceiptV1, lengths:[u64;4], requested_bytes:[u128;4], actual_capacity_bytes:[u64;4], work:WorkPrepayReceiptV1);
-receipt!(NativeRlcPlanReceiptV1, descriptor:NativeRlcPlanDescriptorV1, compile:NativeRlcCompileReceiptV1, rank_normalize:NativeRlcRankNormalizeReceiptV1, normalization_owner_ids:[Key;2]);
+receipt!(NativeRlcRhsReceiptV1, lengths:[u64;4], requested_bytes:[u128;4], actual_capacity_bytes:[u64;4], owner_ids:[Key;2], work:WorkPrepayReceiptV1, history_owner_ids:[Option<Key>;2], distinct_history_bytes:u128);
+receipt!(NativeRlcAuditReceiptV1, lengths:[u64;4], requested_bytes:[u128;4], actual_capacity_bytes:[u64;4], work:WorkPrepayReceiptV1, history_owner_ids:[Option<Key>;2], distinct_history_bytes:u128);
+receipt!(NativeRlcPlanReceiptV1, descriptor:NativeRlcPlanDescriptorV1, compile:NativeRlcCompileReceiptV1, rank_normalize:NativeRlcRankNormalizeReceiptV1, normalization_owner_ids:[Key;2], coefficient_work:WorkPrepayReceiptV1, history_owner_ids:[Option<Key>;2], distinct_history_bytes:u128);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeRlcSolvePreparationV1 {
     Initial {
@@ -229,6 +263,9 @@ pub enum NativeRlcSolvePreparationV1 {
         rank_normalize: NativeRlcRankNormalizeReceiptV1,
     },
     BackwardEuler {
+        rhs: NativeRlcRhsReceiptV1,
+    },
+    Bdf2 {
         rhs: NativeRlcRhsReceiptV1,
     },
 }
@@ -246,6 +283,29 @@ pub struct NativeRlcEnergyV1 {
     pub energy_allowance_j: f64,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeRlcBdf2EnergyV1 {
+    pub source_work_j: f64,
+    pub resistor_work_j: f64,
+    pub capacitor_change_j: f64,
+    pub inductor_change_j: f64,
+    pub capacitor_discrete_defect_j: f64,
+    pub inductor_discrete_defect_j: f64,
+    pub capacitor_g_change_j: f64,
+    pub inductor_g_change_j: f64,
+    pub capacitor_g_dissipation_j: f64,
+    pub inductor_g_dissipation_j: f64,
+    pub energy_balance_j: f64,
+    pub reciprocal_mismatch_bound: f64,
+    pub max_storage_energy_defect_j: f64,
+    pub max_g_identity_defect_j: f64,
+    pub energy_allowance_j: f64,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NativeRlcIntervalEnergyV1 {
+    BackwardEuler(NativeRlcEnergyV1),
+    Bdf2(NativeRlcBdf2EnergyV1),
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeRlcPhysicalReceiptV1 {
     pub max_kcl_a: f64,
     pub max_row_relative: f64,
@@ -257,8 +317,56 @@ pub struct NativeRlcPhysicalReceiptV1 {
     pub power_balance_w: f64,
     pub capacitor_stored_j: f64,
     pub inductor_stored_j: f64,
-    pub energy: Option<NativeRlcEnergyV1>,
+    pub energy: Option<NativeRlcIntervalEnergyV1>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeRlcEquationProbeKindV1 {
+    Current,
+    Proposed,
+    Retained,
+    RowProposal(u8),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeRlcCorrectionRhsStatusV1 {
+    Available,
+    AllZero,
+    Erasure,
+    Overflow,
+}
+receipt!(NativeRlcEquationProbeLayoutV1, lengths:[u64;4], requested_bytes:[u128;4], history_owner_ids:[Option<Key>;2], distinct_history_bytes:u128);
+receipt!(NativeRlcEquationProbeReceiptV1, kind:NativeRlcEquationProbeKindV1, actual_capacity_bytes:[u64;4], work:WorkPrepayReceiptV1, original_lower_bits:u64, original_upper_bits:u64, local_lower_bits:u64, local_upper_bits:u64, merit_lower_bits:u64, merit_upper_bits:u64, original_violations:u64, local_violations:u64, chosen_violations:u64, clamped_centers:u64, rhs_status:NativeRlcCorrectionRhsStatusV1, unavailable_row:Option<u64>, unavailable_raw_word:Option<u64>);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeRlcEquationRefinementAlgorithmV1 {
+    AuthoredResidualCorrectionV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeRlcEquationCorrectionStatusV1 {
+    AlreadyEquationAdmissible,
+    NoRemainingIterations,
+    UnavailableCorrectionRhs,
+    NoRepresentableChange,
+    NotAdoptedNoProvenImprovement,
+    NotAdoptedNormalizedResidual,
+    Adopted,
+}
+receipt!(NativeRlcEquationCorrectionReceiptV1, algorithm:NativeRlcEquationRefinementAlgorithmV1, status:NativeRlcEquationCorrectionStatusV1, scale_owner_id:Key, base_workspace_elements:u64, working_workspace_elements:u64, workspace_elements:u64, probe_layout:NativeRlcEquationProbeLayoutV1, current:NativeRlcEquationProbeReceiptV1, proposed:Option<NativeRlcEquationProbeReceiptV1>, retained:Option<NativeRlcEquationProbeReceiptV1>, correction_rhs_norm_bits:Option<u64>, correction_tolerance_bits:Option<u64>, correction_residual_norm_bits:Option<u64>, correction_iterations:u64, correction_cycles:u64, correction_matvecs:u128, correction_explicit_residuals:u128, changed_columns:u64, adopted:bool, proposed_normalized_residual_bits:Option<u64>, final_normalized_residual_bits:u64, authorized_delta:u128, actions_delta:u128);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeRlcRowProjectionAlgorithmV1 {
+    DeterministicCertifiedRowProposalV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeRlcRowProjectionStatusV1 {
+    AlreadyEquationAdmissible,
+    EquationAdmissible,
+    NoRepresentableChange,
+    NotAdoptedNoProvenImprovement,
+    NotAdoptedNormalizedResidual,
+    SweepLimit,
+}
+receipt!(NativeRlcRowProjectionReceiptV1, algorithm:NativeRlcRowProjectionAlgorithmV1,status:NativeRlcRowProjectionStatusV1,max_sweeps:u8,sweeps:u8,accepted_sweeps:u8,proposal_probes:u8,normalized_rechecks:u8,selected_rows:u64,conflict_columns:u64,changed_columns:u64,adopted_columns:u64,unrepresentable_slots:u64,unchanged_slots:u64,peak_selection_capacity_bytes:u128,peak_probe_capacity_bytes:u128,selection_authorized:u128,selection_actions:u128,probe_authorized:u128,probe_actions:u128,gmres_authorized_delta:u128,gmres_actions_delta:u128,final_normalized_residual_bits:u64);
+receipt!(NativeRlcRowSelectionReceiptV1, sweep:u8,actual_capacity_bytes:[u64;2],work:WorkPrepayReceiptV1,selected_rows:u64,conflict_columns:u64,changed_columns:u64,unrepresentable_slots:u64,unchanged_slots:u64);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeRlcSolveReceiptV1 {
     pub state: NativeRlcStateDescriptorV1,
@@ -266,6 +374,8 @@ pub struct NativeRlcSolveReceiptV1 {
     pub solver: GmresReceiptV1,
     pub projection: NativeRlcProjectionReceiptV1,
     pub prior: Option<NativeRlcPriorReceiptV1>,
+    pub refinement: Option<NativeRlcEquationCorrectionReceiptV1>,
+    pub row_projection: Option<NativeRlcRowProjectionReceiptV1>,
     pub audit: NativeRlcAuditReceiptV1,
     pub physical: NativeRlcPhysicalReceiptV1,
 }
@@ -279,7 +389,7 @@ struct SourcePins<'j> {
 pub struct NativeRlcSourceV1<'j> {
     source: SourcePins<'j>,
 }
-pub struct NativeRlcBePlanV1<'j> {
+pub struct NativeRlcStepPlanV1<'j> {
     source: SourcePins<'j>,
     ptr: PinnedU64V1<'j>,
     rows: PinnedU64V1<'j>,
@@ -287,6 +397,28 @@ pub struct NativeRlcBePlanV1<'j> {
     scale: PinnedF64V1<'j>,
     normal: PinnedF64V1<'j>,
     receipt: NativeRlcPlanReceiptV1,
+    coefficients: ImplicitDiscretization,
+}
+/// The BE convenience entrypoint uses the same canonical step plan.
+pub type NativeRlcBePlanV1<'j> = NativeRlcStepPlanV1<'j>;
+#[derive(Clone, Copy)]
+pub struct NativeRlcHistoryV1<'a, 'j> {
+    pub previous: &'a NativeRlcStateV1<'j>,
+    pub older: Option<&'a NativeRlcStateV1<'j>>,
+}
+impl NativeRlcHistoryV1<'_, '_> {
+    fn owner_info(self) -> ([Option<Key>; 2], u128) {
+        let key = self.previous.values.owner_id();
+        let mut bytes = u128::from(self.previous.values.capacity_bytes());
+        let old_key = self.older.map(|s| {
+            let id = s.values.owner_id();
+            if id != key {
+                bytes += u128::from(s.values.capacity_bytes());
+            }
+            id
+        });
+        ([Some(key), old_key], bytes)
+    }
 }
 pub struct NativeRlcStateV1<'j> {
     source: SourcePins<'j>,
@@ -312,7 +444,7 @@ impl NativeRlcSourceV1<'_> {
         self.source.receipt
     }
 }
-impl NativeRlcBePlanV1<'_> {
+impl NativeRlcStepPlanV1<'_> {
     source_access!();
     pub fn descriptor(&self) -> NativeRlcPlanDescriptorV1 {
         self.receipt.descriptor
@@ -673,8 +805,8 @@ use super::context_mna_compile::{
 };
 use super::context_mna_solve::{PaidRankMeter, find, lookup, union};
 use crate::physics::{
-    JacobianEntries, NativeMnaDevice, ResidualEvaluation, ResidualMethod, Stamp, native_mna_stamp,
-    native_rlc_reading, normalized_value, stamp_sum, upper_stamp_sum,
+    ImplicitDiscretization, JacobianEntries, NativeMnaDevice, ResidualEvaluation, ResidualMethod,
+    Stamp, native_mna_stamp, native_rlc_reading, normalized_value, stamp_sum, upper_stamp_sum,
 };
 impl PaidRankMeter for Meter<'_, '_> {
     type Error = ErrV;
@@ -796,6 +928,8 @@ enum Group {
     Rank,
     Rhs,
     Audit,
+    EquationProbe,
+    RowProposal,
 }
 const RANK_INITIAL: [RoleSpec; 6] = [
     RoleSpec::new(NativePrimitive::U64, false),
@@ -838,6 +972,17 @@ const RHS_ROLES: [NativeRlcRoleV1; 4] = [
     NativeRlcRoleV1::RhsZero,
     NativeRlcRoleV1::OriginalRhs,
     NativeRlcRoleV1::NormalizedRhs,
+];
+const ROW_PROPOSAL: [RoleSpec; 2] = [RoleSpec::new(NativePrimitive::U64, false); 2];
+const ROW_PROPOSAL_ROLES: [NativeRlcRoleV1; 2] = [
+    NativeRlcRoleV1::RowProposalWinner,
+    NativeRlcRoleV1::RowProposalMerge,
+];
+const PROBE_ROLES: [NativeRlcRoleV1; 4] = [
+    NativeRlcRoleV1::ProbeResidual,
+    NativeRlcRoleV1::ProbeRowScale,
+    NativeRlcRoleV1::ProbeKcl,
+    NativeRlcRoleV1::ProbeKclScale,
 ];
 const AUDIT_ROLES: [NativeRlcRoleV1; 4] = [
     NativeRlcRoleV1::AuditResidual,
@@ -1006,6 +1151,14 @@ impl<'j, const N: usize> Draft<'j, N> {
                 actual_capacity_bytes: actual.as_slice().try_into().unwrap(),
             },
             Group::Audit => NativeRlcRoleCapsV1::Audit {
+                requested_bytes: self.requested.as_slice().try_into().unwrap(),
+                actual_capacity_bytes: actual.as_slice().try_into().unwrap(),
+            },
+            Group::EquationProbe => NativeRlcRoleCapsV1::EquationProbe {
+                requested_bytes: self.requested.as_slice().try_into().unwrap(),
+                actual_capacity_bytes: actual.as_slice().try_into().unwrap(),
+            },
+            Group::RowProposal => NativeRlcRoleCapsV1::RowProposal {
                 requested_bytes: self.requested.as_slice().try_into().unwrap(),
                 actual_capacity_bytes: actual.as_slice().try_into().unwrap(),
             },
@@ -1478,19 +1631,21 @@ fn validate_csc<'a>(
 }
 fn make_rhs<'j>(
     job: &'j JobBudgetV1,
-    plan: &NativeRlcBePlanV1<'_>,
-    evaluation: ResidualEvaluation<'_>,
+    plan: &NativeRlcStepPlanV1<'_>,
+    phase: P,
+    interval: NativeInterval<'_, '_>,
     cancel: &AtomicBool,
 ) -> A<([PinnedF64V1<'j>; 2], NativeRlcRhsReceiptV1)> {
-    let mut m = Meter::new(job, cancel, P::BeStep, S::Rhs);
-    let src = plan.source.view(evaluation);
+    let mut m = Meter::new(job, cancel, phase, S::Rhs);
+    observe_history(phase, S::Rhs, interval.history);
+    let src = plan.source.view(interval.evaluation);
     let n = src.unknown;
-    let mut d = Draft::new(job, &RHS, &RHS_ROLES, Group::Rhs, P::BeStep, S::Rhs);
+    let mut d = Draft::new(job, &RHS, &RHS_ROLES, Group::Rhs, phase, S::Rhs);
     d.admit::<2, 0>(
         &m,
         [0, 1],
         [n, n],
-        2 * n as u128 + 128 * plan.source.receipt.devices as u128,
+        2 * n as u128 + u128::from(src.tariff()) * plan.source.receipt.devices as u128,
         cancel,
     )?;
     d.allocate(&m, 0, cancel)?;
@@ -1545,6 +1700,7 @@ fn make_rhs<'j>(
     let work = m.seal()?;
     d.release(&m, 0, cancel)?;
     let (pins, owner_ids) = d.commit_pair(&m, [2, 3], NativeRlcCommitGroupV1::Rhs, cancel)?;
+    let (history_owner_ids, distinct_history_bytes) = interval.history.owner_info();
     Ok((
         pins,
         NativeRlcRhsReceiptV1 {
@@ -1553,6 +1709,8 @@ fn make_rhs<'j>(
             actual_capacity_bytes: d.actual.map(|x| x.unwrap()),
             owner_ids,
             work,
+            history_owner_ids,
+            distinct_history_bytes,
         },
     ))
 }
@@ -1625,8 +1783,14 @@ impl Interval {
         if r.zero() {
             return Ok(self);
         }
-        if self.exact() && r.exact() && self.lo == -r.lo {
-            return Ok(Self::point(0.));
+        // Exact represented point addition needs no synthetic interval
+        // expansion. The existing FastTwoSum proof includes subnormals;
+        // any unproved sum retains its original outward enclosure.
+        if self.exact()
+            && r.exact()
+            && let Some(q) = super::context_gmres::exact_subtract(self.lo, -r.lo)
+        {
+            return Ok(Self::point(q));
         }
         Self::outward(self.lo + r.lo, self.hi + r.hi, code)
     }
@@ -1642,6 +1806,15 @@ impl Interval {
     fn times(self, r: Self, code: F) -> Math<Self> {
         if self.zero() || r.zero() {
             return Ok(Self::point(0.));
+        }
+        // Exact represented point products have finite point enclosures,
+        // including MAX*1. A nonzero product rounded to zero does not
+        // satisfy this dyadic equality and receives the original bounds.
+        if self.exact() && r.exact() {
+            let q = finite_guard(self.lo * r.lo, code, "interval product")?;
+            if super::context_gmres::exact_product_equal(self.lo, r.lo, q) {
+                return Ok(Self::point(q));
+            }
         }
         let x = [
             self.lo * r.lo,
@@ -1823,14 +1996,444 @@ fn storage_energy(
     })
 }
 #[derive(Clone, Copy)]
-struct NativeInterval<'a> {
+struct NativeInterval<'a, 'j> {
     h: f64,
     evaluation: ResidualEvaluation<'a>,
+    history: NativeRlcHistoryV1<'a, 'j>,
 }
 #[derive(Clone, Copy)]
-enum NativeAuditView<'a> {
+enum NativeAuditView<'a, 'j> {
     Initial(ResidualEvaluation<'a>),
-    Interval(NativeInterval<'a>),
+    Interval(NativeInterval<'a, 'j>),
+}
+
+#[derive(Default)]
+struct GEnergy {
+    capacitor_change: Stamp,
+    inductor_change: Stamp,
+    capacitor_dissipation: Stamp,
+    inductor_dissipation: Stamp,
+    maximum_defect: f64,
+}
+struct Bdf2StorageStep {
+    common: StorageStep,
+    g_change: f64,
+    g_dissipation: f64,
+    g_defect: f64,
+}
+/// Independent interval/central audit; this never calls the shared stamp's
+/// compensated storage-rate output and never defines defect from measured power.
+#[allow(clippy::too_many_arguments)]
+fn bdf2_storage_energy(
+    y: f64,
+    old: f64,
+    older: f64,
+    yi: Interval,
+    oldi: Interval,
+    olderi: Interval,
+    dni: Interval,
+    dpi: Interval,
+    zi: Interval,
+    mass: f64,
+    h: f64,
+    c: ImplicitDiscretization,
+    power: f64,
+    local_scale: f64,
+) -> Math<Bdf2StorageStep> {
+    let code = F::EnergyOverflow;
+    let dn = finite_guard(y - old, code, "BDF2 storage delta")?;
+    let dp = finite_guard(old - older, code, "BDF2 previous delta")?;
+    let (change, predicted, predicted_i, signed, allowance, defect) = {
+        let half = energy_mul(0.5, mass, "BDF2 storage mass half")?;
+        let change = energy_mul(
+            half,
+            energy_mul(
+                dn,
+                finite_guard(y + old, code, "BDF2 storage sum")?,
+                "BDF2 factored change",
+            )?,
+            "BDF2 physical change",
+        )?;
+        let hi = Interval::point(0.5).times(Interval::point(mass), code)?;
+        let change_i = hi.times(dni.times(yi.plus(oldi, code)?, code)?, code)?;
+        let rate = energy_mul(
+            c.inv_h,
+            finite_guard(
+                energy_mul(c.an, dn, "BDF2 new difference")?
+                    + energy_mul(c.ap, dp, "BDF2 previous difference")?,
+                code,
+                "BDF2 derivative sum",
+            )?,
+            "BDF2 rate",
+        )?;
+        let predicted = energy_mul(
+            energy_mul(
+                h,
+                energy_mul(mass, y, "BDF2 mass state")?,
+                "BDF2 interval mass state",
+            )?,
+            rate,
+            "BDF2 predicted work",
+        )?;
+        let rate_i = Interval::point(c.inv_h).times(
+            Interval::point(c.an)
+                .times(dni, code)?
+                .plus(Interval::point(c.ap).times(dpi, code)?, code)?,
+            code,
+        )?;
+        let predicted_i = Interval::point(h)
+            .times(Interval::point(mass).times(yi, code)?, code)?
+            .times(rate_i, code)?;
+        let actual = energy_mul(h, power, "BDF2 measured work")?;
+        let actual_i = Interval::point(h).times(yi.times(zi, code)?, code)?;
+        let signed = finite_guard(
+            predicted - change,
+            code,
+            "BDF2 signed discretization defect",
+        )?;
+        let signed_i = predicted_i.minus(change_i, code)?;
+        let mut scale = 0.;
+        for v in [actual, predicted, change, signed] {
+            scale = upward(scale, v.abs(), code, "BDF2 local energy scale")?;
+        }
+        scale = upward(
+            scale,
+            upper_product(
+                upper_product(h, yi.abs_upper(), code, "BDF2 local energy scale")?,
+                local_scale,
+                code,
+                "BDF2 local energy scale",
+            )?,
+            code,
+            "BDF2 local energy scale",
+        )?;
+        let mut primitive = 0.;
+        for (v, i) in [
+            (actual, actual_i),
+            (predicted, predicted_i),
+            (change, change_i),
+            (signed, signed_i),
+        ] {
+            primitive = upward(
+                primitive,
+                i.error(v, code)?,
+                code,
+                "BDF2 primitive energy bound",
+            )?;
+        }
+        let allowance = upward(
+            upper_product(REL, scale, code, "BDF2 energy tolerance")?,
+            primitive,
+            code,
+            "BDF2 energy allowance",
+        )?;
+        let mut mismatch = Stamp::default();
+        add_stamp(&mut mismatch, actual, code, "BDF2 measured work identity")?;
+        add_stamp(
+            &mut mismatch,
+            -predicted,
+            code,
+            "BDF2 measured work identity",
+        )?;
+        let defect = stamp_bound(mismatch, code)?;
+        if (scale == 0. && defect != 0.) || defect > allowance {
+            return Err(math_err(F::EnergyIdentity, "BDF2 measured storage work"));
+        }
+        (change, predicted, predicted_i, signed, allowance, defect)
+    };
+    // Fixed-grid G identity from independent history primitives.
+    let gm = energy_mul(0.25, mass, "BDF2 G mass")?;
+    let state_g = |a: f64, b: f64| -> Math<f64> {
+        let t = finite_guard(
+            energy_mul(2., a, "BDF2 doubled G state")? - b,
+            code,
+            "BDF2 G history combination",
+        )?;
+        energy_mul(
+            gm,
+            finite_guard(
+                energy_mul(a, a, "BDF2 squared G state")?
+                    + energy_mul(t, t, "BDF2 squared G history")?,
+                code,
+                "BDF2 G sum",
+            )?,
+            "BDF2 G energy",
+        )
+    };
+    let gmi = Interval::point(0.25).times(Interval::point(mass), code)?;
+    let state_gi = |a: Interval, b: Interval| -> Math<Interval> {
+        let t = Interval::point(2.).times(a, code)?.minus(b, code)?;
+        gmi.times(a.times(a, code)?.plus(t.times(t, code)?, code)?, code)
+    };
+    let gc = finite_guard(
+        state_g(y, old)? - state_g(old, older)?,
+        code,
+        "BDF2 G change",
+    )?;
+    let gci = state_gi(yi, oldi)?.minus(state_gi(oldi, olderi)?, code)?;
+    let dd = finite_guard(dn - dp, code, "BDF2 second difference")?;
+    let gd = energy_mul(
+        gm,
+        energy_mul(dd, dd, "BDF2 squared second difference")?,
+        "BDF2 G dissipation",
+    )?;
+    let ddi = dni.minus(dpi, code)?;
+    let gdi = gmi.times(ddi.times(ddi, code)?, code)?;
+    let rho = energy_mul(h, c.inv_h, "BDF2 represented reciprocal")?;
+    let gw = energy_mul(
+        rho,
+        finite_guard(gc + gd, code, "BDF2 G total")?,
+        "BDF2 G work",
+    )?;
+    let gwi = Interval::point(h)
+        .times(Interval::point(c.inv_h), code)?
+        .times(gci.plus(gdi, code)?, code)?;
+    let mut gs = 0.;
+    for v in [predicted, gw, gc, gd] {
+        gs = upward(gs, v.abs(), code, "BDF2 G scale")?;
+    }
+    let mut gp = 0.;
+    for (v, i) in [(predicted, predicted_i), (gw, gwi), (gc, gci), (gd, gdi)] {
+        gp = upward(gp, i.error(v, code)?, code, "BDF2 G primitive bound")?;
+    }
+    let ga = upward(
+        upper_product(REL, gs, code, "BDF2 G tolerance")?,
+        gp,
+        code,
+        "BDF2 G allowance",
+    )?;
+    let mut ge = Stamp::default();
+    add_stamp(&mut ge, predicted, code, "BDF2 G identity")?;
+    add_stamp(&mut ge, -gw, code, "BDF2 G identity")?;
+    let g_defect = stamp_bound(ge, code)?;
+    if gd < 0. || (gs == 0. && g_defect != 0.) || g_defect > ga {
+        return Err(math_err(
+            F::EnergyIdentity,
+            "BDF2 fixed-grid G energy identity",
+        ));
+    }
+    Ok(Bdf2StorageStep {
+        common: StorageStep {
+            change,
+            damping: signed,
+            defect,
+            allowance,
+        },
+        g_change: gc,
+        g_dissipation: gd,
+        g_defect,
+    })
+}
+
+struct StorageLawWitness {
+    oldy: f64,
+    oldi: Interval,
+    delta_i: Interval,
+    older_data: Option<(f64, Interval, Interval)>,
+    signed: Interval,
+    local_scale: f64,
+}
+#[allow(clippy::too_many_arguments)]
+fn storage_law_witness(
+    m: &Meter<'_, '_>,
+    idx: Option<u64>,
+    kind: u64,
+    f: usize,
+    t: usize,
+    p: usize,
+    branch: usize,
+    x: &[f64],
+    y: f64,
+    yi: Interval,
+    zi: Interval,
+    parameter: f64,
+    c: ImplicitDiscretization,
+    old: &[f64],
+    older: Option<&[f64]>,
+) -> A<StorageLawWitness> {
+    macro_rules! math {
+        ($expr:expr,$index:expr) => {
+            $expr.map_err(|(code, message)| m.phys(code, $index, message))?
+        };
+    }
+    let oldy = if kind == 4 {
+        math!(actual_voltage(old, f, t, p, F::StorageLaw), idx)
+    } else {
+        old[branch]
+    };
+    let oldi = if kind == 4 {
+        math!(interval_voltage(old, f, t, p, F::StorageLaw), idx)
+    } else {
+        Interval::point(oldy)
+    };
+    let v = |x: &[f64], k: usize| if k == p { 0. } else { x[k] };
+    let same = if kind == 4 {
+        v(x, f) == v(old, f) && v(x, t) == v(old, t)
+    } else {
+        y == oldy
+    };
+    let delta_i = if same {
+        Interval::point(0.)
+    } else {
+        math!(yi.minus(oldi, F::StorageLaw), idx)
+    };
+    let (older_data, law) = if let Some(older) = older {
+        let old2 = if kind == 4 {
+            math!(actual_voltage(older, f, t, p, F::StorageLaw), idx)
+        } else {
+            older[branch]
+        };
+        let old2i = if kind == 4 {
+            math!(interval_voltage(older, f, t, p, F::StorageLaw), idx)
+        } else {
+            Interval::point(old2)
+        };
+        let same = if kind == 4 {
+            v(old, f) == v(older, f) && v(old, t) == v(older, t)
+        } else {
+            oldy == old2
+        };
+        let dpi = if same {
+            Interval::point(0.)
+        } else {
+            math!(oldi.minus(old2i, F::StorageLaw), idx)
+        };
+        let law = if delta_i.zero() && dpi.zero() {
+            // As for BE, the actual shared stamp and rank
+            // checked the leading coefficient before this audit.
+            Interval::point(0.)
+        } else {
+            math!(
+                Interval::point(parameter)
+                    .times(Interval::point(c.inv_h), F::StorageLaw)
+                    .and_then(|v| v.times(
+                        Interval::point(c.an).times(delta_i, F::StorageLaw)?.plus(
+                            Interval::point(c.ap).times(dpi, F::StorageLaw)?,
+                            F::StorageLaw
+                        )?,
+                        F::StorageLaw
+                    )),
+                idx
+            )
+        };
+        (Some((old2, old2i, dpi)), law)
+    } else {
+        // The actual shared stamp above and represented rank
+        // gate already required the physical coefficient.
+        // A proved identical storage history has zero law;
+        // no irrelevant outward coefficient can turn it into
+        // nonzero or overflow the interval representation.
+        let law = if delta_i.zero() {
+            Interval::point(0.)
+        } else {
+            math!(
+                Interval::point(parameter)
+                    .times(Interval::point(c.a0), F::StorageLaw)
+                    .and_then(|v| v.times(delta_i, F::StorageLaw)),
+                idx
+            )
+        };
+        (None, law)
+    };
+    let signed = math!(zi.minus(law, F::StorageLaw), idx);
+    let local_scale = math!(
+        upward(
+            zi.abs_upper(),
+            law.abs_upper(),
+            F::StorageLaw,
+            "storage local scale"
+        ),
+        idx
+    );
+
+    Ok(StorageLawWitness {
+        oldy,
+        oldi,
+        delta_i,
+        older_data,
+        signed,
+        local_scale,
+    })
+}
+#[allow(clippy::too_many_arguments)]
+fn accumulate_measured_kcl(
+    m: &Meter<'_, '_>,
+    idx: Option<u64>,
+    f: usize,
+    t: usize,
+    p: usize,
+    current: f64,
+    kcl: &mut [Stamp],
+    kcl_scale: &mut [f64],
+) -> A<()> {
+    macro_rules! math {
+        ($expr:expr,$index:expr) => {
+            $expr.map_err(|(code, message)| m.phys(code, $index, message))?
+        };
+    }
+    for (node, sign) in [(f, 1.), (t, -1.)] {
+        if node != p {
+            math!(
+                add_stamp(&mut kcl[node], sign * current, F::Kcl, "measured KCL"),
+                idx
+            );
+            kcl_scale[node] = math!(
+                upward(kcl_scale[node], current.abs(), F::Kcl, "measured KCL scale"),
+                idx
+            );
+        }
+    }
+
+    Ok(())
+}
+fn original_scale_scan(
+    m: &mut Meter<'_, '_>,
+    a: &CanonicalCscViewV1<'_>,
+    x: &[f64],
+    scale: &mut [f64],
+) -> A<()> {
+    let n = x.len();
+    macro_rules! math {
+        ($expr:expr,$index:expr) => {
+            $expr.map_err(|(code, message)| m.phys(code, $index, message))?
+        };
+    }
+    for col in 0..n {
+        m.pay(Some(col as u64), 1)?;
+        for slot in a.col_ptr()[col] as usize..a.col_ptr()[col + 1] as usize {
+            m.pay(Some(slot as u64), 1)?;
+            let row = a.row_idx()[slot] as usize;
+            let idx = Some(row as u64);
+            let term = math!(
+                upper_product(
+                    a.values()[slot].abs(),
+                    x[col].abs(),
+                    F::OriginalResidual,
+                    "row scale product"
+                ),
+                idx
+            );
+            scale[row] = math!(
+                upward(scale[row], term, F::OriginalResidual, "row scale"),
+                idx
+            );
+        }
+    }
+
+    Ok(())
+}
+fn finalize_original_row(
+    m: &Meter<'_, '_>,
+    idx: Option<u64>,
+    res: &mut Stamp,
+    scale: &mut f64,
+    b: f64,
+) -> A<f64> {
+    res.finalize_residual()
+        .map_err(|message| m.phys(F::AssemblyUncertainty, idx, message))?;
+    *scale = upward(*scale, b.abs(), F::OriginalResidual, "row RHS scale")
+        .map_err(|(c, s)| m.phys(c, idx, s))?;
+    stamp_bound(*res, F::OriginalResidual).map_err(|(c, s)| m.phys(c, idx, s))
 }
 
 #[allow(clippy::too_many_arguments)] // Borrowed original physical operands.
@@ -1841,25 +2444,24 @@ fn audit(
     a: &CanonicalCscViewV1<'_>,
     b: &PinnedF64V1<'_>,
     x: &[f64],
-    evaluation: NativeAuditView<'_>,
+    evaluation: NativeAuditView<'_, '_>,
     cancel: &AtomicBool,
 ) -> A<(NativeRlcAuditReceiptV1, NativeRlcPhysicalReceiptV1)> {
     let mut m = Meter::new(job, cancel, phase, S::Audit);
-    // Only the existing BE interval energy has a public audit today.
-    // A future method must supply its own energy identity, not inherit BE.
-    let (evaluation, history) = match evaluation {
+    let (evaluation, interval) = match evaluation {
         NativeAuditView::Initial(ev) if matches!(ev.method, ResidualMethod::Initial) => (ev, None),
         NativeAuditView::Interval(interval) => {
             let ev = interval.evaluation;
             match (ev.method, ev.old, ev.older) {
-                (ResidualMethod::BackwardEuler { inv_h }, Some(old), None) => {
-                    (ev, Some((interval.h, inv_h, old)))
+                (ResidualMethod::Implicit(c), Some(_), older) if c.is_bdf2() == older.is_some() => {
+                    observe_history(phase, S::Audit, interval.history);
+                    (ev, Some(interval))
                 }
                 _ => {
                     return Err(m.phys(
                         F::Invariant,
                         None,
-                        "P_MNA unsupported native interval energy method".into(),
+                        "P_MNA invalid native interval history".into(),
                     ));
                 }
             }
@@ -1872,6 +2474,14 @@ fn audit(
             ));
         }
     };
+    let history = interval.map(|i| {
+        let ResidualMethod::Implicit(c) = i.evaluation.method else {
+            unreachable!()
+        };
+        (i.h, c, i.evaluation.old.unwrap(), i.evaluation.older)
+    });
+    let bdf2 = history.is_some_and(|(_, c, _, _)| c.is_bdf2());
+    let tariff: u64 = if bdf2 { 512 } else { 256 };
     let cr = &source.receipt;
     let (n, p) = (cr.unknowns as usize, cr.nodes as usize);
     let mut d = Draft::new(job, &AUDIT, &AUDIT_ROLES, Group::Audit, phase, S::Audit);
@@ -1884,7 +2494,7 @@ fn audit(
         &m,
         [0, 1, 2, 3],
         [cr.unknowns, cr.unknowns, cr.nodes, cr.nodes],
-        2 * n as u128 + 2 * p as u128 + 256 * cr.devices as u128,
+        2 * n as u128 + 2 * p as u128 + u128::from(tariff) * cr.devices as u128,
         cancel,
     )?;
     for role in 0..4 {
@@ -1903,6 +2513,7 @@ fn audit(
     };
     let mut powers = Powers::default();
     let mut energies = Energies::default();
+    let mut g_energy = GEnergy::default();
     let mut next = p;
     let mut max_storage = 0_f64;
     // Bound the actual authored h * represented reciprocal. A point exact
@@ -1910,14 +2521,14 @@ fn audit(
     // Computed within first paid record action below, once.
     let mut delta_h = 0.;
     for k in 0..view.parameters.len() {
-        m.pay(Some(k as u64), 256)?;
+        m.pay(Some(k as u64), tariff)?;
         let idx = Some(k as u64);
         if k == 0
-            && let Some((h, a0, _)) = history
+            && let Some((h, c, _, _)) = history
         {
             delta_h = math!(
                 Interval::point(h)
-                    .times(Interval::point(a0), F::EnergyOverflow)
+                    .times(Interval::point(c.inv_h), F::EnergyOverflow)
                     .and_then(|v| v.minus(Interval::point(1.), F::EnergyOverflow))
                     .map(Interval::abs_upper),
                 idx
@@ -1974,18 +2585,7 @@ fn audit(
         let voltage = measured.voltage;
         let current = measured.current;
         let power = measured.power;
-        for (node, sign) in [(f, 1.), (t, -1.)] {
-            if node != p {
-                math!(
-                    add_stamp(&mut kcl[node], sign * current, F::Kcl, "measured KCL"),
-                    idx
-                );
-                kcl_scale[node] = math!(
-                    upward(kcl_scale[node], current.abs(), F::Kcl, "measured KCL scale"),
-                    idx
-                );
-            }
-        }
+        accumulate_measured_kcl(&m, idx, f, t, p, current, kcl, kcl_scale)?;
         powers.scale = math!(
             upward(powers.scale, power.abs(), F::Power, "power scale"),
             idx
@@ -2054,66 +2654,83 @@ fn audit(
                     math!(interval_voltage(x, f, t, p, F::StorageLaw), idx),
                 )
             };
-            if let Some((h, a0, old)) = history {
-                let oldy = if kind == 4 {
-                    math!(actual_voltage(old, f, t, p, F::StorageLaw), idx)
-                } else {
-                    old[branch]
-                };
-                let oldi = if kind == 4 {
-                    math!(interval_voltage(old, f, t, p, F::StorageLaw), idx)
-                } else {
-                    Interval::point(oldy)
-                };
-                let v = |x: &[f64], k: usize| if k == p { 0. } else { x[k] };
-                let same = if kind == 4 {
-                    v(x, f) == v(old, f) && v(x, t) == v(old, t)
-                } else {
-                    y == oldy
-                };
-                let delta_i = if same {
-                    Interval::point(0.)
-                } else {
-                    math!(yi.minus(oldi, F::StorageLaw), idx)
-                };
-                let law = math!(
-                    Interval::point(parameter)
-                        .times(Interval::point(a0), F::StorageLaw)
-                        .and_then(|v| v.times(delta_i, F::StorageLaw)),
-                    idx
-                );
-                let defect = math!(zi.minus(law, F::StorageLaw), idx).abs_upper();
-                let local_scale = math!(
-                    upward(
-                        zi.abs_upper(),
-                        law.abs_upper(),
-                        F::StorageLaw,
-                        "storage local scale"
-                    ),
-                    idx
-                );
+            if let Some((h, c, old, older)) = history {
+                let StorageLawWitness {
+                    oldy,
+                    oldi,
+                    delta_i,
+                    older_data,
+                    signed,
+                    local_scale,
+                } = storage_law_witness(
+                    &m, idx, kind, f, t, p, branch, x, y, yi, zi, parameter, c, old, older,
+                )?;
+                let defect = signed.abs_upper();
                 max_storage = max_storage.max(math!(
                     guard_relative(defect, local_scale, F::StorageLaw, "storage law"),
                     idx
                 ));
-                let e = math!(
-                    storage_energy(
-                        y,
-                        oldy,
-                        yi,
-                        oldi,
-                        delta_i,
-                        z,
-                        zi,
-                        parameter,
-                        h,
-                        a0,
-                        power,
-                        delta_h,
-                        local_scale
-                    ),
-                    idx
-                );
+                let e = if let Some((old2, old2i, dpi)) = older_data {
+                    let v = math!(
+                        bdf2_storage_energy(
+                            y,
+                            oldy,
+                            old2,
+                            yi,
+                            oldi,
+                            old2i,
+                            delta_i,
+                            dpi,
+                            zi,
+                            parameter,
+                            h,
+                            c,
+                            power,
+                            local_scale
+                        ),
+                        idx
+                    );
+                    let (gc, gd) = if kind == 4 {
+                        (
+                            &mut g_energy.capacitor_change,
+                            &mut g_energy.capacitor_dissipation,
+                        )
+                    } else {
+                        (
+                            &mut g_energy.inductor_change,
+                            &mut g_energy.inductor_dissipation,
+                        )
+                    };
+                    math!(
+                        add_stamp(gc, v.g_change, F::EnergyOverflow, "BDF2 G change"),
+                        idx
+                    );
+                    math!(
+                        add_stamp(gd, v.g_dissipation, F::EnergyOverflow, "BDF2 G dissipation"),
+                        idx
+                    );
+                    g_energy.maximum_defect = g_energy.maximum_defect.max(v.g_defect);
+                    v.common
+                } else {
+                    math!(
+                        storage_energy(
+                            y,
+                            oldy,
+                            yi,
+                            oldi,
+                            delta_i,
+                            z,
+                            zi,
+                            parameter,
+                            h,
+                            c.a0,
+                            power,
+                            delta_h,
+                            local_scale
+                        ),
+                        idx
+                    )
+                };
                 if kind == 4 {
                     math!(
                         add_stamp(
@@ -2180,7 +2797,7 @@ fn audit(
                     idx
                 ));
             }
-        } else if let Some((h, _, _)) = history {
+        } else if let Some((h, _, _, _)) = history {
             let work = math!(energy_mul(h, power, "branch work"), idx);
             if kind == 0 {
                 math!(
@@ -2231,44 +2848,12 @@ fn audit(
             );
         }
     }
-    for col in 0..n {
-        m.pay(Some(col as u64), 1)?;
-        for slot in a.col_ptr()[col] as usize..a.col_ptr()[col + 1] as usize {
-            m.pay(Some(slot as u64), 1)?;
-            let row = a.row_idx()[slot] as usize;
-            let idx = Some(row as u64);
-            let term = math!(
-                upper_product(
-                    a.values()[slot].abs(),
-                    x[col].abs(),
-                    F::OriginalResidual,
-                    "row scale product"
-                ),
-                idx
-            );
-            scale[row] = math!(
-                upward(scale[row], term, F::OriginalResidual, "row scale"),
-                idx
-            );
-        }
-    }
+    original_scale_scan(&mut m, a, x, scale)?;
     let mut max_row = 0_f64;
     for i in 0..n {
         m.pay(Some(i as u64), 1)?;
         let idx = Some(i as u64);
-        res[i]
-            .finalize_residual()
-            .map_err(|message| m.phys(F::AssemblyUncertainty, idx, message))?;
-        scale[i] = math!(
-            upward(
-                scale[i],
-                b.as_slice()[i].abs(),
-                F::OriginalResidual,
-                "row RHS scale"
-            ),
-            idx
-        );
-        let bound = math!(stamp_bound(res[i], F::OriginalResidual), idx);
+        let bound = finalize_original_row(&m, idx, &mut res[i], &mut scale[i], b.as_slice()[i])?;
         max_row = max_row.max(math!(
             guard_relative(
                 bound,
@@ -2325,18 +2910,40 @@ fn audit(
                 "P_MNA aggregate energy balance".into(),
             ));
         }
-        Some(NativeRlcEnergyV1 {
-            source_work_j: energies.source.value,
-            resistor_work_j: energies.resistor.value,
-            capacitor_change_j: energies.capacitor_change.value,
-            inductor_change_j: energies.inductor_change.value,
-            capacitor_be_damping_j: energies.capacitor_damping.value,
-            inductor_be_damping_j: energies.inductor_damping.value,
-            energy_balance_j: energy_balance,
-            reciprocal_mismatch_bound: delta_h,
-            max_storage_energy_defect_j: energies.maximum_defect,
-            energy_allowance_j: energies.allow,
-        })
+        if bdf2 {
+            Some(NativeRlcIntervalEnergyV1::Bdf2(NativeRlcBdf2EnergyV1 {
+                source_work_j: energies.source.value,
+                resistor_work_j: energies.resistor.value,
+                capacitor_change_j: energies.capacitor_change.value,
+                inductor_change_j: energies.inductor_change.value,
+                capacitor_discrete_defect_j: energies.capacitor_damping.value,
+                inductor_discrete_defect_j: energies.inductor_damping.value,
+                capacitor_g_change_j: g_energy.capacitor_change.value,
+                inductor_g_change_j: g_energy.inductor_change.value,
+                capacitor_g_dissipation_j: g_energy.capacitor_dissipation.value,
+                inductor_g_dissipation_j: g_energy.inductor_dissipation.value,
+                energy_balance_j: energy_balance,
+                reciprocal_mismatch_bound: delta_h,
+                max_storage_energy_defect_j: energies.maximum_defect,
+                max_g_identity_defect_j: g_energy.maximum_defect,
+                energy_allowance_j: energies.allow,
+            }))
+        } else {
+            Some(NativeRlcIntervalEnergyV1::BackwardEuler(
+                NativeRlcEnergyV1 {
+                    source_work_j: energies.source.value,
+                    resistor_work_j: energies.resistor.value,
+                    capacitor_change_j: energies.capacitor_change.value,
+                    inductor_change_j: energies.inductor_change.value,
+                    capacitor_be_damping_j: energies.capacitor_damping.value,
+                    inductor_be_damping_j: energies.inductor_damping.value,
+                    energy_balance_j: energy_balance,
+                    reciprocal_mismatch_bound: delta_h,
+                    max_storage_energy_defect_j: energies.maximum_defect,
+                    energy_allowance_j: energies.allow,
+                },
+            ))
+        }
     } else {
         None
     };
@@ -2344,7 +2951,11 @@ fn audit(
     for r in 0..4 {
         d.release(&m, r, cancel)?;
     }
+    let (history_owner_ids, distinct_history_bytes) =
+        interval.map_or(([None, None], 0), |i| i.history.owner_info());
     let ar = NativeRlcAuditReceiptV1 {
+        history_owner_ids,
+        distinct_history_bytes,
         lengths: d.lengths,
         requested_bytes: d.requested,
         actual_capacity_bytes: d.actual.map(|x| x.unwrap()),
@@ -2366,7 +2977,906 @@ fn audit(
     Ok((ar, physical))
 }
 
+fn equation_probe_layout(
+    source: &SourcePins<'_>,
+    history: NativeRlcHistoryV1<'_, '_>,
+) -> NativeRlcEquationProbeLayoutV1 {
+    let n = source.receipt.unknowns;
+    let p = source.receipt.nodes;
+    let (history_owner_ids, distinct_history_bytes) = history.owner_info();
+    NativeRlcEquationProbeLayoutV1 {
+        lengths: [n, n, p, p],
+        requested_bytes: [
+            u128::from(n) * size_of::<Stamp>() as u128,
+            u128::from(n) * 8,
+            u128::from(p) * size_of::<Stamp>() as u128,
+            u128::from(p) * 8,
+        ],
+        history_owner_ids,
+        distinct_history_bytes,
+    }
+}
+#[derive(Default)]
+struct EquationMerit {
+    lower: f64,
+    upper: f64,
+    violations: u64,
+}
+fn audited_stamp_interval(s: Stamp, code: F) -> Math<Interval> {
+    if s.error == 0. {
+        return Ok(Interval::point(s.value));
+    }
+    Ok(Interval {
+        lo: -finite_guard(upper_stamp_sum(-s.value, s.error), code, "equation lower")?,
+        hi: finite_guard(upper_stamp_sum(s.value, s.error), code, "equation upper")?,
+    })
+}
+fn relative_endpoint(v: f64, scale: f64, upper: bool, code: F) -> Math<f64> {
+    if v == 0. {
+        return Ok(0.);
+    }
+    let q = finite_guard(v / scale, code, "equation relative bound")?;
+    if super::context_gmres::exact_product_equal(q, scale, v) {
+        return Ok(q);
+    }
+    if upper {
+        finite_guard(q.next_up(), code, "equation upper bound")
+    } else {
+        Ok(q.next_down().max(0.))
+    }
+}
+fn record_equation(merit: &mut EquationMerit, signed: Interval, scale: f64, code: F) -> Math<bool> {
+    let upper = signed.abs_upper();
+    if !scale.is_finite() || scale < 0. {
+        return Err(math_err(code, "equation scale"));
+    }
+    if scale == 0. {
+        if upper == 0. {
+            return Ok(false);
+        }
+        return Err(math_err(code, "zero-scale equation residual"));
+    }
+    let lower = if signed.lo <= 0. && signed.hi >= 0. {
+        0.
+    } else {
+        signed.lo.abs().min(signed.hi.abs())
+    };
+    merit.lower = merit
+        .lower
+        .max(relative_endpoint(lower, scale, false, code)?);
+    merit.upper = merit
+        .upper
+        .max(relative_endpoint(upper, scale, true, code)?);
+    let violates = upper > REL * scale;
+    merit.violations += u64::from(violates);
+    Ok(violates)
+}
+#[cfg(test)]
+pub(crate) struct RlcEquationProbeObservationV1<'a> {
+    pub phase: P,
+    pub stage: S,
+    pub kind: NativeRlcEquationProbeKindV1,
+    pub candidate: &'a [f64],
+    pub centers: &'a [f64],
+    pub lower: &'a [f64],
+    pub upper: &'a [f64],
+    pub scale: &'a [f64],
+    pub normalized_rhs: Option<&'a [f64]>,
+    pub layout: &'a NativeRlcEquationProbeLayoutV1,
+    pub receipt: &'a NativeRlcEquationProbeReceiptV1,
+}
+#[cfg(test)]
+type EquationProbeObserver = Option<Box<dyn for<'a> FnMut(RlcEquationProbeObservationV1<'a>)>>;
+#[cfg(test)]
+thread_local! {pub(crate) static TEST_RLC_EQUATION_PROBE:std::cell::RefCell<EquationProbeObserver>=const{std::cell::RefCell::new(None)};}
+#[allow(clippy::too_many_arguments)]
+fn equation_probe(
+    job: &JobBudgetV1,
+    phase: P,
+    kind: NativeRlcEquationProbeKindV1,
+    source: &SourcePins<'_>,
+    a: &CanonicalCscViewV1<'_>,
+    b: &PinnedF64V1<'_>,
+    row_scale: &PinnedF64V1<'_>,
+    interval: NativeInterval<'_, '_>,
+    layout: &NativeRlcEquationProbeLayoutV1,
+    x: &[f64],
+    w: super::context_gmres::EquationWitnessMut<'_>,
+    rhs: &mut [f64],
+    cancel: &AtomicBool,
+) -> A<NativeRlcEquationProbeReceiptV1> {
+    let stage = match kind {
+        NativeRlcEquationProbeKindV1::Current => S::EquationProbeCurrent,
+        NativeRlcEquationProbeKindV1::Proposed => S::EquationProbeProposed,
+        NativeRlcEquationProbeKindV1::Retained => S::EquationProbeRetained,
+        NativeRlcEquationProbeKindV1::RowProposal(_) => S::EquationProbeRowProposal,
+    };
+    let mut m = Meter::new(job, cancel, phase, stage);
+    let cr = &source.receipt;
+    let (n, p) = (cr.unknowns as usize, cr.nodes as usize);
+    let super::context_gmres::EquationWitnessMut {
+        centers,
+        lower,
+        upper,
+        scale: chosen,
+    } = w;
+    if *layout != equation_probe_layout(source, interval.history)
+        || [
+            x.len(),
+            centers.len(),
+            lower.len(),
+            upper.len(),
+            chosen.len(),
+            rhs.len(),
+            row_scale.as_slice().len(),
+        ]
+        .into_iter()
+        .any(|v| v != n)
+    {
+        return Err(m.phys(F::Invariant, None, "P_MNA equation probe layout".into()));
+    }
+    let (ResidualMethod::Implicit(c), Some(old)) =
+        (interval.evaluation.method, interval.evaluation.old)
+    else {
+        return Err(m.phys(F::Invariant, None, "P_MNA equation probe history".into()));
+    };
+    let older = interval.evaluation.older;
+    #[cfg(test)]
+    checkpoint(TestPoint::RlcBeforeEquationProbe {
+        phase,
+        stage,
+        kind,
+        candidate_ptr: x.as_ptr() as usize,
+        len: n as u64,
+        witness_ptrs: [
+            centers.as_ptr() as usize,
+            lower.as_ptr() as usize,
+            upper.as_ptr() as usize,
+            chosen.as_ptr() as usize,
+        ],
+        rhs_ptr: rhs.as_ptr() as usize,
+    });
+    observe_history(phase, stage, interval.history);
+    let tariff: u64 = if c.is_bdf2() { 384 } else { 320 };
+    let mut d = Draft::new(
+        job,
+        &AUDIT,
+        &PROBE_ROLES,
+        Group::EquationProbe,
+        phase,
+        stage,
+    );
+    d.admit::<4, 0>(
+        &m,
+        [0, 1, 2, 3],
+        layout.lengths,
+        3 * n as u128 + 2 * p as u128 + u128::from(tariff) * cr.devices as u128,
+        cancel,
+    )?;
+    for r in 0..4 {
+        d.allocate(&m, r, cancel)?;
+    }
+    if d.lengths != layout.lengths || d.requested != layout.requested_bytes {
+        return Err(m.phys(
+            F::Invariant,
+            None,
+            "P_MNA actual equation probe layout".into(),
+        ));
+    }
+    let actual_capacity_bytes = d.actual.map(|q| q.unwrap());
+    let [res, scale, kcl, kcl_scale] = &mut d.slots;
+    let (res, scale, kcl, kcl_scale) = (res.stamp(), scale.f64(), kcl.stamp(), kcl_scale.f64());
+    #[cfg(test)]
+    checkpoint(TestPoint::RlcEquationProbeScratchReady {
+        phase,
+        stage,
+        kind,
+        role_ptrs: [
+            res.as_ptr() as usize,
+            scale.as_ptr() as usize,
+            kcl.as_ptr() as usize,
+            kcl_scale.as_ptr() as usize,
+        ],
+        actual_capacity_bytes,
+    });
+    let view = source.view(interval.evaluation);
+    resize_residual(&mut m, res, &view, false)?;
+    init(&mut m, scale, n, 0., false)?;
+    init(&mut m, kcl, p, Stamp::default(), false)?;
+    init(&mut m, kcl_scale, p, 0., false)?;
+    for (i, ch) in chosen.chunks_mut(256).enumerate() {
+        m.pay(Some((i * 256) as u64), ch.len() as u64)?;
+        ch.fill(-1.);
+    }
+    let mut sink = NullSink {
+        n,
+        one: Stamp::default(),
+    };
+    let mut local = EquationMerit::default();
+    let mut original = EquationMerit::default();
+    let mut next = p;
+    macro_rules! math {
+        ($expr:expr,$index:expr) => {
+            $expr.map_err(|(code, message)| m.phys(code, $index, message))?
+        };
+    }
+    for k in 0..view.parameters.len() {
+        m.pay(Some(k as u64), tariff)?;
+        let idx = Some(k as u64);
+        let r = &view.records[5 * k..5 * k + 5];
+        let (kind, f, t) = (r[0], r[1] as usize, r[2] as usize);
+        let parameter = view.parameters[k];
+        let initial = view.initials.unwrap()[k];
+        let col = if matches!(kind, 1 | 4 | 5) {
+            let col = next;
+            next += 1;
+            Some(col)
+        } else {
+            None
+        };
+        native_mna_stamp(
+            NativeMnaDevice {
+                kind,
+                from: f,
+                to: t,
+                sense: [p, p],
+                parameter,
+                initial: if matches!(kind, 4 | 5) {
+                    Some(initial)
+                } else {
+                    None
+                },
+                column: col,
+            },
+            &view.evaluation,
+            x,
+            res,
+            &mut sink,
+            p,
+        )
+        .map_err(|e| m.phys(stamp_fault(e.kind), idx, e.message))?;
+        let measured =
+            native_rlc_reading(kind, f, t, parameter, initial, col, x, p).map_err(|message| {
+                m.phys(
+                    if message.contains("stored energy") || message.contains("half coefficient") {
+                        if message.ends_with("underflows") {
+                            F::EnergyErasure
+                        } else {
+                            F::EnergyOverflow
+                        }
+                    } else {
+                        F::Power
+                    },
+                    idx,
+                    message,
+                )
+            })?;
+        accumulate_measured_kcl(&m, idx, f, t, p, measured.current, kcl, kcl_scale)?;
+        if matches!(kind, 4 | 5) {
+            let branch = col.unwrap();
+            let (y, yi, zi) = if kind == 4 {
+                (
+                    measured.voltage,
+                    math!(interval_voltage(x, f, t, p, F::StorageLaw), idx),
+                    Interval::point(measured.current),
+                )
+            } else {
+                (
+                    measured.current,
+                    Interval::point(measured.current),
+                    math!(interval_voltage(x, f, t, p, F::StorageLaw), idx),
+                )
+            };
+            let sw = storage_law_witness(
+                &m, idx, kind, f, t, p, branch, x, y, yi, zi, parameter, c, old, older,
+            )?;
+            if math!(
+                record_equation(&mut local, sw.signed, sw.local_scale, F::StorageLaw),
+                idx
+            ) {
+                lower[branch] = sw.signed.lo;
+                upper[branch] = sw.signed.hi;
+                chosen[branch] = sw.local_scale;
+            }
+        }
+    }
+    if next != n {
+        return Err(m.phys(
+            F::Invariant,
+            None,
+            "P_MNA equation probe branch count".into(),
+        ));
+    }
+    original_scale_scan(&mut m, a, x, scale)?;
+    let mut rhs_status = NativeRlcCorrectionRhsStatusV1::AllZero;
+    let mut unavailable_row = None;
+    let mut unavailable_raw_word = None;
+    for i in 0..n {
+        m.pay(Some(i as u64), 1)?;
+        let idx = Some(i as u64);
+        let _bound = finalize_original_row(&m, idx, &mut res[i], &mut scale[i], b.as_slice()[i])?;
+        let signed = math!(audited_stamp_interval(res[i], F::OriginalResidual), idx);
+        math!(
+            record_equation(&mut original, signed, scale[i], F::OriginalResidual),
+            idx
+        );
+        centers[i] = res[i].value;
+        if chosen[i] < 0. {
+            lower[i] = signed.lo;
+            upper[i] = signed.hi;
+            chosen[i] = scale[i];
+        }
+        let row = row_scale.as_slice()[i];
+        if !row.is_finite() || row <= 0. {
+            return Err(m.phys(F::Invariant, idx, "P_MNA equation probe row scale".into()));
+        }
+        let value = -res[i].value;
+        let q = value / row;
+        if !q.is_finite() || (value != 0. && q == 0.) {
+            if unavailable_row.is_none() {
+                rhs_status = if q.is_finite() {
+                    NativeRlcCorrectionRhsStatusV1::Erasure
+                } else {
+                    NativeRlcCorrectionRhsStatusV1::Overflow
+                };
+                unavailable_row = idx;
+                unavailable_raw_word = Some(q.to_bits());
+            }
+        } else {
+            rhs[i] = q;
+            if unavailable_row.is_none() && q != 0. {
+                rhs_status = NativeRlcCorrectionRhsStatusV1::Available;
+            }
+        }
+    }
+    for i in 0..p {
+        m.pay(Some(i as u64), 1)?;
+        let idx = Some(i as u64);
+        let signed = math!(audited_stamp_interval(kcl[i], F::Kcl), idx);
+        if math!(
+            record_equation(&mut local, signed, kcl_scale[i], F::Kcl),
+            idx
+        ) {
+            lower[i] = signed.lo;
+            upper[i] = signed.hi;
+            chosen[i] = kcl_scale[i];
+        }
+    }
+    let mut chosen_violations = 0;
+    let mut clamped_centers = 0;
+    for i in 0..n {
+        m.pay(Some(i as u64), 1)?;
+        if !centers[i].is_finite()
+            || !lower[i].is_finite()
+            || !upper[i].is_finite()
+            || lower[i] > upper[i]
+            || !chosen[i].is_finite()
+            || chosen[i] < 0.
+        {
+            return Err(m.phys(
+                F::Invariant,
+                Some(i as u64),
+                "P_MNA equation probe chosen witness".into(),
+            ));
+        }
+        let bound = lower[i].abs().max(upper[i].abs());
+        if chosen[i] == 0. && bound != 0. {
+            return Err(m.phys(
+                F::Invariant,
+                Some(i as u64),
+                "P_MNA equation probe zero witness scale".into(),
+            ));
+        }
+        chosen_violations += u64::from(bound > REL * chosen[i]);
+        if centers[i] < lower[i] {
+            centers[i] = lower[i];
+            clamped_centers += 1;
+        } else if centers[i] > upper[i] {
+            centers[i] = upper[i];
+            clamped_centers += 1;
+        }
+    }
+    let work = m.seal()?;
+    for r in 0..4 {
+        d.release(&m, r, cancel)?;
+    }
+    let receipt = NativeRlcEquationProbeReceiptV1 {
+        kind,
+        actual_capacity_bytes,
+        work,
+        original_lower_bits: original.lower.to_bits(),
+        original_upper_bits: original.upper.to_bits(),
+        local_lower_bits: local.lower.to_bits(),
+        local_upper_bits: local.upper.to_bits(),
+        merit_lower_bits: original.lower.max(local.lower).to_bits(),
+        merit_upper_bits: original.upper.max(local.upper).to_bits(),
+        original_violations: original.violations,
+        local_violations: local.violations,
+        chosen_violations,
+        clamped_centers,
+        rhs_status,
+        unavailable_row,
+        unavailable_raw_word,
+    };
+    #[cfg(test)]
+    {
+        checkpoint(TestPoint::RlcAfterEquationProbe {
+            phase,
+            stage,
+            kind,
+            layout: *layout,
+            receipt,
+        });
+        TEST_RLC_EQUATION_PROBE.with(|p| {
+            if let Some(f) = p.borrow_mut().as_mut() {
+                f(RlcEquationProbeObservationV1 {
+                    phase,
+                    stage,
+                    kind,
+                    candidate: x,
+                    centers,
+                    lower,
+                    upper,
+                    scale: chosen,
+                    normalized_rhs: if matches!(
+                        rhs_status,
+                        NativeRlcCorrectionRhsStatusV1::Available
+                            | NativeRlcCorrectionRhsStatusV1::AllZero
+                    ) {
+                        Some(rhs)
+                    } else {
+                        None
+                    },
+                    layout,
+                    receipt: &receipt,
+                });
+            }
+        });
+    }
+    Ok(receipt)
+}
+
+#[cfg(test)]
+pub(crate) struct RlcRowProposalObservationV1<'a> {
+    pub phase: P,
+    pub stage: S,
+    pub sweep: u8,
+    pub candidate: &'a [f64],
+    pub centers: &'a [f64],
+    pub lower: &'a [f64],
+    pub upper: &'a [f64],
+    pub scale: &'a [f64],
+    pub winner: &'a [u64],
+    pub score: &'a [f64],
+    pub target: &'a [f64],
+    pub merge: &'a [u64],
+    pub proposal: &'a [f64],
+    pub receipt: &'a NativeRlcRowSelectionReceiptV1,
+}
+#[cfg(test)]
+type RowProposalObserver = Option<Box<dyn for<'a> FnMut(RlcRowProposalObservationV1<'a>)>>;
+#[cfg(test)]
+thread_local! {pub(crate) static TEST_RLC_ROW_PROPOSAL_PROBE:std::cell::RefCell<RowProposalObserver>=const{std::cell::RefCell::new(None)};}
+#[allow(clippy::too_many_arguments)]
+fn row_select(
+    job: &JobBudgetV1,
+    phase: P,
+    sweep: u8,
+    a: &CanonicalCscViewV1<'_>,
+    x: &[f64],
+    w: super::context_gmres::RowSelectionMut<'_>,
+    cancel: &AtomicBool,
+) -> A<NativeRlcRowSelectionReceiptV1> {
+    let stage = S::EquationRowProposal;
+    let mut m = Meter::new(job, cancel, phase, stage);
+    let n = x.len();
+    let super::context_gmres::RowSelectionMut {
+        centers,
+        lower,
+        upper,
+        scale,
+        score,
+        target,
+        proposal,
+    } = w;
+    let desc = a.descriptor();
+    if !(1..=4).contains(&sweep)
+        || n == 0
+        || desc.shape.rows != n as u64
+        || desc.shape.cols != n as u64
+        || [
+            centers.len(),
+            lower.len(),
+            upper.len(),
+            scale.len(),
+            score.len(),
+            target.len(),
+            proposal.len(),
+        ]
+        .into_iter()
+        .any(|v| v != n)
+    {
+        return Err(m.phys(F::Invariant, None, "P_MNA row proposal layout".into()));
+    }
+    #[cfg(test)]
+    checkpoint(TestPoint::RlcBeforeRowProposal {
+        phase,
+        stage,
+        sweep,
+        candidate_ptr: x.as_ptr() as usize,
+        proposal_ptr: proposal.as_ptr() as usize,
+        witness_ptrs: [
+            centers.as_ptr() as usize,
+            lower.as_ptr() as usize,
+            upper.as_ptr() as usize,
+            scale.as_ptr() as usize,
+        ],
+        score_ptr: score.as_ptr() as usize,
+        target_ptr: target.as_ptr() as usize,
+        len: n as u64,
+    });
+    let mut d = Draft::new(
+        job,
+        &ROW_PROPOSAL,
+        &ROW_PROPOSAL_ROLES,
+        Group::RowProposal,
+        phase,
+        stage,
+    );
+    let floor = 9 * n as u128 + 32 * u128::from(desc.nnz);
+    d.admit::<2, 0>(&m, [0, 1], [n as u64; 2], floor, cancel)?;
+    d.allocate(&m, 0, cancel)?;
+    d.allocate(&m, 1, cancel)?;
+    let actual_capacity_bytes = d.actual.map(|q| q.expect("actual row proposal capacity"));
+    let [winner, merge] = &mut d.slots;
+    let (winner, merge) = (winner.u64(), merge.u64());
+    #[cfg(test)]
+    checkpoint(TestPoint::RlcRowProposalScratchReady {
+        phase,
+        stage,
+        sweep,
+        role_ptrs: [winner.as_ptr() as usize, merge.as_ptr() as usize],
+        actual_capacity_bytes,
+    });
+    init(&mut m, winner, n, u64::MAX, false)?;
+    init(&mut m, merge, n, 0, false)?;
+    let mut unrepresentable_slots = 0_u64;
+    let mut unchanged_slots = 0_u64;
+    for j in 0..n {
+        m.pay(Some(j as u64), 1)?;
+        for k in a.col_ptr()[j] as usize..a.col_ptr()[j + 1] as usize {
+            m.pay(Some(k as u64), 32)?;
+            let i = a.row_idx()[k] as usize;
+            let av = a.values()[k];
+            let lo = lower[i];
+            let hi = upper[i];
+            let bound = lo.abs().max(hi.abs());
+            if bound <= REL * scale[i] || av == 0. || (lo <= 0. && hi >= 0.) {
+                continue;
+            }
+            let before = lo.abs().min(hi.abs());
+            let q = -centers[i] / av;
+            let t = x[j] + q;
+            if !q.is_finite() || !t.is_finite() {
+                unrepresentable_slots += 1;
+                continue;
+            }
+            if t.to_bits() == x[j].to_bits() {
+                unchanged_slots += 1;
+                continue;
+            }
+            let prediction = Interval::point(t)
+                .minus(Interval::point(x[j]), F::Invariant)
+                .and_then(|dd| Interval::point(av).times(dd, F::Invariant))
+                .and_then(|p| Interval { lo, hi }.plus(p, F::Invariant));
+            let Ok(prediction) = prediction else {
+                unrepresentable_slots += 1;
+                continue;
+            };
+            let b = prediction.abs_upper();
+            if b < before && (winner[i] == u64::MAX || b < score[i]) {
+                winner[i] = j as u64;
+                score[i] = b;
+                target[i] = t;
+            }
+        }
+    }
+    let mut selected_rows = 0_u64;
+    let mut conflict_columns = 0_u64;
+    for i in 0..n {
+        m.pay(Some(i as u64), 4)?;
+        if winner[i] == u64::MAX {
+            continue;
+        }
+        selected_rows += 1;
+        let j = winner[i] as usize;
+        match merge[j] {
+            0 => {
+                merge[j] = 1;
+                proposal[j] = target[i];
+            }
+            1 if proposal[j].to_bits() != target[i].to_bits() => {
+                merge[j] = 2;
+                conflict_columns += 1;
+            }
+            1 | 2 => {}
+            _ => unreachable!("row proposal merge state"),
+        }
+    }
+    let mut changed_columns = 0_u64;
+    for j in 0..n {
+        m.pay(Some(j as u64), 2)?;
+        if merge[j] != 1 {
+            proposal[j] = x[j];
+        }
+        changed_columns += u64::from(proposal[j].to_bits() != x[j].to_bits());
+    }
+    let work = m.seal()?;
+    let receipt = NativeRlcRowSelectionReceiptV1 {
+        sweep,
+        actual_capacity_bytes,
+        work,
+        selected_rows,
+        conflict_columns,
+        changed_columns,
+        unrepresentable_slots,
+        unchanged_slots,
+    };
+    #[cfg(test)]
+    TEST_RLC_ROW_PROPOSAL_PROBE.with(|p| {
+        if let Some(f) = p.borrow_mut().as_mut() {
+            f(RlcRowProposalObservationV1 {
+                phase,
+                stage,
+                sweep,
+                candidate: x,
+                centers,
+                lower,
+                upper,
+                scale,
+                winner,
+                score,
+                target,
+                merge,
+                proposal,
+                receipt: &receipt,
+            });
+        }
+    });
+    d.release(&m, 0, cancel)?;
+    d.release(&m, 1, cancel)?;
+    #[cfg(test)]
+    checkpoint(TestPoint::RlcAfterRowProposal {
+        phase,
+        stage,
+        sweep,
+        receipt,
+    });
+    Ok(receipt)
+}
+
 // Authenticated state/plan public operations.
+#[cfg(test)]
+pub(crate) struct RlcHistoryObservationV1<'a> {
+    pub phase: P,
+    pub stage: S,
+    pub owner_ids: [Option<Key>; 2],
+    pub previous: &'a [f64],
+    pub older: Option<&'a [f64]>,
+}
+#[cfg(test)]
+type RlcHistoryProbe = Option<Box<dyn for<'a> FnMut(RlcHistoryObservationV1<'a>)>>;
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_RLC_HISTORY_PROBE: std::cell::RefCell<RlcHistoryProbe> = const { std::cell::RefCell::new(None) };
+}
+fn observe_history(phase: P, stage: S, h: NativeRlcHistoryV1<'_, '_>) {
+    #[cfg(test)]
+    TEST_RLC_HISTORY_PROBE.with(|p| {
+        if let Some(f) = p.borrow_mut().as_mut() {
+            f(RlcHistoryObservationV1 {
+                phase,
+                stage,
+                owner_ids: h.owner_info().0,
+                previous: h.previous.as_slice(),
+                older: h.older.map(|s| s.as_slice()),
+            });
+        }
+    });
+    #[cfg(not(test))]
+    let _ = (phase, stage, h);
+}
+fn plan_phase(method: NativeRlcMethodV1) -> P {
+    match method {
+        NativeRlcMethodV1::BackwardEuler => P::BePlan,
+        NativeRlcMethodV1::Bdf2 => P::Bdf2Plan,
+    }
+}
+fn step_phase(method: NativeRlcMethodV1) -> P {
+    match method {
+        NativeRlcMethodV1::BackwardEuler => P::BeStep,
+        NativeRlcMethodV1::Bdf2 => P::Bdf2Step,
+    }
+}
+fn state_invariant(s: &NativeRlcStateV1<'_>) -> bool {
+    let d = &s.descriptor;
+    if d.owner_id != s.values.owner_id()
+        || d.unknowns != s.values.len()
+        || d.capacity_bytes != s.values.capacity_bytes()
+        || d.source_owner_ids != s.source.receipt.source_owner_ids
+    {
+        return false;
+    }
+    match d.phase {
+        NativeRlcStatePhaseV1::Initial => {
+            d.step_index == 0
+                && d.plan_owner_ids.is_none()
+                && d.h_bits.is_none()
+                && d.a0_bits.is_none()
+                && d.discretization.is_none()
+                && d.predecessor_owner_id.is_none()
+        }
+        NativeRlcStatePhaseV1::BackwardEuler | NativeRlcStatePhaseV1::Bdf2 => {
+            d.step_index != 0
+                && d.plan_owner_ids.is_some()
+                && d.predecessor_owner_id.is_some()
+                && d.discretization.is_some_and(|c| {
+                    d.h_bits == Some(c.h_bits)
+                        && d.a0_bits == Some(c.a0_bits)
+                        && (d.phase == NativeRlcStatePhaseV1::Bdf2)
+                            == (c.method == NativeRlcMethodV1::Bdf2)
+                })
+        }
+    }
+}
+fn validate_history(
+    m: &Meter<'_, '_>,
+    source: &SourcePins<'_>,
+    method: NativeRlcMethodV1,
+    h: NativeRlcHistoryV1<'_, '_>,
+) -> A<u64> {
+    if !source.same_source(&h.previous.source) {
+        return Err(m.simple(O::PreviousState, I::WrongSource));
+    }
+    if let Some(o) = h.older
+        && !source.same_source(&o.source)
+    {
+        return Err(m.simple(O::OlderState, I::WrongSource));
+    }
+    if !state_invariant(h.previous) {
+        return Err(m.simple(O::PreviousState, I::WrongHistory));
+    }
+    if let Some(o) = h.older
+        && !state_invariant(o)
+    {
+        return Err(m.simple(O::OlderState, I::WrongHistory));
+    }
+    match (method, h.older) {
+        (NativeRlcMethodV1::BackwardEuler, Some(_)) => {
+            return Err(m.simple(O::OlderState, I::UnexpectedHistory));
+        }
+        (NativeRlcMethodV1::Bdf2, None) => return Err(m.simple(O::OlderState, I::MissingHistory)),
+        (NativeRlcMethodV1::Bdf2, Some(o)) => {
+            if h.previous.descriptor.phase == NativeRlcStatePhaseV1::Initial {
+                return Err(m.simple(O::PreviousState, I::WrongHistory));
+            }
+            if o.descriptor.step_index.checked_add(1) != Some(h.previous.descriptor.step_index)
+                || h.previous.descriptor.predecessor_owner_id != Some(o.values.owner_id())
+            {
+                return Err(m.simple(O::OlderState, I::WrongHistory));
+            }
+        }
+        _ => {}
+    }
+    h.previous
+        .descriptor
+        .step_index
+        .checked_add(1)
+        .ok_or_else(|| {
+            m.input(
+                O::StepIndex,
+                I::StepOverflow,
+                None,
+                None,
+                Some(h.previous.descriptor.step_index),
+                None,
+                None,
+            )
+        })
+}
+fn validate_interval(
+    m: &Meter<'_, '_>,
+    method: NativeRlcMethodV1,
+    h_bits: u64,
+    history: NativeRlcHistoryV1<'_, '_>,
+) -> A<()> {
+    if method == NativeRlcMethodV1::Bdf2 && history.previous.descriptor.h_bits != Some(h_bits) {
+        return Err(m.simple(O::PreviousState, I::IntervalMismatch));
+    }
+    Ok(())
+}
+fn prepare_coefficients<'j, 'c>(
+    m: &mut Meter<'j, 'c>,
+    job: &'j JobBudgetV1,
+    cancel: &'c AtomicBool,
+    method: NativeRlcMethodV1,
+    h: f64,
+) -> A<(
+    ImplicitDiscretization,
+    NativeRlcDiscretizationV1,
+    WorkPrepayReceiptV1,
+)> {
+    let tariff = if method == NativeRlcMethodV1::Bdf2 {
+        16
+    } else {
+        8
+    };
+    // Exact finite preflight budget, paid before represented arithmetic.
+    m.work = Some(WorkPrepayV1::with_ceiling(job, cancel, tariff));
+    m.work
+        .as_mut()
+        .unwrap()
+        .barrier(tariff)
+        .map_err(|e| m.ledger(None, e))?;
+    m.pay(None, tariff as u64)?;
+    #[cfg(test)]
+    checkpoint(TestPoint::RlcBeforeCoefficient {
+        phase: m.phase,
+        method,
+        h_bits: h.to_bits(),
+    });
+    let inv_h = h.recip();
+    if !inv_h.is_finite() || inv_h <= 0. {
+        return Err(m.input(
+            O::StepSize,
+            I::Reciprocal,
+            None,
+            None,
+            Some(h.to_bits()),
+            None,
+            None,
+        ));
+    }
+    let ratio = if method == NativeRlcMethodV1::Bdf2 {
+        Some(1.)
+    } else {
+        None
+    };
+    let coefficients = ImplicitDiscretization::new(inv_h, ratio).map_err(|_| {
+        // Only called on failure, for the exact represented diagnostic.
+        let a0 = if ratio.is_some() { inv_h * 1.5 } else { inv_h };
+        let code = if a0.is_finite() {
+            I::CoefficientErasure
+        } else {
+            I::CoefficientOverflow
+        };
+        m.input(
+            O::StepSize,
+            code,
+            None,
+            None,
+            Some(a0.to_bits()),
+            None,
+            None,
+        )
+    })?;
+    let d = NativeRlcDiscretizationV1 {
+        method,
+        h_bits: h.to_bits(),
+        inv_h_bits: coefficients.inv_h.to_bits(),
+        a0_bits: coefficients.a0.to_bits(),
+        ratio_bits: ratio.map(f64::to_bits),
+        an_bits: coefficients.an.to_bits(),
+        ap_bits: coefficients.ap.to_bits(),
+    };
+    #[cfg(test)]
+    checkpoint(TestPoint::RlcAfterCoefficient {
+        phase: m.phase,
+        discretization: d,
+    });
+    let work = m.seal()?;
+    Ok((coefficients, d, work))
+}
 #[cfg(test)]
 pub(crate) struct RlcRhsObservationV1<'a> {
     pub phase: P,
@@ -2415,16 +3925,19 @@ fn after_gmres<'j>(
     solver: GmresReceiptV1,
     projection: NativeRlcProjectionReceiptV1,
     prior: Option<NativeRlcPriorReceiptV1>,
+    refinement: Option<NativeRlcEquationCorrectionReceiptV1>,
+    row_projection: Option<NativeRlcRowProjectionReceiptV1>,
     audit: NativeRlcAuditReceiptV1,
     physical: NativeRlcPhysicalReceiptV1,
     plan: Option<&NativeRlcPlanDescriptorV1>,
+    predecessor_owner_id: Option<Key>,
     step_index: u64,
 ) -> (NativeRlcStateV1<'j>, NativeRlcSolveReceiptV1) {
     let descriptor = NativeRlcStateDescriptorV1 {
-        phase: if plan.is_some() {
-            NativeRlcStatePhaseV1::BackwardEuler
-        } else {
-            NativeRlcStatePhaseV1::Initial
+        phase: match plan.map(|p| p.discretization.method) {
+            None => NativeRlcStatePhaseV1::Initial,
+            Some(NativeRlcMethodV1::BackwardEuler) => NativeRlcStatePhaseV1::BackwardEuler,
+            Some(NativeRlcMethodV1::Bdf2) => NativeRlcStatePhaseV1::Bdf2,
         },
         unknowns: source.receipt.unknowns,
         source_owner_ids: source.receipt.source_owner_ids,
@@ -2432,6 +3945,8 @@ fn after_gmres<'j>(
         step_index,
         h_bits: plan.map(|p| p.h_bits),
         a0_bits: plan.map(|p| p.a0_bits),
+        predecessor_owner_id,
+        discretization: plan.map(|p| p.discretization),
         owner_id: output.owner_id(),
         capacity_bytes: output.capacity_bytes(),
     };
@@ -2447,6 +3962,8 @@ fn after_gmres<'j>(
             solver,
             projection,
             prior,
+            refinement,
+            row_projection,
             audit,
             physical,
         },
@@ -2557,8 +4074,11 @@ impl JobBudgetV1 {
             solver,
             projection,
             prior,
+            None,
+            None,
             audit,
             physical,
+            None,
             None,
             0,
         ))
@@ -2566,32 +4086,49 @@ impl JobBudgetV1 {
     pub fn prepare_native_rlc_be<'j>(
         &'j self,
         source: &NativeRlcSourceV1<'j>,
-        initial: &NativeRlcStateV1<'_>,
+        previous: &NativeRlcStateV1<'_>,
         h: f64,
         cancel: &AtomicBool,
     ) -> A<NativeRlcBePlanV1<'j>> {
-        let phase = P::BePlan;
-        let a0 = {
+        self.prepare_native_rlc_step(
+            source,
+            NativeRlcMethodV1::BackwardEuler,
+            h,
+            NativeRlcHistoryV1 {
+                previous,
+                older: None,
+            },
+            cancel,
+        )
+    }
+    pub fn prepare_native_rlc_step<'j>(
+        &'j self,
+        source: &NativeRlcSourceV1<'j>,
+        method: NativeRlcMethodV1,
+        h: f64,
+        history: NativeRlcHistoryV1<'_, '_>,
+        cancel: &AtomicBool,
+    ) -> A<NativeRlcStepPlanV1<'j>> {
+        let phase = plan_phase(method);
+        let (coefficients, discretization, coefficient_work) = {
             let mut m = Meter::new(self, cancel, phase, S::Entry);
             let mut lock = self.ctx.admission(cancel).map_err(|e| m.ledger(None, e))?;
             lock.job(self.key).map_err(|e| m.ledger(None, e))?;
             m.stage = S::Bind;
             bind_source_three!(self, &mut lock, m, source.source);
-            let _ = bind_pin!(self, &mut lock, m, &initial.values, O::InitialState);
+            let _ = bind_pin!(
+                self,
+                &mut lock,
+                m,
+                &history.previous.values,
+                O::PreviousState
+            );
+            if let Some(o) = history.older {
+                let _ = bind_pin!(self, &mut lock, m, &o.values, O::OlderState);
+            }
             drop(lock);
             m.stage = S::Validate;
-            if !source.source.same_source(&initial.source) {
-                return Err(m.simple(O::InitialState, I::WrongSource));
-            }
-            let state = initial.descriptor();
-            if state.phase != NativeRlcStatePhaseV1::Initial
-                || state.step_index != 0
-                || state.plan_owner_ids.is_some()
-                || state.h_bits.is_some()
-                || state.a0_bits.is_some()
-            {
-                return Err(m.simple(O::InitialState, I::WrongHistory));
-            }
+            validate_history(&m, &source.source, method, history)?;
             m.stage = S::StepSize;
             if !h.is_finite() || h <= 0. {
                 return Err(m.input(
@@ -2604,25 +4141,20 @@ impl JobBudgetV1 {
                     None,
                 ));
             }
-            let a0 = h.recip();
-            if !a0.is_finite() || a0 <= 0. {
-                return Err(m.input(
-                    O::StepSize,
-                    I::Reciprocal,
-                    None,
-                    None,
-                    Some(h.to_bits()),
-                    None,
-                    None,
-                ));
-            }
-            a0
+            validate_interval(&m, method, h.to_bits(), history)?;
+            prepare_coefficients(&mut m, self, cancel, method, h)?
         };
+        observe_history(phase, S::Count, history);
+        let a0 = coefficients.a0;
         let (parts, compile) = compile(
             self,
             &source.source,
             phase,
-            ResidualEvaluation::native_backward_euler(a0, initial.as_slice()),
+            ResidualEvaluation::native_implicit(
+                coefficients,
+                history.previous.as_slice(),
+                history.older.map(|s| s.as_slice()),
+            ),
             cancel,
         )?;
         let RlcCompiledOwners {
@@ -2659,13 +4191,18 @@ impl JobBudgetV1 {
             distinct_source_bytes: source.source.receipt.distinct_source_bytes,
             h_bits: h.to_bits(),
             a0_bits: a0.to_bits(),
+            discretization,
         };
         let normalization_owner_ids = rank_normalize.normalized_owner_ids;
+        let (history_owner_ids, distinct_history_bytes) = history.owner_info();
         let receipt = NativeRlcPlanReceiptV1 {
             descriptor,
             compile,
             rank_normalize,
             normalization_owner_ids,
+            coefficient_work,
+            history_owner_ids,
+            distinct_history_bytes,
         };
         #[cfg(test)]
         checkpoint(TestPoint::RlcBeforePlanPublish);
@@ -2682,7 +4219,7 @@ impl JobBudgetV1 {
         }
         #[cfg(test)]
         checkpoint(TestPoint::RlcAfterPlanPublish);
-        Ok(NativeRlcBePlanV1 {
+        Ok(NativeRlcStepPlanV1 {
             source: source.source,
             ptr,
             rows,
@@ -2690,6 +4227,7 @@ impl JobBudgetV1 {
             scale,
             normal,
             receipt,
+            coefficients,
         })
     }
     pub fn step_native_rlc_be<'j>(
@@ -2699,8 +4237,27 @@ impl JobBudgetV1 {
         p: GmresPolicyV1,
         cancel: &AtomicBool,
     ) -> A<(NativeRlcStateV1<'j>, NativeRlcSolveReceiptV1)> {
-        let phase = P::BeStep;
+        self.step_native_rlc(
+            plan,
+            NativeRlcHistoryV1 {
+                previous,
+                older: None,
+            },
+            p,
+            cancel,
+        )
+    }
+    pub fn step_native_rlc<'j>(
+        &'j self,
+        plan: &NativeRlcStepPlanV1<'j>,
+        history: NativeRlcHistoryV1<'_, '_>,
+        p: GmresPolicyV1,
+        cancel: &AtomicBool,
+    ) -> A<(NativeRlcStateV1<'j>, NativeRlcSolveReceiptV1)> {
         let pd = &plan.receipt.descriptor;
+        let method = pd.discretization.method;
+        let phase = step_phase(method);
+        let previous = history.previous;
         let step_index = {
             let mut m = Meter::new(self, cancel, phase, S::Entry);
             let mut lock = self.ctx.admission(cancel).map_err(|e| m.ledger(None, e))?;
@@ -2713,47 +4270,26 @@ impl JobBudgetV1 {
             let _ = bind_pin!(self, &mut lock, m, &plan.scale, O::RowScale);
             let _ = bind_pin!(self, &mut lock, m, &plan.normal, O::NormalizedValues);
             let _ = bind_pin!(self, &mut lock, m, &previous.values, O::PreviousState);
+            if let Some(o) = history.older {
+                let _ = bind_pin!(self, &mut lock, m, &o.values, O::OlderState);
+            }
             drop(lock);
             m.stage = S::Validate;
-            if !plan.source.same_source(&previous.source) {
-                return Err(m.simple(O::PreviousState, I::WrongSource));
-            }
-            let prior = previous.descriptor();
-            match prior.phase {
-                NativeRlcStatePhaseV1::Initial => {
-                    if prior.step_index != 0
-                        || prior.plan_owner_ids.is_some()
-                        || prior.h_bits.is_some()
-                        || prior.a0_bits.is_some()
-                    {
-                        return Err(m.simple(O::PreviousState, I::WrongHistory));
-                    }
-                }
-                NativeRlcStatePhaseV1::BackwardEuler => {
-                    if prior.plan_owner_ids != Some(pd.plan_owner_ids)
-                        || prior.h_bits != Some(pd.h_bits)
-                        || prior.a0_bits != Some(pd.a0_bits)
-                    {
-                        return Err(m.simple(O::PreviousState, I::WrongPlan));
-                    }
-                    if prior.step_index == 0 {
-                        return Err(m.simple(O::PreviousState, I::WrongHistory));
-                    }
-                }
-            }
-            prior.step_index.checked_add(1).ok_or_else(|| {
-                m.input(
-                    O::StepIndex,
-                    I::StepOverflow,
-                    None,
-                    None,
-                    Some(prior.step_index),
-                    None,
-                    None,
-                )
-            })?
+            let index = validate_history(&m, &plan.source, method, history)?;
+            validate_interval(&m, method, pd.h_bits, history)?;
+            index
         };
-        let (output, solver, projection, prior, audit, physical, preparation) = {
+        let (
+            output,
+            solver,
+            projection,
+            prior,
+            refinement,
+            row_projection,
+            audit,
+            physical,
+            preparation,
+        ) = {
             let original = validate_csc(
                 self,
                 (phase, false),
@@ -2774,20 +4310,51 @@ impl JobBudgetV1 {
             )?;
             let interval = NativeInterval {
                 h: f64::from_bits(pd.h_bits),
-                evaluation: ResidualEvaluation::native_backward_euler(
-                    f64::from_bits(pd.a0_bits),
+                evaluation: ResidualEvaluation::native_implicit(
+                    plan.coefficients,
                     previous.as_slice(),
+                    history.older.map(|s| s.as_slice()),
                 ),
+                history,
             };
-            let ([rhs, normal_rhs], rr) = make_rhs(self, plan, interval.evaluation, cancel)?;
+            let ([rhs, normal_rhs], rr) = make_rhs(self, plan, phase, interval, cancel)?;
             observe_rhs(phase, &rhs, &normal_rhs);
-            let (output, solver, projection, prior, (audit, physical)) = self
-                .gmres_csc_checked_exact_original(
+            let probe_layout = equation_probe_layout(&plan.source, history);
+            let mut probe = |kind: NativeRlcEquationProbeKindV1,
+                             x: &[f64],
+                             w: super::context_gmres::EquationWitnessMut<'_>,
+                             rhs_out: &mut [f64]| {
+                equation_probe(
+                    self,
+                    phase,
+                    kind,
+                    &plan.source,
+                    &original,
+                    &rhs,
+                    &plan.scale,
+                    interval,
+                    &probe_layout,
+                    x,
+                    w,
+                    rhs_out,
+                    cancel,
+                )
+            };
+            let mut select =
+                |sweep: u8, x: &[f64], w: super::context_gmres::RowSelectionMut<'_>| {
+                    row_select(self, phase, sweep, &original, x, w, cancel)
+                };
+            let (output, solver, projection, prior, refinement, row_projection, (audit, physical)) =
+                self.gmres_csc_checked_equation(
                     &normal,
                     &normal_rhs,
                     &original,
                     &rhs,
                     Some(&previous.values),
+                    &plan.scale,
+                    &probe_layout,
+                    &mut probe,
+                    &mut select,
                     p,
                     cancel,
                     |x| {
@@ -2804,12 +4371,19 @@ impl JobBudgetV1 {
                     },
                 )
                 .map_err(|e| solve_error(phase, e))?;
-            let preparation = NativeRlcSolvePreparationV1::BackwardEuler { rhs: rr };
+            let preparation = match method {
+                NativeRlcMethodV1::BackwardEuler => {
+                    NativeRlcSolvePreparationV1::BackwardEuler { rhs: rr }
+                }
+                NativeRlcMethodV1::Bdf2 => NativeRlcSolvePreparationV1::Bdf2 { rhs: rr },
+            };
             (
                 output,
                 solver,
                 projection,
                 prior,
+                refinement,
+                row_projection,
                 audit,
                 physical,
                 preparation,
@@ -2822,9 +4396,12 @@ impl JobBudgetV1 {
             solver,
             projection,
             prior,
+            Some(refinement),
+            Some(row_projection),
             audit,
             physical,
             Some(pd),
+            Some(previous.values.owner_id()),
             step_index,
         ))
     }
@@ -2834,22 +4411,101 @@ impl JobBudgetV1 {
 const fn max_role(a: usize, b: usize) -> usize {
     if a > b { a } else { b }
 }
-const RLC_AUDIT_OUTER: usize = size_of::<SourcePins>()
-    + size_of::<NativeAuditView>()
-    + size_of::<RlcCompiledOwners>()
+const RLC_PROBE_OUTER: usize = size_of::<&SourcePins>()
+    + 2 * size_of::<CanonicalCscViewV1>()
+    + 2 * size_of::<PinnedF64V1>()
+    + size_of::<NativeInterval>()
+    + size_of::<NativeRlcRhsReceiptV1>()
+    + size_of::<&NativeRlcPlanDescriptorV1>()
+    + super::context_gmres::GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2;
+const RLC_PROBE_RETAINED: usize = RLC_PROBE_OUTER
+    + max_role(
+        super::context_gmres::GMRES_EQUATION_RETAINED_BYTES_V1,
+        super::context_gmres::GMRES_ROW_PROBE_RETAINED_BYTES_V1,
+    );
+const RLC_PROBE_COMMON: usize = size_of::<ContextInner>()
+    + size_of::<Draft<4>>()
+    + size_of::<Meter>()
+    + size_of::<NativeRlcErrorV1>()
+    + RLC_PROBE_RETAINED;
+// The two U64 roles are dropped before a new four-role probe. The
+// role shell counts their true Draft and distinct paid arithmetic frame.
+const RLC_ROW_SELECT_BASE: usize = size_of::<ContextInner>()
+    + RLC_PROBE_OUTER
+    + super::context_gmres::GMRES_ROW_SELECT_RETAINED_BYTES_V1
+    + size_of::<Draft<2>>()
+    + size_of::<Meter>()
+    + size_of::<NativeRlcErrorV1>();
+const RLC_ROW_SELECT_ADMISSION: usize = RLC_ROW_SELECT_BASE
+    + size_of::<RoleFailure>()
+    + size_of::<StageFailure>()
+    + 2 * size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + 2 * size_of::<ReservationEntry>()
+    + size_of::<[usize; 48]>();
+const RLC_ROW_SELECT_ARITHMETIC: usize = RLC_ROW_SELECT_BASE
+    + size_of::<NativeCscDescriptorV1>()
+    + 12 * size_of::<Interval>()
+    + size_of::<[usize; 40]>();
+const RLC_ROW_SELECT_RELEASE: usize = RLC_ROW_SELECT_BASE
+    + size_of::<NativeRlcRowSelectionReceiptV1>()
+    + size_of::<RoleFailure>()
+    + size_of::<ReservationEntry>()
+    + size_of::<ResolvedResourcePolicyV1>();
+const RLC_ROW_SELECT_MAX: usize = max_role(
+    RLC_ROW_SELECT_ADMISSION,
+    max_role(RLC_ROW_SELECT_ARITHMETIC, RLC_ROW_SELECT_RELEASE),
+);
+const RLC_PROBE_ADMISSION: usize = RLC_PROBE_COMMON
+    + size_of::<RoleFailure>()
+    + size_of::<StageFailure>()
+    + 2 * size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + 4 * size_of::<ReservationEntry>()
+    + size_of::<[usize; 48]>();
+const RLC_PROBE_ARITHMETIC: usize = RLC_PROBE_COMMON
+    + size_of::<StorageLawWitness>()
+    + size_of::<CompileSource>()
+    + 2 * size_of::<EquationMerit>()
+    + size_of::<NativeMnaDevice>()
+    + size_of::<NullSink>()
+    + 16 * size_of::<Interval>()
+    + size_of::<[usize; 40]>();
+const RLC_PROBE_RETURN: usize = RLC_PROBE_COMMON
+    + size_of::<NativeRlcEquationProbeReceiptV1>()
+    + size_of::<RoleFailure>()
+    + size_of::<ReservationEntry>()
+    + size_of::<ResolvedResourcePolicyV1>();
+// Initial owns four compile pins and the rank/compile receipts. Step
+// only borrows the already existing plan, owning its two RHS pins; the
+// new correction receipt exists only on Step. These are distinct callers.
+const RLC_AUDIT_SHARED_OUTER: usize = size_of::<NativeAuditView>()
     + 2 * size_of::<PinnedF64V1>()
     + 2 * size_of::<CanonicalCscViewV1>()
-    + max_role(
-        size_of::<NativeRlcCompileReceiptV1>() + size_of::<NativeRlcRankNormalizeReceiptV1>(),
-        size_of::<NativeRlcRhsReceiptV1>() + size_of::<&NativeRlcPlanDescriptorV1>(),
-    )
     + super::context_gmres::GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2;
+const RLC_INITIAL_OUTER: usize = size_of::<SourcePins>()
+    + size_of::<RlcCompiledOwners>()
+    + size_of::<NativeRlcCompileReceiptV1>()
+    + size_of::<NativeRlcRankNormalizeReceiptV1>();
+const RLC_STEP_OUTER: usize = size_of::<&SourcePins>()
+    + size_of::<&NativeRlcStepPlanV1>()
+    + size_of::<NativeRlcRhsReceiptV1>()
+    + size_of::<&NativeRlcPlanDescriptorV1>();
+const RLC_PRE_CORRECTION_OUTER: usize =
+    RLC_AUDIT_SHARED_OUTER + max_role(RLC_INITIAL_OUTER, RLC_STEP_OUTER);
+const RLC_AUDIT_OUTER: usize = RLC_AUDIT_SHARED_OUTER
+    + max_role(
+        RLC_INITIAL_OUTER,
+        RLC_STEP_OUTER
+            + size_of::<NativeRlcEquationCorrectionReceiptV1>()
+            + size_of::<NativeRlcRowProjectionReceiptV1>(),
+    );
 const RLC_PROJECTION_ACTIVE: usize = size_of::<ContextInner>()
     + RLC_AUDIT_OUTER
     + size_of::<NativeRlcErrorV1>()
     + super::context_gmres::GMRES_EXACT_PROJECTION_EXTRA_BYTES_V1;
 const RLC_PRIOR_ACTIVE: usize = size_of::<ContextInner>()
-    + RLC_AUDIT_OUTER
+    + RLC_PRE_CORRECTION_OUTER
     + size_of::<NativeRlcErrorV1>()
     + size_of::<&PinnedF64V1>()
     + super::context_gmres::GMRES_EXACT_PRIOR_EXTRA_BYTES_V1;
@@ -2865,24 +4521,32 @@ const RLC_AUDIT_ADMISSION: usize = RLC_AUDIT_COMMON
     + 2 * size_of::<JobEntry>()
     + 4 * size_of::<ReservationEntry>()
     + size_of::<[usize; 48]>();
-const RLC_AUDIT_ARITHMETIC: usize = RLC_AUDIT_COMMON
+const RLC_AUDIT_LOOP: usize = RLC_AUDIT_COMMON
     + size_of::<Powers>()
     + size_of::<Energies>()
-    + size_of::<StorageStep>()
-    + 16 * size_of::<Interval>()
+    + size_of::<GEnergy>()
     + size_of::<CompileSource>()
     + size_of::<NativeAuditView>()
     + size_of::<ResidualEvaluation>()
-    + size_of::<NativeMnaDevice>()
     + size_of::<NullSink>()
+    + size_of::<[usize; 32]>();
+// Actual paid boundaries complete before local stamp / interval / G
+// arithmetic begins. No live admission policy lock/JobEntry/ledger
+// failure frame inside storage_law_witness or bdf2_storage_energy.
+const RLC_AUDIT_PAID: usize = RLC_AUDIT_LOOP
     + size_of::<ResolvedResourcePolicyV1>()
     + 2 * size_of::<JobEntry>()
     + 2 * size_of::<E>()
-    + size_of::<[u128; 12]>()
-    + size_of::<[usize; 32]>();
+    + size_of::<[u128; 12]>();
+const RLC_AUDIT_ARITHMETIC: usize = RLC_AUDIT_LOOP
+    + max_role(size_of::<Bdf2StorageStep>(), size_of::<StorageLawWitness>())
+    + 32 * size_of::<Interval>()
+    + size_of::<NativeMnaDevice>()
+    + size_of::<[u128; 12]>();
 const RLC_AUDIT_RETURN: usize = RLC_AUDIT_COMMON
     + size_of::<Powers>()
     + size_of::<Energies>()
+    + size_of::<GEnergy>()
     + size_of::<NativeRlcAuditReceiptV1>()
     + size_of::<NativeRlcPhysicalReceiptV1>()
     + size_of::<RoleFailure>()
@@ -2891,19 +4555,28 @@ const RLC_AUDIT_RETURN: usize = RLC_AUDIT_COMMON
     + size_of::<[usize; 32]>();
 // The private equation/normalization owners and GMRES draft are gone before
 // the final public receipt is assembled. This is an independent bound.
-const RLC_STATE_PUBLISH: usize = size_of::<ContextInner>()
-    + size_of::<SourcePins>()
-    + size_of::<PinnedF64V1>()
-    + size_of::<NativeRlcStateDescriptorV1>()
+const RLC_PUBLISH_STATE: usize = size_of::<ContextInner>()
+    + max_role(
+        size_of::<SourcePins>()
+            + size_of::<PinnedF64V1>()
+            + size_of::<NativeRlcStateDescriptorV1>(),
+        size_of::<NativeRlcStateV1>(),
+    )
+    + size_of::<[usize; 32]>();
+const RLC_PUBLISH_INPUT: usize = RLC_PUBLISH_STATE
     + size_of::<NativeRlcSolvePreparationV1>()
     + size_of::<GmresReceiptV1>()
     + size_of::<NativeRlcProjectionReceiptV1>()
     + size_of::<Option<NativeRlcPriorReceiptV1>>()
+    + size_of::<Option<NativeRlcEquationCorrectionReceiptV1>>()
+    + size_of::<Option<NativeRlcRowProjectionReceiptV1>>()
     + size_of::<NativeRlcAuditReceiptV1>()
-    + size_of::<NativeRlcPhysicalReceiptV1>()
+    + size_of::<NativeRlcPhysicalReceiptV1>();
+const RLC_PUBLISH_OUTPUT: usize = size_of::<ContextInner>()
     + size_of::<NativeRlcSolveReceiptV1>()
     + size_of::<NativeRlcStateV1>()
     + size_of::<[usize; 32]>();
+const RLC_STATE_PUBLISH: usize = max_role(RLC_PUBLISH_INPUT, RLC_PUBLISH_OUTPUT);
 pub const NATIVE_RLC_METADATA_ROLES_V1: [usize; 5] = [
     super::context_mna_compile::RLC_COMPILE_METADATA_BYTES_V1,
     size_of::<ContextInner>()
@@ -2921,6 +4594,10 @@ pub const NATIVE_RLC_METADATA_ROLES_V1: [usize; 5] = [
         + size_of::<NativeRlcErrorV1>()
         + size_of::<NativeRlcRankNormalizeReceiptV1>()
         + size_of::<NativeRlcCompileReceiptV1>()
+        + size_of::<ImplicitDiscretization>()
+        + size_of::<NativeRlcDiscretizationV1>()
+        + size_of::<NativeRlcHistoryV1>()
+        + size_of::<WorkPrepayReceiptV1>()
         + size_of::<RlcCompiledOwners>()
         + size_of::<CanonicalCscViewV1>()
         + size_of::<RoleFailure>()
@@ -2955,12 +4632,26 @@ pub const NATIVE_RLC_METADATA_ROLES_V1: [usize; 5] = [
         + 2 * size_of::<CommitKeyRecord>()
         + size_of::<[usize; 48]>(),
     max_role(
-        RLC_PRIOR_ACTIVE,
         max_role(
-            RLC_PROJECTION_ACTIVE,
+            max_role(RLC_PROBE_ADMISSION, RLC_ROW_SELECT_MAX),
+            max_role(RLC_PROBE_ARITHMETIC, RLC_PROBE_RETURN),
+        ),
+        max_role(
             max_role(
-                max_role(RLC_AUDIT_ADMISSION, RLC_AUDIT_ARITHMETIC),
-                max_role(RLC_AUDIT_RETURN, RLC_STATE_PUBLISH),
+                RLC_PRIOR_ACTIVE,
+                size_of::<ContextInner>()
+                    + RLC_PROBE_OUTER
+                    + super::context_gmres::GMRES_EQUATION_DECISION_BYTES_V1,
+            ),
+            max_role(
+                RLC_PROJECTION_ACTIVE,
+                max_role(
+                    max_role(
+                        RLC_AUDIT_ADMISSION,
+                        max_role(RLC_AUDIT_ARITHMETIC, RLC_AUDIT_PAID),
+                    ),
+                    max_role(RLC_AUDIT_RETURN, RLC_STATE_PUBLISH),
+                ),
             ),
         ),
     ),
@@ -2973,3 +4664,28 @@ const _: [(); 0] = [(); NATIVE_RLC_METADATA_ROLES_V1[1].saturating_sub(SHELL_BYT
 const _: [(); 0] = [(); NATIVE_RLC_METADATA_ROLES_V1[2].saturating_sub(SHELL_BYTES as usize)];
 const _: [(); 0] = [(); NATIVE_RLC_METADATA_ROLES_V1[3].saturating_sub(SHELL_BYTES as usize)];
 const _: [(); 0] = [(); NATIVE_RLC_METADATA_ROLES_V1[4].saturating_sub(SHELL_BYTES as usize)];
+
+#[cfg(test)]
+mod exact_point_interval_public {
+    use super::*;
+    #[test]
+    fn exact_boundaries_and_nonzero_erasure_enclosures() {
+        let p = |a| Interval::point(a);
+        let max = p(f64::MAX).times(p(1.), F::StorageLaw).unwrap();
+        assert_eq!(
+            (max.lo.to_bits(), max.hi.to_bits()),
+            (f64::MAX.to_bits(), f64::MAX.to_bits())
+        );
+        let half = p(f64::MAX).times(p(0.5), F::StorageLaw).unwrap();
+        assert_eq!(half.lo.to_bits(), (0.5 * f64::MAX).to_bits());
+        assert_eq!(half.lo, half.hi);
+        let diff = p(1.).minus(p(0.75), F::StorageLaw).unwrap();
+        assert_eq!((diff.lo, diff.hi), (0.25, 0.25));
+        let rounded = p(1.).plus(p(2_f64.powi(-54)), F::StorageLaw).unwrap();
+        assert!(rounded.lo < 1. && rounded.hi > 1.);
+        let min = f64::from_bits(1);
+        let erased = p(min).times(p(0.5), F::StorageLaw).unwrap();
+        assert!(erased.lo < 0. && erased.hi > 0.);
+        assert!(p(f64::MAX).times(p(2.), F::StorageLaw).is_err());
+    }
+}

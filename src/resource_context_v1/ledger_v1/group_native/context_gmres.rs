@@ -704,7 +704,7 @@ fn run(
 // Exact represented multiplication equality, including subnormals.
 // parts() uses mantissa * 2^(shift-1074). Strip powers of two, compare the
 // odd significands and their exponents with no rounded-underflow loophole.
-fn exact_product_equal(a: f64, b: f64, c: f64) -> bool {
+pub(super) fn exact_product_equal(a: f64, b: f64, c: f64) -> bool {
     if !a.is_finite() || !b.is_finite() || !c.is_finite() {
         return false;
     }
@@ -726,7 +726,7 @@ fn exact_product_equal(a: f64, b: f64, c: f64) -> bool {
     (product >> tp) == u128::from(mc >> tc)
         && ea as i32 + eb as i32 - 2148 + tp as i32 == ec as i32 - 1074 + tc as i32
 }
-fn exact_subtract(a: f64, b: f64) -> Option<f64> {
+pub(super) fn exact_subtract(a: f64, b: f64) -> Option<f64> {
     // FastTwoSum in magnitude order. Finite binary64 addition errors cannot
     // be nonzero smaller than minsub (gradual underflow).
     let b = -b;
@@ -1196,6 +1196,609 @@ fn polish_candidate(
         rechecked,
     })
 }
+
+pub(super) struct EquationWitnessMut<'a> {
+    pub centers: &'a mut [f64],
+    pub lower: &'a mut [f64],
+    pub upper: &'a mut [f64],
+    pub scale: &'a mut [f64],
+}
+type EquationProbeCallback<'a, X> =
+    &'a mut dyn for<'b> FnMut(
+        NativeRlcEquationProbeKindV1,
+        &'b [f64],
+        EquationWitnessMut<'b>,
+        &'b mut [f64],
+    ) -> Result<NativeRlcEquationProbeReceiptV1, X>;
+pub(super) struct RowSelectionMut<'a> {
+    pub centers: &'a [f64],
+    pub lower: &'a [f64],
+    pub upper: &'a [f64],
+    pub scale: &'a [f64],
+    pub score: &'a mut [f64],
+    pub target: &'a mut [f64],
+    pub proposal: &'a mut [f64],
+}
+type RowSelectionCallback<'a, X> =
+    &'a mut dyn for<'b> FnMut(
+        u8,
+        &'b [f64],
+        RowSelectionMut<'b>,
+    ) -> Result<NativeRlcRowSelectionReceiptV1, X>;
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GmresRowProjectionObservationPhaseV1 {
+    BeforeSweep,
+    Proposal,
+    Decision,
+    Completed,
+}
+#[cfg(test)]
+pub(crate) struct GmresRowProjectionObservationV1<'a> {
+    pub phase: GmresRowProjectionObservationPhaseV1,
+    pub sweep: u8,
+    pub candidate: &'a [f64],
+    pub proposal: Option<&'a [f64]>,
+    pub witness_before: Option<&'a NativeRlcEquationProbeReceiptV1>,
+    pub selection: Option<&'a NativeRlcRowSelectionReceiptV1>,
+    pub proposed: Option<&'a NativeRlcEquationProbeReceiptV1>,
+    pub normalized_residual_bits: Option<u64>,
+    pub adopted: Option<bool>,
+    pub original_tolerance_bits: u64,
+    pub final_receipt: Option<&'a NativeRlcRowProjectionReceiptV1>,
+}
+#[cfg(test)]
+type RowProjectionObserver = Option<Box<dyn for<'a> FnMut(GmresRowProjectionObservationV1<'a>)>>;
+#[cfg(test)]
+thread_local! {pub(crate) static TEST_GMRES_ROW_PROJECTION_PROBE:std::cell::RefCell<RowProjectionObserver>=const{std::cell::RefCell::new(None)};}
+#[cfg(test)]
+fn observe_row_projection(v: GmresRowProjectionObservationV1<'_>) {
+    TEST_GMRES_ROW_PROJECTION_PROBE.with(|p| {
+        if let Some(f) = p.borrow_mut().as_mut() {
+            f(v);
+        }
+    });
+}
+#[allow(clippy::too_many_arguments)]
+fn row_project<X>(
+    c: &mut Meter<'_, '_>,
+    job: &JobBudgetV1,
+    a: Matrix<'_>,
+    b: &[f64],
+    x: &mut [f64],
+    scratch: &mut [f64],
+    working: usize,
+    profile: &mut EquationProfile<'_, '_, X>,
+    authored: &NativeRlcEquationCorrectionReceiptV1,
+) -> Result<NativeRlcRowProjectionReceiptV1, GmresCheckedFailure<X>> {
+    use NativeRlcRowProjectionStatusV1 as RS;
+    let n = x.len();
+    let (prefix, tail) = scratch.split_at_mut(working);
+    let (rhs, delta) = tail.split_at_mut(n);
+    if delta.len() != n || prefix.len() < 6 * n {
+        return Err(c
+            .failure(Num::Invariant, "row_projection_layout", None, None)
+            .into());
+    }
+    // Only these two cumulative counters survive across callbacks.
+    let [gmres_before_authorized, gmres_before_actions] = {
+        let w = c.work.receipt();
+        [w.authorized, w.actions]
+    };
+    let tolerance_bits = c
+        .progress
+        .tolerance_bits
+        .ok_or_else(|| c.failure(Num::Invariant, "row_projection_tolerance", None, None))?;
+    let tolerance = f64::from_bits(tolerance_bits);
+    let initial = if authored.adopted {
+        authored.proposed.as_ref().expect("adopted witness")
+    } else {
+        authored.retained.as_ref().unwrap_or(&authored.current)
+    };
+    let mut accepted_probe = None;
+    let mut out = NativeRlcRowProjectionReceiptV1 {
+        algorithm: NativeRlcRowProjectionAlgorithmV1::DeterministicCertifiedRowProposalV1,
+        status: RS::AlreadyEquationAdmissible,
+        max_sweeps: 4,
+        sweeps: 0,
+        accepted_sweeps: 0,
+        proposal_probes: 0,
+        normalized_rechecks: 0,
+        selected_rows: 0,
+        conflict_columns: 0,
+        changed_columns: 0,
+        adopted_columns: 0,
+        unrepresentable_slots: 0,
+        unchanged_slots: 0,
+        peak_selection_capacity_bytes: 0,
+        peak_probe_capacity_bytes: 0,
+        selection_authorized: 0,
+        selection_actions: 0,
+        probe_authorized: 0,
+        probe_actions: 0,
+        gmres_authorized_delta: 0,
+        gmres_actions_delta: 0,
+        final_normalized_residual_bits: 0,
+    };
+    macro_rules! add {
+        ($field:ident,$value:expr) => {
+            out.$field = out
+                .$field
+                .checked_add($value)
+                .ok_or_else(|| c.failure(Num::Invariant, "row_projection_receipt", None, None))?;
+        };
+    }
+    for sweep in 1..=4_u8 {
+        let current = accepted_probe.as_ref().unwrap_or(initial);
+        if current.original_violations == 0 && current.local_violations == 0 {
+            out.status = if sweep == 1 {
+                RS::AlreadyEquationAdmissible
+            } else {
+                RS::EquationAdmissible
+            };
+            break;
+        }
+        #[cfg(test)]
+        observe_row_projection(GmresRowProjectionObservationV1 {
+            phase: GmresRowProjectionObservationPhaseV1::BeforeSweep,
+            sweep,
+            candidate: x,
+            proposal: None,
+            witness_before: Some(current),
+            selection: None,
+            proposed: None,
+            normalized_residual_bits: None,
+            adopted: None,
+            original_tolerance_bits: tolerance_bits,
+            final_receipt: None,
+        });
+        let selection = {
+            let (centers, rest) = prefix.split_at_mut(n);
+            let (lower, rest) = rest.split_at_mut(n);
+            let (upper, rest) = rest.split_at_mut(n);
+            let (scale, rest) = rest.split_at_mut(n);
+            let (score, rest) = rest.split_at_mut(n);
+            let (target, _) = rest.split_at_mut(n);
+            (profile.select)(
+                sweep,
+                x,
+                RowSelectionMut {
+                    centers,
+                    lower,
+                    upper,
+                    scale,
+                    score,
+                    target,
+                    proposal: delta,
+                },
+            )
+            .map_err(GmresCheckedFailure::Check)?
+        };
+        out.sweeps = sweep;
+        add!(selected_rows, selection.selected_rows);
+        add!(conflict_columns, selection.conflict_columns);
+        add!(changed_columns, selection.changed_columns);
+        add!(unrepresentable_slots, selection.unrepresentable_slots);
+        add!(unchanged_slots, selection.unchanged_slots);
+        add!(selection_authorized, selection.work.authorized);
+        add!(selection_actions, selection.work.actions);
+        out.peak_selection_capacity_bytes = out.peak_selection_capacity_bytes.max(
+            selection
+                .actual_capacity_bytes
+                .into_iter()
+                .map(u128::from)
+                .sum::<u128>(),
+        );
+        #[cfg(test)]
+        observe_row_projection(GmresRowProjectionObservationV1 {
+            phase: GmresRowProjectionObservationPhaseV1::Proposal,
+            sweep,
+            candidate: x,
+            proposal: Some(delta),
+            witness_before: Some(current),
+            selection: Some(&selection),
+            proposed: None,
+            normalized_residual_bits: None,
+            adopted: None,
+            original_tolerance_bits: tolerance_bits,
+            final_receipt: None,
+        });
+        let mut proposed = None;
+        let mut normalized_residual_bits = None;
+        let mut adopted = false;
+        if selection.changed_columns == 0 {
+            out.status = RS::NoRepresentableChange;
+        } else {
+            let probe = probe_candidate(
+                profile,
+                NativeRlcEquationProbeKindV1::RowProposal(sweep),
+                delta,
+                prefix,
+                rhs,
+            )
+            .map_err(GmresCheckedFailure::Check)?;
+            out.proposal_probes += 1;
+            add!(probe_authorized, probe.work.authorized);
+            add!(probe_actions, probe.work.actions);
+            out.peak_probe_capacity_bytes = out.peak_probe_capacity_bytes.max(
+                probe
+                    .actual_capacity_bytes
+                    .into_iter()
+                    .map(u128::from)
+                    .sum::<u128>(),
+            );
+            if f64::from_bits(probe.merit_upper_bits) >= f64::from_bits(current.merit_lower_bits) {
+                out.status = RS::NotAdoptedNoProvenImprovement;
+            } else {
+                let previous_residual = c.progress.residual_norm_bits;
+                let beta = residual(c, job, a, b, delta, rhs)?;
+                normalized_residual_bits = Some(beta.to_bits());
+                out.normalized_rechecks += 1;
+                if beta > tolerance {
+                    c.progress.residual_norm_bits = previous_residual;
+                    out.status = RS::NotAdoptedNormalizedResidual;
+                } else {
+                    for j in 0..n {
+                        c.pay("row_projection_adopt", ix(j), 1)?;
+                        x[j] = delta[j];
+                    }
+                    add!(adopted_columns, selection.changed_columns);
+                    out.accepted_sweeps += 1;
+                    adopted = true;
+                    out.status = if probe.original_violations == 0 && probe.local_violations == 0 {
+                        RS::EquationAdmissible
+                    } else {
+                        RS::SweepLimit
+                    };
+                }
+            }
+            proposed = Some(probe);
+        }
+        #[cfg(test)]
+        observe_row_projection(GmresRowProjectionObservationV1 {
+            phase: GmresRowProjectionObservationPhaseV1::Decision,
+            sweep,
+            candidate: x,
+            proposal: Some(delta),
+            witness_before: Some(current),
+            selection: Some(&selection),
+            proposed: proposed.as_ref(),
+            normalized_residual_bits,
+            adopted: Some(adopted),
+            original_tolerance_bits: tolerance_bits,
+            final_receipt: None,
+        });
+        #[cfg(not(test))]
+        let _ = normalized_residual_bits;
+        if !adopted || out.status == RS::EquationAdmissible {
+            break;
+        }
+        accepted_probe = proposed;
+    }
+    let after = c.work.receipt();
+    out.gmres_authorized_delta = after.authorized - gmres_before_authorized;
+    out.gmres_actions_delta = after.actions - gmres_before_actions;
+    out.final_normalized_residual_bits = c
+        .progress
+        .residual_norm_bits
+        .ok_or_else(|| c.failure(Num::Invariant, "row_projection_final_residual", None, None))?;
+    #[cfg(test)]
+    observe_row_projection(GmresRowProjectionObservationV1 {
+        phase: GmresRowProjectionObservationPhaseV1::Completed,
+        sweep: out.sweeps,
+        candidate: x,
+        proposal: None,
+        witness_before: None,
+        selection: None,
+        proposed: None,
+        normalized_residual_bits: None,
+        adopted: None,
+        original_tolerance_bits: tolerance_bits,
+        final_receipt: Some(&out),
+    });
+    Ok(out)
+}
+
+struct EquationProfile<'a, 'j, X> {
+    scale: &'a PinnedF64V1<'j>,
+    layout: &'a NativeRlcEquationProbeLayoutV1,
+    probe: EquationProbeCallback<'a, X>,
+    select: RowSelectionCallback<'a, X>,
+}
+fn probe_candidate<X>(
+    profile: &mut EquationProfile<'_, '_, X>,
+    kind: NativeRlcEquationProbeKindV1,
+    x: &[f64],
+    prefix: &mut [f64],
+    rhs: &mut [f64],
+) -> Result<NativeRlcEquationProbeReceiptV1, X> {
+    let n = x.len();
+    let (centers, rest) = prefix.split_at_mut(n);
+    let (lower, rest) = rest.split_at_mut(n);
+    let (upper, rest) = rest.split_at_mut(n);
+    let (scale, _) = rest.split_at_mut(n);
+    (profile.probe)(
+        kind,
+        x,
+        EquationWitnessMut {
+            centers,
+            lower,
+            upper,
+            scale,
+        },
+        rhs,
+    )
+}
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GmresEquationCorrectionObservationPhaseV1 {
+    BeforeCorrection,
+    AfterCorrection,
+    Proposal,
+    Decision,
+}
+#[cfg(test)]
+pub(crate) struct GmresEquationCorrectionObservationV1<'a> {
+    pub phase: GmresEquationCorrectionObservationPhaseV1,
+    pub candidate: &'a [f64],
+    pub correction_rhs: Option<&'a [f64]>,
+    pub correction_or_proposal: Option<&'a [f64]>,
+    pub scale: &'a [f64],
+    pub original_progress: &'a GmresProgressV1,
+    pub receipt: Option<&'a NativeRlcEquationCorrectionReceiptV1>,
+}
+#[cfg(test)]
+type EquationCorrectionObserver =
+    Option<Box<dyn for<'a> FnMut(GmresEquationCorrectionObservationV1<'a>)>>;
+#[cfg(test)]
+thread_local! {pub(crate) static TEST_GMRES_EQUATION_CORRECTION_PROBE:std::cell::RefCell<EquationCorrectionObserver>=const{std::cell::RefCell::new(None)};}
+#[cfg(test)]
+fn observe_equation(v: GmresEquationCorrectionObservationV1<'_>) {
+    TEST_GMRES_EQUATION_CORRECTION_PROBE.with(|p| {
+        if let Some(f) = p.borrow_mut().as_mut() {
+            f(v);
+        }
+    });
+}
+#[allow(clippy::too_many_arguments)]
+fn equation_correct<X>(
+    c: &mut Meter<'_, '_>,
+    job: &JobBudgetV1,
+    a: Matrix<'_>,
+    b: &[f64],
+    x: &mut [f64],
+    scratch: &mut [f64],
+    base: usize,
+    working: usize,
+    p: GmresPolicyV1,
+    profile: &mut EquationProfile<'_, '_, X>,
+    scale_words: &[f64],
+) -> Result<NativeRlcEquationCorrectionReceiptV1, GmresCheckedFailure<X>> {
+    let n = x.len();
+    let workspace = scratch.len();
+    let (prefix, tail) = scratch.split_at_mut(working);
+    let (rhs, delta) = tail.split_at_mut(n);
+    if delta.len() != n || prefix.len() < 6 * n || base > working {
+        return Err(c
+            .failure(Num::Invariant, "equation_correction_layout", None, None)
+            .into());
+    }
+    let before = c.work.receipt();
+    let original = c.progress;
+    let current = probe_candidate(
+        profile,
+        NativeRlcEquationProbeKindV1::Current,
+        x,
+        prefix,
+        rhs,
+    )
+    .map_err(GmresCheckedFailure::Check)?;
+    let mut status = NativeRlcEquationCorrectionStatusV1::AlreadyEquationAdmissible;
+    let mut correction_progress = None;
+    let mut changed_columns = 0_u64;
+    let mut adopted = false;
+    let mut proposed_normalized_residual_bits = None;
+    let mut proposed = None;
+    let mut ran = false;
+    if current.original_violations != 0 || current.local_violations != 0 {
+        if c.progress.iterations >= p.max_iterations {
+            status = NativeRlcEquationCorrectionStatusV1::NoRemainingIterations;
+        } else if current.rhs_status != NativeRlcCorrectionRhsStatusV1::Available {
+            status = NativeRlcEquationCorrectionStatusV1::UnavailableCorrectionRhs;
+        } else {
+            #[cfg(test)]
+            {
+                checkpoint(TestPoint::GmresBeforeEquationCorrection {
+                    candidate_ptr: x.as_ptr() as usize,
+                    rhs_ptr: rhs.as_ptr() as usize,
+                    delta_ptr: delta.as_ptr() as usize,
+                    scale_ptr: scale_words.as_ptr() as usize,
+                    scale_owner_id: profile.scale.owner_id(),
+                    len: n as u64,
+                    base_workspace_elements: base as u64,
+                    working_workspace_elements: working as u64,
+                    workspace_elements: workspace as u64,
+                    scratch_capacity_bytes: c.actual_capacity_bytes[1],
+                });
+                observe_equation(GmresEquationCorrectionObservationV1 {
+                    phase: GmresEquationCorrectionObservationPhaseV1::BeforeCorrection,
+                    candidate: x,
+                    correction_rhs: Some(rhs),
+                    correction_or_proposal: None,
+                    scale: scale_words,
+                    original_progress: &original,
+                    receipt: None,
+                });
+            }
+            zero(c, delta, "equation_delta_zero")?;
+            run(
+                c,
+                job,
+                a,
+                rhs,
+                delta,
+                &mut prefix[..base],
+                GmresPolicyV1 {
+                    absolute_tolerance: 0.,
+                    ..p
+                },
+            )?;
+            ran = true;
+            correction_progress = Some(c.progress);
+            #[cfg(test)]
+            {
+                checkpoint(TestPoint::GmresAfterEquationCorrection {
+                    candidate_ptr: x.as_ptr() as usize,
+                    rhs_ptr: rhs.as_ptr() as usize,
+                    delta_ptr: delta.as_ptr() as usize,
+                    scale_ptr: scale_words.as_ptr() as usize,
+                    scale_owner_id: profile.scale.owner_id(),
+                    len: n as u64,
+                    correction_rhs_norm_bits: c.progress.rhs_norm_bits,
+                    correction_tolerance_bits: c.progress.tolerance_bits,
+                    correction_residual_norm_bits: c.progress.residual_norm_bits,
+                });
+                observe_equation(GmresEquationCorrectionObservationV1 {
+                    phase: GmresEquationCorrectionObservationPhaseV1::AfterCorrection,
+                    candidate: x,
+                    correction_rhs: Some(rhs),
+                    correction_or_proposal: Some(delta),
+                    scale: scale_words,
+                    original_progress: &original,
+                    receipt: None,
+                });
+            }
+            c.progress.rhs_norm_bits = original.rhs_norm_bits;
+            c.progress.tolerance_bits = original.tolerance_bits;
+            c.progress.residual_norm_bits = original.residual_norm_bits;
+            for i in 0..n {
+                c.pay("equation_propose", ix(i), 1)?;
+                delta[i] = c.finite(x[i] + delta[i], "equation_propose", ix(i))?;
+                changed_columns += u64::from(delta[i].to_bits() != x[i].to_bits());
+            }
+            #[cfg(test)]
+            {
+                checkpoint(TestPoint::GmresEquationProposal {
+                    candidate_ptr: x.as_ptr() as usize,
+                    proposal_ptr: delta.as_ptr() as usize,
+                    len: n as u64,
+                    changed_columns,
+                });
+                observe_equation(GmresEquationCorrectionObservationV1 {
+                    phase: GmresEquationCorrectionObservationPhaseV1::Proposal,
+                    candidate: x,
+                    correction_rhs: Some(rhs),
+                    correction_or_proposal: Some(delta),
+                    scale: scale_words,
+                    original_progress: &original,
+                    receipt: None,
+                });
+            }
+            if changed_columns == 0 {
+                status = NativeRlcEquationCorrectionStatusV1::NoRepresentableChange;
+            } else {
+                let proposal = probe_candidate(
+                    profile,
+                    NativeRlcEquationProbeKindV1::Proposed,
+                    delta,
+                    prefix,
+                    rhs,
+                )
+                .map_err(GmresCheckedFailure::Check)?;
+                proposed = Some(proposal);
+                if f64::from_bits(proposal.merit_upper_bits)
+                    >= f64::from_bits(current.merit_lower_bits)
+                {
+                    status = NativeRlcEquationCorrectionStatusV1::NotAdoptedNoProvenImprovement;
+                } else {
+                    let beta = residual(c, job, a, b, delta, rhs)?;
+                    proposed_normalized_residual_bits = Some(beta.to_bits());
+                    let tolerance = f64::from_bits(original.tolerance_bits.ok_or_else(|| {
+                        c.failure(Num::Invariant, "equation_original_tolerance", None, None)
+                    })?);
+                    if beta > tolerance {
+                        c.progress.residual_norm_bits = original.residual_norm_bits;
+                        status = NativeRlcEquationCorrectionStatusV1::NotAdoptedNormalizedResidual;
+                    } else {
+                        for i in 0..n {
+                            c.pay("equation_adopt", ix(i), 1)?;
+                            x[i] = delta[i];
+                        }
+                        status = NativeRlcEquationCorrectionStatusV1::Adopted;
+                        adopted = true;
+                    }
+                }
+            }
+        }
+    }
+    let retained = if ran && !adopted {
+        Some(
+            probe_candidate(
+                profile,
+                NativeRlcEquationProbeKindV1::Retained,
+                x,
+                prefix,
+                rhs,
+            )
+            .map_err(GmresCheckedFailure::Check)?,
+        )
+    } else {
+        None
+    };
+    let after = c.work.receipt();
+    let cp = correction_progress;
+    let result = NativeRlcEquationCorrectionReceiptV1 {
+        algorithm: NativeRlcEquationRefinementAlgorithmV1::AuthoredResidualCorrectionV1,
+        status,
+        scale_owner_id: profile.scale.owner_id(),
+        base_workspace_elements: base as u64,
+        working_workspace_elements: working as u64,
+        workspace_elements: workspace as u64,
+        probe_layout: *profile.layout,
+        current,
+        proposed,
+        retained,
+        correction_rhs_norm_bits: cp.and_then(|v| v.rhs_norm_bits),
+        correction_tolerance_bits: cp.and_then(|v| v.tolerance_bits),
+        correction_residual_norm_bits: cp.and_then(|v| v.residual_norm_bits),
+        correction_iterations: cp.map_or(0, |v| v.iterations - original.iterations),
+        correction_cycles: cp.map_or(0, |v| v.cycles - original.cycles),
+        correction_matvecs: cp.map_or(0, |v| v.matvecs - original.matvecs),
+        correction_explicit_residuals: cp
+            .map_or(0, |v| v.explicit_residuals - original.explicit_residuals),
+        changed_columns,
+        adopted,
+        proposed_normalized_residual_bits,
+        final_normalized_residual_bits: c
+            .progress
+            .residual_norm_bits
+            .ok_or_else(|| c.failure(Num::Invariant, "equation_final_residual", None, None))?,
+        authorized_delta: after.authorized - before.authorized,
+        actions_delta: after.actions - before.actions,
+    };
+    #[cfg(test)]
+    {
+        checkpoint(TestPoint::GmresEquationDecision {
+            candidate_ptr: x.as_ptr() as usize,
+            proposal_ptr: delta.as_ptr() as usize,
+            len: n as u64,
+            status,
+            adopted,
+        });
+        observe_equation(GmresEquationCorrectionObservationV1 {
+            phase: GmresEquationCorrectionObservationPhaseV1::Decision,
+            candidate: x,
+            correction_rhs: None,
+            correction_or_proposal: if ran { Some(delta) } else { None },
+            scale: scale_words,
+            original_progress: &original,
+            receipt: Some(&result),
+        });
+    }
+    #[cfg(not(test))]
+    let _ = (scale_words, ran);
+    Ok(result)
+}
 #[allow(clippy::large_enum_variant)] // retain native error by value
 pub(crate) enum GmresCheckedFailure<X> {
     Solve(GmresErrorV1),
@@ -1231,8 +1834,8 @@ impl JobBudgetV1 {
         cancel: &AtomicBool,
         check: impl FnOnce(&[f64]) -> Result<T, X>,
     ) -> Result<(PinnedF64V1<'j>, GmresReceiptV1, T), GmresCheckedFailure<X>> {
-        let (x, receipt, _, _, checked) =
-            self.gmres_csc_checked_policy(matrix, rhs, None, p, cancel, check)?;
+        let (x, receipt, _, _, _, _, checked) =
+            self.gmres_csc_checked_policy(matrix, rhs, None, None, p, cancel, check)?;
         Ok((x, receipt, checked))
     }
     #[allow(clippy::too_many_arguments)] // Explicit original equation owners, no second validator.
@@ -1257,14 +1860,16 @@ impl JobBudgetV1 {
         ),
         GmresCheckedFailure<X>,
     > {
-        let (x, receipt, projection, prior_receipt, checked) = self.gmres_csc_checked_policy(
-            matrix,
-            rhs,
-            Some((original, original_rhs, prior)),
-            p,
-            cancel,
-            check,
-        )?;
+        let (x, receipt, projection, prior_receipt, _, _, checked) = self
+            .gmres_csc_checked_policy(
+                matrix,
+                rhs,
+                Some((original, original_rhs, prior)),
+                None,
+                p,
+                cancel,
+                check,
+            )?;
         Ok((
             x,
             receipt,
@@ -1273,7 +1878,59 @@ impl JobBudgetV1 {
             checked,
         ))
     }
-    #[allow(clippy::type_complexity)] // Optional fixed policy receipt without an independent solver path.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    pub(super) fn gmres_csc_checked_equation<'j, T, X>(
+        &'j self,
+        matrix: &CanonicalCscViewV1<'_>,
+        rhs: &PinnedF64V1<'_>,
+        original: &CanonicalCscViewV1<'_>,
+        original_rhs: &PinnedF64V1<'_>,
+        prior: Option<&PinnedF64V1<'_>>,
+        scale: &PinnedF64V1<'_>,
+        probe_layout: &NativeRlcEquationProbeLayoutV1,
+        probe: EquationProbeCallback<'_, X>,
+        select: RowSelectionCallback<'_, X>,
+        p: GmresPolicyV1,
+        cancel: &AtomicBool,
+        check: impl FnOnce(&[f64]) -> Result<T, X>,
+    ) -> Result<
+        (
+            PinnedF64V1<'j>,
+            GmresReceiptV1,
+            NativeRlcProjectionReceiptV1,
+            Option<NativeRlcPriorReceiptV1>,
+            NativeRlcEquationCorrectionReceiptV1,
+            NativeRlcRowProjectionReceiptV1,
+            T,
+        ),
+        GmresCheckedFailure<X>,
+    > {
+        let (x, r, projection, prior, equation, row_projection, checked) = self
+            .gmres_csc_checked_policy(
+                matrix,
+                rhs,
+                Some((original, original_rhs, prior)),
+                Some(EquationProfile {
+                    scale,
+                    layout: probe_layout,
+                    probe,
+                    select,
+                }),
+                p,
+                cancel,
+                check,
+            )?;
+        Ok((
+            x,
+            r,
+            projection.expect("explicit projection"),
+            prior,
+            equation.expect("explicit equation correction"),
+            row_projection.expect("explicit row projection"),
+            checked,
+        ))
+    }
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)] // One checked solver, optional original-equation profile.
     fn gmres_csc_checked_policy<'j, T, X>(
         &'j self,
         matrix: &CanonicalCscViewV1<'_>,
@@ -1283,6 +1940,7 @@ impl JobBudgetV1 {
             &PinnedF64V1<'_>,
             Option<&PinnedF64V1<'_>>,
         )>,
+        mut equation: Option<EquationProfile<'_, '_, X>>,
         p: GmresPolicyV1,
         cancel: &AtomicBool,
         check: impl FnOnce(&[f64]) -> Result<T, X>,
@@ -1292,6 +1950,8 @@ impl JobBudgetV1 {
             GmresReceiptV1,
             Option<NativeRlcProjectionReceiptV1>,
             Option<NativeRlcPriorReceiptV1>,
+            Option<NativeRlcEquationCorrectionReceiptV1>,
+            Option<NativeRlcRowProjectionReceiptV1>,
             T,
         ),
         GmresCheckedFailure<X>,
@@ -1338,6 +1998,7 @@ impl JobBudgetV1 {
             .bind_source(&mut s, rhs.job, rhs.key, &rhs.owner.inner)
             .map_err(|e| binding(Op::Rhs, e))?;
         let d = matrix.descriptor;
+        let mut scale_words = None;
         let original = if let Some((o, ob, prior)) = original {
             let optr = self
                 .bind_source(&mut s, o.ptr_pin.job, o.ptr_pin.key, &o.ptr_pin.owner.inner)
@@ -1420,6 +2081,27 @@ impl JobBudgetV1 {
             {
                 distinct += u128::from(prior.capacity_bytes());
             }
+            if let Some(profile) = equation.as_ref() {
+                let scale = profile.scale;
+                let words = self
+                    .bind_source(&mut s, scale.job, scale.key, &scale.owner.inner)
+                    .map_err(|e| binding(Op::Matrix, e))?;
+                if words.len() as u128 != u128::from(d.shape.rows) {
+                    return Err(input(
+                        Op::Matrix,
+                        IC::Length,
+                        Some(u128::from(d.shape.rows)),
+                        Some(words.len() as u128),
+                    )
+                    .into());
+                }
+                if !roles.iter().any(|(id, _)| *id == scale.owner_id())
+                    && !prior.is_some_and(|v| v.owner_id() == scale.owner_id())
+                {
+                    distinct += u128::from(scale.capacity_bytes());
+                }
+                scale_words = Some(words);
+            }
             Some(ExactOriginalInputs {
                 matrix: Matrix {
                     ptr: optr,
@@ -1451,7 +2133,26 @@ impl JobBudgetV1 {
             return Err(input(Op::Rhs, IC::Length, Some(n as u128), Some(b.len() as u128)).into());
         }
         policy(n, p)?;
-        let (lengths, requested, floor) = layout(n, p.restart, d.nnz)?;
+        let (mut lengths, mut requested, mut floor) = layout(n, p.restart, d.nnz)?;
+        let base = lengths[1];
+        let mut working = base;
+        if equation.is_some() {
+            let w = u128::from(base).max(6 * u128::from(n));
+            let all = w + 2 * u128::from(n);
+            let bytes = all * 8;
+            let cap = (isize::MAX as u128)
+                .min(usize::MAX as u128)
+                .min(u64::MAX as u128);
+            if bytes > cap {
+                return Err(
+                    input(Op::Workspace, IC::Representation, Some(bytes), Some(cap)).into(),
+                );
+            }
+            working = w as u64;
+            lengths[1] = all as u64;
+            requested[1] = bytes;
+            floor += all - u128::from(base);
+        }
         let mut draft = Draft {
             res: PhaseReservation::new(self, &TABLE),
             output: None,
@@ -1506,8 +2207,49 @@ impl JobBudgetV1 {
         if !prior_receipt.is_some_and(|r| r.reused) {
             // Exact proof declined or actual normalized check did not meet
             // the unchanged tolerance: output is still its initial +0 words.
-            run(&mut c, self, Matrix { ptr, rows, values }, b, x, scratch, p)?;
+            run(
+                &mut c,
+                self,
+                Matrix { ptr, rows, values },
+                b,
+                x,
+                &mut scratch[..base as usize],
+                p,
+            )?;
         }
+        let refinement = if let Some(profile) = equation.as_mut() {
+            Some(equation_correct(
+                &mut c,
+                self,
+                Matrix { ptr, rows, values },
+                b,
+                x,
+                scratch,
+                base as usize,
+                working as usize,
+                p,
+                profile,
+                scale_words.expect("actual equation scale binding"),
+            )?)
+        } else {
+            None
+        };
+        let row_projection =
+            if let (Some(profile), Some(authored)) = (equation.as_mut(), refinement.as_ref()) {
+                Some(row_project(
+                    &mut c,
+                    self,
+                    Matrix { ptr, rows, values },
+                    b,
+                    x,
+                    scratch,
+                    working as usize,
+                    profile,
+                    authored,
+                )?)
+            } else {
+                None
+            };
         let (projection, distinct) = if let Some(original) = original {
             let distinct = original.distinct;
             (
@@ -1601,6 +2343,8 @@ impl JobBudgetV1 {
             receipt,
             projection,
             prior_receipt,
+            refinement,
+            row_projection,
             checked,
         ))
     }
@@ -1618,6 +2362,46 @@ pub(super) const GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2: usize = size_of::<Draft<
     + size_of::<Option<NativeRlcPriorReceiptV1>>()
     + size_of::<Option<u128>>()
     + size_of::<[usize; 24]>();
+// The correction callback retains the common layout once and at most two
+// completed compact receipts while a third probe is active. Correction
+// arithmetic and the provider allocation are sequential, not additive.
+pub(super) const GMRES_EQUATION_RETAINED_BYTES_V1: usize =
+    size_of::<NativeRlcEquationProbeLayoutV1>()
+        + size_of::<NativeRlcEquationProbeReceiptV1>()
+        + size_of::<Option<NativeRlcEquationProbeReceiptV1>>()
+        + size_of::<GmresProgressV1>()
+        + size_of::<EquationProfile<'static, 'static, ()>>()
+        + size_of::<EquationWitnessMut<'static>>()
+        + 3 * size_of::<&mut [f64]>()
+        + size_of::<Matrix>()
+        + size_of::<WorkPrepayReceiptV1>();
+// Row selection and the whole proposed equation probe are sequential
+// callbacks. RowSelectionMut (seven slice borrows) is moved into the
+// selector and is no longer live when EquationWitnessMut (four slice
+// borrows) is formed by probe_candidate. Only two start-work counters
+// are retained, rather than a complete WorkPrepayReceiptV1.
+const GMRES_ROW_PROJECTION_COMMON_BYTES_V1: usize =
+    size_of::<NativeRlcEquationCorrectionReceiptV1>()
+        + size_of::<NativeRlcRowProjectionReceiptV1>()
+        + size_of::<Option<NativeRlcEquationProbeReceiptV1>>()
+        + size_of::<EquationProfile<'static, 'static, ()>>()
+        + size_of::<Matrix>()
+        + size_of::<[u128; 2]>()
+        + 3 * size_of::<&mut [f64]>()
+        + size_of::<[u64; 4]>();
+pub(super) const GMRES_ROW_SELECT_RETAINED_BYTES_V1: usize =
+    GMRES_ROW_PROJECTION_COMMON_BYTES_V1 + size_of::<RowSelectionMut<'static>>();
+pub(super) const GMRES_ROW_PROBE_RETAINED_BYTES_V1: usize = GMRES_ROW_PROJECTION_COMMON_BYTES_V1 + size_of::<EquationWitnessMut<'static>>()
+    // Keep the actual completed selection receipt even for the test HRTB
+    // observer: no cfg(test) exclusion or omitted simultaneous record.
+    + size_of::<NativeRlcRowSelectionReceiptV1>();
+pub(super) const GMRES_EQUATION_DECISION_BYTES_V1: usize = size_of::<
+    NativeRlcEquationCorrectionReceiptV1,
+>() + size_of::<GmresProgressV1>()
+    + size_of::<EquationProfile<'static, 'static, ()>>()
+    + size_of::<Matrix>()
+    + 3 * size_of::<&mut [f64]>()
+    + size_of::<WorkPrepayReceiptV1>();
 pub(super) const GMRES_EXACT_PROJECTION_EXTRA_BYTES_V1: usize = size_of::<ExactOriginalInputs>()
     + size_of::<Matrix>()
     + size_of::<ExactProjection>()

@@ -116,7 +116,7 @@ fn public_series(kind: u64) {
             NativeRlcErrorV1::Input {
                 phase: NativeRlcPhaseV1::BePlan,
                 stage: NativeRlcStageV1::Validate,
-                operand: NativeRlcOperandV1::InitialState,
+                operand: NativeRlcOperandV1::PreviousState,
                 code: NativeRlcInputCodeV1::WrongSource,
                 index: None,
                 field: None,
@@ -182,7 +182,9 @@ fn public_series(kind: u64) {
     vector(x1.as_slice(), expected1);
     assert_eq!(x1.descriptor().step_index, 1);
     assert_eq!(x1.descriptor().plan_owner_ids, Some(pd.plan_owner_ids));
-    let e = r1.physical.energy.expect("one elapsed BE interval");
+    let Some(NativeRlcIntervalEnergyV1::BackwardEuler(e)) = r1.physical.energy else {
+        panic!("one elapsed BE interval")
+    };
     close(e.energy_balance_j, 0.);
     close(r1.physical.power_balance_w, 0.);
     if kind == 4 {
@@ -344,10 +346,9 @@ fn public_grounded_rc_exact_prior_equilibrium() {
         assert_eq!(receipt.physical.source_delivered_w, 2_f64.powi(-30));
         assert_eq!(receipt.physical.resistor_absorbed_w, 2_f64.powi(-30));
         assert_eq!(receipt.physical.capacitor_stored_j, 2_f64.powi(-34));
-        let e = receipt
-            .physical
-            .energy
-            .expect("accepted elapsed BE interval");
+        let Some(NativeRlcIntervalEnergyV1::BackwardEuler(e)) = receipt.physical.energy else {
+            panic!("accepted elapsed BE interval")
+        };
         assert_eq!(e.source_work_j, 2_f64.powi(-31));
         assert_eq!(e.resistor_work_j, 2_f64.powi(-31));
         assert_eq!(e.capacitor_change_j, 0.);
@@ -449,7 +450,9 @@ fn public_shared_residual_lc_reusable_be_plan() {
         );
         close(receipt.physical.max_kcl_a, 0.);
         close(receipt.physical.power_balance_w, 0.);
-        let e = receipt.physical.energy.unwrap();
+        let Some(NativeRlcIntervalEnergyV1::BackwardEuler(e)) = receipt.physical.energy else {
+            panic!("expected BE interval")
+        };
         close(e.capacitor_change_j, energy[0]);
         close(e.inductor_change_j, energy[1]);
         close(e.capacitor_be_damping_j, energy[2]);
@@ -464,4 +467,227 @@ fn public_shared_residual_lc_reusable_be_plan() {
         ctx.snapshot().unwrap().committed_bytes,
         base.committed_bytes
     );
+}
+
+#[test]
+fn public_fixed_bdf2_rc_authenticated_history_signed_defect() {
+    let cancel = AtomicBool::new(false);
+    let ctx = context(&cancel);
+    let job = ctx.open_job(limits(), &cancel).unwrap();
+    let (records, _) = job
+        .import_u64(&[0, 0, 1, X, X, 4, 0, 1, X, X, 2, 1, 0, X, X], &cancel)
+        .unwrap();
+    let (params, _) = job.import_f64(&[1., 1., 1.], &cancel).unwrap();
+    let (initials, _) = job.import_f64(&[0., 0., 0.], &cancel).unwrap();
+    let src = job
+        .bind_native_rlc_source(1, &records, &params, &initials, &cancel)
+        .unwrap();
+    let mut p = policy();
+    p.restart = 2;
+    let (x0, _) = job.initialize_native_rlc(&src, p, &cancel).unwrap();
+    let h0 = NativeRlcHistoryV1 {
+        previous: &x0,
+        older: None,
+    };
+    let be = job
+        .prepare_native_rlc_step(&src, NativeRlcMethodV1::BackwardEuler, 1., h0, &cancel)
+        .unwrap();
+    assert_eq!(be.receipt().coefficient_work.authorized, 8);
+    let (x1, _) = job.step_native_rlc(&be, h0, p, &cancel).unwrap();
+    let h1 = NativeRlcHistoryV1 {
+        previous: &x1,
+        older: Some(&x0),
+    };
+    let bdf = job
+        .prepare_native_rlc_step(&src, NativeRlcMethodV1::Bdf2, 1., h1, &cancel)
+        .unwrap();
+    assert_eq!(bdf.receipt().coefficient_work.authorized, 16);
+    assert_eq!(bdf.descriptor().discretization.a0_bits, 1.5_f64.to_bits());
+    assert_eq!(bdf.values().as_slice(), &[1., -1.5, 1., 1.]);
+    let (x2, r) = job.step_native_rlc(&bdf, h1, p, &cancel).unwrap();
+    close(x2.as_slice()[0], 4. / 5.);
+    close(x2.as_slice()[1], 1. / 5.);
+    assert_eq!(
+        x2.descriptor().predecessor_owner_id,
+        Some(x1.values().owner_id())
+    );
+    let Some(NativeRlcIntervalEnergyV1::Bdf2(e)) = r.physical.energy else {
+        panic!("expected BDF2 actual interval")
+    };
+    close(e.source_work_j, 4. / 5.);
+    close(e.resistor_work_j, 16. / 25.);
+    close(e.capacitor_change_j, 39. / 200.);
+    close(e.capacitor_discrete_defect_j, -7. / 200.);
+    close(e.capacitor_g_change_j, 3. / 20.);
+    close(e.capacitor_g_dissipation_j, 1. / 100.);
+    close(e.energy_balance_j, 0.);
+    assert!(e.capacitor_discrete_defect_j < 0.);
+    let h2 = NativeRlcHistoryV1 {
+        previous: &x2,
+        older: Some(&x1),
+    };
+    let (x3, _) = job.step_native_rlc(&bdf, h2, p, &cancel).unwrap();
+    close(x3.as_slice()[0], 47. / 50.);
+    assert_eq!(
+        x3.descriptor().predecessor_owner_id,
+        Some(x2.values().owner_id())
+    );
+    assert_eq!(
+        x3.descriptor().plan_owner_ids,
+        Some(bdf.descriptor().plan_owner_ids)
+    );
+    assert_eq!(ctx.snapshot().unwrap().pending_bytes, 0);
+}
+
+#[test]
+fn public_grounded_rc_twenty_step_shared_implicit_row_projection() {
+    let cancel = AtomicBool::new(false);
+    let ctx = context(&cancel);
+    let job = ctx.open_job(limits(), &cancel).unwrap();
+    // One grounded node, R=2 ohm and C=0.5 F in parallel; I=0.75 A
+    // is directed from ground to the node. Initial capacitor voltage 1 V.
+    let words = [0, 0, 1, X, X, 4, 0, 1, X, X, 2, 1, 0, X, X];
+    let (records, _) = job.import_u64(&words, &cancel).unwrap();
+    let (params, _) = job.import_f64(&[2., 0.5, 0.75], &cancel).unwrap();
+    let (initials, _) = job.import_f64(&[0., 1., 0.], &cancel).unwrap();
+    let base = ctx.snapshot().unwrap();
+    let src = job
+        .bind_native_rlc_source(1, &records, &params, &initials, &cancel)
+        .unwrap();
+    let p = GmresPolicyV1 {
+        restart: 2,
+        max_iterations: 100,
+        relative_tolerance: 1e-12,
+        absolute_tolerance: 0.,
+        orthogonality_tolerance: 1e-10,
+        breakdown_tolerance: 1e-14,
+        pivot_tolerance: 1e-14,
+    };
+    let (mut previous, initial) = job.initialize_native_rlc(&src, p, &cancel).unwrap();
+    assert!(initial.refinement.is_none() && initial.row_projection.is_none());
+    close(previous.as_slice()[0], 1.);
+    close(previous.as_slice()[1], 0.25);
+    let mut older = None;
+    let mut retained_plan = None;
+    let mut retained_key = None;
+    let mut expected_v = 1.0_f64;
+    let mut expected_older = 1.0_f64;
+    let mut accepted_sweeps = 0_u32;
+
+    for k in 1..=20 {
+        // BE startup and explicit restart after the change in h. Reuse
+        // each method/step-size plan for its entire fixed-step interval.
+        let (method, h): (NativeRlcMethodV1, f64) = match k {
+            1 => (NativeRlcMethodV1::BackwardEuler, 0.25),
+            19 => (NativeRlcMethodV1::BackwardEuler, 0.5),
+            20 => (NativeRlcMethodV1::Bdf2, 0.5),
+            _ => (NativeRlcMethodV1::Bdf2, 0.25),
+        };
+        let bdf = method == NativeRlcMethodV1::Bdf2;
+        let history = NativeRlcHistoryV1 {
+            previous: &previous,
+            older: if bdf { older.as_ref() } else { None },
+        };
+        let key = (method, h.to_bits());
+        if retained_key != Some(key) {
+            drop(retained_plan.take());
+            retained_plan = Some(
+                job.prepare_native_rlc_step(&src, method, h, history, &cancel)
+                    .unwrap(),
+            );
+            retained_key = Some(key);
+        }
+        let plan = retained_plan.as_ref().unwrap();
+        let pd = plan.descriptor();
+        let plan_bytes = pd.capacity_bytes.iter().sum::<u64>();
+        let old_raw = previous.as_slice().to_vec();
+        let older_raw = older.as_ref().map(|x| x.as_slice().to_vec());
+        let old_id = previous.descriptor().owner_id;
+        let before = ctx.snapshot().unwrap();
+        let (next, receipt) = job
+            .step_native_rlc(plan, history, p, &cancel)
+            .unwrap_or_else(|e| panic!("grounded RC step {k} refused: {e:?}"));
+
+        // Independent scalar discretization of C*dv/dt + v/R = I.
+        let ch = 0.5 / h;
+        let v = if bdf {
+            (0.75 + ch * (2. * expected_v - 0.5 * expected_older)) / (0.5 + 1.5 * ch)
+        } else {
+            (0.75 + ch * expected_v) / (0.5 + ch)
+        };
+        close(next.as_slice()[0], v);
+        close(next.as_slice()[1], 0.75 - 0.5 * v);
+        expected_older = expected_v;
+        expected_v = v;
+
+        assert_eq!(receipt.state, next.descriptor());
+        assert_eq!(next.descriptor().step_index, k);
+        assert_eq!(next.descriptor().predecessor_owner_id, Some(old_id));
+        assert_eq!(next.descriptor().plan_owner_ids, Some(pd.plan_owner_ids));
+        assert_ne!(next.descriptor().owner_id, old_id);
+        assert_eq!(plan.descriptor(), pd);
+        assert_eq!(previous.as_slice(), old_raw);
+        assert_eq!(older.as_ref().map(|x| x.as_slice().to_vec()), older_raw);
+        assert!(receipt.refinement.is_some());
+        let row = receipt
+            .row_projection
+            .expect("implicit row projection receipt");
+        assert_eq!(row.max_sweeps, 4);
+        assert!(row.sweeps <= row.max_sweeps && row.accepted_sweeps <= row.sweeps);
+        accepted_sweeps += u32::from(row.accepted_sweeps);
+        assert!(receipt.physical.max_storage_relative <= 64. * f64::EPSILON);
+        assert!(receipt.physical.max_row_relative <= 64. * f64::EPSILON);
+        assert!(receipt.physical.capacitor_stored_j.is_finite());
+        close(receipt.physical.capacitor_stored_j, 0.25 * v * v);
+        match receipt.physical.energy.expect("elapsed implicit interval") {
+            NativeRlcIntervalEnergyV1::BackwardEuler(e) if !bdf => {
+                assert!(e.capacitor_be_damping_j >= 0.);
+                assert!(e.energy_allowance_j.is_finite());
+                assert!(e.energy_balance_j.is_finite());
+                close(e.energy_balance_j, 0.);
+            }
+            NativeRlcIntervalEnergyV1::Bdf2(e) if bdf => {
+                assert!(e.capacitor_g_dissipation_j >= 0.);
+                assert!(e.inductor_g_dissipation_j >= 0.);
+                assert!(e.capacitor_g_change_j.is_finite());
+                assert!(e.max_g_identity_defect_j.is_finite());
+                assert!(e.energy_allowance_j.is_finite());
+                close(e.energy_balance_j, 0.);
+            }
+            _ => panic!("implicit interval energy method mismatch"),
+        }
+        let after = ctx.snapshot().unwrap();
+        assert_eq!(
+            after.committed_bytes,
+            before.committed_bytes + next.values().capacity_bytes()
+        );
+        assert_eq!(after.live_owners, before.live_owners + 1);
+        assert_eq!((after.pending_bytes, after.live_reservations), (0, 0));
+
+        // Retire the older storage owner, retaining precisely two states and
+        // the one plan. No hidden numeric owner survives the step.
+        older = Some(previous);
+        previous = next;
+        let rolled = ctx.snapshot().unwrap();
+        assert_eq!(
+            rolled.committed_bytes,
+            base.committed_bytes
+                + plan_bytes
+                + previous.values().capacity_bytes()
+                + older.as_ref().unwrap().values().capacity_bytes()
+        );
+        assert_eq!(rolled.live_owners, base.live_owners + 5 + 2);
+        assert_eq!((rolled.pending_bytes, rolled.live_reservations), (0, 0));
+    }
+    assert!(accepted_sweeps > 0, "exercise actual accepted row proposal");
+    assert_eq!(records.as_slice(), words);
+    assert_eq!(params.as_slice(), [2., 0.5, 0.75]);
+    assert_eq!(initials.as_slice(), [0., 1., 0.]);
+    drop(previous);
+    drop(older);
+    drop(retained_plan);
+    let end = ctx.snapshot().unwrap();
+    assert_eq!(end.committed_bytes, base.committed_bytes);
+    assert_eq!(end.live_owners, base.live_owners);
+    assert_eq!((end.pending_bytes, end.live_reservations), (0, 0));
 }

@@ -338,6 +338,18 @@ pub(super) struct CompileSource<'a> {
     pub initials: Option<&'a [f64]>,
     pub evaluation: ResidualEvaluation<'a>,
 }
+impl CompileSource<'_> {
+    pub(super) fn tariff(&self) -> u64 {
+        if self.initials.is_none() {
+            64
+        } else if matches!(self.evaluation.method, crate::physics::ResidualMethod::Implicit(c) if c.is_bdf2())
+        {
+            192
+        } else {
+            128
+        }
+    }
+}
 pub(super) struct CompiledParts<'j> {
     pub ptr: PinnedU64V1<'j>,
     pub rows: PinnedU64V1<'j>,
@@ -534,10 +546,7 @@ pub(super) fn traverse<M: CompileMeter>(
     let nodes = src.nodes as usize;
     let mut next = nodes;
     for k in 0..src.parameters.len() {
-        m.pay(
-            Some(k as u64),
-            if src.initials.is_some() { 128 } else { 64 },
-        )?;
+        m.pay(Some(k as u64), src.tariff())?;
         let r = &src.records[5 * k..5 * k + 5];
         let kind = r[0];
         let column = if matches!(kind, 1 | 4 | 5) {
@@ -861,7 +870,7 @@ pub(super) fn assemble_linear_mna<'j, M: CompileMeter>(
     let n = unknown as usize;
     let ptr_len = unknown + 1;
     let devices = src.parameters.len() as u64;
-    let tariff = if src.initials.is_some() { 128 } else { 64 };
+    let tariff = src.tariff() as u128;
     // Every role is checked again on its actual admission before allocation.
     let mut d = Draft {
         phase: m.phase(),
