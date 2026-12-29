@@ -276,6 +276,7 @@ enum NativePrimitive {
     F64,
     MnaStamp,
     MnaTerm,
+    MnaCoordinate,
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 impl NativePrimitive {
@@ -286,6 +287,7 @@ impl NativePrimitive {
             Self::U64 | Self::F64 => 8,
             Self::MnaStamp => size_of::<crate::physics::Stamp>() as u128,
             Self::MnaTerm => size_of::<MnaTerm>() as u128,
+            Self::MnaCoordinate => size_of::<MnaCoordinate>() as u128,
         }
     }
 }
@@ -333,6 +335,20 @@ struct MnaTerm {
 #[cfg(feature = "runtime-scalable-value-experimental")]
 impl NativeElement for MnaTerm {
     const PRIMITIVE: NativePrimitive = NativePrimitive::MnaTerm;
+    const IS_BYTE: bool = false;
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct MnaCoordinate {
+    col: u64,
+    row: u64,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+const _: () = assert!(size_of::<MnaCoordinate>() == 16);
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeElement for MnaCoordinate {
+    const PRIMITIVE: NativePrimitive = NativePrimitive::MnaCoordinate;
     const IS_BYTE: bool = false;
 }
 trait NativeInitializer {
@@ -3103,6 +3119,107 @@ enum TestPoint {
     },
 
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureBeforeAction {
+        phase: NativeMnaPhaseV1,
+        stage: NativeMnaStageV1,
+        index: Option<u64>,
+        cost: u64,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureAfterAction {
+        phase: NativeMnaPhaseV1,
+        stage: NativeMnaStageV1,
+        index: Option<u64>,
+        cost: u64,
+        authorized: u128,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureTouch {
+        stage: NativeMnaStageV1,
+        record: u64,
+        ordinal: u64,
+        col: u64,
+        row: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureUnique {
+        read: u64,
+        write: u64,
+        col: u64,
+        row: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureAfterDedup {
+        terms: u64,
+        structural_nnz: u64,
+        max_col_len: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructurePointerPush {
+        index: u64,
+        value: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureRowPush {
+        index: u64,
+        value: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureBeforeNative {
+        role: NativeMnaStructureRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureAfterNative {
+        role: NativeMnaStructureRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureAfterMaterialization {
+        stage: NativeMnaStageV1,
+        role: NativeMnaStructureRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureBeforeScratchDrop {
+        stage: NativeMnaStageV1,
+        role: NativeMnaStructureRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureAfterScratchDrop {
+        stage: NativeMnaStageV1,
+        role: NativeMnaStructureRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureAfterScratchRelease,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureBeforeOwnerShell {
+        role: NativeMnaStructureRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureAfterOwnerShell {
+        role: NativeMnaStructureRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureAfterVecDrop {
+        stage: NativeMnaStageV1,
+        role: NativeMnaStructureRoleV1,
+        prepared: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureBeforeCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureAfterCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureAfterRollback,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaBeforeNative {
         role: usize,
         requested_elements: u64,
@@ -4353,6 +4470,13 @@ mod dc1_resource_r;
 pub use group_native::{
     MNA_SOLVE_METADATA_ROLES_V2, NativeDcSolveErrorV2, NativeDcSolveInputCodeV2,
     NativeDcSolveOperandV2, NativeDcSolveReceiptV2, NativeDcSolveRoleV2, NativeDcSolveStageV2,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    MNA_STRUCTURE_METADATA_ROLES_V1, NativeMnaErrorV1, NativeMnaInputCodeV1,
+    NativeMnaInvariantCodeV1, NativeMnaOperandV1, NativeMnaPhaseV1, NativeMnaSourceDescriptorV1,
+    NativeMnaSourceReceiptV1, NativeMnaSourceV1, NativeMnaStageV1, NativeMnaStructureFamilyV1,
+    NativeMnaStructureReceiptV1, NativeMnaStructureRoleV1, NativeMnaStructureV1,
 };
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]

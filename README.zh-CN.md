@@ -32,7 +32,8 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最近完整通过 GitHub 门禁的检查点 | [`ae0dad6`](https://github.com/yuchenmax88-wq/rust-matlab/commit/ae0dad6c6ecb7d0746e8b91ea631eb84c8dd1858)：真实分项预付计费，扩展1193项通过；[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52574475372) 与 [扩展 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52574476146) Linux/Windows GNU 全通过。 |
+| 最近完整通过 GitHub 门禁的检查点 | [`e8aa527`](https://github.com/yuchenmax88-wq/rust-matlab/commit/e8aa52774c4fe7b20fe805c19efd537111751784)：原生动态标量读取，扩展1195项通过；[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52583873770) 与 [扩展 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52583874132) Linux/Windows GNU 全通过。 |
+| **原生静态 MNA 结构（N0a）** | 真实认证 R/V/I/VCCS 源与可复用结构CSC，独立于数值非零；保留零值/抵消坐标，严格区分参考地端子与真实电压支路。实际 Linux O3 独立54结构（1,888触及/1,535唯一）、资源7/7及真实十万阶对角/宽单列结构通过。未新增数值求解/秩/DAE，不宣称性能，扩展1197项零失败，远端待验。[接口及范围](docs/NV-NATIVE-MNA-STRUCTURE.md#中文说明) |
 | **原生动态标量读取（C3d1）** | 共用类型化VM执行一基动态索引、真实数组归约循环和词法函数；精确有限整数边界、实际独立单字结果、不整数组物化。独立 Linux O3 34成功/20拒绝、3会话23记录，巨大零步长逻辑视图峰值数值驻留24 B。资源6/6、扩展1195项零失败，远端平台待验，动态赋值与范围另行开发。[范围与示例](docs/NV-C3D1-NATIVE-DYNAMIC-INDEXING.md#中文说明) |
 | **原生索引赋值与写时复制（C3c2）** | 同一类型化 VM 支持 `A(2)=9`、`A(:,2)=[9;8]`、负步长范围以及多轴静态索引赋值。非空赋值只写一次新的规范逻辑目标数组；已保存的别名和视图仍指向原有所有者，合规空赋值不新建目标所有者。标量扩展，线性赋值检查元素数，多轴赋值检查确切形状。独立 Linux O3 的81/81单次用例、20条持久记录全部通过；8/8组真实资源测试及1182项扩展测试通过；C3c2 赋值仍为静态，不支持动态赋值、扩容/删除元素或直接输出非连续文件。[范围与公开复跑](docs/TYPED-CALC.md#native-indexed-assignment-and-copy-on-write-c3c2) |
 | **实验性原生 GEMM（P2）** | 同一类型化 VM 明确选择 scalar-FMA 或 x86-V3 FMA，默认普通 F64 不变；Linux 独立 V133/R12 与性能门禁通过（512/1024阶全流程1.62/1.85倍）；Windows GNU 单独实际验收，其他目标明确拒绝快速模式。[范围和离线运行](docs/NV-P2-OPT-IN-GEMM.md#中文说明) |

@@ -5,8 +5,8 @@
 use super::super::work_prepay::{WorkPrepayReceiptV1, WorkPrepayV1};
 use super::*;
 use crate::physics::{
-    JacobianEntries, LinearStampFaultKind, NativeMnaDevice, ResidualEvaluation, Stamp,
-    check_jacobian_stamp, native_mna_stamp, stamp_sum,
+    JacobianEntries, LinearStampFaultKind, NativeMnaDevice, NativeStaticDeviceKind,
+    ResidualEvaluation, Stamp, check_jacobian_stamp, native_mna_stamp, stamp_sum,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -549,14 +549,19 @@ pub(super) fn traverse<M: CompileMeter>(
         m.pay(Some(k as u64), src.tariff())?;
         let r = &src.records[5 * k..5 * k + 5];
         let kind = r[0];
-        let column = if matches!(kind, 1 | 4 | 5) {
+        let column = if NativeStaticDeviceKind::from_tag(kind)
+            .is_some_and(NativeStaticDeviceKind::has_branch)
+            || matches!(kind, 4 | 5)
+        {
             let col = next;
             next += 1;
             Some(col)
         } else {
             None
         };
-        let sense = if kind == 3 {
+        let sense = if NativeStaticDeviceKind::from_tag(kind)
+            .is_some_and(NativeStaticDeviceKind::has_sense)
+        {
             [r[3] as usize, r[4] as usize]
         } else {
             [nodes, nodes]
@@ -629,9 +634,14 @@ pub(super) fn resize_residual<M: CompileMeter>(
 fn key(t: &MnaTerm) -> (u64, u64, u64) {
     (t.col, t.row, t.ordinal)
 }
-fn sift<M: CompileMeter>(m: &mut M, a: &mut [MnaTerm], mut root: usize) -> Result<(), M::Error> {
+fn sift_paid<T, K: Ord, E>(
+    a: &mut [T],
+    mut root: usize,
+    key: impl Fn(&T) -> K + Copy,
+    pay: &mut impl FnMut(u64) -> Result<(), E>,
+) -> Result<(), E> {
     loop {
-        m.pay(Some(root as u64), 1)?;
+        pay(root as u64)?;
         let Some(left) = root
             .checked_mul(2)
             .and_then(|x| x.checked_add(1))
@@ -650,16 +660,23 @@ fn sift<M: CompileMeter>(m: &mut M, a: &mut [MnaTerm], mut root: usize) -> Resul
         root = larger;
     }
 }
-fn sort<M: CompileMeter>(m: &mut M, a: &mut [MnaTerm]) -> Result<(), M::Error> {
+pub(super) fn sort_paid<T, K: Ord, E>(
+    a: &mut [T],
+    key: impl Fn(&T) -> K + Copy,
+    mut pay: impl FnMut(u64) -> Result<(), E>,
+) -> Result<(), E> {
     for root in (0..a.len() / 2).rev() {
-        sift(m, a, root)?;
+        sift_paid(a, root, key, &mut pay)?;
     }
     for end in (1..a.len()).rev() {
-        m.pay(Some(end as u64), 1)?;
+        pay(end as u64)?;
         a.swap(0, end);
-        sift(m, &mut a[..end], 0)?;
+        sift_paid(&mut a[..end], 0, key, &mut pay)?;
     }
     Ok(())
+}
+fn sort<M: CompileMeter>(m: &mut M, a: &mut [MnaTerm]) -> Result<(), M::Error> {
+    sort_paid(a, key, |index| m.pay(Some(index), 1))
 }
 fn fold<M: CompileMeter>(m: &mut M, a: &mut Vec<MnaTerm>, tol: f64) -> Result<usize, M::Error> {
     let mut write = 0;
@@ -709,6 +726,120 @@ fn fold<M: CompileMeter>(m: &mut M, a: &mut Vec<MnaTerm>, tol: f64) -> Result<us
     a.truncate(write);
     Ok(write)
 }
+#[derive(Clone, Copy)]
+pub(super) struct StaticSourceIssue {
+    pub operand: Op,
+    pub code: Code,
+    pub field: Option<u8>,
+    pub raw_word: Option<u64>,
+    pub need: Option<u128>,
+    pub cap: Option<u128>,
+}
+impl StaticSourceIssue {
+    fn dc(self, m: &Meter<'_, '_>, idx: Option<u64>) -> ErrV {
+        m.input(
+            self.operand,
+            self.code,
+            idx,
+            self.raw_word,
+            self.need,
+            self.cap,
+        )
+    }
+}
+pub(super) fn static_shape(
+    nodes: u64,
+    records: usize,
+    parameters: usize,
+) -> Result<(), StaticSourceIssue> {
+    let shape = |operand, need, cap| StaticSourceIssue {
+        operand,
+        code: Code::Shape,
+        field: None,
+        raw_word: None,
+        need: Some(need),
+        cap: Some(cap),
+    };
+    if nodes == 0 {
+        return Err(shape(Op::Nodes, 1, 0));
+    }
+    if parameters == 0 {
+        return Err(shape(Op::Parameters, 1, 0));
+    }
+    let expected = 5 * parameters as u128;
+    if records as u128 != expected {
+        return Err(shape(Op::Topology, expected, records as u128));
+    }
+    Ok(())
+}
+pub(super) fn static_record(
+    nodes: u64,
+    r: &[u64],
+    parameter: f64,
+) -> Result<NativeStaticDeviceKind, StaticSourceIssue> {
+    let issue = |operand, code, field, word, need, cap| StaticSourceIssue {
+        operand,
+        code,
+        field,
+        raw_word: Some(word),
+        need,
+        cap,
+    };
+    let rec = |code, field, word, need, cap| issue(Op::Record, code, Some(field), word, need, cap);
+    let kind = NativeStaticDeviceKind::from_tag(r[0])
+        .ok_or_else(|| rec(Code::Kind, 0, r[0], None, None))?;
+    for field in [1u8, 2] {
+        let port = r[field as usize];
+        if port > nodes {
+            return Err(rec(
+                Code::Port,
+                field,
+                port,
+                Some(port as u128),
+                Some(nodes as u128),
+            ));
+        }
+    }
+    if r[1] == r[2] {
+        return Err(rec(Code::Port, 2, r[1], None, None));
+    }
+    if kind.has_sense() {
+        for field in [3u8, 4] {
+            let port = r[field as usize];
+            if port > nodes {
+                return Err(rec(
+                    Code::Sense,
+                    field,
+                    port,
+                    Some(port as u128),
+                    Some(nodes as u128),
+                ));
+            }
+        }
+        if r[3] == r[4] {
+            return Err(rec(Code::Sense, 4, r[3], None, None));
+        }
+    } else {
+        for field in [3u8, 4] {
+            let port = r[field as usize];
+            if port != u64::MAX {
+                return Err(rec(Code::Sense, field, port, None, None));
+            }
+        }
+    }
+    // Finite words are already enforced by authenticated F64 ingress.
+    if kind == NativeStaticDeviceKind::Resistor && parameter <= 0. {
+        return Err(issue(
+            Op::Parameters,
+            Code::NonPositiveResistance,
+            None,
+            parameter.to_bits(),
+            None,
+            None,
+        ));
+    }
+    Ok(kind)
+}
 impl JobBudgetV1 {
     pub fn compile_linear_dc_v2<'j>(
         &'j self,
@@ -737,82 +868,14 @@ impl JobBudgetV1 {
             .map_err(|e| m.bind(Op::Parameters, e))?;
         drop(s);
         m.stage = St::Validate;
-        if nodes == 0 {
-            return Err(m.input(Op::Nodes, Code::Shape, None, None, Some(1), Some(0)));
-        }
-        if par.is_empty() {
-            return Err(m.input(Op::Parameters, Code::Shape, None, None, Some(1), Some(0)));
-        }
-        let need = 5 * par.len() as u128;
-        if rec.len() as u128 != need {
-            return Err(m.input(
-                Op::Topology,
-                Code::Shape,
-                None,
-                None,
-                Some(need),
-                Some(rec.len() as u128),
-            ));
-        }
+        static_shape(nodes, rec.len(), par.len()).map_err(|issue| issue.dc(&m, None))?;
         let devices = par.len() as u64;
-        let mut vs = 0_u64;
+        let mut vs = 0u64;
         for k in 0..par.len() {
             m.pay(Some(k as u64), 16)?;
-            let r = &rec[5 * k..5 * k + 5];
-            let idx = Some(k as u64);
-            let kind = r[0];
-            if kind > 3 {
-                return Err(m.input(Op::Record, Code::Kind, idx, Some(kind), None, None));
-            }
-            for port in [r[1], r[2]] {
-                if port > nodes {
-                    return Err(m.input(
-                        Op::Record,
-                        Code::Port,
-                        idx,
-                        Some(port),
-                        Some(port as u128),
-                        Some(nodes as u128),
-                    ));
-                }
-            }
-            if r[1] == r[2] {
-                return Err(m.input(Op::Record, Code::Port, idx, Some(r[1]), None, None));
-            }
-            if kind == 3 {
-                for port in [r[3], r[4]] {
-                    if port > nodes {
-                        return Err(m.input(
-                            Op::Record,
-                            Code::Sense,
-                            idx,
-                            Some(port),
-                            Some(port as u128),
-                            Some(nodes as u128),
-                        ));
-                    }
-                }
-                if r[3] == r[4] {
-                    return Err(m.input(Op::Record, Code::Sense, idx, Some(r[3]), None, None));
-                }
-            } else {
-                for port in [r[3], r[4]] {
-                    if port != u64::MAX {
-                        return Err(m.input(Op::Record, Code::Sense, idx, Some(port), None, None));
-                    }
-                }
-            }
-            if kind == 0 && par[k] <= 0. {
-                return Err(m.input(
-                    Op::Parameters,
-                    Code::NonPositiveResistance,
-                    idx,
-                    Some(par[k].to_bits()),
-                    None,
-                    None,
-                ));
-            }
-            if kind == 1 {
+            let kind = static_record(nodes, &rec[5 * k..5 * k + 5], par[k])
+                .map_err(|issue| issue.dc(&m, Some(k as u64)))?;
+            if kind.has_branch() {
                 vs += 1;
             }
         }

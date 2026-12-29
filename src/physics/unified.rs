@@ -1534,12 +1534,13 @@ fn linear_stamp(
                 finite(dv - value, "unified voltage-source residual")?,
                 "unified voltage-source residual",
             )?;
-            if p != ground {
-                stamp_sum(jac.entry(col, p)?, 1., "unified voltage-source law")?;
-            }
-            if q != ground {
-                stamp_sum(jac.entry(col, q)?, -1., "unified voltage-source law")?;
-            }
+            terminal_contacts([p, q], ground, |terminal, sign| {
+                stamp_sum(
+                    jac.entry(col, terminal)?,
+                    sign,
+                    "unified voltage-source law",
+                )
+            })?;
         }
         Device::Current(value) => {
             // A fixed current is an affine KCL contribution. It has no
@@ -1571,22 +1572,16 @@ fn linear_stamp(
                     }
                 }
             }
-            if p != ground {
-                stamp_sum(&mut residual[p], current, "unified VCCS KCL")?;
-                for (node, sign) in [(sp, 1.), (sq, -1.)] {
-                    if node != ground {
-                        stamp_sum(jac.entry(p, node)?, sign * gain, "unified VCCS law")?;
-                    }
-                }
-            }
-            if q != ground {
-                stamp_sum(&mut residual[q], -current, "unified VCCS KCL")?;
-                for (node, sign) in [(sp, 1.), (sq, -1.)] {
-                    if node != ground {
-                        stamp_sum(jac.entry(q, node)?, -sign * gain, "unified VCCS law")?;
-                    }
-                }
-            }
+            terminal_contacts([p, q], ground, |row, s| {
+                stamp_sum(
+                    &mut residual[row],
+                    if s > 0. { current } else { -current },
+                    "unified VCCS KCL",
+                )?;
+                terminal_contacts([sp, sq], ground, |node, t| {
+                    stamp_sum(jac.entry(row, node)?, s * t * gain, "unified VCCS law")
+                })
+            })?;
         }
         Device::Capacitor { value, initial } => {
             let col = branch_current_column(slot)?;
@@ -1790,6 +1785,74 @@ fn linear_stamp(
     }
     Ok(())
 }
+fn terminal_contacts<E>(
+    terminals: [usize; 2],
+    ground: usize,
+    mut visit: impl FnMut(usize, f64) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    for (terminal, sign) in [(terminals[0], 1.), (terminals[1], -1.)] {
+        if terminal != ground {
+            visit(terminal, sign)?;
+        }
+    }
+    Ok(())
+}
+fn cross_contacts<E>(
+    rows: [usize; 2],
+    cols: [usize; 2],
+    ground: usize,
+    mut visit: impl FnMut(usize, usize, f64) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    terminal_contacts(rows, ground, |row, s| {
+        terminal_contacts(cols, ground, |col, t| visit(row, col, s * t))
+    })
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NativeStaticDeviceKind {
+    Resistor,
+    Voltage,
+    Current,
+    Vccs,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeStaticDeviceKind {
+    pub(crate) fn from_tag(tag: u64) -> Option<Self> {
+        Some(match tag {
+            0 => Self::Resistor,
+            1 => Self::Voltage,
+            2 => Self::Current,
+            3 => Self::Vccs,
+            _ => return None,
+        })
+    }
+    pub(crate) fn has_branch(self) -> bool {
+        self == Self::Voltage
+    }
+    pub(crate) fn has_sense(self) -> bool {
+        self == Self::Vccs
+    }
+    pub(crate) fn contacts<E>(
+        self,
+        terminals: [usize; 2],
+        sense: [usize; 2],
+        branch: usize,
+        ground: usize,
+        mut visit: impl FnMut(usize, usize) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
+        match self {
+            Self::Resistor => {
+                cross_contacts(terminals, terminals, ground, |row, col, _| visit(row, col))
+            }
+            Self::Current => Ok(()),
+            Self::Voltage => {
+                terminal_contacts(terminals, ground, |terminal, _| visit(terminal, branch))?;
+                terminal_contacts(terminals, ground, |terminal, _| visit(branch, terminal))
+            }
+            Self::Vccs => cross_contacts(terminals, sense, ground, |row, col, _| visit(row, col)),
+        }
+    }
+}
 #[cfg(feature = "runtime-scalable-value-experimental")]
 fn native_linear_slot(
     kind: u64,
@@ -1800,19 +1863,19 @@ fn native_linear_slot(
     initial: Option<f64>,
     column: Option<usize>,
 ) -> Result<Slot<'static>> {
-    let device = match (kind, initial) {
-        (0, None) => Device::Resistor(parameter),
-        (1, None) => Device::Voltage(parameter),
-        (2, None) => Device::Current(parameter),
-        (3, None) => Device::Vccs {
+    let device = match (NativeStaticDeviceKind::from_tag(kind), kind, initial) {
+        (Some(NativeStaticDeviceKind::Resistor), _, None) => Device::Resistor(parameter),
+        (Some(NativeStaticDeviceKind::Voltage), _, None) => Device::Voltage(parameter),
+        (Some(NativeStaticDeviceKind::Current), _, None) => Device::Current(parameter),
+        (Some(NativeStaticDeviceKind::Vccs), _, None) => Device::Vccs {
             sense,
             gain: parameter,
         },
-        (4, Some(initial)) => Device::Capacitor {
+        (None, 4, Some(initial)) => Device::Capacitor {
             value: parameter,
             initial,
         },
-        (5, Some(initial)) => Device::Inductor {
+        (None, 5, Some(initial)) => Device::Inductor {
             value: parameter,
             initial,
         },
@@ -2061,15 +2124,14 @@ fn stamp_current(
     what: &str,
 ) -> Result<()> {
     debug_assert_eq!(dim, jacobian.dimension());
-    if from != ground {
-        stamp_sum(&mut residual[from], current, what)?;
-        stamp_sum(jacobian.entry(from, col)?, 1., what)?;
-    }
-    if to != ground {
-        stamp_sum(&mut residual[to], -current, what)?;
-        stamp_sum(jacobian.entry(to, col)?, -1., what)?;
-    }
-    Ok(())
+    terminal_contacts([from, to], ground, |row, sign| {
+        stamp_sum(
+            &mut residual[row],
+            if sign > 0. { current } else { -current },
+            what,
+        )?;
+        stamp_sum(jacobian.entry(row, col)?, sign, what)
+    })
 }
 
 fn stamp_conductance(
@@ -2082,18 +2144,9 @@ fn stamp_conductance(
     what: &str,
 ) -> Result<()> {
     debug_assert_eq!(dim, jacobian.dimension());
-    for (row, s) in [(from, 1.), (to, -1.)] {
-        if row == ground {
-            continue;
-        }
-        for (col, t) in [(from, 1.), (to, -1.)] {
-            if col == ground {
-                continue;
-            }
-            stamp_sum(jacobian.entry(row, col)?, s * t * g, what)?;
-        }
-    }
-    Ok(())
+    cross_contacts([from, to], [from, to], ground, |row, col, sign| {
+        stamp_sum(jacobian.entry(row, col)?, sign * g, what)
+    })
 }
 
 fn voltage_at(state: &[f64], node: usize, ground: usize) -> f64 {
