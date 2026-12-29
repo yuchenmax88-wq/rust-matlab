@@ -54,8 +54,57 @@ representation. Checked shape, addressability and explicit resource
 admission determine numerical capacities; no old 100k-word backing ceiling.
 
 C3b adds native ordinary F64 arithmetic `+`, `-`, `.*`, `./`, scalar and matrix
-`*`, parentheses and leading-axis singleton broadcasting. See [the tested scope](NV-C3B-NATIVE-BINARY.md). C3c1 adds [static one-based indexed reads and direct logical view presentation](NV-C3C1-NATIVE-INDEXING.md). Indexed COW assignment, strings, arbitrary MATLAB scripts and toolboxes remain separate stages. Unsupported
+`*`, parentheses and leading-axis singleton broadcasting. See [the tested scope](NV-C3B-NATIVE-BINARY.md). C3c1 adds [static one-based indexed reads and direct logical view presentation](NV-C3C1-NATIVE-INDEXING.md). C3c2 adds static indexed assignment with genuine COW: the RHS is evaluated once from the old environment, nonempty assignment writes one new canonical logical target owner, and empty compatible assignment preserves the original owner. Two shared backing sources are independently pinned; no numerical patch scratch. The target shape never grows or deletes elements. Scalar rank-zero/[1,1] expands, linear RHS matches selected element count, multi-index RHS matches exact selection shape. Actual C3c2 Linux O3 acceptance: 81/81 independent fresh cases, two persistent sessions/20 records and 8/8 optimized resource groups; default 1,148 and broader union 1,182 passed, 0 failed, 25 ignored. Dynamic selectors, strings, arbitrary MATLAB scripts and toolboxes remain separate stages. Unsupported
 source explicitly refuses; it never calls an old evaluator.
+
+### Native indexed assignment and copy-on-write (C3c2)
+
+The native compiler uses the same one-based static selectors for reading and
+writing existing bindings. This source example updates one element without
+changing the original alias:
+
+```text
+A=[1,2;3,4];
+B=A;
+A(2)=9;
+```
+
+Logical matrices after execution are `A=[1,2;9,4]` and
+`B=[1,2;3,4]`. The equivalent two-axis assignment `A(:,2)=[9;8]`
+replaces the second column. A signed range such as `A(4:-2:2)=[7;6]`
+writes positions 4 and 2 in that order. RHS evaluation sees the pre-assignment
+environment; an overlapping assignment such as `A(2:3)=A(1:2)` is therefore
+value-semantic, not an in-place scatter.
+
+Nonempty assignment allocates one canonical logical target (not a copy of
+an entire larger view backing). The selected and unchanged output lanes each
+read exactly one chosen source lane and are written once, with two actual
+source pins and checked accounting. An empty compatible selection retains
+the target's exact old owner and layout, while the RHS is still evaluated.
+Scalar rank zero or [1,1] expands; a single linear selector accepts an RHS
+with equal selected element count, and multi-axis selection requires equal
+shape. The target shape cannot change. Fresh imported frozen bindings still
+require an explicit mutable local alias; a failed request does not replace
+persistent session bindings. Index expressions remain static; deletion,
+resizing, arbitrary dynamic selectors and direct strided file export are
+not implemented in this slice.
+
+Public regression command (from the checkout, after a release build):
+
+```sh
+python -I -B validation/native-index-assignment/public-smoke.py target/release/ruat
+```
+
+**中文：** 原生索引赋值复用读取的静态一基选择器。例如上面的三行执行后，
+A 为 `[1,2;9,4]`，B 仍为 `[1,2;3,4]`；列赋值
+`A(:,2)=[9;8]` 替换第二列，`A(4:-2:2)=[7;6]` 按逆序写第 4、2 个
+列主序元素。右值只在赋值前环境求值一次，即使右值与目标共享底层数组，
+`A(2:3)=A(1:2)` 也不做原地覆盖。非空赋值仅分配一份新的规范逻辑目标，
+每个目标元素仅从实际选择的源读取一次并写入一次；合规空赋值保留原所有者与布局，
+但仍执行右值。标量扩展，线性索引要求元素数相同，多轴索引要求选择形状完全相同；
+静态选择器必须合法且不修改目标形状。文件导入的冻结变量需先建立可变局部别名；
+失败请求不改变持久工作区绑定。本阶段不支持动态选择器、扩容、删除元素和直接输出
+非连续文件。Linux O3 独立81个单次用例、2个持久会话20条记录、8组实际资源测试全部通过；上方命令可独立运行公开回归。
 
 ## Explicit sparse quarantine
 
@@ -135,7 +184,7 @@ C3a 中，默认稠密 `calc`、`repl` 和工作台脚本共用同一套
 逻辑元数据、外部载荷和磁盘为零，均可由相应参数明确覆盖，不是硬件探测
 或固定数值规模上限。JSON 展示与计算容量分开，大结果可明确选择文件流式输出。
 显式 `--input FILE.nvcoo` 保留有限稀疏迁移路径，不作为稠密源码回退。
-C3b 已增加限定普通 F64 中缀算术、逐元素乘除及首轴广播，[实际范围](NV-C3B-NATIVE-BINARY.md)。C3c1 已增加[静态一基索引读取与直接逻辑视图呈现](NV-C3C1-NATIVE-INDEXING.md)；索引赋值、写时复制及完整 MATLAB 语法仍是后续原生阶段。C3a 的独立 Linux O3 验收85个单次用例、5个持久会话26记录、24项资源及入口测试、6组实际资源测试（含18个分块取消切点）以及真实200万元素流式输出均通过；该源码检查点不是正式稳定发行版。
+C3b 已增加限定普通 F64 中缀算术、逐元素乘除及首轴广播，[实际范围](NV-C3B-NATIVE-BINARY.md)。C3c1 已增加[静态一基索引读取与直接逻辑视图呈现](NV-C3C1-NATIVE-INDEXING.md)；C3c2 开发源码新增静态索引赋值与真实写时复制：右值在原环境只求值一次，非空赋值一次写入新逻辑目标所有者，合规空赋值保留原所有者；不扩大或删除目标维度，不隐式复制源或创建补丁数组。实际独立验收尚待完成；动态索引及完整 MATLAB 语法仍是后续阶段。C3a 的独立 Linux O3 验收85个单次用例、5个持久会话26记录、24项资源及入口测试、6组实际资源测试（含18个分块取消切点）以及真实200万元素流式输出均通过；该源码检查点不是正式稳定发行版。
 
 ## Historical pre-convergence acceptance evidence
 

@@ -188,6 +188,58 @@ impl NativeExecution<'_> {
             }
         }
     }
+    pub(in crate::runtime_foundation) fn index_assign(
+        &mut self,
+        value: &Value,
+        rhs: &Value,
+        plan: &crate::value_foundation::views::NativeAssignmentPlan,
+        expected: native_layout::NativeLayout,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        let result = (|| {
+            let a = native_layout::actual(value, s).map_err(|f| from_failure(f, "execute"))?;
+            let b = native_layout::actual(rhs, s).map_err(|f| from_failure(f, "execute"))?;
+            let derived = native_layout::assignment_layout(a.layout, b.layout, plan, s)
+                .map_err(|f| from_failure(f, "execute"))?;
+            if derived != expected {
+                return Err(diag("R_NATIVE_RESOURCE", "execute", k));
+            }
+            if plan.empty {
+                // Value clone retains the actual existing owner/descriptor. No numerical pin.
+                return Ok(value.clone());
+            }
+            let a = NativeArrayHandleV1::from_value(value)
+                .map_err(|_| diag("R_NATIVE_RESOURCE", "execute", k))?;
+            let b = NativeArrayHandleV1::from_value(rhs)
+                .map_err(|_| diag("R_NATIVE_RESOURCE", "execute", k))?;
+            let out = a
+                .assign_index(&b, plan, expected.layout.shape, self.job, self.cancel)
+                .map_err(|e| match e {
+                    NativeDenseErrorV1::Ledger(e)
+                    | NativeDenseErrorV1::Arithmetic(F64ErrorV1::Ledger(e)) => {
+                        ledger(e, "execute", k)
+                    }
+                    _ => diag("R_NATIVE_RESOURCE", "execute", k),
+                })?;
+            if out.shares_dense_backing(value) || out.shares_dense_backing(rhs) {
+                return Err(diag("R_NATIVE_RESOURCE", "execute", k));
+            }
+            Ok(out)
+        })();
+        result.map_err(|mut d| {
+            d.start = s.start;
+            d.end = s.end;
+            d.kernels_started = k;
+            let f = Failure {
+                kind: d.code,
+                span: s,
+                kernels_started: k,
+            };
+            self.failure = Some(d);
+            f
+        })
+    }
     pub(in crate::runtime_foundation) fn index(
         &mut self,
         value: &Value,
@@ -896,6 +948,23 @@ pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<Nat
             Op::Input(_) => continue,
             Op::NativeLiteral { .. } => (n, 3 * n),
             Op::NativeFill { .. } => (n, n),
+            Op::NativeIndexAssign {
+                source,
+                rhs,
+                plan: ref assign,
+            } => {
+                if assign.empty {
+                    continue;
+                }
+                q.two_sources = true;
+                (
+                    n,
+                    n * crate::value_foundation::views::index_assign_lane_work(
+                        plan.inst[source].desc.shape,
+                        plan.inst[rhs].desc.shape,
+                    ),
+                )
+            }
             Op::NativeIndex { source, view, .. } => {
                 if view {
                     q.view_calls += 1;
@@ -1069,6 +1138,23 @@ fn native_logical_present_static_role() {
         native_program::NATIVE_PROGRAM_PRESENT_CALLER_ROLE
             + NATIVE_LOGICAL_PRESENT_EXTRA_ROLE
             + std::mem::size_of::<public_api::BoundedJson>(),
+        NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3
+    );
+}
+
+const _: () = assert!(
+    native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE
+        + host::native_array_v1::NATIVE_INDEX_ASSIGN_HOST_ROLE
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
+);
+#[cfg(test)]
+#[test]
+fn native_index_assign_static_role() {
+    eprintln!(
+        "native_index_assign_role={} fresh_total={} shell={}",
+        host::native_array_v1::NATIVE_INDEX_ASSIGN_HOST_ROLE,
+        native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE
+            + host::native_array_v1::NATIVE_INDEX_ASSIGN_HOST_ROLE,
         NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3
     );
 }

@@ -858,6 +858,10 @@ const _: () = assert!(
     SESSION_PROGRAM_ROLE + host::native_array_v1::NATIVE_INDEX_HOST_ROLE
         <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );
+const _: () = assert!(
+    SESSION_PROGRAM_ROLE + host::native_array_v1::NATIVE_INDEX_ASSIGN_HOST_ROLE
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
+);
 const SESSION_EXPORT_CALLER_ROLE: usize = std::mem::size_of::<NativeReplSession>()
     + std::mem::size_of::<ResourceContextSnapshotV1>()
     + std::mem::size_of::<LineReceipt>()

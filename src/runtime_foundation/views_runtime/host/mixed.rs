@@ -395,7 +395,7 @@ enum Provider<'a> {
     };
     match &e.kind {
         ExprKind::Name(_) => Ok(0),
-        ExprKind::Number(_) | ExprKind::Literal { .. } | ExprKind::Infix(..) | ExprKind::Group(..) => Err(reject(profile)),
+        ExprKind::Number(_) | ExprKind::Literal { .. } | ExprKind::Infix(..) | ExprKind::Group(..) | ExprKind::IndexedAssign{..} => Err(reject(profile)),
         ExprKind::Apply(n, args) if names.contains(n) => {
             need(matches!(args.as_slice(), [Arg::All(_), _]), profile)?;
             Ok(1)

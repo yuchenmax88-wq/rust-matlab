@@ -168,6 +168,11 @@ pub(super) fn infer(
             }
             from_shape(*shape, s)?
         }
+        Op::NativeIndexAssign { source, rhs, plan } => {
+            let a = get(*source)?;
+            let b = get(*rhs)?;
+            assignment_layout(a, b, plan, s)?
+        }
         Op::NativeIndex { source, plan, view } => {
             let a = get(*source)?;
             let (derived, is_view) = index_layout(a, plan, s)?;
@@ -525,9 +530,7 @@ fn selector(c: &Compiler, a: &Arg, n: u64) -> R<NativeIndexAxis> {
         step: 1,
     })
 }
-pub(super) fn index(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<usize> {
-    let source = c.env[name];
-    let old = c.plan.inst[source].native_layout.expect("verified");
+fn normalize_index(c: &Compiler, old: NativeLayout, args: Vec<Arg>, s: Span) -> R<NativeIndexPlan> {
     let rank = args.len();
     if rank == 0 || rank > 8 || (rank != 1 && rank != old.layout.shape.axes().len()) {
         return Err(err("R_NATIVE_INDEX_ARITY", s));
@@ -541,13 +544,69 @@ pub(super) fn index(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<
         };
         axes[i] = selector(c, a, n)?;
     }
-    let plan = Box::new(NativeIndexPlan {
+    Ok(NativeIndexPlan {
         linear: rank == 1,
         rank: rank as u8,
         axes,
-    });
+    })
+}
+pub(super) fn index(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<usize> {
+    let source = c.env[name];
+    let old = c.plan.inst[source].native_layout.expect("verified");
+    let plan = Box::new(normalize_index(c, old, args, s)?);
     let (_, view) = index_layout(old, &plan, s)?;
     c.emit(Op::NativeIndex { source, plan, view }, s)
+}
+use crate::value_foundation::views::NativeAssignmentPlan;
+pub(super) fn assignment_layout(
+    a: NativeLayout,
+    b: NativeLayout,
+    plan: &NativeAssignmentPlan,
+    s: Span,
+) -> R<NativeLayout> {
+    a.layout
+        .validate(a.backing_len)
+        .map_err(|e| map_layout(e, s))?;
+    b.layout
+        .validate(b.backing_len)
+        .map_err(|e| map_layout(e, s))?;
+    let matching = plan
+        .selector
+        .assignment_mapping(a.layout.shape, b.layout.shape, POLICY)
+        .map_err(|e| map_layout(e, s))?;
+    if matching != Some((plan.mapping, plan.empty)) {
+        return Err(err("R_IR_TYPE", s));
+    }
+    if plan.empty {
+        Ok(a)
+    } else {
+        from_shape(a.layout.shape, s)
+    }
+}
+pub(super) fn index_assign(
+    c: &mut Compiler,
+    name: &str,
+    target_span: Span,
+    lhs: Span,
+    args: Vec<Arg>,
+    rhs: Expr,
+) -> R<usize> {
+    let source = *c.env.get(name).ok_or(err("R_UNKNOWN_NAME", target_span))?;
+    let a = c.plan.inst[source].native_layout.expect("verified");
+    let selector = normalize_index(c, a, args, lhs)?;
+    let rhs_span = rhs.span;
+    let rhs = c.lower(rhs)?;
+    let b = c.plan.inst[rhs].native_layout.expect("verified");
+    let (mapping, empty) = selector
+        .assignment_mapping(a.layout.shape, b.layout.shape, POLICY)
+        .map_err(|e| map_layout(e, lhs))?
+        .ok_or(err("R_NATIVE_ASSIGN_SHAPE", rhs_span))?;
+    let plan = Box::new(NativeAssignmentPlan {
+        selector,
+        mapping,
+        empty,
+    });
+    c.emit(Op::NativeIndexAssign { source, rhs, plan }, lhs)
 }
 pub(super) fn seal_index(r: &mut SealRecord, p: &NativeIndexPlan) {
     r.tag(u8::from(p.linear));

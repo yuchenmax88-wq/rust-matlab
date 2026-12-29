@@ -144,6 +144,10 @@ fn compare_op(
         Op::NativeIndex { source, plan, view } => {
             operands!(Op::NativeIndex{source:a,plan:b,view:v}=>source==a&&plan==b&&view==v)
         }
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::NativeIndexAssign { source, rhs, plan } => {
+            operands!(Op::NativeIndexAssign{source:a,rhs:b,plan:p}=>source==a&&rhs==b&&plan==p)
+        }
         Op::CowSet(i, edit) => {
             operands!(Op::CowSet(j,other) => i==j && edit.row==other.row && edit.col==other.col && edit.bits==other.bits)
         }

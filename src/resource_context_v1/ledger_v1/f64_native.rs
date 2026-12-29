@@ -208,7 +208,8 @@ impl Drop for PinnedF64V1<'_> {
 
 use crate::value_foundation::Policy;
 use crate::value_foundation::views::{
-    NativeBinaryF64, NativeIndexAxis, NativeIndexPlan, StridedLayout, binary_broadcast_shape,
+    NativeAssignmentPlan, NativeBinaryF64, NativeIndexAxis, NativeIndexPlan, StridedLayout,
+    binary_broadcast_shape, index_assign_lane_work,
 };
 const BINARY_POLICY: Policy = Policy {
     max_axis: u64::MAX,
@@ -218,6 +219,96 @@ const BINARY_POLICY: Policy = Policy {
     max_payload: u64::MAX,
     max_validation: u64::MAX,
 };
+struct IndexAssign<'a> {
+    old: &'a [f64],
+    rhs: &'a [f64],
+    a: StridedLayout,
+    b: StridedLayout,
+    plan: &'a NativeAssignmentPlan,
+}
+impl NativeInitializer for IndexAssign<'_> {
+    type Element = f64;
+    type Failure = F64ErrorV1;
+    fn ledger(e: E) -> F64ErrorV1 {
+        F64ErrorV1::Ledger(e)
+    }
+    fn initialize(
+        self,
+        job: &JobBudgetV1,
+        dest: &mut Vec<f64>,
+        n: u64,
+        _actual: u64,
+        cancel: &AtomicBool,
+    ) -> Result<(), F64ErrorV1> {
+        let lane_work = index_assign_lane_work(self.a.shape, self.b.shape);
+        let old_index = binary_index(self.a, self.old.len() as u64);
+        let rhs_index = binary_index(self.b, self.rhs.len() as u64);
+        let mut offset = 0;
+        while offset < n {
+            let elements = (n - offset).min(256);
+            let work = lane_work * elements as u128;
+            #[cfg(test)]
+            checkpoint(TestPoint::F64BeforeChunk {
+                kind: F64ChunkKind::IndexAssign,
+                output_offset: offset,
+                elements,
+                source_offset: None,
+                work,
+            });
+            job.debit_work(work, cancel).map_err(Self::ledger)?;
+            #[cfg(test)]
+            checkpoint(TestPoint::F64BeforeData {
+                kind: F64ChunkKind::IndexAssign,
+                output_offset: offset,
+                elements,
+                source_offset: None,
+                work,
+            });
+            for index in offset..offset + elements {
+                let (source, operand, logical, physical) = if let Some(i) = self
+                    .plan
+                    .rhs_index(self.a.shape, index)
+                    .map_err(|_| Self::ledger(invariant()))?
+                {
+                    (self.rhs, 1u8, i, rhs_index(i).map_err(Self::ledger)?)
+                } else {
+                    (
+                        self.old,
+                        0u8,
+                        index,
+                        old_index(index).map_err(Self::ledger)?,
+                    )
+                };
+                let word = source
+                    .get(physical as usize)
+                    .ok_or_else(|| Self::ledger(invariant()))?;
+                #[cfg(test)]
+                checkpoint(TestPoint::IndexAssignActualRead {
+                    operand,
+                    logical: index,
+                    source_logical: logical,
+                    physical,
+                });
+                #[cfg(not(test))]
+                let _ = (operand, logical);
+                let value = *word;
+                #[cfg(test)]
+                checkpoint(TestPoint::ActualF64Push { index });
+                dest.push(value);
+            }
+            #[cfg(test)]
+            checkpoint(TestPoint::F64AfterChunk {
+                kind: F64ChunkKind::IndexAssign,
+                output_offset: offset,
+                elements,
+                source_offset: None,
+                work,
+            });
+            offset += elements;
+        }
+        Ok(())
+    }
+}
 struct IndexGather<'a> {
     source: &'a [f64],
     layout: StridedLayout,
@@ -833,6 +924,49 @@ impl JobBudgetV1 {
             cancel,
         )
     }
+    /// The empty assignment is verified in the shared host and never opens
+    /// numerical pins or this allocator. Here both nonempty operands must
+    /// bind to this actual job and have valid checked backing layouts.
+    pub(crate) fn assign_indexed_f64<'j>(
+        &'j self,
+        old: &PinnedF64V1<'_>,
+        a: StridedLayout,
+        rhs: &PinnedF64V1<'_>,
+        b: StridedLayout,
+        plan: &NativeAssignmentPlan,
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedF64V1<'j>, F64AllocationReceiptV1), F64ErrorV1> {
+        let resource = || F64ErrorV1::Ledger(invariant());
+        let matching = plan
+            .selector
+            .assignment_mapping(a.shape, b.shape, BINARY_POLICY)
+            .map_err(|_| resource())?;
+        if plan.empty || matching != Some((plan.mapping, false)) {
+            return Err(resource());
+        }
+        let n = a.shape.logical();
+        let wide = requested_bytes(n);
+        let mut s = self.f64_admission(wide, cancel)?;
+        let old = self.f64_source(&mut s, old, wide)?;
+        let rhs = self.f64_source(&mut s, rhs, wide)?;
+        a.validate(old.len() as u64).map_err(|_| resource())?;
+        b.validate(rhs.len() as u64).map_err(|_| resource())?;
+        let bytes = represent_bytes(wide).map_err(|e| ledger_error(e, wide, None))?;
+        drop(s);
+        self.allocate_f64_inner(
+            n,
+            bytes,
+            index_assign_lane_work(a.shape, b.shape) * n as u128,
+            IndexAssign {
+                old,
+                rhs,
+                a,
+                b,
+                plan,
+            },
+            cancel,
+        )
+    }
     pub(crate) fn gather_index_f64<'j>(
         &'j self,
         source: &PinnedF64V1<'_>,
@@ -997,6 +1131,13 @@ pub(crate) const F64_INDEX_ROLE_BYTES_V1: usize = F64_NATIVE_ROLE_BYTES_V1
     + size_of::<StridedLayout>()
     + size_of::<&NativeIndexPlan>();
 const _: () = assert!(F64_INDEX_ROLE_BYTES_V1 <= SHELL_BYTES as usize);
+pub(crate) const F64_INDEX_ASSIGN_ROLE_BYTES_V1: usize = F64_NATIVE_ROLE_BYTES_V1
+    - 2 * size_of::<F64Strategy<'static>>()
+    + 2 * size_of::<IndexAssign<'static>>()
+    + 4 * size_of::<StridedLayout>()
+    + size_of::<PinnedF64V1<'static>>()
+    + size_of::<[u64; 4]>();
+const _: () = assert!(F64_INDEX_ASSIGN_ROLE_BYTES_V1 <= SHELL_BYTES as usize);
 
 // The exporter only acquires an existing immutable pin, a disk-reservation
 // lease, and cumulative transfer debits. Those methods never reserve/return a

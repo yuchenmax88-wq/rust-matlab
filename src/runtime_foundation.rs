@@ -232,6 +232,14 @@ enum ExprKind {
     Infix(Box<Expr>, Vec<(InfixOp, Span, Expr)>),
     #[cfg_attr(not(feature = "runtime-scalable-value-experimental"), allow(dead_code))]
     Group(Box<Expr>),
+    #[cfg_attr(not(feature = "runtime-scalable-value-experimental"), allow(dead_code))]
+    IndexedAssign {
+        target: String,
+        target_span: Span,
+        lhs: Span,
+        args: Vec<Arg>,
+        rhs: Box<Expr>,
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InfixOp {
@@ -301,11 +309,53 @@ impl Parser {
         self.eat(k)
             .ok_or(err("R_PARSE", self.peek().map_or(ROOT, |t| t.span)))
     }
+    fn arguments(&mut self, depth: usize, at: Span) -> R<(Vec<Arg>, usize)> {
+        let mut args = Vec::new();
+        loop {
+            #[cfg(feature = "runtime-mixed-array-experimental")]
+            let limit = if self.array_args { 9 } else { 4 };
+            #[cfg(not(feature = "runtime-mixed-array-experimental"))]
+            let limit = 4;
+            if args.len() >= limit {
+                return Err(err("R_ARG_LIMIT", at));
+            }
+            args.push(self.argument(depth)?);
+            if self.eat(&Tok::Comma).is_none() {
+                break;
+            }
+        }
+        let end = self.expect(&Tok::RP)?.span.end;
+        Ok((args, end))
+    }
     fn assignment(&mut self) -> R<(Stmt, Span)> {
         let id = self.next()?;
         let Tok::Name(name) = id.kind else {
             return Err(err("R_EXPECT_ASSIGNMENT", id.span));
         };
+        if self.native_infix && self.eat(&Tok::LP).is_some() {
+            let (args, end) = self.arguments(0, id.span)?;
+            let lhs = Span {
+                start: id.span.start,
+                end,
+            };
+            self.expect(&Tok::Eq)?;
+            let rhs = self.expr(0)?;
+            let span = Span {
+                start: id.span.start,
+                end: rhs.span.end,
+            };
+            let expr = Expr {
+                kind: ExprKind::IndexedAssign {
+                    target: name.clone(),
+                    target_span: id.span,
+                    lhs,
+                    args,
+                    rhs: Box::new(rhs),
+                },
+                span,
+            };
+            return Ok((Stmt { name, expr }, id.span));
+        }
         self.expect(&Tok::Eq)?;
         let expr = self.expr(0)?;
         Ok((Stmt { name, expr }, id.span))
@@ -439,17 +489,7 @@ impl Parser {
                         span: t.span,
                     });
                 }
-                let mut args = Vec::new();
-                loop { #[cfg(feature="runtime-mixed-array-experimental")] if args.len() >= if self.array_args{9}else{4} {return Err(err("R_ARG_LIMIT", t.span));} #[cfg(not(feature="runtime-mixed-array-experimental"))]
-                    if args.len() >= 4 {
-                        return Err(err("R_ARG_LIMIT", t.span));
-                    }
-                    args.push(self.argument(depth)?);
-                    if self.eat(&Tok::Comma).is_none() {
-                        break;
-                    }
-                }
-                let end = self.expect(&Tok::RP)?.span.end;
+                let (args,end)=self.arguments(depth,t.span)?;
                 Ok(Expr {
                     kind: ExprKind::Apply(name, args),
                     span: Span {
@@ -716,6 +756,8 @@ impl CowEdit {
     NativeBinary{left:usize,right:usize,kind:crate::value_foundation::views::NativeBinaryF64},
     #[cfg(feature="runtime-scalable-value-experimental")]
     NativeIndex{source:usize,plan:Box<crate::value_foundation::views::NativeIndexPlan>,view:bool},
+    #[cfg(feature="runtime-scalable-value-experimental")]
+    NativeIndexAssign{source:usize,rhs:usize,plan:Box<crate::value_foundation::views::NativeAssignmentPlan>},
     CowSet(usize, CowEdit),
     NativeCoo(usize),
     NativeSpmv(usize, usize),
@@ -904,7 +946,7 @@ fn gemm_quote(a: Desc, b: Desc, p: Policy, s: Span) -> R<(Desc, ordinary::Ordina
 ) -> R<(Desc, Cost)> {
     let (d, scratch, work, output) = match op { #[cfg(feature="runtime-mixed-array-experimental")] Op::ArrayTransform{source,transform}=>return array_static::infer_array(*source,transform,prior,p,s),
         #[cfg(feature="runtime-scalable-value-experimental")]
-        Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}=>return Err(err("R_PLAN_PROFILE",s)),
+        Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}=>return Err(err("R_PLAN_PROFILE",s)),
         #[cfg(feature="runtime-scalable-value-experimental")]
         Op::ScaleF64(source,bits) => {
             let d=reg(prior,*source,s)?.desc;
@@ -1243,6 +1285,8 @@ fn seal_step(state: &mut [u8; 32], tag: u8, index: u64, r: SealRecord) {
             Op::NativeBinary{left,right,kind}=>{r.tag(45);r.uint(*left as u64);r.uint(*right as u64);r.tag(*kind as u8);}
             #[cfg(feature="runtime-scalable-value-experimental")]
             Op::NativeIndex{source,plan,view}=>{r.tag(46);r.uint(*source as u64);r.tag(u8::from(*view));native_layout::seal_index(&mut r,plan);}
+            #[cfg(feature="runtime-scalable-value-experimental")]
+            Op::NativeIndexAssign{source,rhs,plan}=>{r.tag(47);r.uint(*source as u64);r.uint(*rhs as u64);native_layout::seal_index(&mut r,&plan.selector);r.tag(plan.mapping as u8);r.tag(u8::from(plan.empty));}
             Op::NativeCoo(i) => {
                 r.tag(10);
                 r.uint(*i as u64);
@@ -1372,6 +1416,7 @@ impl Compiler {
                 }
                 ExprKind::Apply(name,args) if name=="gemm_f64"&&args.len()==2=>{let mut args=args.into_iter();let Arg::Expr(left)=args.next().unwrap()else{return Err(err("R_PLAN_PROFILE",s));};let Arg::Expr(right)=args.next().unwrap()else{return Err(err("R_PLAN_PROFILE",s));};let left=self.lower(left)?;let right=self.lower(right)?;return self.emit(Op::GemmF64{left,right,profile:GemmProfile::OrdinaryF64V1},s);}
                 ExprKind::Apply(name,args)=>return native_layout::lower(self,&name,args,s),
+                ExprKind::IndexedAssign{target,target_span,lhs,args,rhs}=>return native_layout::index_assign(self,&target,target_span,lhs,args,*rhs),
                 ExprKind::Group(e)=>return self.lower(*e),
                 ExprKind::Infix(first,tail)=>{
                     let mut left=self.lower(*first)?;
@@ -1386,7 +1431,7 @@ impl Compiler {
             return Err(err("R_A02_SCOPE", s));
         }
         match e.kind {
-            ExprKind::Infix(..)|ExprKind::Group(..)=>Err(err("R_PLAN_PROFILE",s)),
+            ExprKind::Infix(..)|ExprKind::Group(..)|ExprKind::IndexedAssign{..}=>Err(err("R_PLAN_PROFILE",s)),
             ExprKind::Name(name) => self.env.get(&name).copied().ok_or(err("R_UNKNOWN_NAME", s)),
             ExprKind::Number(v) => {
                 let shape = Shape::new(&[1, 1], self.p).map_err(|_| err("R_SHAPE", s))?;
@@ -1745,7 +1790,11 @@ fn compile_owned_ast_signature(
             })
             && c.plan.inputs.iter().any(|(name, _)| name == &stmt.name)
         {
-            return Err(err("R_PLAN_PROFILE", stmt.expr.span));
+            let at = match &stmt.expr.kind {
+                ExprKind::IndexedAssign { target_span, .. } => *target_span,
+                _ => stmt.expr.span,
+            };
+            return Err(err("R_PLAN_PROFILE", at));
         }
         if version == 6
             && (matches!(stmt.name.as_str(), "T" | "X") || c.env.contains_key(&stmt.name))
@@ -1800,7 +1849,7 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     #[cfg(feature="runtime-scalable-value-experimental")]
     if version==10{
         let sig=plan.native_signature.as_ref().ok_or(err("R_PLAN_PROFILE",ROOT))?;
-        if plan.binds.is_empty() || sig.specs.len()!=plan.inputs.len() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|d.kind!=Kind::DenseF64) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || sig.binding==native_layout::NativeBindingPolicy::FreshInputsFrozen && plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n)) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..}|Op::ArrayTransform{..}|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..})}) {return Err(err("R_PLAN_PROFILE",ROOT));}
+        if plan.binds.is_empty() || sig.specs.len()!=plan.inputs.len() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|d.kind!=Kind::DenseF64) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || sig.binding==native_layout::NativeBindingPolicy::FreshInputsFrozen && plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n)) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..}|Op::ArrayTransform{..}|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..})}) {return Err(err("R_PLAN_PROFILE",ROOT));}
         if actual!=plan.inputs || sig.specs.iter().zip(&plan.inputs).any(|(a,(_,b))|a.desc!=*b){return Err(err("R_INPUT_SIGNATURE",ROOT));}
         for (i,ins) in plan.inst.iter().enumerate(){
             let (d,layout)=native_layout::infer(&ins.op,&plan.inst[..i],sig,ins.span)?;
@@ -1812,7 +1861,7 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     #[cfg(feature="runtime-scalable-value-experimental")]
     if plan.native_signature.is_some() || plan.inst.iter().any(|i|i.native_layout.is_some()){return Err(err("R_PLAN_PROFILE",ROOT));}
     if !(cfg!(feature = "runtime-mixed-csc-experimental") && version == 8 || cfg!(feature="runtime-mixed-array-experimental")&&version==9) && plan.inst.iter().any(|i| match &i.op {
-        #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}=>version!=10,
+        #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}=>version!=10,
         Op::NativeCoo(..) | Op::NativeSpmv(..) => version != 6,
         Op::CowSet(..) => !matches!(version, 5 | 7),
         Op::GemmF64 { .. } => !matches!(version, 4 | 5 | 7 | 10),
@@ -2034,6 +2083,8 @@ struct Receipt {
                     Op::NativeBinary{left,right,kind}=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.binary(&regs[*left],&regs[*right],*kind,ins.desc.shape,s,receipt.kernels)?,
                     #[cfg(feature="runtime-scalable-value-experimental")]
                     Op::NativeIndex{source,plan,view}=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.index(&regs[*source],plan,*view,ins.native_layout.expect("verified"),s,receipt.kernels)?,
+                    #[cfg(feature="runtime-scalable-value-experimental")]
+                    Op::NativeIndexAssign{source,rhs,plan}=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.index_assign(&regs[*source],&regs[*rhs],plan,ins.native_layout.expect("verified"),s,receipt.kernels)?,
                     Op::Literal(_) => unreachable!(),
                     Op::Flatten(i) => {
                         if let Some(v) = view.as_deref_mut() {

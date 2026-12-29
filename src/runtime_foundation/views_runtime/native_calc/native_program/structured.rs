@@ -379,6 +379,10 @@ fn nested_call(e: &Expr) -> Option<Span> {
     }
     match &e.kind {
         ExprKind::Group(inner) => nested_call(inner),
+        ExprKind::IndexedAssign { args, rhs, .. } => args
+            .iter()
+            .find_map(nested_call_arg)
+            .or_else(|| nested_call(rhs)),
         ExprKind::Infix(first, tail) => {
             nested_call(first).or_else(|| tail.iter().find_map(|(_, _, e)| nested_call(e)))
         }
@@ -797,7 +801,10 @@ impl CompileTree {
                         }
                         writes.insert(stmt.name.clone());
                         self.last = Some(stmt.name.clone());
-                        origins.push(stmt.expr.span);
+                        origins.push(match &stmt.expr.kind {
+                            ExprKind::IndexedAssign { lhs, .. } => *lhs,
+                            _ => stmt.expr.span,
+                        });
                         syntax.push(stmt);
                     }
                     let inputs = env
@@ -844,13 +851,17 @@ impl CompileTree {
                         );
                     }
                     self.array |= plan.inst.iter().any(|i| {
-                        matches!(i.op, Op::ArrayTransform { .. } | Op::NativeIndex { .. })
-                            || matches!(
-                                i.op,
-                                Op::NativeLiteral { .. }
-                                    | Op::NativeFill { .. }
-                                    | Op::NativeBinary { .. }
-                            ) && i.desc.shape.axes().len() != 2
+                        matches!(
+                            i.op,
+                            Op::ArrayTransform { .. }
+                                | Op::NativeIndex { .. }
+                                | Op::NativeIndexAssign { .. }
+                        ) || matches!(
+                            i.op,
+                            Op::NativeLiteral { .. }
+                                | Op::NativeFill { .. }
+                                | Op::NativeBinary { .. }
+                        ) && i.desc.shape.axes().len() != 2
                     });
                     let ops = if possible {
                         quote_native_plan_ops(&plan)?
@@ -1277,6 +1288,9 @@ impl OwnerAnalysis {
                     for ins in &plan.inst {
                         let c = match ins.op {
                             Op::Input(i) => env[&plan.inputs[i].0].clone(),
+                            Op::NativeIndexAssign {
+                                source, ref plan, ..
+                            } if plan.empty => regs[source].clone(),
                             Op::NativeIndex {
                                 source, view: true, ..
                             } => regs[source].clone(),
@@ -1464,11 +1478,15 @@ impl StructuredProgram {
             }
             let last = plan.binds.last().expect("nonempty").0.clone();
             let array = plan.inst.iter().any(|i| {
-                matches!(i.op, Op::ArrayTransform { .. } | Op::NativeIndex { .. })
-                    || matches!(
-                        i.op,
-                        Op::NativeLiteral { .. } | Op::NativeFill { .. } | Op::NativeBinary { .. }
-                    ) && i.desc.shape.axes().len() != 2
+                matches!(
+                    i.op,
+                    Op::ArrayTransform { .. }
+                        | Op::NativeIndex { .. }
+                        | Op::NativeIndexAssign { .. }
+                ) || matches!(
+                    i.op,
+                    Op::NativeLiteral { .. } | Op::NativeFill { .. } | Op::NativeBinary { .. }
+                ) && i.desc.shape.axes().len() != 2
             });
             let ops = quote_native_plan_ops(&plan)?;
             let (work, kernels, gemm) = (
@@ -2650,6 +2668,9 @@ fn retained_block(b: &TypedBlock) -> u128 {
                         .iter()
                         .map(|i| match &i.op {
                             Op::NativeLiteral { words, .. } => words.capacity() as u128 * 8,
+                            Op::NativeIndexAssign { .. } => std::mem::size_of::<
+                                crate::value_foundation::views::NativeAssignmentPlan,
+                            >() as u128,
                             Op::NativeIndex { .. } => std::mem::size_of::<
                                 crate::value_foundation::views::NativeIndexPlan,
                             >() as u128,

@@ -267,6 +267,32 @@ impl NativeArrayHandleV1 {
             pin,
         })
     }
+    pub(in crate::runtime_foundation) fn assign_index(
+        &self,
+        other: &Self,
+        plan: &crate::value_foundation::views::NativeAssignmentPlan,
+        expected: Shape,
+        job: &JobBudgetV1,
+        cancel: &AtomicBool,
+    ) -> Result<Value, super::native_dense_v1::NativeDenseErrorV1> {
+        use super::native_dense_v1::NativeDenseErrorV1 as E;
+        let matching = plan
+            .selector
+            .assignment_mapping(self.layout.shape, other.layout.shape, UNBOUNDED)
+            .map_err(|_| E::Invariant)?;
+        if expected != self.layout.shape || plan.empty || matching != Some((plan.mapping, false)) {
+            return Err(E::Invariant);
+        }
+        let a = job.pin_f64(self.owner(), cancel).map_err(E::Ledger)?;
+        let b = job.pin_f64(other.owner(), cancel).map_err(E::Ledger)?;
+        let (out, _) = job
+            .assign_indexed_f64(&a, self.layout, &b, other.layout, plan, cancel)
+            .map_err(E::Arithmetic)?;
+        Ok(Value::dense(Dense::from_proven_tracked_f64(
+            expected,
+            out.share(),
+        )))
+    }
     pub(in crate::runtime_foundation) fn gather_index(
         &self,
         plan: &crate::value_foundation::views::NativeIndexPlan,
@@ -414,3 +440,9 @@ pub(in crate::runtime_foundation) const NATIVE_LOGICAL_PRESENT_HOST_ROLE: usize 
         + size_of::<PinnedNativeArrayV1<'static>>()
         + size_of::<StridedLayout>()
         + size_of::<[u64; 8]>();
+
+pub(in crate::runtime_foundation) const NATIVE_INDEX_ASSIGN_HOST_ROLE: usize =
+    crate::resource_context_v1::ledger_v1::F64_INDEX_ASSIGN_ROLE_BYTES_V1
+        + 2 * size_of::<NativeArrayHandleV1>()
+        + 2 * size_of::<StridedLayout>()
+        + size_of::<Shape>();

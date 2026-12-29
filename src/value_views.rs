@@ -1149,6 +1149,106 @@ pub(crate) fn binary_broadcast_shape(a: Shape, b: Shape, p: Policy) -> VResult<S
     Ok(Shape::new(&axes[..rank], p)?)
 }
 
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NativeAssignMapping {
+    Scalar,
+    Linear,
+    Multi,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NativeAssignmentPlan {
+    pub(crate) selector: NativeIndexPlan,
+    pub(crate) mapping: NativeAssignMapping,
+    pub(crate) empty: bool,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeIndexAxis {
+    // Inverse of checked static range. No repeated visits, no source read.
+    fn position(self, at: u64) -> Option<u64> {
+        if self.len == 0 || self.step == 0 {
+            return None;
+        }
+        let delta = i128::from(at) - i128::from(self.start);
+        let step = i128::from(self.step);
+        if delta % step != 0 {
+            return None;
+        }
+        let i = u64::try_from(delta / step).ok()?;
+        (i < self.len).then_some(i)
+    }
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeIndexPlan {
+    pub(crate) fn assignment_mapping(
+        &self,
+        target: Shape,
+        rhs: Shape,
+        p: Policy,
+    ) -> VResult<Option<(NativeAssignMapping, bool)>> {
+        let selected = self.shape(target, p)?;
+        let mapping = if rhs.axes().is_empty() || rhs.axes() == [1, 1] {
+            NativeAssignMapping::Scalar
+        } else if self.linear && rhs.logical() == selected.logical() {
+            NativeAssignMapping::Linear
+        } else if !self.linear && rhs == selected {
+            NativeAssignMapping::Multi
+        } else {
+            return Ok(None);
+        };
+        Ok(Some((mapping, selected.logical() == 0)))
+    }
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeAssignmentPlan {
+    // Return the selected RHS logical lane, or None for the old target's lane.
+    // The static normalized plan and actual shapes were checked before entry.
+    pub(crate) fn rhs_index(&self, target: Shape, logical: u64) -> VResult<Option<u64>> {
+        if logical >= target.logical() {
+            return Err(ViewReject::Slice);
+        }
+        if self.empty {
+            return Ok(None);
+        }
+        let selected = if self.selector.linear {
+            let Some(i) = self.selector.axes[0].position(logical) else {
+                return Ok(None);
+            };
+            i
+        } else {
+            let mut index = logical;
+            let mut selected = 0u64;
+            let mut stride = 1u64;
+            for (axis, &dim) in target.axes().iter().enumerate() {
+                if dim == 0 {
+                    return Err(ViewReject::Slice);
+                }
+                let coord = index % dim;
+                index /= dim;
+                let sel = self.selector.axes[axis];
+                let Some(i) = sel.position(coord) else {
+                    return Ok(None);
+                };
+                selected = selected
+                    .checked_add(i.checked_mul(stride).ok_or(ViewReject::Overflow)?)
+                    .ok_or(ViewReject::Overflow)?;
+                stride = stride.checked_mul(sel.len).ok_or(ViewReject::Overflow)?;
+            }
+            selected
+        };
+        Ok(Some(if self.mapping == NativeAssignMapping::Scalar {
+            0
+        } else {
+            selected
+        }))
+    }
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) fn index_assign_lane_work(target: Shape, rhs: Shape) -> u128 {
+    3 * target.axes().len().max(rhs.axes().len()).max(2) as u128 + 4
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
