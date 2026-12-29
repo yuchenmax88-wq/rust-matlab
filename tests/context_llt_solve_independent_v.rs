@@ -146,13 +146,13 @@ fn check_words(a: &[f64], b: &[u64], label: &str) {
     }
 }
 fn marker(c: &Case, k: usize, a: &[f64]) {
-    print!("SOLUTION {} {} ", c.label, k);
     let s = a
         .iter()
         .map(|v| format!("{:016x}", v.to_bits()))
         .collect::<Vec<_>>()
         .join(",");
-    println!("{s}");
+    // One framed print; a leading newline separates libtest progress.
+    println!("\nSOLUTION {} {} {s}", c.label, k);
 }
 fn check_entry_cancel(
     j: &JobBudgetV1,

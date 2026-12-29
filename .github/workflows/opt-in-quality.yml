@@ -678,7 +678,7 @@ jobs:
           python -I -B validation/context-llt-solve-v1/render-large.py < context-llt-solve-large.check.json > context-llt-solve-large-table.check.rs
           cmp context-llt-solve-large-table.check.rs tests/fixtures/context-sparse-llt-solve-v1/large-table.rs
           cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --lib s4_resource_public
-          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test context_llt_solve_independent_v -- --nocapture > context-llt-solve-actual.log
+          cargo test --locked --offline --release --features runtime-scalable-value-experimental,runtime-linux-resource-observation-experimental,runtime-sparse-llt-solve-experimental --test context_llt_solve_independent_v -- --nocapture --test-threads=1 > context-llt-solve-actual.log
           python -I -B validation/context-llt-solve-v1/score.py context-llt-solve-actual.log
           mkdir -p gemm-reference-check
           cp validation/native-gemm-v1/reference.py gemm-reference-check/

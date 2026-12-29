@@ -5,10 +5,15 @@ import sys,json,struct,hashlib
 from pathlib import Path
 def f(x):return struct.unpack('<d',struct.pack('<Q',x))[0]
 cases={c['label']:c for c in json.load(open(Path(__file__).parent/'reference.json'))['cases']}
+expected={(label,width)for label,c in cases.items()if "output"in c["expected"]for width in ("0","1")}
+assert len(expected)==22,len(expected)
+seen=set()
 count=0;exact=0
 for line in open(sys.argv[1]):
  if not line.startswith('SOLUTION '):continue
  _,label,width,raw=line.strip().split(' ');words=[int(z,16)for z in raw.split(',')]
+ identity=(label,width);assert identity in expected and identity not in seen,identity
+ seen.add(identity)
  c=cases[label];n,p=c['rhs_shape'];assert len(words)==n*p
  a=c['source'];A=[[Q(0)for _ in range(n)]for _ in range(n)]
  for j in range(n):
@@ -31,4 +36,5 @@ for line in open(sys.argv[1]):
   metrics.append(dict(max_abs=str(worst_abs),max_componentwise_scaled=str(worst),energy_A=str(ea),energy_B=str(eb)))
  print(json.dumps(dict(label=label,width=width,raw_exact=all_exact,raw_sha256=hashlib.sha256(struct.pack('<'+str(len(words))+'Q',*words)).hexdigest(),metrics=metrics),sort_keys=True))
 assert count==22,count
+assert seen==expected,sorted(expected-seen)
 print(json.dumps(dict(total=count,raw_exact=exact),sort_keys=True))
