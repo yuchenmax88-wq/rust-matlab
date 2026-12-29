@@ -14,6 +14,7 @@ pub enum NativeMnaStructureFamilyV1 {
 pub enum NativeMnaPhaseV1 {
     SourceBind,
     StructureCompile,
+    Evaluate,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaStageV1 {
@@ -24,6 +25,10 @@ pub enum NativeMnaStageV1 {
     Emit,
     Sort,
     Dedup,
+    Initialize,
+    Stamp,
+    CheckResidual,
+    CheckJacobian,
     Publish,
     Seal,
 }
@@ -35,6 +40,8 @@ pub enum NativeMnaOperandV1 {
     Record,
     Workspace,
     Source,
+    Structure,
+    Iterate,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaInputCodeV1 {
@@ -124,6 +131,27 @@ pub enum NativeMnaErrorV1 {
         lengths: [u64; 3],
         requested_bytes: [u128; 3],
         actual_capacity_bytes: [Option<u64>; 3],
+        work: WorkPrepayReceiptV1,
+    },
+    EvaluationNative {
+        phase: NativeMnaPhaseV1,
+        stage: NativeMnaStageV1,
+        role: Option<NativeMnaEvaluationRoleV1>,
+        native_phase: Phase,
+        error: E,
+        lengths: [u64; 7],
+        requested_bytes: [u128; 7],
+        actual_capacity_bytes: [Option<u64>; 7],
+        work: WorkPrepayReceiptV1,
+    },
+    Physics {
+        phase: NativeMnaPhaseV1,
+        stage: NativeMnaStageV1,
+        code: NativeMnaEvaluationPhysicsCodeV1,
+        record: Option<u64>,
+        row: Option<u64>,
+        column: Option<u64>,
+        slot: Option<u64>,
         work: WorkPrepayReceiptV1,
     },
     Invariant {
@@ -290,28 +318,50 @@ impl Meter<'_, '_> {
     }
     fn pay(&mut self, index: Option<u64>, cost: u64) -> A<()> {
         #[cfg(test)]
-        checkpoint(TestPoint::MnaStructureBeforeAction {
-            phase: self.phase,
-            stage: self.stage,
-            index,
-            cost,
-            authorized: self.receipt().authorized,
-            prepaid: self.receipt().prepaid,
-        });
+        if self.phase == P::Evaluate {
+            checkpoint(TestPoint::MnaEvaluationBeforeAction {
+                phase: self.phase,
+                stage: self.stage,
+                index,
+                cost,
+                authorized: self.receipt().authorized,
+                prepaid: self.receipt().prepaid,
+            });
+        } else {
+            checkpoint(TestPoint::MnaStructureBeforeAction {
+                phase: self.phase,
+                stage: self.stage,
+                index,
+                cost,
+                authorized: self.receipt().authorized,
+                prepaid: self.receipt().prepaid,
+            });
+        }
         self.work
             .as_mut()
             .expect("live structural meter")
             .charge(cost)
             .map_err(|e| self.ledger(index, e))?;
         #[cfg(test)]
-        checkpoint(TestPoint::MnaStructureAfterAction {
-            phase: self.phase,
-            stage: self.stage,
-            index,
-            cost,
-            authorized: self.receipt().authorized,
-            prepaid: self.receipt().prepaid,
-        });
+        if self.phase == P::Evaluate {
+            checkpoint(TestPoint::MnaEvaluationAfterAction {
+                phase: self.phase,
+                stage: self.stage,
+                index,
+                cost,
+                authorized: self.receipt().authorized,
+                prepaid: self.receipt().prepaid,
+            });
+        } else {
+            checkpoint(TestPoint::MnaStructureAfterAction {
+                phase: self.phase,
+                stage: self.stage,
+                index,
+                cost,
+                authorized: self.receipt().authorized,
+                prepaid: self.receipt().prepaid,
+            });
+        }
         Ok(())
     }
     fn seal(&mut self) -> A<WorkPrepayReceiptV1> {
@@ -903,6 +953,9 @@ const _: () = {
     );
 };
 
+#[path = "context_mna_evaluation.rs"]
+mod evaluation;
+pub use evaluation::*;
 #[cfg(test)]
 mod tests {
     use super::*;
