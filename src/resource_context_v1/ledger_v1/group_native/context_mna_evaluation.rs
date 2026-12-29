@@ -78,49 +78,71 @@ enum Coordinates<'j> {
         rows: PinnedU64V1<'j>,
     },
 }
-pub struct NativeMnaEvaluationV1<'j> {
-    structure: &'j NativeMnaStructureV1<'j>,
-    x: &'j PinnedF64V1<'j>,
+/// Actual native result owners, independent of the input-borrow duration.
+/// Only the evaluator constructs these parts; a borrowed view is not authority.
+pub(in super::super) struct NativeMnaEvaluationParts<'j> {
     f: PinnedF64V1<'j>,
     f_error: PinnedF64V1<'j>,
     j_values: PinnedF64V1<'j>,
+    // Preserve the former facade's actual output-drop order.
     coordinates: Coordinates<'j>,
     receipt: NativeMnaEvaluationReceiptV1,
 }
-impl NativeMnaEvaluationV1<'_> {
-    pub fn receipt(&self) -> NativeMnaEvaluationReceiptV1 {
-        self.receipt
+#[derive(Clone, Copy)]
+pub(in super::super) struct NativeMnaEvaluationView<'a, 'j> {
+    structure: &'a NativeMnaStructureV1<'j>,
+    x: &'a PinnedF64V1<'j>,
+    parts: &'a NativeMnaEvaluationParts<'j>,
+}
+impl<'j> NativeMnaEvaluationParts<'j> {
+    pub(in super::super) fn view<'a>(
+        &'a self,
+        structure: &'a NativeMnaStructureV1<'j>,
+        x: &'a PinnedF64V1<'j>,
+    ) -> NativeMnaEvaluationView<'a, 'j> {
+        NativeMnaEvaluationView {
+            structure,
+            x,
+            parts: self,
+        }
     }
-    pub fn residual(&self) -> &PinnedF64V1<'_> {
-        &self.f
+}
+impl<'a, 'j> NativeMnaEvaluationView<'a, 'j> {
+    pub(in super::super) fn receipt(self) -> NativeMnaEvaluationReceiptV1 {
+        self.parts.receipt
     }
-    pub fn residual_sum_error(&self) -> &PinnedF64V1<'_> {
-        &self.f_error
+    pub(in super::super) fn residual(self) -> &'a PinnedF64V1<'j> {
+        &self.parts.f
     }
-    pub fn jacobian_values(&self) -> &PinnedF64V1<'_> {
-        &self.j_values
+    pub(in super::super) fn residual_sum_error(self) -> &'a PinnedF64V1<'j> {
+        &self.parts.f_error
     }
-    pub fn structure(&self) -> &NativeMnaStructureV1<'_> {
+    pub(in super::super) fn jacobian_values(self) -> &'a PinnedF64V1<'j> {
+        &self.parts.j_values
+    }
+    pub(in super::super) fn structure(self) -> &'a NativeMnaStructureV1<'j> {
         self.structure
     }
-    pub fn iterate(&self) -> &PinnedF64V1<'_> {
+    pub(in super::super) fn iterate(self) -> &'a PinnedF64V1<'j> {
         self.x
     }
-    pub fn col_ptr(&self) -> &PinnedU64V1<'_> {
-        match &self.coordinates {
-            Coordinates::Borrowed => self.structure.col_ptr(),
+    pub(in super::super) fn col_ptr(self) -> &'a PinnedU64V1<'j> {
+        match &self.parts.coordinates {
+            Coordinates::Borrowed => &self.structure.ptr,
             Coordinates::Compacted { ptr, .. } => ptr,
         }
     }
-    pub fn row_idx(&self) -> &PinnedU64V1<'_> {
-        match &self.coordinates {
-            Coordinates::Borrowed => self.structure.row_idx(),
+    pub(in super::super) fn row_idx(self) -> &'a PinnedU64V1<'j> {
+        match &self.parts.coordinates {
+            Coordinates::Borrowed => &self.structure.rows,
             Coordinates::Compacted { rows, .. } => rows,
         }
     }
-    /// Explicit separate paid numeric CSC validation, never part of commit.
-    pub fn canonical_csc(&self, cancel: &AtomicBool) -> Result<CanonicalCscViewV1<'_>, CscErrorV1> {
-        let n = self.receipt.descriptor.source.unknowns;
+    pub(in super::super) fn canonical_csc(
+        self,
+        cancel: &AtomicBool,
+    ) -> Result<CanonicalCscViewV1<'a>, CscErrorV1> {
+        let n = self.parts.receipt.descriptor.source.unknowns;
         self.structure.job.validate_csc(
             CscShapeV1 { rows: n, cols: n },
             self.col_ptr(),
@@ -128,6 +150,44 @@ impl NativeMnaEvaluationV1<'_> {
             self.jacobian_values(),
             cancel,
         )
+    }
+}
+pub struct NativeMnaEvaluationV1<'j> {
+    structure: &'j NativeMnaStructureV1<'j>,
+    x: &'j PinnedF64V1<'j>,
+    parts: NativeMnaEvaluationParts<'j>,
+}
+impl<'j> NativeMnaEvaluationV1<'j> {
+    pub(in super::super) fn view(&self) -> NativeMnaEvaluationView<'_, 'j> {
+        self.parts.view(self.structure, self.x)
+    }
+    pub fn receipt(&self) -> NativeMnaEvaluationReceiptV1 {
+        self.view().receipt()
+    }
+    pub fn residual(&self) -> &PinnedF64V1<'_> {
+        self.view().residual()
+    }
+    pub fn residual_sum_error(&self) -> &PinnedF64V1<'_> {
+        self.view().residual_sum_error()
+    }
+    pub fn jacobian_values(&self) -> &PinnedF64V1<'_> {
+        self.view().jacobian_values()
+    }
+    pub fn structure(&self) -> &NativeMnaStructureV1<'_> {
+        self.view().structure()
+    }
+    pub fn iterate(&self) -> &PinnedF64V1<'_> {
+        self.view().iterate()
+    }
+    pub fn col_ptr(&self) -> &PinnedU64V1<'_> {
+        self.view().col_ptr()
+    }
+    pub fn row_idx(&self) -> &PinnedU64V1<'_> {
+        self.view().row_idx()
+    }
+    /// Explicit separate paid numeric CSC validation, never part of commit.
+    pub fn canonical_csc(&self, cancel: &AtomicBool) -> Result<CanonicalCscViewV1<'_>, CscErrorV1> {
+        self.view().canonical_csc(cancel)
     }
 }
 use NativeMnaCoordinateStorageV1 as Storage;
@@ -573,6 +633,19 @@ impl JobBudgetV1 {
         x: &'j PinnedF64V1<'j>,
         cancel: &AtomicBool,
     ) -> A<NativeMnaEvaluationV1<'j>> {
+        let parts = self.evaluate_parts(structure, x, cancel)?;
+        Ok(NativeMnaEvaluationV1 {
+            structure,
+            x,
+            parts,
+        })
+    }
+    pub(in super::super) fn evaluate_parts<'j>(
+        &'j self,
+        structure: &NativeMnaStructureV1<'j>,
+        x: &PinnedF64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> A<NativeMnaEvaluationParts<'j>> {
         let mut m = Meter {
             phase: P::Evaluate,
             stage: S::Entry,
@@ -852,9 +925,7 @@ impl JobBudgetV1 {
             output_owner_ids,
             numeric_coordinate_owner_ids,
         };
-        Ok(NativeMnaEvaluationV1 {
-            structure,
-            x,
+        Ok(NativeMnaEvaluationParts {
             coordinates,
             receipt: NativeMnaEvaluationReceiptV1 {
                 descriptor,
@@ -956,7 +1027,7 @@ pub const MNA_EVALUATION_METADATA_ROLES_V1: [usize; 4] = [
             + size_of::<[&mut OwnerInner<u64>; 2]>()
             + size_of::<[usize; 32]>();
         let returned = EVAL_COMMON
-            + size_of::<NativeMnaEvaluationV1>()
+            + size_of::<NativeMnaEvaluationParts>()
             + size_of::<NativeMnaEvaluationDescriptorV1>()
             + size_of::<Coordinates>()
             + size_of::<[Key; 5]>()
@@ -1012,8 +1083,16 @@ pub const MNA_EVALUATION_METADATA_ROLES_V1: [usize; 4] = [
             } else {
                 release_roles
             };
+        // Public wrapper forms only after the actual evaluator returned
+        // its parts and released every local draft/lock/meter.
+        let facade = size_of::<NativeMnaEvaluationV1>()
+            + size_of::<&NativeMnaStructureV1>()
+            + size_of::<&PinnedF64V1>()
+            + size_of::<&JobBudgetV1>()
+            + size_of::<&AtomicBool>();
         let m = if commit > returned { commit } else { returned };
-        if m > rollback { m } else { rollback }
+        let m = if m > rollback { m } else { rollback };
+        if m > facade { m } else { facade }
     },
 ];
 const _: () = {
@@ -1083,6 +1162,18 @@ mod tests {
             ctx.snapshot().unwrap().committed_bytes,
             before.committed_bytes
         );
+        let (short_x, _) = job.import_f64(&[6.], &cancel).unwrap();
+        let parts = job.evaluate_parts(&structure, &short_x, &cancel).unwrap();
+        // The input pin moves while the actual independently owned parts live.
+        let moved_x = short_x;
+        let view = parts.view(&structure, &moved_x);
+        assert_eq!(view.receipt().descriptor.x_owner_id, moved_x.owner_id());
+        assert_eq!(view.residual().as_slice(), &[3.]);
+        assert_eq!(view.jacobian_values().as_slice(), &[0.5]);
+        assert_eq!(view.col_ptr().owner_id(), structure.col_ptr().owner_id());
+        drop(parts);
+        assert_eq!(moved_x.as_slice(), &[6.]);
+        drop(moved_x);
         // Cancellation of two exact J coefficients leaves nonzero independent F.
         let (r, _) = job
             .import_u64(&[0, 0, 1, na, na, 3, 0, 1, 0, 1, 2, 0, 1, na, na], &cancel)

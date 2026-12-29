@@ -1035,6 +1035,7 @@ const _: () = {
 #[path = "context_mna_evaluation.rs"]
 mod evaluation;
 pub use evaluation::*;
+pub(super) use evaluation::{NativeMnaEvaluationParts, NativeMnaEvaluationView};
 #[cfg(test)]
 mod tests {
     use super::*;

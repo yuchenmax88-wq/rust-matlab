@@ -33,6 +33,7 @@
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最近完整通过 GitHub 门禁的检查点 | [`e8aa527`](https://github.com/yuchenmax88-wq/rust-matlab/commit/e8aa52774c4fe7b20fe805c19efd537111751784)：原生动态标量读取，扩展1195项通过；[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52583873770) 与 [扩展 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52583874132) Linux/Windows GNU 全通过。 |
+| **原生 MNA 评价所有权底座（D3a）** | 真实 F/误差/J 与可选紧凑 CSC 所有者、认证短借用、公开评价和修正接口不变。尚无新数值求解器或迭代控制器。[架构与证据](docs/NV-NATIVE-MNA-OWNERSHIP.md#中文说明) |
 | **原生 MNA 阻尼试步（D2）** | 同一共享 GMRES 单次修正，显式阻尼与表示 A/V 容差或严格无量纲 merit 下降二选一；真实重评价、精确二进制比值比较、实际缩放/接受收据和类型化拒绝。接受继续不等于收敛，无自动重试。[接口与证据](docs/NV-NATIVE-MNA-DAMPED-TRIAL.md#中文说明) |
 | **原生普通二极管评价（D1a）** | 静态 Shockley 二极管接入同一认证结构、元件 F/J 和资源账目；紧密有限正参数、缩放普通 binary64 模型和类型化表示拒绝。不宣称通用非线性收敛或精确模型认证。[接口与证据](docs/NV-NATIVE-DIODE-EVALUATION.md#中文说明) |
 | **原生静态 MNA 修正（N0c）** | 同一认证源及元件残差/雅可比、共享 GMRES 单次修正、原始表示方程包络和真实重评价后的 A/V 残差检查。实际十万节点、20万器件对角修正，一次迭代、候选逐位一致且该算例 KCL 上界为零；不作秩、唯一性、非线性收敛、DAE 或性能声明。[接口与证据](docs/NV-NATIVE-MNA-CORRECTION.md#中文说明) |

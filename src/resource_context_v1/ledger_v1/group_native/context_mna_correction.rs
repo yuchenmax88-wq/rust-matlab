@@ -8,6 +8,7 @@ use super::context_gmres::{
     policy as gmres_policy,
 };
 use super::context_mna_solve::accumulate_row_max;
+use super::context_mna_structure::{NativeMnaEvaluationParts, NativeMnaEvaluationView};
 use super::*;
 use crate::physics::normalized_value;
 use crate::value_foundation::{
@@ -900,7 +901,7 @@ fn audit(
 }
 fn verify(
     job: &JobBudgetV1,
-    evaluation: &NativeMnaEvaluationV1<'_>,
+    evaluation: NativeMnaEvaluationView<'_, '_>,
     tolerance: NativeMnaCorrectionToleranceV1,
     cancel: &AtomicBool,
     completed: NativeMnaCorrectionPaidV1,
@@ -1051,8 +1052,8 @@ fn classify_merit(
 }
 fn verify_merit(
     job: &JobBudgetV1,
-    old: &NativeMnaEvaluationV1<'_>,
-    new: &NativeMnaEvaluationV1<'_>,
+    old: NativeMnaEvaluationView<'_, '_>,
+    new: NativeMnaEvaluationView<'_, '_>,
     scales: NativeMnaMeritScaleV1,
     cancel: &AtomicBool,
     completed: NativeMnaCorrectionPaidV1,
@@ -1204,7 +1205,7 @@ impl JobBudgetV1 {
     // summary do not cross its return into a new evaluator transaction.
     fn correct_mna_solve_prefix<'j>(
         &'j self,
-        evaluation: &NativeMnaEvaluationV1<'j>,
+        evaluation: NativeMnaEvaluationView<'_, 'j>,
         policy: GmresPolicyV1,
         trial_policy: &NativeMnaCorrectionPolicyV1,
         cancel: &AtomicBool,
@@ -1430,7 +1431,7 @@ impl JobBudgetV1 {
         cancel: &AtomicBool,
     ) -> A<(PinnedF64V1<'j>, NativeMnaCorrectionReceiptV1)> {
         let (delta, prefix) =
-            self.correct_mna_solve_prefix(evaluation, policy, &trial_policy, cancel)?;
+            self.correct_mna_solve_prefix(evaluation.view(), policy, &trial_policy, cancel)?;
         let (direction, candidate_scale) = if trial_policy.damping == 1. {
             (delta, None)
         } else {
@@ -1505,7 +1506,7 @@ impl JobBudgetV1 {
         drop(direction);
         let (reevaluation, verification) = {
             let evaluated =
-                match self.evaluate_native_mna_v1(evaluation.structure(), &candidate, cancel) {
+                match self.evaluate_parts(evaluation.view().structure(), &candidate, cancel) {
                     Ok(value) => value,
                     Err(e) => {
                         return Err(NativeMnaCorrectionErrorV1 {
@@ -1515,7 +1516,8 @@ impl JobBudgetV1 {
                         });
                     }
                 };
-            let re = evaluated.receipt();
+            let new_view = evaluated.view(evaluation.view().structure(), &candidate);
+            let re = new_view.receipt();
             let completed = NativeMnaCorrectionPaidV1 {
                 reevaluation: Some(re.work.prepaid),
                 ..prefix.paid_after_add(candidate_scale, &candidate_add)
@@ -1523,12 +1525,17 @@ impl JobBudgetV1 {
             let verification = match trial_policy.acceptance {
                 NativeMnaCorrectionAcceptanceV1::RepresentedTolerance(t) => {
                     NativeMnaTrialAcceptanceReceiptV1::WithinRepresentedTolerance(verify(
-                        self, &evaluated, t, cancel, completed,
+                        self, new_view, t, cancel, completed,
                     )?)
                 }
                 NativeMnaCorrectionAcceptanceV1::StrictRepresentedDescent(t) => {
                     NativeMnaTrialAcceptanceReceiptV1::AcceptedForContinuation(verify_merit(
-                        self, evaluation, &evaluated, t, cancel, completed,
+                        self,
+                        evaluation.view(),
+                        new_view,
+                        t,
+                        cancel,
+                        completed,
                     )?)
                 }
             };
@@ -1566,6 +1573,7 @@ const fn max4(a: [usize; 4]) -> usize {
     max_role(a[0], max_role(a[1], max_role(a[2], a[3])))
 }
 const OUTER: usize = size_of::<&NativeMnaEvaluationV1>()
+    + size_of::<NativeMnaEvaluationView>()
     + size_of::<NativeMnaEvaluationDescriptorV1>()
     + size_of::<&NativeMnaCorrectionPolicyV1>()
     + size_of::<NativeMnaCorrectionPolicyV1>()
@@ -1712,7 +1720,8 @@ const AFTER_SOLVE: usize =
         + size_of::<F64AllocationReceiptV1>()
         + size_of::<PinnedF64V1>();
 const VERIFY_ACTIVE: usize = AFTER_SOLVE
-    + size_of::<NativeMnaEvaluationV1>()
+    + size_of::<NativeMnaEvaluationParts>()
+    + 2 * size_of::<NativeMnaEvaluationView>()
     + size_of::<NativeMnaEvaluationReceiptV1>()
     + size_of::<NativeMnaTrialAcceptanceReceiptV1>()
     + size_of::<Option<NativeMnaDampingReceiptV1>>()
