@@ -220,10 +220,18 @@ fn science_cli_scope_preserves_workbench_without_exposing_later_features() {
         let body = status(cli(&[command], None), 2);
         assert!(body.contains(r#""status":"error""#), "{command}: {body}");
     }
-    let script = status(cli(&["workbench", "session-script-run"], Some("A=2;")), 0);
-    assert!(script.contains(r#""status":"computed""#));
-    assert!(script.contains(r#""bits":["4000000000000000"]"#));
-    assert!(script.contains(r#""scope":"typed-calc-v1""#));
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    {
+        let script = status(cli(&["workbench", "session-script-run"], Some("A=2;")), 0);
+        assert!(script.contains(r#""status":"computed""#));
+        assert!(script.contains(r#""bits":["4000000000000000"]"#));
+        assert!(script.contains(r#""scope":"typed-calc-v1""#));
+    }
+    #[cfg(not(feature = "runtime-scalable-value-experimental"))]
+    {
+        let script = status(cli(&["workbench", "session-script-run"], None), 2);
+        assert!(script.contains(r#""code":"R_NATIVE_DISABLED","stage":"disabled""#));
+    }
     assert!(!help.lines().any(|line| line.starts_with("ruat canvas ")));
     let body = status(cli(&["canvas"], None), 2);
     assert!(body.contains(r#""status":"error""#), "canvas: {body}");

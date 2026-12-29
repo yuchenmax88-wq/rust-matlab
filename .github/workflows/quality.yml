@@ -31,7 +31,7 @@ jobs:
           cargo run --locked --offline --example quality -- --full --no-bench
       - name: Record canonical native and size-optimized WASM artifacts
         run: python -I -B validation/check_release_profile_artifacts.py
-      - name: Verify current typed calc with independent synthetic oracle
+      - name: Verify explicit sparse quarantine and current native calculation
         shell: bash
         run: |
           cd validation/new-calc
@@ -42,8 +42,9 @@ jobs:
           cd ../..
           binary=target/release/ruat
           if [[ "$RUNNER_OS" == "Windows" ]]; then binary=target/release/ruat.exe; fi
-          python -I -B validation/new-calc/run-calc.py "$binary"
+          python -I -B validation/new-calc/run-calc.py "$binary" --sparse-quarantine-only
           python -I -B validation/new-calc/calc-cap-supplement.py "$binary"
+          python -I -B validation/native-constructors/public-smoke.py "$binary"
           python -I -B validation/native-calc/reference.py > native-calc-reference.check.json
           cmp native-calc-reference.check.json validation/native-calc/reference.json
           python -I -B validation/native-calc/run-native.py "$binary"
@@ -55,11 +56,9 @@ jobs:
           python -I -B native-multi-reference-check/reference.py
           cmp native-multi-reference-check/reference.json validation/native-multi-gemm/reference.json
           python -I -B validation/native-multi-gemm/run.py "$binary"
-          mkdir -p native-repl-reference-check
-          cp validation/native-repl/reference.py native-repl-reference-check/
-          python -I -B native-repl-reference-check/reference.py
-          cmp native-repl-reference-check/reference.json validation/native-repl/reference.json
-          python -I -B validation/native-repl/run.py "$binary"
+          # The historical bounded dense REPL has been retired. Current
+          # native session regression, source-only public smoke and Rust
+          # typed_repl_cli exercise the default native route.
           mkdir -p native-array-cli-reference-check
           cp validation/native-array-cli/reference.py native-array-cli-reference-check/
           python -I -B native-array-cli-reference-check/reference.py

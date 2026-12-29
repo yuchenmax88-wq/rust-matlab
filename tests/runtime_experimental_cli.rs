@@ -65,13 +65,13 @@ fn experimental_runtime_is_not_a_default_command() {
     assert!(!text.contains("dense-runtime-experimental"));
 }
 
-#[cfg(feature = "runtime-foundation-experimental")]
+#[cfg(feature = "runtime-scalable-value-experimental")]
 #[test]
 fn primary_calc_ordinary_typed_and_no_legacy_fallback() {
     let scratch = Scratch::new();
     let source = scratch.write(
         "typed.rscript",
-        b"A=[1 2;3 4];Saved=A;B=cow_set_f64(A,2,1,9);Y=gemm_f64(B,[2;3]);F=A(:);Q=B(2,1);",
+        b"A=[1 2;3 4];Saved=A;B=scale_f64(A,2);Y=gemm_f64(B,[2;3]);",
     );
     let out = Command::new(env!("CARGO_BIN_EXE_ruat"))
         .arg("calc")
@@ -82,8 +82,9 @@ fn primary_calc_ordinary_typed_and_no_legacy_fallback() {
     assert!(out.stderr.is_empty());
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains(r#""schema":3,"status":"computed","scope":"typed-calc-v1""#));
-    assert!(text.contains(r#""Y":{"kind":"dense","dtype":"f64","shape":[2,1],"encoding":"ieee754-binary64-hex-word","bits":["4020000000000000","403e000000000000"]}"#),"{text}");
+    assert!(text.contains(r#""Y":{"kind":"dense","dtype":"f64","shape":[2,1],"encoding":"ieee754-binary64-hex-word","bits":["4030000000000000","4042000000000000"]}"#),"{text}");
     assert!(text.contains(r#""Saved":{"kind":"dense","dtype":"f64","shape":[2,2],"encoding":"ieee754-binary64-hex-word","bits":["3ff0000000000000","4008000000000000","4000000000000000","4010000000000000"]}"#),"{text}");
+    assert!(text.contains(r#""plan":"native-dense-v1""#));
     let old = scratch.write("legacy.m", b"A=[1 2;3 4];Y=A*A;");
     let denied = Command::new(env!("CARGO_BIN_EXE_ruat"))
         .arg("calc")
@@ -167,7 +168,21 @@ fn disabled_typed_calc_does_not_fall_back() {
         .output()
         .unwrap();
     assert_eq!(denied.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&denied.stdout).contains("typed calc was disabled"));
+    let expected = concat!(
+        r#"{"schema":3,"status":"error","scope":"typed-calc-v1","code":"R_NATIVE_DISABLED","stage":"disabled","start":0,"end":0,"kernels_started":0,"case":0,"input_offset":null}"#,
+        "\n"
+    );
+    assert_eq!(denied.stdout, expected.as_bytes());
+    assert!(denied.stderr.is_empty());
+    for args in [&["repl"][..], &["workbench", "session-script-run"][..]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_ruat"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert_eq!(out.stdout, expected.as_bytes());
+        assert!(out.stderr.is_empty());
+    }
 }
 
 #[cfg(feature = "runtime-foundation-experimental")]

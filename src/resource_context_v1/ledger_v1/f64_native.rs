@@ -201,6 +201,7 @@ enum F64Strategy<'a> {
     CopyPatch(PreparedCopyPatch<'a, f64>),
     Scale { source: &'a [f64], alpha: f64 },
     Ingress(&'a [f64]),
+    SourceLiteral(&'a [u64]),
 }
 impl NativeInitializer for F64Strategy<'_> {
     type Element = f64;
@@ -233,6 +234,9 @@ impl NativeInitializer for F64Strategy<'_> {
                 initialize_scale(job, values, source, alpha, actual, cancel)
             }
             Self::Ingress(input) => initialize_f64_ingress(job, values, input, actual, cancel),
+            Self::SourceLiteral(words) => {
+                initialize_source_literal(job, values, words, actual, cancel)
+            }
         }
     }
 }
@@ -310,6 +314,75 @@ fn initialize_scale(
             work,
         });
         initialized = end;
+    }
+    Ok(())
+}
+
+// Sealed source words are compiler metadata, not external numeric ingress.
+// Exactly one tracked output, with actual capacity inspection before the
+// first runtime word read, and work paid for each chunk before any read.
+fn initialize_source_literal(
+    job: &JobBudgetV1,
+    dest: &mut Vec<f64>,
+    words: &[u64],
+    actual: u64,
+    cancel: &AtomicBool,
+) -> Result<(), F64ErrorV1> {
+    let n = words.len() as u64;
+    let mut offset = 0u64;
+    while offset < n {
+        let elements = (n - offset).min(256);
+        let work = 3 * elements as u128;
+        #[cfg(test)]
+        checkpoint(TestPoint::F64BeforeChunk {
+            kind: F64ChunkKind::SourceLiteral,
+            output_offset: offset,
+            elements,
+            source_offset: Some(offset),
+            work,
+        });
+        job.debit_work(work, cancel).map_err(F64ErrorV1::Ledger)?;
+        #[cfg(test)]
+        checkpoint(TestPoint::F64BeforeData {
+            kind: F64ChunkKind::SourceLiteral,
+            output_offset: offset,
+            elements,
+            source_offset: Some(offset),
+            work,
+        });
+        for index in offset..offset + elements {
+            #[cfg(test)]
+            checkpoint(TestPoint::ActualF64Read { index });
+            let raw_word = words[index as usize];
+            let value = f64::from_bits(raw_word);
+            if !value.is_finite() {
+                #[cfg(test)]
+                checkpoint(TestPoint::F64NonFinite {
+                    index,
+                    raw_word,
+                    initialized: dest.len() as u64,
+                    paid_chunk_work: work,
+                });
+                return Err(F64ErrorV1::Input(F64InputErrorV1 {
+                    index: Some(index),
+                    raw_word: Some(raw_word),
+                    actual_capacity_bytes: Some(actual),
+                    ..input(Op::Result, IC::NonFinite, requested_bytes(n))
+                }));
+            }
+            #[cfg(test)]
+            checkpoint(TestPoint::ActualF64Push { index });
+            dest.push(value);
+        }
+        #[cfg(test)]
+        checkpoint(TestPoint::F64AfterChunk {
+            kind: F64ChunkKind::SourceLiteral,
+            output_offset: offset,
+            elements,
+            source_offset: Some(offset),
+            work,
+        });
+        offset += elements;
     }
     Ok(())
 }
@@ -521,6 +594,26 @@ impl JobBudgetV1 {
                 payload_bytes: bytes,
             },
         ))
+    }
+    /// Allocate a native owner from sealed source-code metadata, with no
+    /// external payload debit. Caller must already have verified the source.
+    pub(crate) fn allocate_f64_source_literal<'j>(
+        &'j self,
+        words: &[u64],
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedF64V1<'j>, F64AllocationReceiptV1), F64ErrorV1> {
+        let n = words.len() as u64;
+        let wide = requested_bytes(n);
+        let s = self.f64_admission(wide, cancel)?;
+        let bytes = represent_bytes(wide).map_err(|e| ledger_error(e, wide, None))?;
+        drop(s);
+        self.allocate_f64_inner(
+            n,
+            bytes,
+            3 * n as u128,
+            F64Strategy::SourceLiteral(words),
+            cancel,
+        )
     }
     fn allocate_f64_inner(
         &self,

@@ -32,7 +32,7 @@ pub(super) fn execute(action: &str, tail: &[OsString]) -> Result<u8> {
                             &text,
                             None,
                             None,
-                            8388608,
+                            ruat::runtime_experimental::NATIVE_DEFAULT_RESIDENT_BYTES,
                             REPLY - 1,
                             COMPONENTS,
                             &AtomicBool::new(false),
@@ -42,7 +42,7 @@ pub(super) fn execute(action: &str, tail: &[OsString]) -> Result<u8> {
             }
             #[cfg(not(feature = "runtime-foundation-experimental"))]
             {
-                Err("typed script calculation was disabled at build time".into())
+                Ok(crate::native_disabled())
             }
         }
         ("session-script-save", [dest]) => {

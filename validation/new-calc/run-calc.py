@@ -51,8 +51,12 @@ def verify(case,p):
         if 'input_offset'in case:need('input_offset'in d and d['input_offset']==case['input_offset'],('input offset',d,case['input_offset']))
     return d
 def main():
+    if len(sys.argv)!=3 or sys.argv[2]!='--sparse-quarantine-only':
+        raise SystemExit('usage: run-calc.py RUAT --sparse-quarantine-only (bounded dense default retired; C3a uses separate native acceptance)')
     exe=Path(sys.argv[1]).resolve()
-    cases=json.load(open(Path(__file__).parent/'calc-cases.json'))['cases']
+    historical=json.load(open(Path(__file__).parent/'calc-cases.json'))['cases']
+    cases=[c for c in historical if c.get('profile')=='sparse' and 'carrier' in c]
+    need(len(cases)==13 and len(historical)==53 and all(c.get('profile')=='dense' and 'carrier' not in c for c in historical if c not in cases),'exact 13 explicit sparse + 40 historical dense cases')
     failures=0;count=0
     for c in cases:
         with tempfile.TemporaryDirectory(prefix='nv-typed-calc-') as td:
@@ -77,6 +81,6 @@ def main():
                 print(json.dumps(dict(label=c['label'],pass_=True,stdout_sha256=sha256(p.stdout).hexdigest(),response=d),sort_keys=True,separators=(',',':')),flush=True)
             except Exception as e:
                 failures+=1;print(json.dumps(dict(label=c['label'],pass_=False,error=str(e),exit=p.returncode,stdout=p.stdout.decode('utf-8','replace'),stderr=p.stderr.decode('utf-8','replace')),sort_keys=True,separators=(',',':')),flush=True)
-    print(json.dumps(dict(total=len(cases),passed=count,failed=failures),sort_keys=True),flush=True)
+    print(json.dumps(dict(scope='explicit NVCOO sparse quarantine',total=len(cases),passed=count,failed=failures,retired_dense_default_cases=40),sort_keys=True),flush=True)
     return bool(failures)
 if __name__=='__main__':sys.exit(main())

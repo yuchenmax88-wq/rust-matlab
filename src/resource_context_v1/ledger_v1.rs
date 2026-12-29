@@ -2742,6 +2742,7 @@ enum F64ChunkKind {
     Copy,
     Patch,
     Scale,
+    SourceLiteral,
 }
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -128,6 +128,14 @@ fn compare_op(
         }
         #[cfg(feature = "runtime-scalable-value-experimental")]
         Op::ScaleF64(i, bits) => operands!(Op::ScaleF64(j,b)=>i==j&&bits==b),
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::NativeLiteral { shape, words } => {
+            operands!(Op::NativeLiteral{shape:s,words:w}=>shape==s&&words==w)
+        }
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::NativeFill { shape, bits } => {
+            operands!(Op::NativeFill{shape:s,bits:b}=>shape==s&&bits==b)
+        }
         Op::CowSet(i, edit) => {
             operands!(Op::CowSet(j,other) => i==j && edit.row==other.row && edit.col==other.col && edit.bits==other.bits)
         }

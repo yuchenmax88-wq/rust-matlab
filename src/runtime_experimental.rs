@@ -213,7 +213,24 @@ pub enum NativeOutputFormatV1 {
     NvDense1,
     NvArray1,
 }
-/// Verified native dense calculation with named genuine NVDENSE1 inputs and
+/// Overridable default project safety budgets, not hardware observations.
+pub const NATIVE_DEFAULT_RESIDENT_BYTES: u64 = 256 * 1024 * 1024;
+pub const NATIVE_DEFAULT_WORK_CREDITS: u128 = 2_000_000_000;
+pub const NATIVE_DEFAULT_OWNER_SLOTS: u32 = 4224;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativePresentationLimitsV1 {
+    pub response_bytes: usize,
+    pub max_components: usize,
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativePresentationLimitsV1 {
+    pub const CLI: Self = Self {
+        response_bytes: 2 * 1024 * 1024,
+        max_components: usize::MAX,
+    };
+}
+/// Verified native dense calculation with zero or more named genuine NVDENSE1 inputs and
 /// optional atomic selected binary output. Identical path spellings share one
 /// actual immutable imported owner. No untracked fallback.
 #[cfg(feature = "runtime-scalable-value-experimental")]
@@ -279,10 +296,36 @@ pub fn calc_native_inputs_with_format_and_metadata_json(
         cancel,
     )
 }
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[allow(clippy::too_many_arguments)]
+pub fn calc_native_inputs_presented_json(
+    source: &str,
+    result: Option<&str>,
+    inputs: &[(&str, &std::path::Path)],
+    output: Option<&std::path::Path>,
+    format: NativeOutputFormatV1,
+    limits: crate::resource_context_v1::ResourceLimitsV1,
+    metadata_bytes: u64,
+    presentation: NativePresentationLimitsV1,
+    cancel: &AtomicBool,
+) -> Result<String, CalcDiagnostic> {
+    crate::runtime_foundation::run_native_named_presented_calc(
+        source,
+        result,
+        inputs,
+        output,
+        format,
+        limits,
+        metadata_bytes,
+        presentation,
+        cancel,
+    )
+}
 /// Run a fresh ordinary-F64 typed calculation through the shared verified VM.
 /// With an NVCOO input the one actual native sparse plan receives T and X.
 /// Output consists only of complete selected/all immutable bindings. Response
-/// bounds are separate from the incumbent bounded numeric backing limit.
+/// bounds are transport limits, not numerical capacity limits. The old
+/// bounded sparse path is selected only by an explicit sparse carrier.
 pub fn calc_json(
     source: &str,
     result: Option<&str>,
@@ -292,6 +335,34 @@ pub fn calc_json(
     max_components: usize,
     cancel: &AtomicBool,
 ) -> Result<String, CalcDiagnostic> {
+    if sparse_input.is_none() {
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        {
+            return calc_native_inputs_presented_json(
+                source,
+                result,
+                &[],
+                None,
+                NativeOutputFormatV1::NvDense1,
+                crate::resource_context_v1::ResourceLimitsV1 {
+                    resident_bytes,
+                    work_credits: NATIVE_DEFAULT_WORK_CREDITS,
+                    payload_bytes: 0,
+                    disk_bytes: 0,
+                    workers: 1,
+                },
+                crate::resource_context_v1::ledger_v1::NATIVE_PROGRAM_DEFAULT_METADATA_BYTES,
+                NativePresentationLimitsV1 {
+                    response_bytes,
+                    max_components,
+                },
+                cancel,
+            );
+        }
+        #[cfg(not(feature = "runtime-scalable-value-experimental"))]
+        return Err(CalcDiagnostic::new("R_NATIVE_DISABLED", "disabled"));
+    }
+    // Explicit sparse quarantine only; never a dense-source fallback.
     crate::runtime_foundation::run_primary_calc(
         source,
         result,

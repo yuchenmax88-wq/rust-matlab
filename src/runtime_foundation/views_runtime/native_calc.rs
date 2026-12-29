@@ -10,7 +10,9 @@ use crate::resource_context_v1::ledger_v1::{
     quote_native_program_context_v1,
 };
 use crate::resource_context_v1::{ResourceLimitsV1, ResourceRequestV1};
-use crate::runtime_experimental::{CalcDiagnostic, NativeOutputFormatV1};
+use crate::runtime_experimental::{
+    CalcDiagnostic, NativeOutputFormatV1, NativePresentationLimitsV1,
+};
 use crate::runtime_foundation::{
     array_static::ArrayTransform,
     native_layout::{self, NativeBindingPolicy, NativeInputSpec},
@@ -73,6 +75,67 @@ pub(in crate::runtime_foundation) struct NativeExecution<'a> {
     failure: Option<CalcDiagnostic>,
 }
 impl NativeExecution<'_> {
+    pub(in crate::runtime_foundation) fn literal(
+        &mut self,
+        shape: Shape,
+        words: &[u64],
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        let job = self.job;
+        let result = job.allocate_f64_source_literal(words, self.cancel);
+        self.constructed(shape, result, s, k)
+    }
+    pub(in crate::runtime_foundation) fn fill(
+        &mut self,
+        shape: Shape,
+        bits: u64,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        let job = self.job;
+        let result = job.allocate_f64_fill(shape.logical(), f64::from_bits(bits), self.cancel);
+        self.constructed(shape, result, s, k)
+    }
+    fn constructed(
+        &mut self,
+        shape: Shape,
+        result: Result<
+            (
+                crate::resource_context_v1::ledger_v1::PinnedF64V1<'_>,
+                crate::resource_context_v1::ledger_v1::F64AllocationReceiptV1,
+            ),
+            F64ErrorV1,
+        >,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        match result {
+            Ok((out, _)) => Ok(Value::dense(Dense::from_proven_tracked_f64(
+                shape,
+                out.share(),
+            ))),
+            Err(e) => {
+                let mut d = match e {
+                    F64ErrorV1::Ledger(e) => ledger(e, "execute", k),
+                    F64ErrorV1::Input(e) => CalcDiagnostic {
+                        element_index: e.index,
+                        raw_bits: e.raw_word,
+                        ..diag("R_NATIVE_LITERAL_NONFINITE", "execute", k)
+                    },
+                };
+                d.start = s.start;
+                d.end = s.end;
+                let f = Failure {
+                    kind: d.code,
+                    span: s,
+                    kernels_started: k,
+                };
+                self.failure = Some(d);
+                Err(f)
+            }
+        }
+    }
     pub(in crate::runtime_foundation) fn scale(
         &mut self,
         value: &Value,
@@ -290,14 +353,8 @@ struct OpenedInputs {
     signature: Vec<(String, NativeInputSpec)>,
     source_slots: Vec<usize>,
 }
-fn checked_input_names<'a>(
-    inputs: &[(&'a str, &'a Path)],
-    allow_empty: bool,
-) -> O<Vec<(&'a str, &'a Path)>> {
-    if (!allow_empty && inputs.is_empty())
-        || inputs.len() > 128
-        || inputs.iter().any(|(name, _)| !crate::identifier(name))
-    {
+fn checked_input_names<'a>(inputs: &[(&'a str, &'a Path)]) -> O<Vec<(&'a str, &'a Path)>> {
+    if inputs.len() > 128 || inputs.iter().any(|(name, _)| !crate::identifier(name)) {
         return Err(diag("R_CLI_USAGE", "cli", 0));
     }
     let mut sorted = inputs.to_vec();
@@ -439,6 +496,30 @@ pub(crate) fn run_named(
     metadata_limit: u64,
     cancel: &AtomicBool,
 ) -> O<String> {
+    run_named_presented(
+        source,
+        result,
+        inputs,
+        output,
+        format,
+        limits,
+        metadata_limit,
+        NativePresentationLimitsV1::CLI,
+        cancel,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_named_presented(
+    source: &str,
+    result: Option<&str>,
+    inputs: &[(&str, &Path)],
+    output: Option<&Path>,
+    format: NativeOutputFormatV1,
+    limits: ResourceLimitsV1,
+    metadata_limit: u64,
+    presentation: NativePresentationLimitsV1,
+    cancel: &AtomicBool,
+) -> O<String> {
     cancel_check(cancel, 0)?;
     if limits.workers != 1
         || output.is_none() && (limits.disk_bytes != 0 || format == NativeOutputFormatV1::NvArray1)
@@ -454,7 +535,7 @@ pub(crate) fn run_named(
         files,
         signature,
         source_slots,
-    } = open_inputs(checked_input_names(inputs, false)?, cancel)?;
+    } = open_inputs(checked_input_names(inputs)?, cancel)?;
     let seeds: BTreeMap<_, _> = signature
         .iter()
         .zip(&source_slots)
@@ -523,7 +604,9 @@ pub(crate) fn run_named(
             presented = add(presented, n)?;
             bound = add(bound, 384 + name.len() as u128 + 19 * n)?;
         }
-        if bound > 2 * 1024 * 1024 {
+        if bound > presentation.response_bytes as u128
+            || presented > presentation.max_components as u128
+        {
             return Err(diag("R5_RESPONSE_RESOURCE", "compile", 0));
         }
     }
@@ -688,6 +771,8 @@ pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<Nat
         let n = u128::from(ins.desc.shape.logical());
         let (words, work) = match ins.op {
             Op::Input(_) => continue,
+            Op::NativeLiteral { .. } => (n, 3 * n),
+            Op::NativeFill { .. } => (n, n),
             Op::ScaleF64(..) => {
                 q.scale_calls += 1;
                 (n, 4 * n)
@@ -771,3 +856,25 @@ const _: () = assert!(
     native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE + native_program::NATIVE_PROGRAM_CALL_EXTRA_ROLE
         <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );
+
+// Actual source-word or fill initializer uses the existing shared F64
+// allocation role. It has no concurrent numeric source pin or GEMM frame.
+const NATIVE_CONSTRUCTOR_ROLE: usize =
+    crate::resource_context_v1::ledger_v1::F64_NATIVE_ROLE_BYTES_V1
+        + 2 * std::mem::size_of::<Shape>()
+        + std::mem::size_of::<&[u64]>()
+        + std::mem::size_of::<u64>();
+const _: () = assert!(
+    native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE + NATIVE_CONSTRUCTOR_ROLE
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
+);
+#[cfg(test)]
+#[test]
+fn native_constructor_static_role() {
+    eprintln!(
+        "native_constructor_role={} fresh_total={} shell={}",
+        NATIVE_CONSTRUCTOR_ROLE,
+        native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE + NATIVE_CONSTRUCTOR_ROLE,
+        NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3
+    );
+}

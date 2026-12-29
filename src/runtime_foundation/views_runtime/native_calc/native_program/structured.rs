@@ -830,10 +830,11 @@ impl CompileTree {
                             ),
                         );
                     }
-                    self.array |= plan
-                        .inst
-                        .iter()
-                        .any(|i| matches!(i.op, Op::ArrayTransform { .. }));
+                    self.array |= plan.inst.iter().any(|i| {
+                        matches!(i.op, Op::ArrayTransform { .. })
+                            || matches!(i.op, Op::NativeLiteral { .. } | Op::NativeFill { .. })
+                                && i.desc.shape.axes().len() != 2
+                    });
                     let ops = if possible {
                         quote_native_plan_ops(&plan)?
                     } else {
@@ -1440,10 +1441,11 @@ impl StructuredProgram {
                 writes.insert(n.clone());
             }
             let last = plan.binds.last().expect("nonempty").0.clone();
-            let array = plan
-                .inst
-                .iter()
-                .any(|i| matches!(i.op, Op::ArrayTransform { .. }));
+            let array = plan.inst.iter().any(|i| {
+                matches!(i.op, Op::ArrayTransform { .. })
+                    || matches!(i.op, Op::NativeLiteral { .. } | Op::NativeFill { .. })
+                        && i.desc.shape.axes().len() != 2
+            });
             let ops = quote_native_plan_ops(&plan)?;
             let (work, kernels, gemm) = (
                 ops.work,
@@ -2618,6 +2620,13 @@ fn retained_block(b: &TypedBlock) -> u128 {
                     + p.binds
                         .iter()
                         .map(|(n, _)| n.capacity() as u128)
+                        .sum::<u128>()
+                    + p.inst
+                        .iter()
+                        .map(|i| match &i.op {
+                            Op::NativeLiteral { words, .. } => words.capacity() as u128 * 8,
+                            _ => 0,
+                        })
                         .sum::<u128>()
                     + retained_owner(owner)
             }

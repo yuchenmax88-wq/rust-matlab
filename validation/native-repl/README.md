@@ -1,4 +1,11 @@
-# Independent typed REPL transaction gate
+# Historical bounded dense REPL transaction gate (retired)
+
+This evidence describes the superseded bounded dense default. It is not a
+current executable acceptance gate: C3a selects the verified native runtime
+without fallback. Current coverage is in `tests/typed_repl_cli.rs`,
+`validation/native-constructors/public-smoke.py`, `validation/native-session/`
+and the native control/function persistent gates. Do not preserve retired
+semantics to pass this historical oracle.
 
 Generate synthetic cases and exercise the actual executable over standard input:
 ```sh

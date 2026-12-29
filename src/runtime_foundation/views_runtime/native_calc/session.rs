@@ -322,7 +322,7 @@ impl NativeReplSession {
         {
             return Err(usage());
         }
-        let sorted = checked_input_names(inputs, true)?;
+        let sorted = checked_input_names(inputs)?;
         let slots = LedgerSlotsV1 {
             jobs: 1,
             owners: owner_slots,
@@ -842,6 +842,10 @@ const _: () =
     assert!(SESSION_PROGRAM_CONTROL_ROLE <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize);
 const _: () = assert!(
     SESSION_PROGRAM_ROLE + super::native_program::NATIVE_PROGRAM_CALL_EXTRA_ROLE
+        <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
+);
+const _: () = assert!(
+    SESSION_PROGRAM_ROLE + super::NATIVE_CONSTRUCTOR_ROLE
         <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
 );
 const SESSION_EXPORT_CALLER_ROLE: usize = std::mem::size_of::<NativeReplSession>()

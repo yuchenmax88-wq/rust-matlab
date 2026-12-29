@@ -1,7 +1,6 @@
-% Ordinary F64 primary typed calculation, column-major result words.
+% Native source-only ordinary F64; no binary input needed.
 A=[1,2;3,4];
 Saved=A;
-B=cow_set_f64(A,2,1,9);
+B=scale_f64(A,2);
 Y=gemm_f64(B,[2;3]);
-Flat=A(:);
-C=A(:,2);
+Z=zeros_f64(2,1);

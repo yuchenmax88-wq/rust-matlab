@@ -151,6 +151,23 @@ pub(super) fn infer(
             source,
             transform: t,
         } => transform(get(*source)?, *t, s)?,
+        Op::NativeLiteral { shape, words } => {
+            if Shape::new(shape.axes(), POLICY).ok() != Some(*shape)
+                || u64::try_from(words.len()).ok() != Some(shape.logical())
+                || words.iter().any(|w| !f64::from_bits(*w).is_finite())
+            {
+                return Err(err("R_PLAN_PROFILE", s));
+            }
+            from_shape(*shape, s)?
+        }
+        Op::NativeFill { shape, bits } => {
+            if Shape::new(shape.axes(), POLICY).ok() != Some(*shape)
+                || !f64::from_bits(*bits).is_finite()
+            {
+                return Err(err("R_PLAN_PROFILE", s));
+            }
+            from_shape(*shape, s)?
+        }
         Op::ScaleF64(source, bits) => {
             if !f64::from_bits(*bits).is_finite() {
                 return Err(err("R_PLAN_PROFILE", s));
@@ -209,7 +226,66 @@ fn exact<T: std::str::FromStr>(c: &Compiler, a: Arg, code: &'static str) -> R<T>
         .and_then(|s| s.parse::<T>().ok())
         .ok_or(err(code, e.span))
 }
+// Source literal raw words are immutable compiler metadata, not a Value.
+pub(super) fn literal(
+    c: &mut Compiler,
+    rows: usize,
+    cols: usize,
+    row_major: &[f64],
+    s: Span,
+) -> R<usize> {
+    if rows.checked_mul(cols) != Some(row_major.len()) || rows == 0 || cols == 0 {
+        return Err(err("R_ND_SHAPE", s));
+    }
+    let shape =
+        Shape::new(&[rows as u64, cols as u64], POLICY).map_err(|_| err("R_ND_SHAPE", s))?;
+    from_shape(shape, s)?;
+    let mut words = Vec::new();
+    words
+        .try_reserve_exact(row_major.len())
+        .map_err(|_| err("R_NATIVE_METADATA_LIMIT", s))?;
+    for col in 0..cols {
+        for row in 0..rows {
+            words.push(row_major[row * cols + col].to_bits());
+        }
+    }
+    c.emit(Op::NativeLiteral { shape, words }, s)
+}
+fn construct(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<usize> {
+    let mut args = args.into_iter();
+    let bits = match name {
+        "fill_f64" => {
+            let e = expr(
+                args.next().ok_or(err("R_NATIVE_CONSTRUCT_ARG", s))?,
+                "R_NATIVE_CONSTRUCT_ARG",
+            )?;
+            let ExprKind::Number(v) = e.kind else {
+                return Err(err("R_NATIVE_CONSTRUCT_ARG", e.span));
+            };
+            v.to_bits()
+        }
+        "zeros_f64" => 0f64.to_bits(),
+        "ones_f64" => 1f64.to_bits(),
+        _ => unreachable!("constructor dispatch"),
+    };
+    let rank = args.len();
+    if rank > 8 {
+        return Err(err("R_ND_RANK", s));
+    }
+    if rank == 0 && name != "fill_f64" {
+        return Err(err("R_NATIVE_DIM_LITERAL", s));
+    }
+    let mut axes = [0u64; 8];
+    for (i, a) in args.enumerate() {
+        axes[i] = exact::<u64>(c, a, "R_NATIVE_DIM_LITERAL")?;
+    }
+    let shape = Shape::new(&axes[..rank], POLICY).map_err(|_| err("R_ND_SHAPE", s))?;
+    c.emit(Op::NativeFill { shape, bits }, s)
+}
 pub(super) fn lower(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<usize> {
+    if matches!(name, "fill_f64" | "zeros_f64" | "ones_f64") {
+        return construct(c, name, args, s);
+    }
     let (code, min, max) = match name {
         "nd_slice" => ("R_ND_INDEX", 5, 5),
         "nd_permute" => ("R_ND_PERMUTE", 1, 9),

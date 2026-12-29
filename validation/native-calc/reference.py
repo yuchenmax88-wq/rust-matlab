@@ -57,6 +57,12 @@ def identity_gemm_case():
     x=float(Fraction(1,1)*Fraction(1,1))
     v=dict(shape=[1,1],length=1,sha256=sha256(struct.pack('<d',x)).hexdigest(),samples={'0':bits(x)},bits=[bits(x)])
     return dict(label='native_identity_gemm',source='Y=gemm_f64(A,A);\n',operations=[],selected='Y',rows=1,cols=1,words=[bits(1.)],caps=[16,3+1+1+2+2+1,8],expected=dict(variables={'Y':v},kernels_started=1,scale_calls=0,gemm_calls=1,accepted_allocations=2,work_spent=3+1+1+2+2+1,payload_spent=8,response_bound_bytes=512+384+len('Y')+19,resident_upper=16))
+def literal_with_input_case():
+    # Independent C3a scalar literal with one distinct genuine imported owner.
+    # N=1: import work3, literal work3, selected JSON work1, payload8.
+    x=1.0
+    v=dict(shape=[1,1],length=1,sha256=sha256(struct.pack('<d',x)).hexdigest(),samples={'0':bits(x)},bits=[bits(x)])
+    return dict(label='literal_with_native_input',source='Y=1;\n',operations=[],selected='Y',rows=1,cols=1,words=[bits(x)],caps=[16,7,8],expected=dict(variables={'Y':v},kernels_started=1,scale_calls=0,gemm_calls=0,accepted_allocations=2,work_spent=7,payload_spent=8,response_bound_bytes=512+384+len('Y')+19,resident_upper=16))
 def bad(label,s,code,stage,shape=(1,1),vals=(1.,),selected='Y',mutation=None,caps=(1048576,10000000,1048576),span=None,index=None,raw=None,offset=None,k=0,flags=None):
     c=dict(label=label,source=s,selected=selected,rows=shape[0],cols=shape[1],caps=list(caps),code=code,stage=stage,kernels_started=k,input_offset=offset)
     if vals is not None:c['words']=[bits(x) for x in vals]
@@ -88,7 +94,7 @@ def main():
       bad('missing_name','Alias=A;\n','R5_RESULT_NAME','compile',selected='Y',span=[0,0]),
       bad('unknown_name','Y=B;\n','R_UNKNOWN_NAME','compile',span=[2,3]),
       bad('forbid_rebind_a','A=scale_f64(A,2);\n','R_PLAN_PROFILE','compile',selected='A',span=[2,16]),
-      bad('literal_refused','Y=1;\n','R_PLAN_PROFILE','compile',span=[2,3]),
+      literal_with_input_case(),
       identity_gemm_case(),
       bad('index_refused','Y=A(:,1);\n','R_PLAN_PROFILE','compile',span=[2,8]),
       bad('nonliteral_alpha','B=A;Y=scale_f64(A,B);\n','R_PLAN_PROFILE','compile',span=[6,20]),

@@ -556,6 +556,10 @@ impl CowEdit {
 #[rustfmt::skip] enum Op { #[cfg(feature="runtime-mixed-array-experimental")] ArrayTransform{source:usize,transform:array_static::ArrayTransform},
     #[cfg(feature="runtime-scalable-value-experimental")]
     ScaleF64(usize, u64),
+    #[cfg(feature="runtime-scalable-value-experimental")]
+    NativeLiteral{shape: Shape, words: Vec<u64>},
+    #[cfg(feature="runtime-scalable-value-experimental")]
+    NativeFill{shape: Shape, bits:u64},
     CowSet(usize, CowEdit),
     NativeCoo(usize),
     NativeSpmv(usize, usize),
@@ -743,6 +747,8 @@ fn gemm_quote(a: Desc, b: Desc, p: Policy, s: Span) -> R<(Desc, ordinary::Ordina
     s: Span,
 ) -> R<(Desc, Cost)> {
     let (d, scratch, work, output) = match op { #[cfg(feature="runtime-mixed-array-experimental")] Op::ArrayTransform{source,transform}=>return array_static::infer_array(*source,transform,prior,p,s),
+        #[cfg(feature="runtime-scalable-value-experimental")]
+        Op::NativeLiteral{..}|Op::NativeFill{..}=>return Err(err("R_PLAN_PROFILE",s)),
         #[cfg(feature="runtime-scalable-value-experimental")]
         Op::ScaleF64(source,bits) => {
             let d=reg(prior,*source,s)?.desc;
@@ -1030,6 +1036,10 @@ fn seal_step(state: &mut [u8; 32], tag: u8, index: u64, r: &SealRecord) {
         match &ins.op { #[cfg(feature="runtime-mixed-array-experimental")] Op::ArrayTransform{source,transform}=>array_static::seal_transform(&mut r,*source,transform),
             #[cfg(feature="runtime-scalable-value-experimental")]
             Op::ScaleF64(i,bits) => {r.tag(42);r.uint(*i as u64);r.uint(*bits);}
+            #[cfg(feature="runtime-scalable-value-experimental")]
+            Op::NativeLiteral{shape,words}=>{r.tag(43);r.shape(*shape);r.uint(words.len() as u64);let mut h=crate::content_digest::StreamSha::new();for word in words{h.update(&word.to_le_bytes()).expect("bounded source literal");}r.push(&h.finish());}
+            #[cfg(feature="runtime-scalable-value-experimental")]
+            Op::NativeFill{shape,bits}=>{r.tag(44);r.shape(*shape);r.uint(*bits);}
             Op::NativeCoo(i) => {
                 r.tag(10);
                 r.uint(*i as u64);
@@ -1147,6 +1157,8 @@ impl Compiler {
         if self.plan.version==10 {
             match e.kind {
                 ExprKind::Name(name) => return self.env.get(&name).copied().ok_or(err("R_UNKNOWN_NAME",s)),
+                ExprKind::Number(v)=>return native_layout::literal(self,1,1,&[v],s),
+                ExprKind::Literal{rows,cols,row_major}=>return native_layout::literal(self,rows,cols,&row_major,s),
                 ExprKind::Apply(name,args) if name=="scale_f64" && args.len()==2 => {
                     let mut args=args.into_iter();
                     let Arg::Expr(source)=args.next().unwrap() else{return Err(err("R_PLAN_PROFILE",s));};
@@ -1156,7 +1168,6 @@ impl Compiler {
                 }
                 ExprKind::Apply(name,args) if name=="gemm_f64"&&args.len()==2=>{let mut args=args.into_iter();let Arg::Expr(left)=args.next().unwrap()else{return Err(err("R_PLAN_PROFILE",s));};let Arg::Expr(right)=args.next().unwrap()else{return Err(err("R_PLAN_PROFILE",s));};let left=self.lower(left)?;let right=self.lower(right)?;return self.emit(Op::GemmF64{left,right,profile:GemmProfile::OrdinaryF64V1},s);}
                 ExprKind::Apply(name,args)=>return native_layout::lower(self,&name,args,s),
-                _=>return Err(err("R_PLAN_PROFILE",s)),
             }
         }
         if self.plan.version == 6
@@ -1577,7 +1588,7 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     #[cfg(feature="runtime-scalable-value-experimental")]
     if version==10{
         let sig=plan.native_signature.as_ref().ok_or(err("R_PLAN_PROFILE",ROOT))?;
-        if sig.specs.len()!=plan.inputs.len() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|d.kind!=Kind::DenseF64) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || sig.binding==native_layout::NativeBindingPolicy::FreshInputsFrozen && (plan.inputs.is_empty() || plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n))) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..}|Op::ArrayTransform{..})}) {return Err(err("R_PLAN_PROFILE",ROOT));}
+        if plan.binds.is_empty() || sig.specs.len()!=plan.inputs.len() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|d.kind!=Kind::DenseF64) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || sig.binding==native_layout::NativeBindingPolicy::FreshInputsFrozen && plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n)) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..}|Op::ArrayTransform{..}|Op::NativeLiteral{..}|Op::NativeFill{..})}) {return Err(err("R_PLAN_PROFILE",ROOT));}
         if actual!=plan.inputs || sig.specs.iter().zip(&plan.inputs).any(|(a,(_,b))|a.desc!=*b){return Err(err("R_INPUT_SIGNATURE",ROOT));}
         for (i,ins) in plan.inst.iter().enumerate(){
             let (d,layout)=native_layout::infer(&ins.op,&plan.inst[..i],sig,ins.span)?;
@@ -1589,7 +1600,7 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     #[cfg(feature="runtime-scalable-value-experimental")]
     if plan.native_signature.is_some() || plan.inst.iter().any(|i|i.native_layout.is_some()){return Err(err("R_PLAN_PROFILE",ROOT));}
     if !(cfg!(feature = "runtime-mixed-csc-experimental") && version == 8 || cfg!(feature="runtime-mixed-array-experimental")&&version==9) && plan.inst.iter().any(|i| match &i.op {
-        #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)=>version!=10,
+        #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)|Op::NativeLiteral{..}|Op::NativeFill{..}=>version!=10,
         Op::NativeCoo(..) | Op::NativeSpmv(..) => version != 6,
         Op::CowSet(..) => !matches!(version, 5 | 7),
         Op::GemmF64 { .. } => !matches!(version, 4 | 5 | 7 | 10),
@@ -1803,6 +1814,10 @@ struct Receipt {
                     #[cfg(feature="runtime-mixed-array-experimental")] Op::ArrayTransform{source,transform}=>view.as_deref_mut().ok_or(Failure{kind:"R_PLAN_PROFILE",span:s,kernels_started:receipt.kernels})?.array_transform((at,*source),*transform,&regs[*source],plan.inst[*source].desc,array.ok_or(Failure{kind:"R_PLAN_PROFILE",span:s,kernels_started:receipt.kernels})?,(s,l)).map_err(|mut f|{f.kernels_started=receipt.kernels;f})?,
                     #[cfg(feature="runtime-scalable-value-experimental")]
                     Op::ScaleF64(src,bits)=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.scale(&regs[*src],f64::from_bits(*bits),s,receipt.kernels)?,
+                    #[cfg(feature="runtime-scalable-value-experimental")]
+                    Op::NativeLiteral{shape,words}=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.literal(*shape,words,s,receipt.kernels)?,
+                    #[cfg(feature="runtime-scalable-value-experimental")]
+                    Op::NativeFill{shape,bits}=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.fill(*shape,*bits,s,receipt.kernels)?,
                     Op::Literal(_) => unreachable!(),
                     Op::Flatten(i) => {
                         if let Some(v) = view.as_deref_mut() {
@@ -2596,7 +2611,9 @@ pub(crate) use views_runtime::native_calc::run as run_native_calc;
 pub(crate) use views_runtime::native_calc::run_file as run_native_file_calc;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
-pub(crate) use views_runtime::native_calc::run_named as run_native_named_calc;
+pub(crate) use views_runtime::native_calc::{
+    run_named as run_native_named_calc, run_named_presented as run_native_named_presented_calc,
+};
 
 #[cfg(feature = "runtime-foundation-experimental")]
 pub use views_runtime::{TypedReplReply, TypedReplSession};

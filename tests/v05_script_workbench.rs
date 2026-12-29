@@ -45,6 +45,7 @@ fn driver(command: &[&str], text: &[u8], destination: Option<&Path>) -> Output {
     output
 }
 
+#[cfg(feature = "runtime-foundation-experimental")]
 fn run(text: &[u8]) -> Output {
     driver(&["workbench", "session-script-run"], text, None)
 }
@@ -53,6 +54,7 @@ fn save(text: &[u8], path: &Path) -> Output {
     driver(&["workbench", "session-script-save"], text, Some(path))
 }
 
+#[cfg(feature = "runtime-scalable-value-experimental")]
 fn computed(out: Output) -> Vec<u8> {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(out.stderr.is_empty());
@@ -68,11 +70,12 @@ fn refused(out: Output, part: &str) {
     assert!(!result.contains(r#""status":"computed""#), "{result}");
 }
 
+#[cfg(feature = "runtime-scalable-value-experimental")]
 #[test]
 fn raw_native_matches_primary_typed_calc_and_never_resumes() {
     let root = folder();
     let file = root.join("输入.m");
-    let text = "% typed\r\nA=[1 2;3 4];\r\nB=gemm_f64(A,[1;2]);\r\nH=cow_set_f64(B,2,1,-11);\r\n";
+    let text = "% typed\r\nA=[1 2;3 4];\r\nB=gemm_f64(A,[1;2]);\r\nH=scale_f64(B,-1);\r\n";
     fs::write(&file, text.as_bytes()).unwrap();
     let actual = computed(run(text.as_bytes()));
     assert_eq!(actual, computed(driver(&["calc"], b"", Some(&file))));
@@ -82,14 +85,16 @@ fn raw_native_matches_primary_typed_calc_and_never_resumes() {
         "{content}"
     );
     assert!(
-        content.contains(r#""bits":["4014000000000000","c026000000000000"]"#),
+        content.contains(r#""bits":["c014000000000000","c026000000000000"]"#),
         "{content}"
     );
     refused(run(b"x=B;"), "R_UNKNOWN_NAME");
+    refused(run(b"A=[1,2];B=cow_set_f64(A,1,1,9);"), "R_PLAN_PROFILE");
     refused(run(b"x=1;\nmissing(1);"), "R_PARSE");
     assert_eq!(computed(run(text.as_bytes())), actual);
 }
 
+#[cfg(feature = "runtime-scalable-value-experimental")]
 #[test]
 fn byte_bound_nul_arity_and_output_budget_fail_closed() {
     let mut maximum = vec![b'%'; 128 * 1024];
@@ -132,6 +137,7 @@ fn draft_save_preserves_raw_m_syntax_and_refuses_overwrite() {
     assert_eq!(result.status.code(), Some(0), "{result:?}");
     assert!(String::from_utf8_lossy(&result.stdout).contains("script_saved"));
     assert_eq!(fs::read(&saved).unwrap(), invalid.as_bytes());
+    #[cfg(feature = "runtime-scalable-value-experimental")]
     refused(run(invalid.as_bytes()), "R_SOURCE");
     refused(save(b"changed", &saved), "safe save refused");
     assert_eq!(fs::read(&saved).unwrap(), invalid.as_bytes());
@@ -139,4 +145,16 @@ fn draft_save_preserves_raw_m_syntax_and_refuses_overwrite() {
     refused(save(b"syntax\0", &root.join("bad.m")), "NUL");
     assert!(!root.join("bad.m").exists());
     assert!(!root.join("bad.ruaw").exists());
+}
+
+#[cfg(all(
+    feature = "runtime-foundation-experimental",
+    not(feature = "runtime-scalable-value-experimental")
+))]
+#[test]
+fn disabled_native_workbench_does_not_fall_back() {
+    refused(
+        run(b"A=1;"),
+        r#""code":"R_NATIVE_DISABLED","stage":"disabled""#,
+    );
 }

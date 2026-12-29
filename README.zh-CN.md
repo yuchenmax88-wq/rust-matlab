@@ -32,9 +32,9 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最近完整验收的 GitHub 检查点 | [`97fe8f5`](https://github.com/yuchenmax88-wq/rust-matlab/commit/97fe8f53484e86b48c02cd3b4ff920d76397fff7)：原生结构化控制，独立优化55单次用例、4持久会话19记录及实际资源门禁8/8通过；[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52475869950)、[可选 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52475869931)均已成功完成。后续检查点另有下方本地证据。 |
-| **当前主要类型化计算与工作台** | 默认 CLI/工作台共用类型化运行时，显式原生 Dense/多维命名文件、别名、零复制视图及显式物化、缩放和普通矩阵乘法走实际资源所有者，选定结果文件流式输出或有界 JSON，不回退旧解释器。核心与独立真实较大矩形 GEMM 已验证，当前联合优化多维 CLI35/35与先前148/148，完整语言与自动硬件准入尚未完成。[范围](docs/TYPED-CALC.md) |
-| **默认有状态类型化 REPL** | 持久会话复用主解析器、受检 IR/VM，不可变绑定及逐行原子回滚，标准输出每条一份 schema3 JSON，不另造旧解释器。此前独立 E/V12会话49记录含实际别名/额度复用、编译/执行/序列化失败回滚、UTF-8/EOF边界；当前联合官方优化重放12/12会话49记录通过。[范围](docs/TYPED-CALC.md#stateful-primary-typed-repl) |
+| 最近完整验收的 GitHub 检查点 | [`e76cb6a`](https://github.com/yuchenmax88-wq/rust-matlab/commit/e76cb6a89544ae50509183e0a2d1540342ad2809)：原生词法函数和结构化控制，Linux 联合特性1,173项通过、独立62单次用例和6持久会话29记录；[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52481689922)、[可选 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52481689835)均已成功完成。后续检查点另有下方本地证据。 |
+| **原生计算与工作台（C3a）** | 默认稠密 calc、REPL 与工作台共用同一原生 VM 和真实所有者，支持源码字面量、fill/zeros/ones、别名、视图/显式物化、缩放/GEMM、结构化控制与词法调用；命名输入及选定结果流式文件仍须明确指定。独立 Linux O3 的85/85个单次用例、5个持久会话26条记录、24项资源/入口测试及真实200万元素文件输出通过；优化资源验收6/6组、18个真实构造分块取消切点通过。不回退旧稠密引擎，不承诺通用中缀算术、索引/写时复制、完整 MATLAB 或自动硬件准入。[范围](docs/TYPED-CALC.md) |
+| **默认原生 REPL（C3a）** | 共用持久真实资源上下文，返回最后赋值描述符，明确 :get/:vars/:budget，真实别名及事务提交。当前独立原生持久会话5/5及26条记录通过；旧默认有界 REPL 验收仅为历史证据。[范围](docs/TYPED-CALC.md#stateful-primary-typed-repl) |
 | **共享物理元件印章** | 将电容、电感的 Initial/BE/BDF2/Event 印章、有符号储能读数及残差收尾收口到共享实现。独立 Linux O3 有理数对拍四个合成网络、119条实际审计记录通过，V/A/W 各自绝对误差均不超过8.89e-16。现有直流路径保持静态语义；尚未提供新通用原生瞬态求解入口。[复跑](validation/native-transient-t0/README.md) |
 | **原生词法自定义函数** | 同一类型化程序、编译器及VM支持 `function R=f(X); …; end; Y=call(f,A);`，真实局部词法帧、显式参数和返回、每个函数只编译一次、原生数组所有者真实共享。独立O3的62个单次用例和6个持久会话29记录通过，包括10,001次实际调用及100,003字流式输出。实际独立资源/取消5/5组，包括12个调用生命周期取消切点；首阶段1–8参数、固定类型布局，无递归或跨请求函数注册。[范围](docs/TYPED-CALC.md#native-lexical-user-functions) |
 | **原生结构化控制流** | `if lt(a,b); …; else; …; end` 与 `repeat(N,MAX); …; end` 通过同一受检数值区域 VM 在原生计算/持久会话中执行。编译先检查分支签名、循环携带布局；次数仅读取一次，未选分支/零次循环不执行数值工作，失败不提交部分绑定。独立优化执行文件55个单次用例及4个会话19记录通过；实际资源与取消8/8，含10,001次循环及流式文件。[当前语言范围](docs/TYPED-CALC.md#native-structured-control-flow) |
@@ -148,7 +148,7 @@
 
 ## 新一代实验运行时（开发源码）
 
-共享 Rust 编译/执行链接通列优先稠密数据、受检视图和普通 F64 矩阵后端。当前默认 `calc` 与 `repl` 使用主类型化运行时，另命名实验命令仍须显式启用；历史 RC 发行包保持原状。
+共享 Rust 编译/执行链接通列优先稠密数据、受检视图和普通 F64 矩阵后端。当前 C3a 默认稠密 `calc` 与 `repl` 共用原生真实资源账本；显式 NVCOO 有界稀疏路径仍是单独迁移范围，另命名实验命令不作回退；历史 RC 发行包保持原状。
 
 ```sh
 cargo build --locked --offline --release --features runtime-foundation-experimental --bin ruat
@@ -200,7 +200,7 @@ cargo run --locked --offline --example offline
 ### 3. 复算两个工程示例
 
 ```sh
-# 类型化稠密计算，选择结果 Y
+# 原生源码稠密计算（不需二进制输入），选择结果 Y
 ./target/release/ruat calc examples/typed-calc.rscript --result Y
 
 # 运行自包含 RC 工程及工程检查

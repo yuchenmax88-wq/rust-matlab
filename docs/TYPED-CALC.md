@@ -1,12 +1,17 @@
-# Primary typed calculation (development source)
+# Primary native typed calculation
 
 English | [中文](#中文说明)
 
-The development executable routes `ruat calc` and the standalone native
-Workbench script-run protocol to the same typed, verified runtime. This
-replaces the independent legacy Workspace batch evaluator at those two
-entrypoints. There is no automatic fallback or old-result emulation.
-The downloadable RC is unchanged until a new release is actually published.
+C3a makes default dense `ruat calc`, `ruat repl` and
+the standalone Workbench script-run use the **same verified native typed
+program**, actual tracked F64 owners and actual resource ledger. No input file
+is required to construct numerical values. The historical bounded dense
+default path is retired, not an alternate fallback when a source is refused.
+The downloadable historical RC is unchanged. The C3a scoped Linux O3
+implementation passed 85 independent fresh cases, five persistent sessions
+(26 records), 24 resource/route controls, six actual optimized resource groups
+with 18 real constructor chunk cancellation cuts, and an actual 2M-element
+stream. This is a source checkpoint, not a new stable release.
 
 ```sh
 cargo build --locked --offline --release --bin ruat
@@ -15,28 +20,52 @@ cargo build --locked --offline --release --bin ruat
 ./target/release/ruat calc examples/typed-calc.rscript --result Y --resident-bytes 1048576
 ```
 
-The default build enables the typed runtime; `--no-default-features`
-intentionally disables typed calculation, not redirects it to the old parser.
-Ordinary finite F64 (not certified rounding) is the primary numerical profile.
+The default build enables the native scalable typed runtime; a build without
+it explicitly refuses the dense product route, rather than redirecting it to
+the historical bounded parser. The primary profile is ordinary finite F64,
+not certified arithmetic or complete MATLAB syntax.
 
-## Dense source
+## Source-only native dense calculation
 
-Supports named assignments, finite scalar/matrix literals, value aliases,
-one-based indexing including `A(:)`, `A(:,j)`, `A(i,j)` and linear indexing,
-explicit `cow_set_f64(A,i,j,value)`, and `gemm_f64(A,B)`. Aliases remain
-immutable when COW writes a new value. GEMM and COW can execute in one script.
-This is a subset of a native language; general operators/function syntax,
-strings, arbitrary MATLAB .m scripts, general control flow, non-rank-two
-arrays and toolboxes are not accepted by this bounded non-file dense profile.
-The native file-backed profile below supports rank 0–8. The existing branch,
-repeat, mixed-host and numerical-factor APIs are not implicitly invoked.
+The same source compiler accepts finite scalar and rectangular matrix
+literals (column-major numerical storage), aliases, native constructors,
+`scale_f64`, `gemm_f64`, N-D views and explicit materialization. The existing
+verified `if lt(...)`, `repeat(N,MAX)` and lexical function declarations/
+explicit `call(...)` use the same executor.
 
-## Native sparse source
+```text
+A=[1,2;3,4];
+B=scale_f64(A,2);
+Y=gemm_f64(B,[2;3]);
+Z=zeros_f64(2,1);
+R=fill_f64(-0);
+```
 
-One real carrier supplies input COO T and dense vector X. Existing native
-carrier validation, duplicate accumulation, zero dropping, canonical CSC
-construction and ordinary SpMV run once through the same verified VM. For
-example:
+A bare numeric literal is shape [1,1]; source matrix literals preserve
+row/column dimensions and exact signed finite binary64 words. A literal
+allocates one genuinely tracked numerical owner at execution (work 3N,
+no external payload). `fill_f64(value[,dim...])`,
+`zeros_f64(dim,...)` and `ones_f64(dim,...)` produce canonical native arrays
+(work N, no external payload), including genuine empty owners when any axis
+is zero. Fill without an axis is rank zero, one axis is rank one, not MATLAB
+square shorthand. Constructor values are numeric literals, axes exact
+unsigned decimal integer tokens, rank 0–8 under the current metadata
+representation. Checked shape, addressability and explicit resource
+admission determine numerical capacities; no old 100k-word backing ceiling.
+
+Native one-based indexing syntax and copy-on-write patch assignment, general
+elementwise arithmetic/infix operators, strings, arbitrary MATLAB scripts
+and toolboxes are **not** part of C3a. Unsupported source explicitly
+refuses; it never calls an old evaluator. Binary arithmetic/broadcast,
+indexing/COW and familiar infix syntax are subsequent native implementation
+stages, not functions already available.
+
+## Explicit sparse quarantine
+
+An explicit `--input FILE.nvcoo` still selects the finite bounded native
+COO→CSC→SpMV carrier path while first-class native sparse convergence is
+under development. It is never selected by inspecting dense source text or
+retrying a failed native program.
 
 ```text
 S=sparse_coo_f64(T);
@@ -49,78 +78,82 @@ python -I -B validation/runtime-sparse-fixtures/generate.py sparse-fixtures
 ./target/release/ruat calc sparse-fixtures/sparse-plan.rscript --input sparse-fixtures/B-1.nvcoo --result Y
 ```
 
-Omit `--result` to emit all bindings (including T, X and CSC aliases).
-The bounded NVCOO carrier format is described in [native sparse replay](NV-A02-SPARSE.md).
-The new primary path reads only the one named carrier; it does not synthesize a
-second replay or densify a sparse matrix. Currently its native allocation/work
-admission still uses the conservative existing sparse-runtime quote.
+Omit `--result` to emit all bindings including T, X and CSC aliases.
+See [the documented bounded NVCOO carrier](NV-A02-SPARSE.md). The quarantined
+path remains separately validated; it is not the dense product runtime.
 
-## Output and limits
+## Output and project safety policy
 
-One complete UTF-8 JSON record is written to stdout. Schema **3**,
-`scope:"typed-calc-v1"`, `status:"computed"`, `profile:"ordinary-f64-v1"`,
-`layout:"column-major"` and `plan:"dense-v1"` or `"sparse-v1"`.
-The `variables` map contains named values (or the single requested `--result`).
-Each contains `kind`, `dtype:"f64"`, `shape` and
-`encoding:"ieee754-binary64-hex-word"`. Dense `bits` are column-major
-16-hex-digit IEEE words. CSC `ptr` and `row` are zero-based indexes with
-`bits` stored in canonical CSC order. COO `triples` are
-`[one_based_row,one_based_column,"hexword"]` in original input order.
-The receipt reports actual kernel/GEMM/COW/view/legacy CSR-adapter counts,
-conservative numeric quote and bounded response quote. A computed record does
-not imply independent numerical verification.
+One complete schema 3 JSON record is written to stdout with
+`scope:"typed-calc-v1"`, `profile:"ordinary-f64-v1"`,
+`layout:"column-major"` and plan `native-dense-v1`, `native-array-v1` or
+`native-control-v1` for fresh native calculation. The selected or all
+variables contain shape, kind, dtype and exact hexadecimal binary64 words.
+The native persistent session instead returns the last assigned descriptor;
+`:get NAME` explicitly presents the numeric words. Receipts record genuine
+kernel starts, allocations, resident peak, work/payload and metadata quote.
+A computed record is not by itself independent numerical verification.
 
-Errors are schema 3 records, `status:"error"`, stable code/stage/source-byte
-span, actual started-kernel count, case and input offset (where applicable).
-Exit code 0 means computed, 2 means failure; no partial variables record is
-emitted on a compiler, runtime, or admission error. An OS write failure
-cannot guarantee atomic delivery to a broken output stream.
+Errors have a structured code/stage/source-byte span, actual started-kernel
+count, and input position where appropriate. Exit 0 means computed, 2
+means failure, no partial variable record on compiler/runtime/admission
+failure. A broken output stream cannot guarantee complete OS delivery.
 
-Source size remains 128 KiB and the current typed lexer admits ASCII.
-The bridge uses the incumbent bounded runtime, at most 8 MiB of admitted
-numeric/index backing, 200M logical work credits, and a distinct conservative
-2 MiB JSON response bound (Workbench further bounds to 4096 components and
-256 KiB). `--resident-bytes` only lowers that existing numeric backing
-capability. These limits are not process RSS, timing guarantees, or the
-hardware-driven scalable ledger migration. The newer separately verified
-resource-context/numeric-owner scale work is not automatically used by
-this primary source bridge.
+The source-only defaults are **overridable project safety budgets**, not
+measured hardware capacity: 256 MiB resident bytes, 2,000,000,000 logical
+work credits, 256 MiB program/context metadata allowance, zero external
+payload and disk, one worker. `--resident-bytes`, `--work-credits`,
+`--payload-bytes` and `--metadata-bytes` may override them without the old
+8 MiB dense cap. Fresh JSON is bounded at 2 MiB; Workbench's transport
+preview is bounded at 4096 components and 262143 bytes. This is independent
+of numerical array capacity. For large output use a selected, separately
+admitted new native file destination with explicit payload and disk budgets.
+Named input carriers require explicit resident, work and payload budgets.
+
+Source framing remains 128 KiB, ASCII and bounded structural compiler
+metadata. Rank 8 is the current metadata representation, not an
+element-count cap. Work and metadata are logical budgets, not measured CPU
+time, process RSS or automatic hardware admission. Explicit native
+allocation capacity top-up and transactional state/file publication remain
+authoritative.
 
 ## Intentional incompatibilities
 
-The old `calc SCRIPT NEW_OUTPUT_DIR [INPUT.csv]` positional invocation and its
-CSV/.ruws export are not accepted by the new calculation command. Old syntax
-is reported as an error, never retried through Workspace. Existing project,
-exchange, resume, and offline historical-workspace routes still need
-the legacy Workspace carrier and will be migrated separately. Source save
-rather than evaluation remains available in Workbench. The specialized
-`runtime-experimental` commands remain typed-path engineering/verification
-harnesses, not a second fallback calculator.
+The old positional `calc SCRIPT NEW_OUTPUT_DIR [INPUT.csv]` command and
+legacy dense default syntax are not product compatibility targets. The
+explicit sparse carrier remains a separate named migration path; project,
+exchange, resume and historical workspace storage still have separately
+documented migration work. The specialized `runtime-experimental` commands
+are named engineering/verification harnesses, never a fallback calculator.
 
 ## 中文说明
 
-开发版默认的 `ruat calc SCRIPT [--result NAME] [--resident-bytes N]
-[--input FILE.nvcoo]` 与原生工作台独立脚本运行统一进入同一类型化编译器与虚拟机，
-不再回退至旧 Workspace。默认普通有限 F64，支持矩阵字面量、别名、一基索引、
-显式写时复制 `cow_set_f64`、普通矩阵乘法 `gemm_f64`。指定一个 NVCOO 文件时，
-原生 COO→规范 CSC→SpMV 只实际执行一次，不构造稠密矩阵或重复回放。
+C3a 中，默认稠密 `calc`、`repl` 和工作台脚本共用同一套
+原生受检程序、真实 F64 所有者及资源账本。不再需要先创建二进制输入文件，
+可直接写标量或矩阵字面量、别名、`fill_f64`、`zeros_f64`、`ones_f64`、
+`scale_f64`、`gemm_f64` 以及已有的多维视图、条件、有限循环和词法函数。
+矩阵列主序保存逐位数值；构造仅按实际资源分配，不收取外部载荷费用。
 
-输出 schema 3，`variables` 保存所有变量或指定结果，使用列主序 F64 的逐位十六进制
-编码；CSC 的 ptr/row 使用零基索引。错误返回结构化错误码、源码字节范围、实际内核
-启动次数，失败无部分变量。旧批处理输出目录/CSV 位置参数、旧脚本运算符与任意
-MATLAB 脚本不兼容，明确拒绝。项目/交换/恢复/离线历史工作区暂仍依赖旧载体。
-当前桥接仍受原有 typed runtime 工作与内存、输出上限约束；后续统一资源账本的
-千万级实际能力尚未自动接入此脚本入口，不宣称无上限、MATLAB 替代或性能优势。
+普通源代码默认资源策略为 256 MiB 驻留、20 亿逻辑工作额度、256 MiB
+逻辑元数据、外部载荷和磁盘为零，均可由相应参数明确覆盖，不是硬件探测
+或固定数值规模上限。JSON 展示与计算容量分开，大结果可明确选择文件流式输出。
+显式 `--input FILE.nvcoo` 保留有限稀疏迁移路径，不作为稠密源码回退。
+索引、写时复制赋值、通用逐元素运算、中缀运算及完整 MATLAB 语法是后续
+原生阶段，当前未承诺。C3a 的独立 Linux O3 验收85个单次用例、5个持久会话26记录、24项资源及入口测试、6组实际资源测试（含18个分块取消切点）以及真实200万元素流式输出均通过；该源码检查点不是正式稳定发行版。
 
-## Current acceptance evidence
+## Historical pre-convergence acceptance evidence
 
-Actual Linux release binary independently verified 53/53 black-box command/workbench invocations plus three backing-cap boundaries (0/7 reject scalar, 8 bytes accepts). See [reproducible independent runner](../validation/new-calc/README.md). The 53+3 frozen expected cases passed both development and optimized builds with identical actual records, including selected/all bindings, native COO→CSC→SpMV, structured errors, and explicit no fallback. Current merged default source 811 passed / 0 failed / 2 ignored, strict Clippy and format. The implementation also passed 49/49 retained mathematical acceptance checks, no-default refusal 2/2, fresh actual WASM and offline download tests (network0). Windows desktop schema source updated but GUI not physically tested; cross-platform CI is a separate gate. The initial typed calc profile was bounded and did not use the scalable ledger. The explicit native Dense mode below now uses that ledger; ordinary profile remains bounded. Arbitrary .m, complete language/loops/functions and toolbox coverage are not claimed.
-
-**中文验收记录：** 当前 Linux 优化可执行程序独立 CLI/工作台 53/53 与实际资源边界3/3，全量默认811/0/2，严格格式及 Clippy，独立数学49/49、无默认功能拒绝2/2、实际 WASM 离线验证（网络0）。开发与优化记录完全一致。Windows GUI 源协议已迁移，尚未实体实测；跨平台 CI 单独确认。此前主入口为有限类型化子集；下文新增显式原生 Dense 模式接入可扩展账本，普通模式仍受限。不声称完整 MATLAB 语法或无上限规模。
+The earlier bounded typed product route passed 53 actual CLI/Workbench cases
+and three old backing-cap controls on its own source and artifact. Its
+independent math source remains in [historical / explicit sparse reference](../validation/new-calc/README.md).
+The 40 old dense default assertions no longer define the native product
+contract; the 13 explicit sparse cases remain current separately named
+checks. Native source constructor and route acceptance is a new gate rather
+than a reinterpretation of those prior results.
 
 ## Native dense calculation (explicit resource context)
 
-The default build admits genuinely resource-backed finite binary64 dense
+The same default native path also admits genuinely resource-backed finite binary64 dense
 carriers through the same syntax parser, checked register IR and VM. No
 legacy backing conversion occurs. `scale_f64` and `gemm_f64` delegate the
 shared native ordinary F64 kernels; the GEMM arithmetic body is also used by
@@ -148,13 +181,16 @@ reassociation, and canonical positive zero output. No automatic fallback or
 claim of hardware adaptive admission. Numeric extent limits come from checked
 addressability and actual resource budgets, not the historical 100k cap.
 
-All three numeric budget flags are required; the selected result is optional
-(all bindings including input aliases are returned if omitted). Nominal
-resident preflight is 8 × (unique input words + each explicitly allocating scale/GEMM/materialize
-register's output words); metadata-only views add no numeric resident bytes; registers remain live in the current VM. For a
+With named input carriers all three numeric budget flags are required; source-only
+invocations use the independently overridable defaults above. The selected
+result is optional (all bindings including input aliases are returned if omitted).
+Nominal resident preflight counts unique live owners and actual allocating
+literal/fill/scale/GEMM/materialize register outputs; metadata-only views add no numeric resident bytes; registers remain live in the current VM. For a
 GEMM of m×k and k×n, exact work is `mk+kn+2mn+2mkn` (two finite input scans,
 output initialization and final scan, and separate multiply/add). Input work
-is 3N per unique import, scale 4N per output, JSON N per emitted binding.
+is 3N per unique import, literal 3N per dynamically constructed source word,
+fill N per output, scale 4N per output, JSON N per emitted binding. Source
+literal code words are admitted compiler metadata, not file ingress payload.
 Known exact GEMM work prepayment is capped at its complete tariff: there is
 no paid unused tail on success, while failure retains actual paid credits.
 Payload is 8N per unique numeric ingress. Header and EOF sentinel are fixed
@@ -193,7 +229,9 @@ F64 运算，不使用融合乘加或隐式回退。三项资源预算必须显�
 For larger results, the same default native calculation accepts a selected
 result and a new output path. Existing nonempty rank-two output defaults to the canonical NVDENSE1
 carrier; explicit NVARRAY1 below supports other shapes, enabling an actual file round trip without a JSON array or an extra
-full numeric buffer. All four finite budget flags are required:
+full numeric buffer. All four finite budget flags are required with a named input. For source-only
+output, explicit payload and disk budgets and a selected result are required;
+resident and work may use or override the project defaults:
 
     ruat calc script.rscript --native-input in.nvdense --result Y --output out.nvdense --resident-bytes 16000000 --work-credits 10000003 --payload-bytes 16000024 --disk-bytes 8000024
 
@@ -242,60 +280,40 @@ NVDENSE1 文件，计算不经过 JSON 大数组，不复制完整结果。文�
 
 ## Stateful primary typed REPL
 
-The default ruat repl uses the same primary dense typed parser, verified
-register IR, numeric VM and ordinary F64 Dense/view model as ruat calc.
-It no longer invokes the legacy Workspace interpreter. Each nonblank
-stdin line (LF or CRLF) is one atomic typed program; use semicolon-delimited
-assignments on one line. Successful requests return the last assigned
-binding as one compact schema 3 JSON record on stdout, plan dense-repl-v1;
-there is no prompt or banner. The source SHA is the exact framed request
-bytes without the line delimiter. An EOF-terminated final line is evaluated.
+`ruat repl` now opens the same actual tracked native session documented in
+[Tracked native persistent REPL](#tracked-native-persistent-repl). The default
+source-only budget policy is the same as fresh calculation, with an explicit
+owner-slot policy (4224 by default) and 2 MiB response cap. Its controls are
+`:get NAME`, `:describe NAME`, `:vars`, `:budget`, `:clear`, `:load`, `:save`,
+and `:quit`. Source lines are framed LF/CRLF or final EOF; each request has
+transactional publication. A program returns the last assigned descriptor
+(plan native-repl-v1 or native-control-v1), not implicit numeric printing.
 
-    ruat repl --resident-bytes 8388608 --response-bytes 2097152
+```text
+ruat repl
+A=[1,2;3,4];
+B=A;
+A=scale_f64(A,2);
+Y=gemm_f64(A,B);
+:get Y
+:vars
+:budget
+:clear
+:quit
+```
 
-Example input:
-
-    A=[1 2;3 4];
-    B=A;
-    A=cow_set_f64(A,1,1,9);
-    Y=gemm_f64(A,B);
-    :get B
-    :vars
-    :clear
-    :quit
-
-:get NAME returns one existing binding; :vars returns all current bindings;
-:clear returns an empty binding record and releases session references;
-:quit stops without another record. Blank lines are ignored. These control
-records use zero numeric work/kernel receipt (presentation is not numeric
-execution). Unsupported commands and failed compiler, execution, capacity,
-cancellation or response requests produce structured errors and do not
-replace any existing session binding. Subsequent requests can continue.
-Natural EOF or quit is process status 0; invalid startup usage or I/O
-delivery failure is status 2.
-
-The session maintains real immutable typed values: staged commits clone the
-binding map and Arc references, not numerical backing, and only publish
-after complete selected response generation. Aliases/contiguous views of
-the same actual Dense owner are charged once for physical retained resident
-capacity; explicit COW creates a distinct backing when needed. The existing
-logical payload estimate remains conservative. Startup resident and JSON
-response limits may be lowered; source lines are bounded at 128 KiB. This
-scope is the current bounded primary dense profile, not persistent native
-file-backed job/ledger sessions, general language/control flow, whole
-workspace persistence or total process RSS. Native input/streaming and
-named native GEMM remain available in calc; recovery/resume storage is a
-separate migration, not a compatibility fallback.
+The default payload/disk limits are zero. To use `:load`/`:save`, explicitly
+provide real resource budgets. The explicit `--native-session` spelling
+selects the exact same implementation and requires its full six resource
+flags; it is not a second engine. No bounded Dense session fallback.
 
 ### 中文：有状态的原生交互
 
-默认 repl 使用与 calc 相同的类型化解析器、IR、VM 和普通 F64
-不可变数据。每行原子执行，可在同一行分号分隔多条赋值，成功输出
-最后赋值的变量；:get NAME 查单个变量，:vars 查看全部，:clear
-清空，:quit 退出。失败、取消、资源或显示限制不会发布暂存结果，
-旧变量与别名继续可用；不会重跑历史脚本或回退旧 Workspace。
-当前为有限稠密交互范围，原生文件输入/流式结果和通用持久化工作区
-仍分别通过 calc 或后续迁移，不声称完整 MATLAB 语言。
+默认 repl 与 calc 共用真实资源账本和原生 F64 所有者，每条源代码请求
+原子执行，返回最后赋值的描述符，`:get NAME` 显示完整数值，`:vars`
+列出所有绑定，`:budget` 检查预算，`:clear` 清空会话绑定。`:load`、
+`:save` 需要明确提供实际载荷及磁盘额度，`:quit` 退出。失败或取消不会
+提交新绑定，已支付的工作按照真实账本保留，不回退历史执行引擎。
 
 ## Native N-D arrays: zero-copy views and explicit materialization
 
@@ -435,7 +453,7 @@ and no all-features green claim is made.
 
 ## Tracked native persistent REPL
 
-The explicit native session mode reuses the primary native rank-N parser,
+Both default repl and the explicit native session spelling reuse the primary native rank-N parser,
 verified IR/VM, actual tracked immutable owners and ordinary F64 kernels. It
 keeps one context and one binding map across requests; it does not replay a
 cumulative script or fall back to the historical Workspace evaluator.
@@ -452,8 +470,9 @@ Y=nd_materialize(V);
 :quit
 ```
 
-The six explicit resource limits are required. Startup can additionally take
-repeated `--native-input NAME=FILE` options; exact repeated file path spelling
+With the explicit --native-session spelling the six resource flags are required.
+Default source-only repl uses the configurable project defaults described above.
+Startup can additionally take repeated `--native-input NAME=FILE` options; exact repeated file path spelling
 shares one imported immutable owner. `--response-bytes` defaults to 2 MiB
 (2048..2097152 inclusive). Owner slots 1..4224 bound current control metadata,
 not the logical array size. Native numeric resident, work, payload and disk
