@@ -5253,11 +5253,17 @@ pub use group_native::{
 pub use group_native::{
     NATIVE_MNA_DRIVEN_BDF2_METADATA_ROLES_V1, NATIVE_MNA_DRIVEN_BE_METADATA_ROLES_V1,
     NATIVE_MNA_DRIVEN_METADATA_ROLES_V1, NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1,
-    NativeMnaDrivenAcceptanceErrorV1, NativeMnaDrivenAcceptanceReceiptV1,
-    NativeMnaDrivenAcceptanceStageV1, NativeMnaDrivenAcceptedStateDescriptorV1,
-    NativeMnaDrivenAcceptedStateV1, NativeMnaDrivenBdf2AcceptanceReceiptV1,
-    NativeMnaDrivenCursorPhaseV1, NativeMnaDrivenPermitV1, create_native_mna_driven_context_v1,
-    quote_native_mna_driven_context_v1,
+    NATIVE_MNA_DRIVEN_TRAJECTORY_METADATA_ROLES_V1,
+    NATIVE_MNA_DRIVEN_TRAJECTORY_METADATA_SHELL_BYTES_V1, NativeMnaDrivenAcceptanceErrorV1,
+    NativeMnaDrivenAcceptanceReceiptV1, NativeMnaDrivenAcceptanceStageV1,
+    NativeMnaDrivenAcceptedStateDescriptorV1, NativeMnaDrivenAcceptedStateV1,
+    NativeMnaDrivenBdf2AcceptanceReceiptV1, NativeMnaDrivenCursorPhaseV1, NativeMnaDrivenPermitV1,
+    NativeMnaDrivenRetiredStateV1, NativeMnaDrivenTrajectoryAdvanceV1,
+    NativeMnaDrivenTrajectoryErrorV1, NativeMnaDrivenTrajectoryMethodV1,
+    NativeMnaDrivenTrajectoryPermitV1, NativeMnaDrivenTrajectoryStepReceiptV1,
+    NativeMnaDrivenTrajectoryV1, create_native_mna_driven_context_v1,
+    create_native_mna_driven_trajectory_context_v1, quote_native_mna_driven_context_v1,
+    quote_native_mna_driven_trajectory_context_v1,
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{

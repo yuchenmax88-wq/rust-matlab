@@ -5059,6 +5059,309 @@ impl JobBudgetV1 {
         .map_err(wrap)
     }
 }
+/// Dedicated rolling trajectory authority. The inner permit is never
+/// exposed: every step consumes exactly one genuine lower lineage sequence.
+pub struct NativeMnaDrivenTrajectoryPermitV1 {
+    driven: NativeMnaDrivenPermitV1,
+}
+impl std::fmt::Debug for NativeMnaDrivenTrajectoryPermitV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeMnaDrivenTrajectoryPermitV1")
+            .finish_non_exhaustive()
+    }
+}
+
+/// At most two authenticated state tokens. Clock, method and lineage live
+/// only in the actual accepted descriptors; the cursor has no second clock.
+#[derive(Debug)]
+pub struct NativeMnaDrivenTrajectoryV1<'j> {
+    current: NativeMnaDrivenAcceptedStateV1<'j>,
+    older: Option<NativeMnaDrivenAcceptedStateV1<'j>>,
+}
+impl<'j> NativeMnaDrivenTrajectoryV1<'j> {
+    pub fn current_descriptor(&self) -> NativeMnaDrivenAcceptedStateDescriptorV1 {
+        self.current.descriptor()
+    }
+    pub fn older_descriptor(&self) -> Option<NativeMnaDrivenAcceptedStateDescriptorV1> {
+        self.older
+            .as_ref()
+            .map(NativeMnaDrivenAcceptedStateV1::descriptor)
+    }
+    pub fn current_values(&self) -> &PinnedF64V1<'j> {
+        self.current.values()
+    }
+    pub fn older_values(&self) -> Option<&PinnedF64V1<'j>> {
+        self.older
+            .as_ref()
+            .map(NativeMnaDrivenAcceptedStateV1::values)
+    }
+    pub fn current_as_slice(&self) -> &[f64] {
+        self.current.as_slice()
+    }
+    pub fn older_as_slice(&self) -> Option<&[f64]> {
+        self.older
+            .as_ref()
+            .map(NativeMnaDrivenAcceptedStateV1::as_slice)
+    }
+}
+
+/// One genuine obsolete state, owned by the caller until dropped.
+/// No conversion to an accepted solver history token is exposed.
+#[derive(Debug)]
+pub struct NativeMnaDrivenRetiredStateV1<'j> {
+    state: NativeMnaDrivenAcceptedStateV1<'j>,
+}
+impl<'j> NativeMnaDrivenRetiredStateV1<'j> {
+    pub fn descriptor(&self) -> NativeMnaDrivenAcceptedStateDescriptorV1 {
+        self.state.descriptor()
+    }
+    pub fn values(&self) -> &PinnedF64V1<'j> {
+        self.state.values()
+    }
+    pub fn as_slice(&self) -> &[f64] {
+        self.state.as_slice()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaDrivenTrajectoryMethodV1 {
+    BackwardEuler,
+    Bdf2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NativeMnaDrivenTrajectoryStepReceiptV1 {
+    BackwardEuler(NativeMnaDrivenAcceptanceReceiptV1),
+    Bdf2(NativeMnaDrivenBdf2AcceptanceReceiptV1),
+}
+
+#[derive(Debug)]
+pub struct NativeMnaDrivenTrajectoryAdvanceV1<'j> {
+    pub receipt: NativeMnaDrivenTrajectoryStepReceiptV1,
+    pub retired: Option<NativeMnaDrivenRetiredStateV1<'j>>,
+}
+
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeMnaDrivenTrajectoryErrorV1 {
+    MissingHistory,
+    Lower {
+        method: NativeMnaDrivenTrajectoryMethodV1,
+        error: NativeMnaDrivenAcceptanceErrorV1,
+    },
+}
+
+impl JobBudgetV1 {
+    /// Begin only with a true, independently accepted native Initial state.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_native_mna_driven_trajectory_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenTrajectoryPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        initial_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaDrivenTrajectoryV1<'j>,
+            NativeMnaDrivenAcceptanceReceiptV1,
+        ),
+        NativeMnaDrivenAcceptanceErrorV1,
+    > {
+        let (current, receipt) = self.accept_native_mna_driven_initial_v1(
+            &mut permit.driven,
+            structure,
+            guess,
+            program,
+            initial_time,
+            gmres,
+            policy,
+            cancel,
+        )?;
+        Ok((
+            NativeMnaDrivenTrajectoryV1 {
+                current,
+                older: None,
+            },
+            receipt,
+        ))
+    }
+
+    // On the sole branch where no valid lower step exists, preserve actual
+    // admission precedence and authenticate the real current pin without
+    // reading values, an external guess, a program or a structure.
+    fn authenticate_trajectory_missing_history(
+        &self,
+        permit: &NativeMnaDrivenTrajectoryPermitV1,
+        current: &NativeMnaDrivenAcceptedStateV1<'_>,
+        cancel: &AtomicBool,
+    ) -> IA<()> {
+        let completed = NativeMnaInitialAcceptanceCompletedV1::default();
+        let entry = |error| completed.fail(AS::Entry, AC::Ledger { error }, None);
+        let mut guard = self.ctx.admission(cancel).map_err(entry)?;
+        guard.job(self.key).map_err(entry)?;
+        if !Arc::ptr_eq(&self.ctx, &permit.driven.transient.nonlinear.context) {
+            return Err(completed.fail(AS::Entry, AC::WrongPermitContext, None));
+        }
+        let token = &current.state;
+        let bad =
+            |code| completed.fail(AS::Bind, initial_input(AO::PreviousState, code, None), None);
+        if !Arc::ptr_eq(&self.ctx, &token.origin_job.ctx) {
+            return Err(bad(ACode::ForeignContext));
+        }
+        if self.key != token.origin_job.key || !std::ptr::eq(self, token.origin_job) {
+            return Err(bad(ACode::WrongJob));
+        }
+        let x = &token.x;
+        if !std::ptr::eq(x.job, token.origin_job) {
+            return Err(completed.fail(AS::Bind, AC::Invariant, None));
+        }
+        let values = self
+            .bind_source(&mut guard, x.job, x.key, &x.owner.inner)
+            .map_err(|e| match e {
+                SourceBindingError::ForeignContext => bad(ACode::ForeignContext),
+                SourceBindingError::WrongJob => bad(ACode::WrongJob),
+                SourceBindingError::Ledger(error) => {
+                    completed.fail(AS::Bind, AC::Ledger { error }, None)
+                }
+            })?;
+        let d = &token.descriptor;
+        if d.method != NativeMnaEvaluationMethodV1::Initial
+            || d.step_index != 0
+            || d.h_bits.is_some()
+            || d.predecessor_lineage_id.is_some()
+            || d.lineage_id == 0
+            || d.lineage_id >= permit.driven.transient.next_lineage
+            || !f64::from_bits(d.time_bits).is_finite()
+            || d.x_owner_id != x.owner_id()
+            || d.capacity_bytes != x.capacity_bytes()
+            || values.len() as u128 != u128::from(d.source.unknowns)
+        {
+            return Err(completed.fail(AS::Bind, AC::Invariant, None));
+        }
+        Ok(())
+    }
+
+    /// Advance one explicit discrete endpoint using the same lower solver
+    /// and physical acceptance. Failure leaves genuine history untouched.
+    /// The caller owns and releases any retired token outside this step.
+    #[allow(clippy::too_many_arguments)]
+    pub fn advance_native_mna_driven_trajectory_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenTrajectoryPermitV1,
+        trajectory: &mut NativeMnaDrivenTrajectoryV1<'j>,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        guess: Option<&PinnedF64V1<'j>>,
+        method: NativeMnaDrivenTrajectoryMethodV1,
+        target_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<NativeMnaDrivenTrajectoryAdvanceV1<'j>, NativeMnaDrivenTrajectoryErrorV1> {
+        use NativeMnaDrivenTrajectoryErrorV1 as TE;
+        use NativeMnaDrivenTrajectoryMethodV1 as TM;
+        use NativeMnaDrivenTrajectoryStepReceiptV1 as TR;
+        let (next, receipt) = match method {
+            TM::BackwardEuler => {
+                let guess = guess.unwrap_or_else(|| trajectory.current.values());
+                let (next, receipt) = self
+                    .accept_native_mna_driven_be_v1(
+                        &mut permit.driven,
+                        structure,
+                        guess,
+                        program,
+                        &trajectory.current,
+                        target_time,
+                        gmres,
+                        policy,
+                        cancel,
+                    )
+                    .map_err(|error| TE::Lower { method, error })?;
+                (next, TR::BackwardEuler(receipt))
+            }
+            TM::Bdf2 => {
+                let Some(older) = trajectory.older.as_ref() else {
+                    self.authenticate_trajectory_missing_history(
+                        permit,
+                        &trajectory.current,
+                        cancel,
+                    )
+                    .map_err(|error| TE::Lower {
+                        method,
+                        error: error.into(),
+                    })?;
+                    return Err(TE::MissingHistory);
+                };
+                let guess = guess.unwrap_or_else(|| trajectory.current.values());
+                let (next, receipt) = self
+                    .accept_native_mna_driven_bdf2_v1(
+                        &mut permit.driven,
+                        structure,
+                        guess,
+                        program,
+                        &trajectory.current,
+                        older,
+                        target_time,
+                        gmres,
+                        policy,
+                        cancel,
+                    )
+                    .map_err(|error| TE::Lower { method, error })?;
+                (next, TR::Bdf2(receipt))
+            }
+        };
+        // The lower lineage is now irrevocably committed. Only genuine
+        // ownership moves follow. The old older stays alive in the returned
+        // retired wrapper, never dropped inside this transaction.
+        let previous = std::mem::replace(&mut trajectory.current, next);
+        let retired = trajectory
+            .older
+            .replace(previous)
+            .map(|state| NativeMnaDrivenRetiredStateV1 { state });
+        Ok(NativeMnaDrivenTrajectoryAdvanceV1 { receipt, retired })
+    }
+}
+
+pub fn quote_native_mna_driven_trajectory_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> Result<ResourceContextQuoteV1, E> {
+    quote_context_with_shell(
+        request,
+        slots,
+        NATIVE_MNA_DRIVEN_TRAJECTORY_METADATA_SHELL_BYTES_V1,
+    )
+}
+
+pub fn create_native_mna_driven_trajectory_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<(ResourceContextV1, NativeMnaDrivenTrajectoryPermitV1), E> {
+    let context = create_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_DRIVEN_TRAJECTORY_METADATA_SHELL_BYTES_V1,
+    )?;
+    let driven = NativeMnaDrivenPermitV1 {
+        transient: NativeMnaTransientPermitV1 {
+            nonlinear: NativeMnaNonlinearPermitV1 {
+                context: Arc::clone(&context.inner),
+            },
+            next_lineage: 1,
+        },
+        pwl: NativeMnaDrivePwlPermitV1 {
+            context: Arc::clone(&context.inner),
+        },
+    };
+    Ok((context, NativeMnaDrivenTrajectoryPermitV1 { driven }))
+}
+
 pub fn quote_native_mna_driven_context_v1(
     request: ResourceRequestV1,
     slots: LedgerSlotsV1,
@@ -5797,6 +6100,96 @@ const _: () = assert!(
     max_roles(NATIVE_MNA_DRIVEN_BDF2_METADATA_ROLES_V1)
         <= NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1 as usize
 );
+
+// The native lower tables already cover the shared ContextInner, inner
+// permit, common arguments and the actual lower workspaces. Add only the
+// live outer cursor, unique outer argument references and method selector.
+const TRAJECTORY_ADVANCE_OUTER: usize = size_of::<NativeMnaDrivenTrajectoryV1>()
+    + size_of::<&mut NativeMnaDrivenTrajectoryV1>()
+    + size_of::<&mut NativeMnaDrivenTrajectoryPermitV1>()
+    + size_of::<Option<&PinnedF64V1>>()
+    + size_of::<NativeMnaDrivenTrajectoryMethodV1>()
+    + size_of::<f64>();
+
+// Sequential non-lower roles use one ContextInner and one actual permit.
+// The retained common entry arguments are priced here, not again during
+// the lower calls where they are already included by the old role tables.
+const TRAJECTORY_STANDALONE: usize = TRAJECTORY_ADVANCE_OUTER
+    + size_of::<ContextInner>()
+    + size_of::<NativeMnaDrivenTrajectoryPermitV1>()
+    + size_of::<&JobBudgetV1>()
+    + size_of::<&NativeMnaStructureV1>()
+    + size_of::<&NativeMnaDriveProgramV1>()
+    + size_of::<&AtomicBool>()
+    + size_of::<GmresPolicyV1>()
+    + size_of::<NativeMnaNonlinearPolicyV1>();
+
+// Missing-history admission authenticates only the live current state.
+// No program/source/guess numeric bind or request workspace exists.
+const TRAJECTORY_MISSING_BIND: usize = TRAJECTORY_STANDALONE
+    + size_of::<NativeMnaInitialAcceptanceCompletedV1>()
+    + size_of::<MutexGuard<'static, LedgerState>>()
+    + size_of::<&JobEntry>()
+    + size_of::<&OwnerEntry>()
+    + size_of::<&PinEntry>()
+    + size_of::<&OwnerInner<f64>>()
+    + size_of::<[Key; 2]>()
+    + size_of::<[u128; 2]>()
+    + size_of::<&NativeMnaDrivenTrajectoryPermitV1>()
+    + size_of::<&NativeMnaDrivenAcceptedStateV1>()
+    + size_of::<&NativeMnaAcceptedStateV1>()
+    + size_of::<&NativeMnaAcceptedStateDescriptorV1>()
+    + size_of::<&PinnedF64V1>()
+    + size_of::<&[f64]>()
+    + max_role(
+        size_of::<SourceBindingError>(),
+        size_of::<NativeMnaInitialAcceptanceErrorV1>(),
+    );
+
+// Price the real successful result after moves or the immediately
+// preceding accepted state and receipt, never both as duplicate owners.
+const TRAJECTORY_MOVE_RETURN: usize = TRAJECTORY_STANDALONE
+    + max_role(
+        size_of::<NativeMnaDrivenAcceptedStateV1>()
+            + size_of::<NativeMnaDrivenTrajectoryStepReceiptV1>(),
+        size_of::<NativeMnaDrivenTrajectoryAdvanceV1>(),
+    );
+
+pub const NATIVE_MNA_DRIVEN_TRAJECTORY_METADATA_ROLES_V1: [usize; 7] = [
+    max_role(
+        max_roles(NATIVE_MNA_DRIVEN_METADATA_ROLES_V1)
+            + size_of::<&mut NativeMnaDrivenTrajectoryPermitV1>(),
+        size_of::<ContextInner>()
+            + size_of::<NativeMnaDrivenTrajectoryPermitV1>()
+            + size_of::<&mut NativeMnaDrivenTrajectoryPermitV1>()
+            + size_of::<NativeMnaDrivenTrajectoryV1>()
+            + size_of::<NativeMnaDrivenAcceptanceReceiptV1>()
+            + size_of::<&JobBudgetV1>()
+            + size_of::<&NativeMnaStructureV1>()
+            + size_of::<&PinnedF64V1>()
+            + size_of::<&NativeMnaDriveProgramV1>()
+            + size_of::<&AtomicBool>()
+            + size_of::<f64>()
+            + size_of::<GmresPolicyV1>()
+            + size_of::<NativeMnaNonlinearPolicyV1>(),
+    ),
+    TRAJECTORY_MISSING_BIND,
+    max_roles(NATIVE_MNA_DRIVEN_BE_METADATA_ROLES_V1) + TRAJECTORY_ADVANCE_OUTER,
+    max_roles(NATIVE_MNA_DRIVEN_BDF2_METADATA_ROLES_V1) + TRAJECTORY_ADVANCE_OUTER,
+    TRAJECTORY_MOVE_RETURN,
+    TRAJECTORY_STANDALONE + size_of::<NativeMnaDrivenTrajectoryErrorV1>(),
+    size_of::<ResourceContextV1>()
+        + size_of::<NativeMnaDrivenTrajectoryPermitV1>()
+        + size_of::<ResourceContextQuoteV1>(),
+];
+pub const NATIVE_MNA_DRIVEN_TRAJECTORY_METADATA_SHELL_BYTES_V1: u64 = {
+    let m = max_role(
+        SHELL_BYTES as usize,
+        max_roles(NATIVE_MNA_DRIVEN_TRAJECTORY_METADATA_ROLES_V1),
+    );
+    assert!(m as u128 <= u64::MAX as u128);
+    m as u64
+};
 
 #[cfg(test)]
 mod tests {

@@ -8,6 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N2d1a：统一真实滚动仿真入口，显式BE/BDF2目标，实际双历史所有权轮换及旧状态返回，失败保留真实历史。[说明](docs/NV-NATIVE-MNA-DRIVEN-TRAJECTORY.md)。
 - N2c3：驱动BDF2真实双历史推进，前序相邻谱系/同一驱动程序鉴权，复用同一采样、方程及严格固定/变步长离散能量审计。[说明](docs/NV-NATIVE-MNA-DRIVEN-BDF2.md)。
 - N2c2：真实驱动接受状态的BE推进，前序与驱动程序真实身份检查，实际目标采样复用于同一求解及离散物理审计，子状态自身持有真实x。[说明](docs/NV-NATIVE-MNA-DRIVEN-BE.md)。
 - N2c1：时变V/I源接入同一原生MNA初始方程、非线性控制器、严格物理审计与接受状态，真实样本贯穿全部试验并在发布前释放。无另造求解器或时间推进。[说明](docs/NV-NATIVE-MNA-DRIVEN-INITIAL.md)。
