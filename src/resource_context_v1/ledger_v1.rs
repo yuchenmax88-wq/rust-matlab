@@ -2801,6 +2801,47 @@ enum CscScanPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDriveAfterBind {
+        drive_owner_ids: [ResourceOwnerIdV1; 3],
+        structure_owner_ids: [ResourceOwnerIdV1; 2],
+        branch_kind_owner_id: Option<ResourceOwnerIdV1>,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDriveBeforeAction {
+        stage: NativeMnaDriveStageV1,
+        index: Option<u64>,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDriveAfterAction {
+        stage: NativeMnaDriveStageV1,
+        index: Option<u64>,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDriveBeforeData {
+        stage: NativeMnaDriveStageV1,
+        index: Option<u64>,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDriveBeforeSeal {
+        stage: NativeMnaDriveStageV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDriveAfterSeal {
+        stage: NativeMnaDriveStageV1,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDriveBeforeScanBarrier,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDriveAfterScanBarrier {
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaInitialAcceptanceAfterBind {
         guess_owner_id: ResourceOwnerIdV1,
         structure_owner_ids: [ResourceOwnerIdV1; 2],
@@ -5053,12 +5094,23 @@ pub use group_native::{
 pub(crate) use group_native::{MnaCorrectionAuditObservationV1, TEST_MNA_CORRECTION_AUDIT_PROBE};
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[allow(unused_imports)]
+pub(crate) use group_native::{MnaDriveSampleObservationV1, TEST_MNA_DRIVE_SAMPLE_PROBE};
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[allow(unused_imports)]
 pub(crate) use group_native::{
     MnaInitialAcceptanceTerminalObservationV1, TEST_MNA_INITIAL_ACCEPTANCE_TERMINAL_PROBE,
 };
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[allow(unused_imports)]
 pub(crate) use group_native::{MnaPhysicalBindObservationV1, TEST_MNA_PHYSICAL_BIND_PROBE};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NATIVE_MNA_DRIVE_METADATA_ROLES_V1, NativeMnaDriveBindReceiptV1, NativeMnaDriveCauseV1,
+    NativeMnaDriveCodeV1, NativeMnaDriveCompletedV1, NativeMnaDriveErrorV1,
+    NativeMnaDriveOperandV1, NativeMnaDriveProgramDescriptorV1, NativeMnaDriveProgramV1,
+    NativeMnaDriveSampleDescriptorV1, NativeMnaDriveSampleReceiptV1, NativeMnaDriveSampleV1,
+    NativeMnaDriveStageV1,
+};
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
     NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1, NativeMnaPhysicalAuditCauseV1,

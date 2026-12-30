@@ -86,7 +86,7 @@ reliability or performance comparison with MATLAB.
 Full Linux gates: default 1,188 and expanded 1,226 passed, zero failed,
 30 ignored; strict fmt and Clippy (default, no-default, four-feature union),
 49/49 numerical acceptance, actual optimized release CLI and offline WASM/Node
-(17 FFT vectors, 8,074 bitwise components, zero network). Remote CI pending.
+(17 FFT vectors, 8,074 bitwise components, zero network). [Standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52782620967) passed, [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52782622672) passed.
 
 ## 中文说明
 
@@ -109,5 +109,5 @@ BE接口与行为不变，BE可承接BDF2状态。真实两阶段64费用，原�
 原始对照一致。实际连通10万节点、20万未知量、299,999器件的RC平衡态
 从真实Initial经BE到BDF2，功率99,999 W、储能125,000 J、谱系3、跟踪峰值
 62,399,856字节。不是任意大规模动态收敛、自适应、一般DAE或MATLAB性能的
-承诺。Linux全量门禁默认1188、扩展1226项通过，0失败、30忽略；严格格式、三配置Clippy、49/49数值验收、优化CLI及实际离线WASM/Node（FFT17、8074位级对照、零网络）通过。本提交远端CI待验。此阶段为下一步处理真实时变驱动、事件和误差控制提供统一状态/历史
+承诺。Linux全量门禁默认1188、扩展1226项通过，0失败、30忽略；严格格式、三配置Clippy、49/49数值验收、优化CLI及实际离线WASM/Node（FFT17、8074位级对照、零网络）通过。[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52782620967)通过，[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52782622672)通过。此阶段为下一步处理真实时变驱动、事件和误差控制提供统一状态/历史
 基础。

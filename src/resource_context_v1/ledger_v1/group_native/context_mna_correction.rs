@@ -1541,10 +1541,9 @@ impl JobBudgetV1 {
     // private trial and its original audit end in this scoped function.
     // The temporary pins, policy, source descriptor copy and partial paid
     // summary do not cross its return into a new evaluator transaction.
-    fn authenticate_mna_input_pins(
+    pub(super) fn authenticate_mna_structure_pins(
         &self,
         structure: &NativeMnaStructureV1<'_>,
-        iterate: &PinnedF64V1<'_>,
         state: &mut LedgerState,
     ) -> Result<(), (Op, SourceBindingError)> {
         macro_rules! auth {
@@ -1561,7 +1560,17 @@ impl JobBudgetV1 {
         if let Some(pin) = structure.branch_kinds() {
             auth!(pin, Op::BranchKinds);
         }
-        auth!(iterate, Op::Iterate);
+        Ok(())
+    }
+    fn authenticate_mna_input_pins(
+        &self,
+        structure: &NativeMnaStructureV1<'_>,
+        iterate: &PinnedF64V1<'_>,
+        state: &mut LedgerState,
+    ) -> Result<(), (Op, SourceBindingError)> {
+        self.authenticate_mna_structure_pins(structure, state)?;
+        self.bind_source(state, iterate.job, iterate.key, &iterate.owner.inner)
+            .map_err(|e| (Op::Iterate, e))?;
         Ok(())
     }
     pub(super) fn authenticate_mna_evaluation(

@@ -159,6 +159,7 @@ src/resource_context_v1/ledger_v1/group_native/context_gmres.rs
 src/resource_context_v1/ledger_v1/group_native/context_gmres_defect.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_compile.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_correction.rs
+src/resource_context_v1/ledger_v1/group_native/context_mna_drive.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_evaluation.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_structure.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_solve.rs

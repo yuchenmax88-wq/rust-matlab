@@ -75,7 +75,7 @@ comparison with MATLAB.
 Full Linux gates: default 1,186 and expanded 1,224 passed, zero failed,
 29 ignored; strict format and Clippy default/no-default/four-feature union,
 49/49 numerical acceptance, actual optimized release CLI and offline WASM/Node
-(17 FFT vectors, 8,074 bitwise components, zero network). [Standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52777523030) passed, opt-in CI pending.
+(17 FFT vectors, 8,074 bitwise components, zero network). [Standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52777523030) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52777523147) passed.
 
 ## 中文说明
 
@@ -96,5 +96,5 @@ N1d1b 接入真实已接受状态的后向欧拉时间推进。Previous 必须�
 8组、旧Initial31条原始对照完全一致。实际连通10万节点、20万未知量、
 299,999器件的RC平衡状态从真实 Initial 推进到 BE，功率99,999 W、储能
 125,000 J、谱系2、跟踪峰值62,399,856字节。非任意大规模动态收敛、
-自适应、BDF2或MATLAB性能的承诺。Linux全量门禁默认1186、扩展1224项通过，0失败、29忽略；严格格式、三配置Clippy、49/49数值验收、优化CLI及实际离线WASM/Node（FFT17、8074位级对照、零网络）通过。[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52777523030)通过，扩展CI待验。下一阶段再认证前驱的真实前驱，接入
+自适应、BDF2或MATLAB性能的承诺。Linux全量门禁默认1186、扩展1224项通过，0失败、29忽略；严格格式、三配置Clippy、49/49数值验收、优化CLI及实际离线WASM/Node（FFT17、8074位级对照、零网络）通过。[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52777523030)和[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52777523147)均通过。下一阶段再认证前驱的真实前驱，接入
 BDF2双历史，继续坚持单一统一求解内核。
