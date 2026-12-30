@@ -5,7 +5,12 @@
 #![allow(clippy::needless_range_loop)] // pay before indexed numerical reads
 use super::super::spmv_native::{SpmvStrategy, matrix_consistent, multiply_paid};
 use super::super::work_prepay::{WorkPrepayReceiptV1, WorkPrepayV1};
+use super::context_csc_defect::{BoundCsc, bind_csc};
 use super::*;
+#[path = "context_gmres_defect.rs"]
+mod exact_defect;
+pub use exact_defect::*;
+pub(super) const GMRES_EXACT_DEFECT_EXTRA_BYTES_V1: usize = exact_defect::DEFECT_EXTRA_BYTES_V1;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GmresPolicyV1 {
@@ -264,12 +269,14 @@ fn layout(n: u64, m: u64, nnz: u64) -> A<([u64; 2], [u128; 2], u128)> {
         .ok_or_else(repr)?;
     Ok((lengths, requested, floor))
 }
-const TABLE: [RoleSpec; 2] = [
+const TABLE: [RoleSpec; 3] = [
     RoleSpec::new(NativePrimitive::F64, true),
     RoleSpec::new(NativePrimitive::F64, false),
+    RoleSpec::new(NativePrimitive::U64, false),
 ];
 struct Draft<'j> {
-    res: PhaseReservation<'j, 2>,
+    res: PhaseReservation<'j, 3>,
+    plan: Option<NativeBuffer<u64>>,
     output: Option<NativeBuffer<f64>>,
     scratch: Option<NativeBuffer<f64>>,
     pending: Option<Arc<OwnerInner<f64>>>,
@@ -280,6 +287,9 @@ impl Drop for Draft<'_> {
     fn drop(&mut self) {
         if self.res.active == 0 {
             return;
+        }
+        if self.res.active & bit(2) != 0 {
+            drop_shared(RoleOp::iterative(2), &mut self.plan, &mut None);
         }
         drop_shared(RoleOp::iterative(1), &mut self.scratch, &mut None);
         drop_shared(RoleOp::iterative(0), &mut self.output, &mut self.pending);
@@ -1835,23 +1845,156 @@ pub struct GmresPrivatePrefixV1 {
     pub actual_capacity_bytes: [u64; 2],
     pub distinct_input_bytes: u128,
     pub projection: Option<NativeRlcProjectionReceiptV1>,
+    pub defect_refinement: Option<GmresExactDefectReceiptV1>,
     pub prior: Option<NativeRlcPriorReceiptV1>,
     pub refinement: Option<NativeRlcEquationCorrectionReceiptV1>,
     pub row_projection: Option<NativeRlcRowProjectionReceiptV1>,
 }
+// Legacy calls never create a defect receipt or defect failure. The
+// internal prefix carries unit in that monomorphization; conversion to
+// the public exact prefix occurs only after private solver rollback.
+pub(super) struct TrialPrefix<E> {
+    pub n: u64,
+    pub nnz: u64,
+    pub restart: u64,
+    pub progress: GmresProgressV1,
+    pub work: WorkPrepayReceiptV1,
+    pub lengths: [u64; 2],
+    pub requested_bytes: [u128; 2],
+    pub actual_capacity_bytes: [u64; 2],
+    pub distinct_input_bytes: u128,
+    pub projection: Option<NativeRlcProjectionReceiptV1>,
+    pub defect_refinement: E,
+    pub prior: Option<NativeRlcPriorReceiptV1>,
+    pub refinement: Option<NativeRlcEquationCorrectionReceiptV1>,
+    pub row_projection: Option<NativeRlcRowProjectionReceiptV1>,
+}
+impl<E> TrialPrefix<E> {
+    fn map_evidence<F>(self, f: impl FnOnce(E) -> F) -> TrialPrefix<F> {
+        TrialPrefix {
+            n: self.n,
+            nnz: self.nnz,
+            restart: self.restart,
+            progress: self.progress,
+            work: self.work,
+            lengths: self.lengths,
+            requested_bytes: self.requested_bytes,
+            actual_capacity_bytes: self.actual_capacity_bytes,
+            distinct_input_bytes: self.distinct_input_bytes,
+            projection: self.projection,
+            defect_refinement: f(self.defect_refinement),
+            prior: self.prior,
+            refinement: self.refinement,
+            row_projection: self.row_projection,
+        }
+    }
+}
+impl TrialPrefix<()> {
+    pub(super) fn into_public(self) -> GmresPrivatePrefixV1 {
+        GmresPrivatePrefixV1 {
+            n: self.n,
+            nnz: self.nnz,
+            restart: self.restart,
+            progress: self.progress,
+            work: self.work,
+            lengths: self.lengths,
+            requested_bytes: self.requested_bytes,
+            actual_capacity_bytes: self.actual_capacity_bytes,
+            distinct_input_bytes: self.distinct_input_bytes,
+            projection: self.projection,
+            defect_refinement: None,
+            prior: self.prior,
+            refinement: self.refinement,
+            row_projection: self.row_projection,
+        }
+    }
+}
+trait DefectCarrier {
+    type Receipt: Copy;
+    type Failure;
+    type Layout: Copy;
+    const SELECTED: bool;
+    fn absent_layout() -> Self::Layout;
+    fn selected_layout(layout: DefectLayout) -> Self::Layout;
+    fn layout(layout: &Self::Layout) -> Option<&DefectLayout>;
+    fn absent() -> Self::Receipt;
+    fn completed(receipt: GmresExactDefectReceiptV1) -> Self::Receipt;
+    fn failure(error: GmresExactDefectErrorV1) -> Self::Failure;
+    fn evidence(receipt: &Self::Receipt) -> Option<&GmresExactDefectReceiptV1>;
+}
+struct Legacy;
+struct Selected;
+impl DefectCarrier for Legacy {
+    type Receipt = ();
+    type Failure = std::convert::Infallible;
+    type Layout = ();
+    const SELECTED: bool = false;
+    fn absent_layout() {}
+    fn selected_layout(_: DefectLayout) {
+        unreachable!("legacy cannot select a defect layout")
+    }
+    fn layout(_: &()) -> Option<&DefectLayout> {
+        None
+    }
+    fn absent() {}
+    fn completed(_: GmresExactDefectReceiptV1) {
+        unreachable!("legacy cannot execute defect policy")
+    }
+    fn failure(_: GmresExactDefectErrorV1) -> Self::Failure {
+        unreachable!("legacy cannot execute defect policy")
+    }
+    fn evidence(_: &()) -> Option<&GmresExactDefectReceiptV1> {
+        None
+    }
+}
+impl DefectCarrier for Selected {
+    type Receipt = Option<GmresExactDefectReceiptV1>;
+    type Failure = GmresExactDefectErrorV1;
+    type Layout = Option<DefectLayout>;
+    const SELECTED: bool = true;
+    fn absent_layout() -> Self::Layout {
+        None
+    }
+    fn selected_layout(layout: DefectLayout) -> Self::Layout {
+        Some(layout)
+    }
+    fn layout(layout: &Self::Layout) -> Option<&DefectLayout> {
+        layout.as_ref()
+    }
+    fn absent() -> Self::Receipt {
+        None
+    }
+    fn completed(receipt: GmresExactDefectReceiptV1) -> Self::Receipt {
+        Some(receipt)
+    }
+    fn failure(error: GmresExactDefectErrorV1) -> Self::Failure {
+        error
+    }
+    fn evidence(receipt: &Self::Receipt) -> Option<&GmresExactDefectReceiptV1> {
+        receipt.as_ref()
+    }
+}
 #[allow(clippy::large_enum_variant)] // No allocated rejection envelope or duplicate numeric owner.
-pub(super) enum GmresTrialFailure<X, R, T, D> {
+pub(super) enum GmresTrialFailure<
+    X,
+    R,
+    T,
+    D,
+    Ev = Option<GmresExactDefectReceiptV1>,
+    F = GmresExactDefectErrorV1,
+> {
     Failed(GmresCheckedFailure<X>),
+    DefectFailed(F),
     CheckRejected {
         reason: R,
         audited: T,
-        prefix: GmresPrivatePrefixV1,
+        prefix: TrialPrefix<Ev>,
     },
     TrialCheckLedger {
         when: GmresTrialCheckBoundaryV1,
         error: E,
         audited: T,
-        prefix: GmresPrivatePrefixV1,
+        prefix: TrialPrefix<Ev>,
         decision: Option<Result<D, R>>,
     },
 }
@@ -1860,6 +2003,7 @@ type GmresGenericTrialResult<'j, R, D> = Result<
         PinnedF64V1<'j>,
         GmresReceiptV1,
         Option<GmresExactProjectionReceiptV1>,
+        Option<GmresExactDefectReceiptV1>,
         D,
     ),
     GmresTrialFailure<std::convert::Infallible, R, (), D>,
@@ -1874,6 +2018,7 @@ pub(super) const fn gmres_generic_trial_return_role_v1<R, D>() -> usize {
                 PinnedF64V1<'static>,
                 GmresReceiptV1,
                 Option<GmresExactProjectionReceiptV1>,
+                Option<GmresExactDefectReceiptV1>,
                 Option<NativeRlcPriorReceiptV1>,
                 Option<NativeRlcEquationCorrectionReceiptV1>,
                 Option<NativeRlcRowProjectionReceiptV1>,
@@ -1889,23 +2034,25 @@ pub(super) const fn gmres_generic_trial_return_role_v1<R, D>() -> usize {
         + size_of::<&PinnedF64V1>()
         + size_of::<Option<(&CanonicalCscViewV1, &PinnedF64V1)>>()
         + size_of::<GmresPolicyV1>()
+        + size_of::<bool>()
         + size_of::<&AtomicBool>()
         + trial_max_role(full, narrow)
 }
-impl<X, R, T, D> From<GmresCheckedFailure<X>> for GmresTrialFailure<X, R, T, D> {
+impl<X, R, T, D, Ev, F> From<GmresCheckedFailure<X>> for GmresTrialFailure<X, R, T, D, Ev, F> {
     fn from(e: GmresCheckedFailure<X>) -> Self {
         Self::Failed(e)
     }
 }
-impl<X, R, T, D> From<GmresErrorV1> for GmresTrialFailure<X, R, T, D> {
+impl<X, R, T, D, Ev, F> From<GmresErrorV1> for GmresTrialFailure<X, R, T, D, Ev, F> {
     fn from(e: GmresErrorV1) -> Self {
         Self::Failed(GmresCheckedFailure::Solve(e))
     }
 }
-impl<X, T, D> GmresTrialFailure<X, std::convert::Infallible, T, D> {
+impl<X, T, D> GmresTrialFailure<X, std::convert::Infallible, T, D, (), std::convert::Infallible> {
     fn into_checked(self) -> GmresCheckedFailure<X> {
         match self {
             Self::Failed(e) => e,
+            Self::DefectFailed(never) => match never {},
             Self::CheckRejected { reason, .. } => match reason {},
             Self::TrialCheckLedger {
                 when,
@@ -1927,6 +2074,36 @@ impl<X, T, D> GmresTrialFailure<X, std::convert::Infallible, T, D> {
     }
 }
 
+impl<X, R, T, D> GmresTrialFailure<X, R, T, D, (), std::convert::Infallible> {
+    fn into_selected(self) -> GmresTrialFailure<X, R, T, D> {
+        match self {
+            Self::Failed(e) => GmresTrialFailure::Failed(e),
+            Self::DefectFailed(never) => match never {},
+            Self::CheckRejected {
+                reason,
+                audited,
+                prefix,
+            } => GmresTrialFailure::CheckRejected {
+                reason,
+                audited,
+                prefix: prefix.map_evidence(|()| None),
+            },
+            Self::TrialCheckLedger {
+                when,
+                error,
+                audited,
+                prefix,
+                decision,
+            } => GmresTrialFailure::TrialCheckLedger {
+                when,
+                error,
+                audited,
+                prefix: prefix.map_evidence(|()| None),
+                decision,
+            },
+        }
+    }
+}
 impl JobBudgetV1 {
     pub fn gmres_csc<'j>(
         &'j self,
@@ -1951,12 +2128,13 @@ impl JobBudgetV1 {
         cancel: &AtomicBool,
         check: impl FnOnce(&[f64]) -> Result<T, X>,
     ) -> Result<(PinnedF64V1<'j>, GmresReceiptV1, T), GmresCheckedFailure<X>> {
-        let (x, receipt, _, _, _, _, checked, _) = self
+        let (x, receipt, _, _, _, _, _, checked, _) = self
             .gmres_csc_checked_policy(
                 matrix,
                 rhs,
                 None,
                 None,
+                Legacy,
                 p,
                 cancel,
                 check,
@@ -1987,12 +2165,13 @@ impl JobBudgetV1 {
         ),
         GmresCheckedFailure<X>,
     > {
-        let (x, receipt, projection, prior_receipt, _, _, checked, _) = self
+        let (x, receipt, projection, _, prior_receipt, _, _, checked, _) = self
             .gmres_csc_checked_policy(
                 matrix,
                 rhs,
                 Some((original, original_rhs, prior)),
                 None,
+                Legacy,
                 p,
                 cancel,
                 check,
@@ -2041,9 +2220,9 @@ impl JobBudgetV1 {
             T,
             D,
         ),
-        GmresTrialFailure<X, R, T, D>,
+        GmresTrialFailure<X, R, T, D, (), std::convert::Infallible>,
     > {
-        let (x, r, projection, prior, equation, row_projection, checked, decision) = self
+        let (x, r, projection, _, prior, equation, row_projection, checked, decision) = self
             .gmres_csc_checked_policy(
                 matrix,
                 rhs,
@@ -2054,6 +2233,7 @@ impl JobBudgetV1 {
                     probe,
                     select,
                 }),
+                Legacy,
                 p,
                 cancel,
                 check,
@@ -2073,34 +2253,67 @@ impl JobBudgetV1 {
     /// One generic private correction trial, with an explicitly selected
     /// original-coordinate proof and no prior or authored equation profile. Existing real pre/post decision barriers and
     /// terminal solver prefix are preserved.
+    // Keep the authenticated matrix/RHS, explicit profile, policy and cancellation
+    // arguments separate; bundling them here would obscure the shared trial boundary.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn gmres_csc_checked_trial<'j, R, D>(
         &'j self,
         matrix: &CanonicalCscViewV1<'_>,
         rhs: &PinnedF64V1<'_>,
         original: Option<(&CanonicalCscViewV1<'_>, &PinnedF64V1<'_>)>,
+        defect: bool,
         p: GmresPolicyV1,
         cancel: &AtomicBool,
         decide: impl FnOnce(&[f64], &()) -> Result<D, R>,
     ) -> GmresGenericTrialResult<'j, R, D> {
-        let (x, receipt, projection, _, _, _, (), decision) = self.gmres_csc_checked_policy(
-            matrix,
-            rhs,
-            original.map(|(matrix, rhs)| (matrix, rhs, None)),
-            None,
-            p,
-            cancel,
-            |_| Ok::<_, std::convert::Infallible>(()),
-            Some(decide),
-        )?;
+        let (x, receipt, projection, defect_refinement, decision) = if defect {
+            let (x, r, projection, defect_refinement, _, _, _, (), decision) = self
+                .gmres_csc_checked_policy(
+                    matrix,
+                    rhs,
+                    original.map(|(a, b)| (a, b, None)),
+                    None,
+                    Selected,
+                    p,
+                    cancel,
+                    |_| Ok::<_, std::convert::Infallible>(()),
+                    Some(decide),
+                )?;
+            (x, r, projection, defect_refinement, decision)
+        } else {
+            let (x, r, projection, (), _, _, _, (), decision) = self
+                .gmres_csc_checked_policy(
+                    matrix,
+                    rhs,
+                    original.map(|(a, b)| (a, b, None)),
+                    None,
+                    Legacy,
+                    p,
+                    cancel,
+                    |_| Ok::<_, std::convert::Infallible>(()),
+                    Some(decide),
+                )
+                .map_err(GmresTrialFailure::into_selected)?;
+            (x, r, projection, None, decision)
+        };
         Ok((
             x,
             receipt,
             projection,
+            defect_refinement,
             decision.expect("explicit generic trial decision"),
         ))
     }
     #[allow(clippy::type_complexity, clippy::too_many_arguments)] // One checked solver, optional original-equation profile.
-    fn gmres_csc_checked_policy<'j, T, X, D, R, Choose: FnOnce(&[f64], &T) -> Result<D, R>>(
+    fn gmres_csc_checked_policy<
+        'j,
+        T,
+        X,
+        D,
+        R,
+        Choose: FnOnce(&[f64], &T) -> Result<D, R>,
+        P: DefectCarrier,
+    >(
         &'j self,
         matrix: &CanonicalCscViewV1<'_>,
         rhs: &PinnedF64V1<'_>,
@@ -2110,6 +2323,7 @@ impl JobBudgetV1 {
             Option<&PinnedF64V1<'_>>,
         )>,
         mut equation: Option<EquationProfile<'_, '_, X>>,
+        _profile: P,
         p: GmresPolicyV1,
         cancel: &AtomicBool,
         check: impl FnOnce(&[f64]) -> Result<T, X>,
@@ -2119,17 +2333,19 @@ impl JobBudgetV1 {
             PinnedF64V1<'j>,
             GmresReceiptV1,
             Option<NativeRlcProjectionReceiptV1>,
+            P::Receipt,
             Option<NativeRlcPriorReceiptV1>,
             Option<NativeRlcEquationCorrectionReceiptV1>,
             Option<NativeRlcRowProjectionReceiptV1>,
             T,
             Option<D>,
         ),
-        GmresTrialFailure<X, R, T, D>,
+        GmresTrialFailure<X, R, T, D, P::Receipt, P::Failure>,
     > {
         const {
             assert!(size_of::<Option<Choose>>() <= GMRES_TRIAL_DECIDER_BYTES_V1);
         }
+        let defect = P::SELECTED;
         let mut s = self
             .ctx
             .admission(cancel)
@@ -2173,28 +2389,53 @@ impl JobBudgetV1 {
             .map_err(|e| binding(Op::Rhs, e))?;
         let d = matrix.descriptor;
         let mut scale_words = None;
+        let mut defect_bound = None::<BoundCsc<'_>>;
+        let mut defect_rhs_owner = None;
         let original = if let Some((o, ob, prior)) = original {
-            let optr = self
-                .bind_source(&mut s, o.ptr_pin.job, o.ptr_pin.key, &o.ptr_pin.owner.inner)
-                .map_err(|e| binding(Op::Matrix, e))?;
-            let orows = self
-                .bind_source(&mut s, o.row_pin.job, o.row_pin.key, &o.row_pin.owner.inner)
-                .map_err(|e| binding(Op::Matrix, e))?;
-            let oval = self
-                .bind_source(
-                    &mut s,
-                    o.value_pin.job,
-                    o.value_pin.key,
-                    &o.value_pin.owner.inner,
-                )
-                .map_err(|e| binding(Op::Matrix, e))?;
+            let (optr, orows, oval) = if defect {
+                let bound = bind_csc(self, &mut s, o).map_err(|cause| match cause {
+                    NativeCscDefectCauseV1::Input {
+                        code: NativeCscDefectInputCodeV1::ForeignContext,
+                        ..
+                    } => bad(Op::Matrix, IC::ForeignContext),
+                    NativeCscDefectCauseV1::Input {
+                        code: NativeCscDefectInputCodeV1::WrongJob,
+                        ..
+                    } => bad(Op::Matrix, IC::WrongJob),
+                    NativeCscDefectCauseV1::Ledger { error, .. } => {
+                        bad(Op::Matrix, IC::Ledger(error))
+                    }
+                    _ => bad(Op::Matrix, IC::Invariant),
+                })?;
+                let words = (bound.ptr(), bound.rows(), bound.values());
+                defect_bound = Some(bound);
+                defect_rhs_owner = Some(ob.owner_id());
+                words
+            } else {
+                let optr = self
+                    .bind_source(&mut s, o.ptr_pin.job, o.ptr_pin.key, &o.ptr_pin.owner.inner)
+                    .map_err(|e| binding(Op::Matrix, e))?;
+                let orows = self
+                    .bind_source(&mut s, o.row_pin.job, o.row_pin.key, &o.row_pin.owner.inner)
+                    .map_err(|e| binding(Op::Matrix, e))?;
+                let oval = self
+                    .bind_source(
+                        &mut s,
+                        o.value_pin.job,
+                        o.value_pin.key,
+                        &o.value_pin.owner.inner,
+                    )
+                    .map_err(|e| binding(Op::Matrix, e))?;
+                (optr, orows, oval)
+            };
             let ob_words = self
                 .bind_source(&mut s, ob.job, ob.key, &ob.owner.inner)
                 .map_err(|e| binding(Op::Rhs, e))?;
-            if !matrix_consistent(&s, o)
-                || !std::ptr::eq(optr, o.ptr)
-                || !std::ptr::eq(orows, o.rows)
-                || !std::ptr::eq(oval, o.values)
+            if (!defect
+                && (!matrix_consistent(&s, o)
+                    || !std::ptr::eq(optr, o.ptr)
+                    || !std::ptr::eq(orows, o.rows)
+                    || !std::ptr::eq(oval, o.values)))
                 || !std::ptr::eq(optr, ptr)
                 || !std::ptr::eq(orows, rows)
                 || o.descriptor.shape != d.shape
@@ -2290,6 +2531,13 @@ impl JobBudgetV1 {
             None
         };
         drop(s);
+        if defect
+            && (original.is_none()
+                || equation.is_some()
+                || original.is_some_and(|o| o.prior.is_some()))
+        {
+            return Err(bad(Op::Workspace, IC::Invariant).into());
+        }
         let n = d.shape.rows;
         if n == 0 {
             return Err(input(Op::Matrix, IC::Shape, Some(1), Some(0)).into());
@@ -2327,8 +2575,51 @@ impl JobBudgetV1 {
             requested[1] = bytes;
             floor += all - u128::from(base);
         }
+        let defect_layout = if defect {
+            let nwide = u128::from(n);
+            let plan_length = 2 * nwide + 1 + 2 * u128::from(d.nnz);
+            let plan_bytes = 8 * plan_length;
+            let all = u128::from(base) + 2 * nwide;
+            let bytes = 8 * all;
+            let cap = (isize::MAX as u128)
+                .min(usize::MAX as u128)
+                .min(u64::MAX as u128);
+            for need in [plan_bytes, bytes] {
+                if need > cap {
+                    return Err(
+                        input(Op::Workspace, IC::Representation, Some(need), Some(cap)).into(),
+                    );
+                }
+            }
+            let total = plan_bytes + bytes + requested[0];
+            if total > u64::MAX as u128 {
+                return Err(input(
+                    Op::Workspace,
+                    IC::Representation,
+                    Some(total),
+                    Some(u64::MAX as u128),
+                )
+                .into());
+            }
+            lengths[1] = all as u64;
+            requested[1] = bytes;
+            floor += 2 * nwide;
+            P::selected_layout(DefectLayout {
+                n,
+                nnz: d.nnz,
+                restart: p.restart,
+                lengths,
+                requested,
+                distinct: original.expect("authenticated selected original").distinct,
+                plan_length: plan_length as u64,
+                plan_requested: plan_bytes,
+            })
+        } else {
+            P::absent_layout()
+        };
         let mut draft = Draft {
             res: PhaseReservation::new(self, &TABLE),
+            plan: None,
             output: None,
             scratch: None,
             pending: None,
@@ -2389,8 +2680,41 @@ impl JobBudgetV1 {
                 x,
                 &mut scratch[..base as usize],
                 p,
-            )?;
+            )
+            .map_err(|e| {
+                if let Some(l) = P::layout(&defect_layout) {
+                    GmresTrialFailure::DefectFailed(P::failure(l.initial_error(e)))
+                } else {
+                    GmresTrialFailure::from(e)
+                }
+            })?;
         }
+        let defect_refinement = if let Some(l) = P::layout(&defect_layout) {
+            P::completed(
+                execute_defect_profile(
+                    &mut c,
+                    self,
+                    cancel,
+                    &mut draft.res,
+                    &mut draft.plan,
+                    defect_bound
+                        .as_ref()
+                        .expect("authenticated selected matrix"),
+                    original.as_ref().expect("authenticated original"),
+                    defect_rhs_owner.expect("actual original RHS owner"),
+                    Matrix { ptr, rows, values },
+                    b,
+                    x,
+                    scratch,
+                    base as usize,
+                    l,
+                    p,
+                )
+                .map_err(|e| GmresTrialFailure::DefectFailed(P::failure(e)))?,
+            )
+        } else {
+            P::absent()
+        };
         let refinement = if let Some(profile) = equation.as_mut() {
             Some(equation_correct(
                 &mut c,
@@ -2424,7 +2748,9 @@ impl JobBudgetV1 {
             } else {
                 None
             };
-        let (projection, distinct) = if let Some(original) = original {
+        let (projection, distinct) = if defect {
+            (None, P::layout(&defect_layout).map(|l| l.distinct))
+        } else if let Some(original) = original {
             let distinct = original.distinct;
             (
                 Some(polish_candidate(
@@ -2460,7 +2786,7 @@ impl JobBudgetV1 {
         // never while the domain audit or its allocations are active.
         macro_rules! prefix {
             () => {
-                GmresPrivatePrefixV1 {
+                TrialPrefix {
                     n,
                     nnz: d.nnz,
                     restart: p.restart,
@@ -2471,6 +2797,7 @@ impl JobBudgetV1 {
                     actual_capacity_bytes: c.actual_capacity_bytes,
                     distinct_input_bytes: distinct,
                     projection,
+                    defect_refinement,
                     prior: prior_receipt,
                     refinement,
                     row_projection,
@@ -2510,16 +2837,27 @@ impl JobBudgetV1 {
         } else {
             None
         };
+        let late = |stage, e| match (P::layout(&defect_layout), P::evidence(&defect_refinement)) {
+            (Some(l), Some(r)) => {
+                GmresTrialFailure::DefectFailed(P::failure(l.late_error(stage, e, *r)))
+            }
+            _ => GmresTrialFailure::from(e),
+        };
         let progress = c.progress;
         let receipt_before = c.work.receipt();
         let actual_capacity_bytes = c.actual_capacity_bytes;
-        let work = c.work.seal().map_err(|error| ErrV::Ledger {
-            error,
-            operation: "seal",
-            index: None,
-            progress,
-            actual_capacity_bytes,
-            work: receipt_before,
+        let work = c.work.seal().map_err(|error| {
+            late(
+                GmresExactDefectStageV1::Seal,
+                ErrV::Ledger {
+                    error,
+                    operation: "seal",
+                    index: None,
+                    progress,
+                    actual_capacity_bytes,
+                    work: receipt_before,
+                },
+            )
         })?;
         let actual = draft.actual.map(|v| v.expect("accepted native role"));
         release_scratch_shared(
@@ -2529,7 +2867,12 @@ impl JobBudgetV1 {
             draft.actual[1],
             cancel,
         )
-        .map_err(|e| native(&draft, e.phase, Some(1), e.error, e.actual, Some(work)))?;
+        .map_err(|e| {
+            late(
+                GmresExactDefectStageV1::Finalize,
+                native(&draft, e.phase, Some(1), e.error, e.actual, Some(work)),
+            )
+        })?;
         prepare_shared(
             &draft.res,
             RoleOp::iterative(0),
@@ -2538,7 +2881,12 @@ impl JobBudgetV1 {
             draft.actual[0],
             cancel,
         )
-        .map_err(|e| native(&draft, e.phase, Some(0), e.error, e.actual, Some(work)))?;
+        .map_err(|e| {
+            late(
+                GmresExactDefectStageV1::Finalize,
+                native(&draft, e.phase, Some(0), e.error, e.actual, Some(work)),
+            )
+        })?;
         let pending = Arc::get_mut(draft.pending.as_mut().expect("prepared output"))
             .expect("unique pending owner");
         let owner = pending.id;
@@ -2560,7 +2908,12 @@ impl JobBudgetV1 {
         let [key] = draft
             .res
             .commit_set([PendingCommitMember::from_unique(0, pending)], cancel)
-            .map_err(|e| native(&draft, Phase::Commit, None, e, None, Some(work)))?;
+            .map_err(|e| {
+                late(
+                    GmresExactDefectStageV1::Finalize,
+                    native(&draft, Phase::Commit, None, e, None, Some(work)),
+                )
+            })?;
         #[cfg(test)]
         checkpoint(TestPoint::GmresAfterCommit);
         Ok((
@@ -2573,6 +2926,7 @@ impl JobBudgetV1 {
             },
             receipt,
             projection,
+            defect_refinement,
             prior_receipt,
             refinement,
             row_projection,
@@ -2595,6 +2949,25 @@ pub(super) const GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2: usize = size_of::<Draft<
     + size_of::<Option<NativeRlcPriorReceiptV1>>()
     + size_of::<Option<u128>>()
     + size_of::<[usize; 24]>();
+// Legacy carrier has unit evidence; no inactive selected receipt is
+// retained while entering its DC/RLC audit. The selected callback really
+// does retain plan result and final layout until seal and owner commit.
+pub(super) const GMRES_DEFECT_FINAL_LAYOUT_BYTES_V1: usize = size_of::<Option<DefectLayout>>()
+    + size_of::<&Option<DefectLayout>>()
+    + size_of::<&Option<GmresExactDefectReceiptV1>>();
+pub(super) const GMRES_DEFECT_CALLBACK_RETAINED_ROLE_BYTES_V1: usize =
+    GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2
+        + size_of::<Option<DefectLayout>>()
+        + size_of::<Option<GmresExactDefectReceiptV1>>();
+// During the selected profile the actual private draft, meter, descriptor,
+// policy and prior receipt slot remain. No completed defect receipt or
+// full GmresError exists beside exact row/GMRES arithmetic.
+pub(super) const GMRES_DEFECT_EXECUTION_RETAINED_BYTES_V1: usize = size_of::<Draft<'static>>()
+    + size_of::<Meter<'static, 'static>>()
+    + size_of::<NativeCscDescriptorV1>()
+    + size_of::<GmresPolicyV1>()
+    + size_of::<Option<NativeRlcPriorReceiptV1>>()
+    + size_of::<[usize; 16]>();
 // The terminal trial outcome is formed after a health barrier has returned
 // (no ledger admission frame live), but BEFORE the actual GMRES Draft
 // rolls back. Projection/prior/refinement/row receipts are now carried
@@ -2618,7 +2991,7 @@ const GMRES_RAW_DROP_BYTES_V1: usize = size_of::<RoleOp>()
     + 2 * size_of::<&mut usize>();
 const GMRES_RELEASE_ROLES_BYTES_V1: usize =
     size_of::<std::sync::MutexGuard<'static, LedgerState>>()
-        + size_of::<[Option<(Key, Key)>; 2]>()
+        + size_of::<[Option<(Key, Key)>; 3]>()
         + trial_max_role(
             size_of::<RoleRecord>()
                 + size_of::<ReservationEntry>()
@@ -2777,6 +3150,10 @@ pub const GMRES_METADATA_ROLES_V2: [usize; 3] = {
         + size_of::<GmresPolicyV1>()
         + size_of::<GmresErrorV1>()
         + size_of::<Option<ExactOriginalInputs>>()
+        + size_of::<Option<BoundCsc>>()
+        + size_of::<Option<ResourceOwnerIdV1>>()
+        + size_of::<Option<DefectLayout>>()
+        + size_of::<bool>()
         + GMRES_TRIAL_DECIDER_BYTES_V1
         + size_of::<Option<NativeRlcProjectionReceiptV1>>()
         + size_of::<Option<NativeRlcPriorReceiptV1>>()
@@ -2815,6 +3192,7 @@ pub const GMRES_METADATA_ROLES_V2: [usize; 3] = {
         + size_of::<[u128; 8]>()
         + size_of::<[usize; 64]>();
     let commit = outer
+        + size_of::<Option<GmresExactDefectReceiptV1>>()
         + size_of::<Draft<'static>>()
         + size_of::<PendingCommitMember<'static>>()
         + size_of::<CommitKeyRecord>()

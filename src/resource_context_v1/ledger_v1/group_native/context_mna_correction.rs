@@ -36,6 +36,7 @@ pub enum NativeMnaDirectionProfileV1 {
     #[default]
     Unprojected,
     ExactOriginalSingleton,
+    ExactOriginalDefectRefinement,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeMnaCorrectionPolicyV1 {
@@ -190,6 +191,7 @@ pub struct NativeMnaCorrectionSolverPrefixV1 {
     pub actual_capacity_bytes: [u64; 2],
     pub distinct_input_bytes: u128,
     pub projection: Option<GmresExactProjectionReceiptV1>,
+    pub defect_refinement: Option<GmresExactDefectReceiptV1>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeMnaCorrectionReceiptV1 {
@@ -202,6 +204,7 @@ pub struct NativeMnaCorrectionReceiptV1 {
     pub normalized_csc_prepaid: u128,
     pub solver: GmresReceiptV1,
     pub projection: Option<GmresExactProjectionReceiptV1>,
+    pub defect_refinement: Option<GmresExactDefectReceiptV1>,
     pub original_audit: NativeMnaCorrectionAuditReceiptV1,
     pub candidate_scale: Option<NativeMnaDampingReceiptV1>,
     pub candidate_add: F64AllocationReceiptV1,
@@ -272,6 +275,7 @@ pub enum NativeMnaCorrectionCauseV1 {
     Csc(CscErrorV1),
     F64(F64ErrorV1),
     Gmres(GmresErrorV1),
+    Defect(GmresExactDefectErrorV1),
     OriginalAudit {
         error: NativeMnaCorrectionAuditErrorV1,
         solver_prefix: NativeMnaCorrectionSolverPrefixV1,
@@ -358,7 +362,9 @@ fn bind(op: Op, e: SourceBindingError) -> Cause {
         },
     }
 }
-fn prefix(p: GmresPrivatePrefixV1) -> NativeMnaCorrectionSolverPrefixV1 {
+fn prefix(
+    p: super::context_gmres::TrialPrefix<Option<GmresExactDefectReceiptV1>>,
+) -> NativeMnaCorrectionSolverPrefixV1 {
     NativeMnaCorrectionSolverPrefixV1 {
         n: p.n,
         nnz: p.nnz,
@@ -370,6 +376,7 @@ fn prefix(p: GmresPrivatePrefixV1) -> NativeMnaCorrectionSolverPrefixV1 {
         actual_capacity_bytes: p.actual_capacity_bytes,
         distinct_input_bytes: p.distinct_input_bytes,
         projection: p.projection,
+        defect_refinement: p.defect_refinement,
     }
 }
 struct Meter<'j, 'c> {
@@ -1465,15 +1472,25 @@ struct SolvedReceiptPrefix<'j> {
     origin_x_owner_id: ResourceOwnerIdV1,
     origin_f_owner_id: ResourceOwnerIdV1,
     equation: EquationKey,
+    receipts: CompletedSolveReceipts,
+}
+struct CompletedSolveReceipts {
     original_csc_prepaid: u128,
     negative_rhs: F64AllocationReceiptV1,
     normalization: NativeMnaNormalizationReceiptV1,
     normalized_csc_prepaid: u128,
     solver: GmresReceiptV1,
     projection: Option<GmresExactProjectionReceiptV1>,
+    defect_refinement: Option<GmresExactDefectReceiptV1>,
     original_audit: NativeMnaCorrectionAuditReceiptV1,
 }
-impl SolvedReceiptPrefix<'_> {
+impl std::ops::Deref for SolvedReceiptPrefix<'_> {
+    type Target = CompletedSolveReceipts;
+    fn deref(&self) -> &Self::Target {
+        &self.receipts
+    }
+}
+impl CompletedSolveReceipts {
     fn paid(&self) -> NativeMnaCorrectionPaidV1 {
         NativeMnaCorrectionPaidV1 {
             original_csc: Some(self.original_csc_prepaid),
@@ -1687,7 +1704,8 @@ impl JobBudgetV1 {
                 drop(negative);
                 None
             }
-            NativeMnaDirectionProfileV1::ExactOriginalSingleton => Some(negative),
+            NativeMnaDirectionProfileV1::ExactOriginalSingleton
+            | NativeMnaDirectionProfileV1::ExactOriginalDefectRefinement => Some(negative),
         };
         let (normal, normalized_csc_prepaid) = self
             .validate_csc_accounted(
@@ -1736,6 +1754,8 @@ impl JobBudgetV1 {
                 &normal,
                 &rhs,
                 negative.as_ref().map(|v| (&original, v)),
+                trial_policy.direction_profile
+                    == NativeMnaDirectionProfileV1::ExactOriginalDefectRefinement,
                 policy,
                 cancel,
                 |delta, _| {
@@ -1749,8 +1769,11 @@ impl JobBudgetV1 {
         };
         drop(negative);
         completed.original_audit = audited_paid.get();
-        let (delta, solver, projection, original_audit) = match solved {
+        let (delta, solver, projection, defect_refinement, original_audit) = match solved {
             Ok(result) => result,
+            Err(GmresTrialFailure::DefectFailed(e)) => {
+                return Err(wrap!(St::Solve, Cause::Defect(e)));
+            }
             Err(GmresTrialFailure::Failed(GmresCheckedFailure::Solve(e))) => {
                 return Err(wrap!(St::Solve, Cause::Gmres(e)));
             }
@@ -1793,13 +1816,16 @@ impl JobBudgetV1 {
                 origin_x_owner_id,
                 origin_f_owner_id,
                 equation,
-                original_csc_prepaid,
-                negative_rhs,
-                normalization,
-                normalized_csc_prepaid,
-                solver,
-                projection,
-                original_audit,
+                receipts: CompletedSolveReceipts {
+                    original_csc_prepaid,
+                    negative_rhs,
+                    normalization,
+                    normalized_csc_prepaid,
+                    solver,
+                    projection,
+                    defect_refinement,
+                    original_audit,
+                },
             },
         ))
     }
@@ -1953,6 +1979,10 @@ impl JobBudgetV1 {
             &prefix,
             cancel,
         )?;
+        // The owned direction was consumed by apply_direction. Its
+        // origin job/key are no longer live in reevaluation; retain only
+        // the actual completed receipts needed for the final result.
+        let prefix = prefix.receipts;
         let (reevaluation, verification) = {
             let evaluated = match self.evaluate_parts_mode(
                 evaluation.view().structure(),
@@ -2006,6 +2036,7 @@ impl JobBudgetV1 {
             normalized_csc_prepaid: prefix.normalized_csc_prepaid,
             solver: prefix.solver,
             projection: prefix.projection,
+            defect_refinement: prefix.defect_refinement,
             original_audit: prefix.original_audit,
             candidate_scale,
             candidate_add,
@@ -2115,16 +2146,23 @@ const SOLVER_RECHECK_ACTIVE: usize = SOLVE_TRIAL_OUTER
     + size_of::<PinnedF64V1>()
     + super::context_gmres::GMRES_METADATA_ROLES_V2[1]
     + super::context_gmres::GMRES_EXACT_RECHECK_EXTRA_BYTES_V1;
+const SOLVER_DEFECT_ACTIVE: usize = size_of::<ContextInner>()
+    + TRIAL_CALLER
+    + super::context_gmres::GMRES_DEFECT_EXECUTION_RETAINED_BYTES_V1
+    + super::context_gmres::GMRES_EXACT_DEFECT_EXTRA_BYTES_V1;
 const SOLVER_ACTIVE: usize = max_role(
     SOLVER_ORDINARY_ACTIVE,
-    max_role(SOLVER_PROJECTION_ACTIVE, SOLVER_RECHECK_ACTIVE),
+    max_role(
+        SOLVER_DEFECT_ACTIVE,
+        max_role(SOLVER_PROJECTION_ACTIVE, SOLVER_RECHECK_ACTIVE),
+    ),
 );
 // Audit additionally receives copied f and candidate delta slices and
 // one copied RowUnits (actual borrowed tag slice and scalar dimensions).
 const AUDIT_OUTER: usize = SOLVE_TRIAL_OUTER
     + size_of::<CanonicalCscViewV1>()
     + 2 * size_of::<PinnedF64V1>()
-    + super::context_gmres::GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2
+    + super::context_gmres::GMRES_DEFECT_CALLBACK_RETAINED_ROLE_BYTES_V1
     + super::context_gmres::GMRES_TRIAL_DECIDER_BYTES_V1
     + 2 * size_of::<&[f64]>()
     + size_of::<RowUnits>();
@@ -2177,6 +2215,8 @@ const TRIAL_ACCEPT: usize = size_of::<ContextInner>()
     )
     + size_of::<NativeMnaCorrectionAuditReceiptV1>()
     + size_of::<Option<GmresExactProjectionReceiptV1>>()
+    + size_of::<Option<GmresExactDefectReceiptV1>>()
+    + super::context_gmres::GMRES_DEFECT_FINAL_LAYOUT_BYTES_V1
     + size_of::<[usize; 16]>();
 // Actual F64 pin cleanup: the pin ledger pass finishes before the
 // last-owner destructor. Its owner shell was already accounted at the
@@ -2242,6 +2282,7 @@ const DOMAIN_SUCCESS_DROP: usize = size_of::<ContextInner>()
     + 3 * size_of::<PinnedF64V1>()
     + size_of::<GmresReceiptV1>()
     + size_of::<Option<GmresExactProjectionReceiptV1>>()
+    + size_of::<Option<GmresExactDefectReceiptV1>>()
     + size_of::<NativeMnaCorrectionAuditReceiptV1>()
     + NORMAL_PIN_CLEANUP
     + size_of::<[usize; 16]>();
@@ -2258,6 +2299,7 @@ const ORIGINAL_PROOF_DROP: usize = size_of::<ContextInner>()
                 PinnedF64V1,
                 GmresReceiptV1,
                 Option<GmresExactProjectionReceiptV1>,
+                Option<GmresExactDefectReceiptV1>,
                 NativeMnaCorrectionAuditReceiptV1,
             ),
             CorrectionTrialFailure,
@@ -2265,7 +2307,7 @@ const ORIGINAL_PROOF_DROP: usize = size_of::<ContextInner>()
     >()
     + NORMAL_PIN_CLEANUP
     + size_of::<[usize; 16]>();
-const AFTER_SOLVE: usize = size_of::<SolvedReceiptPrefix>()
+const AFTER_SOLVE: usize = size_of::<CompletedSolveReceipts>()
     + size_of::<F64AllocationReceiptV1>()
     + size_of::<PinnedF64V1>()
     + size_of::<NativeMnaCorrectionPolicyV1>()
@@ -2290,7 +2332,7 @@ const VERIFY_ACTIVE: usize = AFTER_SOLVE
     + size_of::<JobEntry>()
     + size_of::<ResolvedResourcePolicyV1>()
     + size_of::<MutexGuard<'static, LedgerState>>();
-const REEVALUATION_OUTER: usize = size_of::<SolvedReceiptPrefix>()
+const REEVALUATION_OUTER: usize = size_of::<CompletedSolveReceipts>()
     + size_of::<F64AllocationReceiptV1>()
     + size_of::<PinnedF64V1>()
     + size_of::<NativeMnaCorrectionPolicyV1>()
@@ -2587,6 +2629,7 @@ pub struct NativeMnaNonlinearDecisionReceiptV1 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeMnaNonlinearReceiptV1 {
     pub last_completed_projection: Option<GmresExactProjectionReceiptV1>,
+    pub last_completed_defect_refinement: Option<GmresExactDefectReceiptV1>,
     pub source: NativeMnaSourceDescriptorV1,
     pub structure_owner_ids: [ResourceOwnerIdV1; 2],
     pub initial_x_owner_id: ResourceOwnerIdV1,
@@ -2695,6 +2738,7 @@ pub enum NativeMnaNonlinearCauseV1 {
 #[derive(Debug, PartialEq)]
 pub struct NativeMnaNonlinearErrorV1 {
     pub last_completed_projection: Option<GmresExactProjectionReceiptV1>,
+    pub last_completed_defect_refinement: Option<GmresExactDefectReceiptV1>,
     pub stage: NativeMnaNonlinearStageV1,
     pub counts: NativeMnaNonlinearCountsV1,
     pub work: NativeMnaNonlinearWorkV1,
@@ -2711,6 +2755,7 @@ type NA<T> = Result<T, NativeMnaNonlinearErrorV1>;
 #[derive(Default)]
 struct NonlinearProgress {
     last_completed_projection: Option<GmresExactProjectionReceiptV1>,
+    last_completed_defect_refinement: Option<GmresExactDefectReceiptV1>,
     counts: NativeMnaNonlinearCountsV1,
     work: NativeMnaNonlinearWorkV1,
     initial_check: Option<NativeMnaInitialCheckReceiptV1>,
@@ -2720,6 +2765,7 @@ impl NonlinearProgress {
     fn fail(&self, stage: NSt, cause: NCause) -> NativeMnaNonlinearErrorV1 {
         NativeMnaNonlinearErrorV1 {
             last_completed_projection: self.last_completed_projection,
+            last_completed_defect_refinement: self.last_completed_defect_refinement,
             stage,
             counts: self.counts,
             work: self.work,
@@ -2759,6 +2805,7 @@ impl NonlinearProgress {
     ) -> NativeMnaNonlinearReceiptV1 {
         NativeMnaNonlinearReceiptV1 {
             last_completed_projection: self.last_completed_projection,
+            last_completed_defect_refinement: self.last_completed_defect_refinement,
             source: initial.source,
             structure_owner_ids: initial.structure_owner_ids,
             initial_x_owner_id: initial.x_owner_id,
@@ -3084,6 +3131,7 @@ fn nonlinear_direction_completed(
     p.work = work;
     p.counts.directions_completed = count;
     p.last_completed_projection = prefix.projection;
+    p.last_completed_defect_refinement = prefix.defect_refinement;
     Ok(())
 }
 fn nonlinear_application_completed(

@@ -4891,6 +4891,7 @@ impl JobBudgetV1 {
                 Err(super::context_gmres::GmresTrialFailure::Failed(e)) => {
                     return Err(solve_error(phase, e).into());
                 }
+                Err(super::context_gmres::GmresTrialFailure::DefectFailed(never)) => match never {},
                 Err(e) => {
                     // The GMRES private Draft has already rolled back here.
                     // Assemble a single owned accrued domain prefix now.
@@ -4907,7 +4908,7 @@ impl JobBudgetV1 {
                                 rhs: rr,
                                 audit,
                                 physical,
-                                gmres: $gmres,
+                                gmres: $gmres.into_public(),
                             }
                         }};
                     }
@@ -4945,7 +4946,10 @@ impl JobBudgetV1 {
                             }
                         }
                         super::context_gmres::GmresTrialFailure::Failed(_) => {
-                            unreachable!("handled ordinary failure")
+                            unreachable!("handled solver failure")
+                        }
+                        super::context_gmres::GmresTrialFailure::DefectFailed(never) => {
+                            match never {}
                         }
                     });
                 }
@@ -5297,6 +5301,8 @@ type RlcGmresTrialFailureV1 = super::context_gmres::GmresTrialFailure<
     NativeRlcTrialRejectReasonV1,
     (NativeRlcAuditReceiptV1, NativeRlcPhysicalReceiptV1),
     NativeRlcTrialAcceptanceV1,
+    (),
+    std::convert::Infallible,
 >;
 // Before return from GMRES: actual Draft/Meter, caller pins/plan and
 // bounded checker are live with the accrued prefix and audited T moved

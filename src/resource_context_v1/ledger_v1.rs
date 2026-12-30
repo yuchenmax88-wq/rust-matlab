@@ -2801,6 +2801,34 @@ enum CscScanPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresDefectAfterPlanReservation,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresDefectBeforePlanRelease,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresDefectAfterPlanRelease,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresDefectBeforeAction {
+        stage: GmresExactDefectStageV1,
+        row_stage: Option<NativeCscDefectStageV1>,
+        site: NativeCscDefectSiteV1,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresDefectAfterAction {
+        stage: GmresExactDefectStageV1,
+        row_stage: Option<NativeCscDefectStageV1>,
+        site: NativeCscDefectSiteV1,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    GmresDefectBeforeData {
+        stage: GmresExactDefectStageV1,
+        row_stage: Option<NativeCscDefectStageV1>,
+        site: NativeCscDefectSiteV1,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     CscDefectBeforeAction {
         stage: NativeCscDefectStageV1,
         site: NativeCscDefectSiteV1,
@@ -4934,4 +4962,19 @@ pub use group_native::{
     NativeCscDefectErrorV1, NativeCscDefectInputCodeV1, NativeCscDefectNumericCodeV1,
     NativeCscDefectOperandV1, NativeCscDefectReceiptV1, NativeCscDefectRoleV1,
     NativeCscDefectSiteV1, NativeCscDefectStageV1,
+};
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    GmresDefectMeritBoundsV1, GmresDefectRatioWitnessV1, GmresExactDefectErrorV1,
+    GmresExactDefectFailureCauseV1, GmresExactDefectLocalCauseV1, GmresExactDefectPartialV1,
+    GmresExactDefectReceiptV1, GmresExactDefectRefusalV1, GmresExactDefectStageV1,
+    GmresExactDefectStatusV1,
+};
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[allow(unused_imports)]
+pub(crate) use group_native::{
+    GmresDefectObservationPhaseV1, GmresDefectPhaseObservationV1, GmresDefectPlanObservationV1,
+    GmresDefectProbePhaseV1, GmresDefectRowObservationV1, TEST_GMRES_DEFECT_PHASE_PROBE,
+    TEST_GMRES_DEFECT_PLAN_PROBE, TEST_GMRES_DEFECT_ROW_PROBE,
 };

@@ -700,16 +700,28 @@ pub(super) fn accumulate_row_max<E>(
     upper: &mut [f64],
     mut pay: impl FnMut(u64) -> Result<(), E>,
 ) -> Result<(), E> {
+    accumulate_row_max_words(a.col_ptr(), a.row_idx(), a.values(), upper, |col, slot| {
+        pay(slot.unwrap_or(col))
+    })
+}
+pub(super) fn accumulate_row_max_words<E>(
+    ptr: &[u64],
+    rows: &[u64],
+    values: &[f64],
+    upper: &mut [f64],
+    mut pay: impl FnMut(u64, Option<u64>) -> Result<(), E>,
+) -> Result<(), E> {
     for col in 0..upper.len() {
-        pay(col as u64)?;
-        for slot in a.col_ptr()[col] as usize..a.col_ptr()[col + 1] as usize {
-            pay(slot as u64)?;
-            let row = a.row_idx()[slot] as usize;
-            upper[row] = upper[row].max(a.values()[slot].abs());
+        pay(col as u64, None)?;
+        for slot in ptr[col] as usize..ptr[col + 1] as usize {
+            pay(col as u64, Some(slot as u64))?;
+            let row = rows[slot] as usize;
+            upper[row] = upper[row].max(values[slot].abs());
         }
     }
     Ok(())
 }
+
 impl JobBudgetV1 {
     pub fn solve_native_dc_v2<'j>(
         &'j self,

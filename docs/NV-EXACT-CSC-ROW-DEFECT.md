@@ -64,7 +64,7 @@ resource groups exercise actual pointers/IDs and capacities, foreign
 context/job with colliding IDs, cancellations before/after paid actions,
 one-short resident and work, empty shapes and first failing row.
 
-Actual Linux evidence: independent V and R debug/O3 all passed; raw records and the actual 100,000-row witnesses were byte-identical. Public rectangular 4×5 MAX² cancellation retains a minimum-subnormal defect; a 100,000-row cyclic sparse band with 200,000 nonzeros and true b=x owner alias passes every packed row and work/ownership assertion (2/2 debug and O3). Full default 1,181 and expanded 1,219 passed, zero failed, 25 ignored. Strict default/no-default/four-feature Clippy, 49/49, portable source roster and actual offline WASM/Node (17 FFT vectors, 8,074 bitwise components, zero network) passed. Remote CI pending.
+Actual Linux evidence: independent V and R debug/O3 all passed; raw records and the actual 100,000-row witnesses were byte-identical. Public rectangular 4×5 MAX² cancellation retains a minimum-subnormal defect; a 100,000-row cyclic sparse band with 200,000 nonzeros and true b=x owner alias passes every packed row and work/ownership assertion (2/2 debug and O3). Full default 1,181 and expanded 1,219 passed, zero failed, 25 ignored. Strict default/no-default/four-feature Clippy, 49/49, portable source roster and actual offline WASM/Node (17 FFT vectors, 8,074 bitwise components, zero network) passed. Remote [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52728299573) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52728299644) passed.
 
 This is a diagnostic and shared arithmetic provider, not an extra solver,
 coupled correction, physical residual/energy certificate, time advance,
@@ -91,7 +91,7 @@ CPU 时间或固定硬件限制。真实资源准入、所有者去重、取消�
 独立精确 Fraction 对拍：29成功、8按序类型拒绝、38行九字；十万行、
 二十万列、二十万非零实际矩阵，每行验证精确模式。五组真实资源验证覆盖
 原输入身份/容量、同号外部身份、逐动作取消、一短资源、空维度及首个拒绝。
-实际 Linux 独立数学和资源 debug/O3 全通过，原始记录及十万行证据逐字节一致；公开矩形 4×5 MAX² 消去保留最小次正规残差，十万阶循环稀疏 200,000 非零元、真 b=x 所有者复用逐行及资源断言通过（debug/O3 2/2）。全量默认1181、扩展1219通过，0失败、25忽略；默认/无默认/四项扩展严格 Clippy、49/49、跨平台源码清单及实际离线 WASM/Node（FFT17、8074位级比对、零网络）通过。补充说明：预付补充次数按真实动作序列计算，不等于总量除以量子取整。远端 CI 待验。
+实际 Linux 独立数学和资源 debug/O3 全通过，原始记录及十万行证据逐字节一致；公开矩形 4×5 MAX² 消去保留最小次正规残差，十万阶循环稀疏 200,000 非零元、真 b=x 所有者复用逐行及资源断言通过（debug/O3 2/2）。全量默认1181、扩展1219通过，0失败、25忽略；默认/无默认/四项扩展严格 Clippy、49/49、跨平台源码清单及实际离线 WASM/Node（FFT17、8074位级比对、零网络）通过。补充说明：预付补充次数按真实动作序列计算，不等于总量除以量子取整。远端标准与扩展 CI 均通过。
 
 这是原坐标数值诊断及后续通用修正共用行内核，尚未接入额外修正求解、
 时间推进、物理认证，不声称 MATLAB 对等或速度。

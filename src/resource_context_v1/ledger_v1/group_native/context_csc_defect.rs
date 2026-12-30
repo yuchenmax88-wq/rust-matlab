@@ -244,12 +244,78 @@ fn bind_error(operand: Op, error: SourceBindingError) -> Cause {
 }
 // Constructor only follows real bind_source authority. Holding borrowed
 // source data and actual job prevents forged descriptor-only row plans.
-struct BoundCsc<'a> {
+pub(super) struct BoundCsc<'a> {
     job: &'a JobBudgetV1,
     descriptor: NativeCscDescriptorV1,
     ptr: &'a [u64],
     rows: &'a [u64],
     values: &'a [f64],
+}
+impl<'a> BoundCsc<'a> {
+    pub(super) fn descriptor(&self) -> NativeCscDescriptorV1 {
+        self.descriptor
+    }
+    pub(super) fn ptr(&self) -> &'a [u64] {
+        self.ptr
+    }
+    pub(super) fn rows(&self) -> &'a [u64] {
+        self.rows
+    }
+    pub(super) fn values(&self) -> &'a [f64] {
+        self.values
+    }
+}
+pub(super) fn bind_csc<'a>(
+    job: &'a JobBudgetV1,
+    state: &mut LedgerState,
+    matrix: &'a CanonicalCscViewV1<'_>,
+) -> Result<BoundCsc<'a>, NativeCscDefectCauseV1> {
+    let ptr = job
+        .bind_source(
+            state,
+            matrix.ptr_pin.job,
+            matrix.ptr_pin.key,
+            &matrix.ptr_pin.owner.inner,
+        )
+        .map_err(|e| bind_error(Op::Pointer, e))?;
+    let rows = job
+        .bind_source(
+            state,
+            matrix.row_pin.job,
+            matrix.row_pin.key,
+            &matrix.row_pin.owner.inner,
+        )
+        .map_err(|e| bind_error(Op::RowIndex, e))?;
+    let values = job
+        .bind_source(
+            state,
+            matrix.value_pin.job,
+            matrix.value_pin.key,
+            &matrix.value_pin.owner.inner,
+        )
+        .map_err(|e| bind_error(Op::Values, e))?;
+    if !matrix_consistent(state, matrix)
+        || !std::ptr::eq(ptr, matrix.ptr)
+        || !std::ptr::eq(rows, matrix.rows)
+        || !std::ptr::eq(values, matrix.values)
+    {
+        state.health = H::InvariantUnavailable;
+        return Err(input(
+            Op::Values,
+            Ic::Invariant,
+            Site::default(),
+            None,
+            None,
+            None,
+        ));
+    }
+    Ok(BoundCsc {
+        job,
+        descriptor: matrix.descriptor,
+        ptr,
+        rows,
+        values,
+    })
 }
 struct BoundInputs<'a> {
     matrix: BoundCsc<'a>,
@@ -274,45 +340,7 @@ fn bind_inputs<'a>(
     state
         .job(job.key)
         .map_err(|e| bad(ledger(e, Site::default())))?;
-    let ptr = job
-        .bind_source(
-            &mut state,
-            matrix.ptr_pin.job,
-            matrix.ptr_pin.key,
-            &matrix.ptr_pin.owner.inner,
-        )
-        .map_err(|e| bad(bind_error(Op::Pointer, e)))?;
-    let rows = job
-        .bind_source(
-            &mut state,
-            matrix.row_pin.job,
-            matrix.row_pin.key,
-            &matrix.row_pin.owner.inner,
-        )
-        .map_err(|e| bad(bind_error(Op::RowIndex, e)))?;
-    let values = job
-        .bind_source(
-            &mut state,
-            matrix.value_pin.job,
-            matrix.value_pin.key,
-            &matrix.value_pin.owner.inner,
-        )
-        .map_err(|e| bad(bind_error(Op::Values, e)))?;
-    if !matrix_consistent(&state, matrix)
-        || !std::ptr::eq(ptr, matrix.ptr)
-        || !std::ptr::eq(rows, matrix.rows)
-        || !std::ptr::eq(values, matrix.values)
-    {
-        state.health = H::InvariantUnavailable;
-        return Err(bad(input(
-            Op::Values,
-            Ic::Invariant,
-            Site::default(),
-            None,
-            None,
-            None,
-        )));
-    }
+    let bound = bind_csc(job, &mut state, matrix).map_err(bad)?;
     let bw = job
         .bind_source(&mut state, b.job, b.key, &b.owner.inner)
         .map_err(|e| bad(bind_error(Op::B, e)))?;
@@ -356,13 +384,7 @@ fn bind_inputs<'a>(
         }
     }
     Ok(BoundInputs {
-        matrix: BoundCsc {
-            job,
-            descriptor: d,
-            ptr,
-            rows,
-            values,
-        },
+        matrix: bound,
         b: bw,
         x: xw,
         ids: actual.map(|v| v.0),
@@ -443,7 +465,7 @@ impl Drop for Draft<'_> {
 }
 // Reusable pay interface: the row builder/visitor cannot authorize work
 // on its own. A later shared solver may borrow its existing meter.
-trait ExactRowMeter {
+pub(super) trait ExactRowMeter {
     type Error;
     fn pay(&mut self, stage: St, site: Site, cost: u64) -> Result<(), Self::Error>;
     fn fail(&self, stage: St, cause: Cause) -> Self::Error;
@@ -484,12 +506,15 @@ fn structural<M: ExactRowMeter>(m: &M, job: &JobBudgetV1, stage: St, site: Site)
         input(Op::Plan, Ic::Invariant, site, None, None, None),
     )
 }
-struct OriginalRowPlan<'p, 'a> {
+pub(super) struct OriginalRowPlan<'p, 'a> {
     source: &'p BoundCsc<'a>,
     scratch: &'p [u64],
 }
 impl OriginalRowPlan<'_, '_> {
-    fn segments(&self) -> (&[u64], &[u64], &[u64]) {
+    pub(super) fn scratch(&self) -> &[u64] {
+        self.scratch
+    }
+    pub(super) fn segments(&self) -> (&[u64], &[u64], &[u64]) {
         let r = self.source.descriptor.shape.rows as usize;
         let (offsets, rest) = self.scratch.split_at(r + 1);
         let (cursor, pairs) = rest.split_at(r);
@@ -497,7 +522,7 @@ impl OriginalRowPlan<'_, '_> {
     }
 }
 #[allow(clippy::needless_range_loop)] // Every actual indexed read follows its paid action.
-fn build_original_row_plan<'p, 'a, M: ExactRowMeter>(
+pub(super) fn build_original_row_plan<'p, 'a, M: ExactRowMeter>(
     source: &'p BoundCsc<'a>,
     scratch: &'p mut Vec<u64>,
     m: &mut M,
@@ -592,8 +617,8 @@ fn build_original_row_plan<'p, 'a, M: ExactRowMeter>(
 // One fixed value type emitted by the shared visitor. The packed public
 // sink borrows its actual words; future internal sinks can use the same
 // exact witness without allocating a diagnostic owner.
-struct NativeCscDefectRowV1 {
-    words: [u64; NATIVE_CSC_DEFECT_ROW_STRIDE_V1],
+pub(super) struct NativeCscDefectRowV1 {
+    pub(super) words: [u64; NATIVE_CSC_DEFECT_ROW_STRIDE_V1],
 }
 fn finalize_row<M: ExactRowMeter>(
     bins: &Bins<67>,
@@ -627,7 +652,7 @@ fn finalize_row<M: ExactRowMeter>(
     })
 }
 #[allow(clippy::needless_range_loop)] // Read b and plan pairs only after authorization.
-fn visit_exact_original_rows<M: ExactRowMeter>(
+pub(super) fn visit_exact_original_rows<M: ExactRowMeter>(
     plan: &OriginalRowPlan<'_, '_>,
     b: &[f64],
     x: &[f64],

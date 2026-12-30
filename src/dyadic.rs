@@ -93,18 +93,20 @@ impl<const N: usize> Bins<N> {
         self.positive == self.negative
     }
     pub(crate) fn sign_magnitude(&self) -> (std::cmp::Ordering, [u64; N]) {
-        let Self { positive, negative } = *self;
+        let (positive, negative) = (&self.positive, &self.negative);
         let sign = positive.iter().rev().cmp(negative.iter().rev());
         if sign.is_eq() {
             return (sign, [0; N]);
         }
+        // Only the larger side is copied. The subtrahend stays borrowed
+        // from the immutable accumulator. Same exact unsigned subtraction.
         let (mut magnitude, subtract) = if sign.is_lt() {
-            (negative, positive)
+            (*negative, positive)
         } else {
-            (positive, negative)
+            (*positive, negative)
         };
         let mut borrow = false;
-        for (word, other) in magnitude.iter_mut().zip(subtract) {
+        for (word, &other) in magnitude.iter_mut().zip(subtract) {
             let (partial, a) = word.overflowing_sub(other);
             let (final_word, b) = partial.overflowing_sub(u64::from(borrow));
             *word = final_word;
