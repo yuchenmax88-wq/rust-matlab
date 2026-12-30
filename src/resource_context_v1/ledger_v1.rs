@@ -2801,6 +2801,56 @@ enum CscScanPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaPhysicalBeforeAction {
+        stage: NativeMnaPhysicalAuditStageV1,
+        index: Option<u64>,
+        role: Option<NativeMnaPhysicalAuditRoleV1>,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaPhysicalAfterAction {
+        stage: NativeMnaPhysicalAuditStageV1,
+        index: Option<u64>,
+        role: Option<NativeMnaPhysicalAuditRoleV1>,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaPhysicalBeforeData {
+        stage: NativeMnaPhysicalAuditStageV1,
+        index: Option<u64>,
+        role: Option<NativeMnaPhysicalAuditRoleV1>,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaPhysicalAfterReservation,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaPhysicalBeforeNative {
+        role: NativeMnaPhysicalAuditRoleV1,
+        requested_elements: u64,
+        requested_bytes: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaPhysicalAfterNative {
+        role: NativeMnaPhysicalAuditRoleV1,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaPhysicalBeforeSeal,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaPhysicalAfterSeal {
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaPhysicalBeforeRelease {
+        role: NativeMnaPhysicalAuditRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaPhysicalAfterRelease {
+        role: NativeMnaPhysicalAuditRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     GmresDefectAfterPlanReservation,
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     GmresDefectBeforePlanRelease,
@@ -4931,6 +4981,15 @@ pub use group_native::{
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[allow(unused_imports)]
 pub(crate) use group_native::{MnaCorrectionAuditObservationV1, TEST_MNA_CORRECTION_AUDIT_PROBE};
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[allow(unused_imports)]
+pub(crate) use group_native::{MnaPhysicalBindObservationV1, TEST_MNA_PHYSICAL_BIND_PROBE};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1, NativeMnaPhysicalAuditCauseV1,
+    NativeMnaPhysicalAuditErrorV1, NativeMnaPhysicalAuditReceiptV1, NativeMnaPhysicalAuditRoleV1,
+    NativeMnaPhysicalAuditStageV1, NativeMnaPhysicalReceiptV1,
+};
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[allow(unused_imports)]

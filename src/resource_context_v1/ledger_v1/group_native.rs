@@ -981,6 +981,7 @@ enum Lane {
     MnaEvaluation(NativeMnaEvaluationRoleV1),
     MnaCorrection(NativeMnaCorrectionRoleV1),
     Defect(NativeCscDefectRoleV1),
+    MnaPhysical(NativeMnaPhysicalAuditRoleV1),
     Rlc(NativeRlcPhaseV1, NativeRlcStageV1, NativeRlcRoleV1),
 }
 #[derive(Clone, Copy)]
@@ -1067,6 +1068,11 @@ impl RoleOp {
     #[cfg(test)]
     fn before_native(self, requested_elements: u64, requested_bytes: u64) {
         match self.lane {
+            Lane::MnaPhysical(role) => checkpoint(TestPoint::MnaPhysicalBeforeNative {
+                role,
+                requested_elements,
+                requested_bytes: u128::from(requested_bytes),
+            }),
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeNative {
                 role,
                 requested_elements,
@@ -1137,6 +1143,7 @@ impl RoleOp {
         ptr: usize,
     ) {
         match self.lane {
+            Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterNative {
                 role,
                 requested_elements,
@@ -1233,6 +1240,7 @@ impl RoleOp {
     #[cfg(test)]
     fn materialized(self) {
         match self.lane {
+            Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterMaterialization { role }),
             Lane::MnaCorrection(_) => {}
             Lane::MnaEvaluation(_) => {}
@@ -1262,6 +1270,7 @@ impl RoleOp {
     #[cfg(test)]
     fn before_chunk(self, offset: u64, elements: u64, work: u128) {
         match self.lane {
+            Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupBeforeChunk {
                 role: Role::ALL[self.role],
                 offset,
@@ -1296,6 +1305,7 @@ impl RoleOp {
     #[cfg(test)]
     fn before_data(self, offset: u64, elements: u64, work: u128) {
         match self.lane {
+            Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupBeforeData {
                 role: Role::ALL[self.role],
                 offset,
@@ -1330,6 +1340,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_chunk(self, offset: u64, elements: u64, work: u128) {
         match self.lane {
+            Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupAfterChunk {
                 role: Role::ALL[self.role],
                 offset,
@@ -1364,6 +1375,7 @@ impl RoleOp {
     #[cfg(test)]
     fn before_scratch_drop(self) {
         match self.lane {
+            Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeScratchDrop { role }),
             Lane::MnaCorrection(_) => {}
             Lane::MnaEvaluation(_) => {}
@@ -1387,6 +1399,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_scratch_drop(self) {
         match self.lane {
+            Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterScratchDrop { role }),
             Lane::MnaCorrection(_) => {}
             Lane::MnaEvaluation(_) => {}
@@ -1410,6 +1423,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_scratch_release(self) {
         match self.lane {
+            Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterScratchRelease { role }),
             Lane::MnaCorrection(role) => {
                 checkpoint(TestPoint::MnaCorrectionAfterScratchRelease { role })
@@ -1439,6 +1453,7 @@ impl RoleOp {
     #[cfg(test)]
     fn before_shell(self) {
         match self.lane {
+            Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeOwnerShell { role }),
             Lane::MnaCorrection(role) => {
                 checkpoint(TestPoint::MnaCorrectionBeforeOwnerShell { role })
@@ -1467,6 +1482,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_shell(self) {
         match self.lane {
+            Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterOwnerShell { role }),
             Lane::MnaCorrection(role) => {
                 checkpoint(TestPoint::MnaCorrectionAfterOwnerShell { role })
@@ -1495,6 +1511,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_drop(self, prepared: bool) {
         match self.lane {
+            Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterVecDrop { role, prepared }),
             Lane::MnaCorrection(_) => {}
             Lane::MnaEvaluation(_) => {}
@@ -1632,6 +1649,7 @@ fn fill_shared<T: NativeElement, const N: usize>(
             | Lane::MnaEvaluation(..)
             | Lane::MnaCorrection(..)
             | Lane::Defect(..)
+            | Lane::MnaPhysical(..)
             | Lane::Rlc(..) => {
                 unreachable!("numeric uses shared paid initialization")
             }

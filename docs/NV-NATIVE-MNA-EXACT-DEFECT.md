@@ -81,7 +81,7 @@ Linux full quality components verified on this source: default 1,182 and
 expanded 1,220 passed, zero failed, 26 ignored. Strict fmt/Clippy default,
 no-default and four-feature union, 49/49 acceptance, actual release CLI,
 offline WASM/Node (FFT 17, 8,074 bitwise components, zero network), and
-explicit public large-case gates passed. Remote CI pending.
+explicit public large-case gates passed. Remote [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52757537791) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52757537887) passed.
 
 ## 中文说明
 
@@ -113,4 +113,4 @@ L=2n+1+2z；原路径两角色预留不变。不产生额外 9n 诊断所有者�
 
 Linux 全量分段门禁已通过：默认1182、扩展1220项，0失败、26忽略；严格
 格式与默认/无默认/四特性 Clippy、49/49工程数值验收、真实发布版 CLI、
-离线 WASM/Node（FFT17、8074位比对、零网络）及显式规模验收。远端 CI 待验。
+离线 WASM/Node（FFT17、8074位比对、零网络）及显式规模验收。远端标准/扩展 CI 均通过。

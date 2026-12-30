@@ -2366,8 +2366,8 @@ struct StorageLawWitness {
     local_scale: f64,
 }
 #[allow(clippy::too_many_arguments)]
-fn storage_law_witness(
-    m: &Meter<'_, '_>,
+fn storage_law_witness<M: PhysicalFaultMapper>(
+    m: &M,
     idx: Option<u64>,
     kind: u64,
     f: usize,
@@ -2382,7 +2382,7 @@ fn storage_law_witness(
     c: ImplicitDiscretization,
     old: &[f64],
     older: Option<&[f64]>,
-) -> A<StorageLawWitness> {
+) -> Result<StorageLawWitness, M::Error> {
     macro_rules! math {
         ($expr:expr,$index:expr) => {
             $expr.map_err(|(code, message)| m.phys(code, $index, message))?
@@ -2507,8 +2507,8 @@ fn storage_law_witness(
     })
 }
 #[allow(clippy::too_many_arguments)]
-fn accumulate_measured_kcl(
-    m: &Meter<'_, '_>,
+fn accumulate_measured_kcl<M: PhysicalFaultMapper>(
+    m: &M,
     idx: Option<u64>,
     f: usize,
     t: usize,
@@ -2516,7 +2516,7 @@ fn accumulate_measured_kcl(
     current: f64,
     kcl: &mut [Stamp],
     kcl_scale: &mut [f64],
-) -> A<()> {
+) -> Result<(), M::Error> {
     macro_rules! math {
         ($expr:expr,$index:expr) => {
             $expr.map_err(|(code, message)| m.phys(code, $index, message))?
@@ -2587,6 +2587,458 @@ fn finalize_original_row(
     stamp_bound(*res, F::OriginalResidual).map_err(|(c, s)| m.phys(c, idx, s))
 }
 
+trait PhysicalFaultMapper {
+    type Error;
+    fn phys(&self, code: F, index: Option<u64>, message: String) -> Self::Error;
+}
+impl PhysicalFaultMapper for Meter<'_, '_> {
+    type Error = ErrV;
+    fn phys(&self, code: F, index: Option<u64>, message: String) -> Self::Error {
+        Meter::phys(self, code, index, message)
+    }
+}
+fn physical_reciprocal_bound(h: f64, c: ImplicitDiscretization) -> Math<f64> {
+    Interval::point(h)
+        .times(Interval::point(c.inv_h), F::EnergyOverflow)
+        .and_then(|v| v.minus(Interval::point(1.), F::EnergyOverflow))
+        .map(Interval::abs_upper)
+}
+type PhysicalHistory<'a> = (f64, ImplicitDiscretization, &'a [f64], Option<&'a [f64]>);
+#[allow(clippy::too_many_arguments)]
+fn physical_device<M: PhysicalFaultMapper>(
+    m: &M,
+    idx: Option<u64>,
+    kind: u64,
+    f: usize,
+    t: usize,
+    p: usize,
+    parameter: f64,
+    initial: f64,
+    col: Option<usize>,
+    x: &[f64],
+    history: Option<PhysicalHistory<'_>>,
+    fixed_grid: bool,
+    delta_h: f64,
+    kcl: &mut [Stamp],
+    kcl_scale: &mut [f64],
+    powers: &mut Powers,
+    energies: &mut Energies,
+    g_energy: &mut Option<GEnergy>,
+    max_storage: &mut f64,
+) -> Result<(), M::Error> {
+    macro_rules! math {
+        ($expr:expr,$index:expr) => {
+            $expr.map_err(|(code, message)| m.phys(code, $index, message))?
+        };
+    }
+    let measured =
+        native_rlc_reading(kind, f, t, parameter, initial, col, x, p).map_err(|message| {
+            m.phys(
+                if message.contains("stored energy") || message.contains("half coefficient") {
+                    if message.ends_with("underflows") {
+                        F::EnergyErasure
+                    } else {
+                        F::EnergyOverflow
+                    }
+                } else {
+                    F::Power
+                },
+                idx,
+                message,
+            )
+        })?;
+    let voltage = measured.voltage;
+    let current = measured.current;
+    let power = measured.power;
+    accumulate_measured_kcl(m, idx, f, t, p, current, kcl, kcl_scale)?;
+    powers.scale = math!(
+        upward(powers.scale, power.abs(), F::Power, "power scale"),
+        idx
+    );
+    if kind == 0 {
+        if power < 0. {
+            return Err(m.phys(
+                F::Power,
+                idx,
+                "P_MNA resistor absorbed negative power".into(),
+            ));
+        }
+        math!(
+            add_stamp(&mut powers.resistor, power, F::Power, "resistor power"),
+            idx
+        );
+    } else if matches!(kind, 1 | 2) {
+        math!(
+            add_stamp(&mut powers.source, -power, F::Power, "source power"),
+            idx
+        );
+    } else if kind == 4 {
+        math!(
+            add_stamp(&mut powers.capacitor, power, F::Power, "capacitor power"),
+            idx
+        );
+        math!(
+            add_stamp(
+                &mut powers.capacitor_e,
+                measured.stored.unwrap(),
+                F::EnergyOverflow,
+                "capacitor energy"
+            ),
+            idx
+        );
+    } else {
+        math!(
+            add_stamp(&mut powers.inductor, power, F::Power, "inductor power"),
+            idx
+        );
+        math!(
+            add_stamp(
+                &mut powers.inductor_e,
+                measured.stored.unwrap(),
+                F::EnergyOverflow,
+                "inductor energy"
+            ),
+            idx
+        );
+    }
+    if matches!(kind, 4 | 5) {
+        let branch = col.unwrap();
+        let (y, z) = if kind == 4 {
+            (voltage, current)
+        } else {
+            (current, voltage)
+        };
+        let (yi, zi) = if kind == 4 {
+            (
+                math!(interval_voltage(x, f, t, p, F::StorageLaw), idx),
+                Interval::point(current),
+            )
+        } else {
+            (
+                Interval::point(current),
+                math!(interval_voltage(x, f, t, p, F::StorageLaw), idx),
+            )
+        };
+        if let Some((h, c, old, older)) = history {
+            let StorageLawWitness {
+                oldy,
+                oldi,
+                delta_i,
+                older_data,
+                signed,
+                local_scale,
+            } = storage_law_witness(
+                m, idx, kind, f, t, p, branch, x, y, yi, zi, parameter, c, old, older,
+            )?;
+            let defect = signed.abs_upper();
+            *max_storage = (*max_storage).max(math!(
+                guard_relative(defect, local_scale, F::StorageLaw, "storage law"),
+                idx
+            ));
+            let e = if let Some((old2, old2i, dpi)) = older_data {
+                let v = math!(
+                    bdf2_storage_energy(
+                        y,
+                        oldy,
+                        old2,
+                        yi,
+                        oldi,
+                        old2i,
+                        delta_i,
+                        dpi,
+                        zi,
+                        parameter,
+                        h,
+                        c,
+                        power,
+                        local_scale,
+                        fixed_grid,
+                    ),
+                    idx
+                );
+                if let Some(fixed) = v.fixed_g {
+                    let g = g_energy.as_mut().expect("genuine fixed-grid G accumulator");
+                    let (gc, gd) = if kind == 4 {
+                        (&mut g.capacitor_change, &mut g.capacitor_dissipation)
+                    } else {
+                        (&mut g.inductor_change, &mut g.inductor_dissipation)
+                    };
+                    math!(
+                        add_stamp(gc, fixed.g_change, F::EnergyOverflow, "BDF2 G change"),
+                        idx
+                    );
+                    math!(
+                        add_stamp(
+                            gd,
+                            fixed.g_dissipation,
+                            F::EnergyOverflow,
+                            "BDF2 G dissipation"
+                        ),
+                        idx
+                    );
+                    g.maximum_defect = g.maximum_defect.max(fixed.g_defect);
+                }
+                v.common
+            } else {
+                math!(
+                    storage_energy(
+                        y,
+                        oldy,
+                        yi,
+                        oldi,
+                        delta_i,
+                        z,
+                        zi,
+                        parameter,
+                        h,
+                        c.a0,
+                        power,
+                        delta_h,
+                        local_scale
+                    ),
+                    idx
+                )
+            };
+            if kind == 4 {
+                math!(
+                    add_stamp(
+                        &mut energies.capacitor_change,
+                        e.change,
+                        F::EnergyOverflow,
+                        "capacitor step change"
+                    ),
+                    idx
+                );
+                math!(
+                    add_stamp(
+                        &mut energies.capacitor_damping,
+                        e.damping,
+                        F::EnergyOverflow,
+                        "capacitor step damping"
+                    ),
+                    idx
+                );
+            } else {
+                math!(
+                    add_stamp(
+                        &mut energies.inductor_change,
+                        e.change,
+                        F::EnergyOverflow,
+                        "inductor step change"
+                    ),
+                    idx
+                );
+                math!(
+                    add_stamp(
+                        &mut energies.inductor_damping,
+                        e.damping,
+                        F::EnergyOverflow,
+                        "inductor step damping"
+                    ),
+                    idx
+                );
+            }
+            energies.maximum_defect = energies.maximum_defect.max(e.defect);
+            energies.allow = math!(
+                upward(
+                    energies.allow,
+                    e.allowance,
+                    F::EnergyOverflow,
+                    "aggregate allowance"
+                ),
+                idx
+            );
+        } else {
+            let defect = math!(yi.minus(Interval::point(initial), F::StorageLaw), idx).abs_upper();
+            let local_scale = math!(
+                upward(
+                    yi.abs_upper(),
+                    initial.abs(),
+                    F::StorageLaw,
+                    "initial storage scale"
+                ),
+                idx
+            );
+            *max_storage = (*max_storage).max(math!(
+                guard_relative(defect, local_scale, F::StorageLaw, "initial storage law"),
+                idx
+            ));
+        }
+    } else if let Some((h, _, _, _)) = history {
+        let work = math!(energy_mul(h, power, "branch work"), idx);
+        if kind == 0 {
+            math!(
+                add_stamp(
+                    &mut energies.resistor,
+                    work,
+                    F::EnergyOverflow,
+                    "resistor work"
+                ),
+                idx
+            );
+        } else {
+            math!(
+                add_stamp(
+                    &mut energies.source,
+                    -work,
+                    F::EnergyOverflow,
+                    "source work"
+                ),
+                idx
+            );
+        }
+        let primitive = math!(
+            Interval::point(h)
+                .times(Interval::point(voltage), F::EnergyOverflow)
+                .and_then(|v| v.times(Interval::point(current), F::EnergyOverflow))
+                .and_then(|v| v.error(work, F::EnergyOverflow)),
+            idx
+        );
+        let allow = math!(
+            upward(
+                primitive,
+                upper_product(REL, work.abs(), F::EnergyOverflow, "branch work tolerance")
+                    .map_err(|(code, message)| m.phys(code, idx, message))?,
+                F::EnergyOverflow,
+                "branch allowance"
+            ),
+            idx
+        );
+        energies.allow = math!(
+            upward(
+                energies.allow,
+                allow,
+                F::EnergyOverflow,
+                "aggregate allowance"
+            ),
+            idx
+        );
+    }
+    Ok(())
+}
+fn physical_kcl<M: PhysicalFaultMapper>(
+    m: &M,
+    idx: Option<u64>,
+    i: usize,
+    kcl: &[Stamp],
+    kcl_scale: &[f64],
+) -> Result<(f64, f64), M::Error> {
+    macro_rules! math {
+        ($expr:expr,$index:expr) => {
+            $expr.map_err(|(code, message)| m.phys(code, $index, message))?
+        };
+    }
+    let bound = math!(stamp_bound(kcl[i], F::Kcl), idx);
+    let relative = math!(
+        guard_relative(bound, kcl_scale[i], F::Kcl, "measured KCL"),
+        idx
+    );
+    Ok((kcl[i].value.abs(), relative))
+}
+#[allow(clippy::too_many_arguments)]
+fn physical_balance<M: PhysicalFaultMapper>(
+    m: &M,
+    powers: &Powers,
+    energies: &Energies,
+    g_energy: Option<GEnergy>,
+    has_history: bool,
+    bdf2: bool,
+    delta_h: f64,
+) -> Result<(f64, Option<NativeRlcIntervalEnergyV1>), M::Error> {
+    macro_rules! math {
+        ($expr:expr,$index:expr) => {
+            $expr.map_err(|(code, message)| m.phys(code, $index, message))?
+        };
+    }
+    let (power_balance, power_bound) = math!(
+        categories_balance(
+            powers.source,
+            &[powers.resistor, powers.capacitor, powers.inductor],
+            F::Power
+        ),
+        None
+    );
+    math!(
+        guard_relative(power_bound, powers.scale, F::Power, "power balance"),
+        None
+    );
+    let energy = if has_history {
+        let (energy_balance, bound) = math!(
+            categories_balance(
+                energies.source,
+                &[
+                    energies.resistor,
+                    energies.capacitor_change,
+                    energies.inductor_change,
+                    energies.capacitor_damping,
+                    energies.inductor_damping
+                ],
+                F::EnergyOverflow
+            ),
+            None
+        );
+        if bound > energies.allow {
+            return Err(m.phys(
+                F::EnergyBalance,
+                None,
+                "P_MNA aggregate energy balance".into(),
+            ));
+        }
+        if let Some(g_energy) = g_energy {
+            Some(NativeRlcIntervalEnergyV1::Bdf2(NativeRlcBdf2EnergyV1 {
+                source_work_j: energies.source.value,
+                resistor_work_j: energies.resistor.value,
+                capacitor_change_j: energies.capacitor_change.value,
+                inductor_change_j: energies.inductor_change.value,
+                capacitor_discrete_defect_j: energies.capacitor_damping.value,
+                inductor_discrete_defect_j: energies.inductor_damping.value,
+                capacitor_g_change_j: g_energy.capacitor_change.value,
+                inductor_g_change_j: g_energy.inductor_change.value,
+                capacitor_g_dissipation_j: g_energy.capacitor_dissipation.value,
+                inductor_g_dissipation_j: g_energy.inductor_dissipation.value,
+                energy_balance_j: energy_balance,
+                reciprocal_mismatch_bound: delta_h,
+                max_storage_energy_defect_j: energies.maximum_defect,
+                max_g_identity_defect_j: g_energy.maximum_defect,
+                energy_allowance_j: energies.allow,
+            }))
+        } else if bdf2 {
+            Some(NativeRlcIntervalEnergyV1::VariableBdf2(
+                NativeRlcVariableBdf2EnergyV1 {
+                    source_work_j: energies.source.value,
+                    resistor_work_j: energies.resistor.value,
+                    capacitor_change_j: energies.capacitor_change.value,
+                    inductor_change_j: energies.inductor_change.value,
+                    capacitor_discrete_defect_j: energies.capacitor_damping.value,
+                    inductor_discrete_defect_j: energies.inductor_damping.value,
+                    energy_balance_j: energy_balance,
+                    reciprocal_mismatch_bound: delta_h,
+                    max_storage_energy_defect_j: energies.maximum_defect,
+                    energy_allowance_j: energies.allow,
+                },
+            ))
+        } else {
+            Some(NativeRlcIntervalEnergyV1::BackwardEuler(
+                NativeRlcEnergyV1 {
+                    source_work_j: energies.source.value,
+                    resistor_work_j: energies.resistor.value,
+                    capacitor_change_j: energies.capacitor_change.value,
+                    inductor_change_j: energies.inductor_change.value,
+                    capacitor_be_damping_j: energies.capacitor_damping.value,
+                    inductor_be_damping_j: energies.inductor_damping.value,
+                    energy_balance_j: energy_balance,
+                    reciprocal_mismatch_bound: delta_h,
+                    max_storage_energy_defect_j: energies.maximum_defect,
+                    energy_allowance_j: energies.allow,
+                },
+            ))
+        }
+    } else {
+        None
+    };
+
+    Ok((power_balance, energy))
+}
 #[allow(clippy::too_many_arguments)] // Borrowed original physical operands.
 fn audit(
     job: &JobBudgetV1,
@@ -2688,13 +3140,7 @@ fn audit(
         if k == 0
             && let Some((h, c, _, _)) = history
         {
-            delta_h = math!(
-                Interval::point(h)
-                    .times(Interval::point(c.inv_h), F::EnergyOverflow)
-                    .and_then(|v| v.minus(Interval::point(1.), F::EnergyOverflow))
-                    .map(Interval::abs_upper),
-                idx
-            );
+            delta_h = math!(physical_reciprocal_bound(h, c), idx);
         }
         let r = &view.records[5 * k..5 * k + 5];
         let (kind, f, t) = (r[0], r[1] as usize, r[2] as usize);
@@ -2728,290 +3174,27 @@ fn audit(
             p,
         )
         .map_err(|e| m.phys(stamp_fault(e.kind), idx, e.message))?;
-        let measured =
-            native_rlc_reading(kind, f, t, parameter, initial, col, x, p).map_err(|message| {
-                m.phys(
-                    if message.contains("stored energy") || message.contains("half coefficient") {
-                        if message.ends_with("underflows") {
-                            F::EnergyErasure
-                        } else {
-                            F::EnergyOverflow
-                        }
-                    } else {
-                        F::Power
-                    },
-                    idx,
-                    message,
-                )
-            })?;
-        let voltage = measured.voltage;
-        let current = measured.current;
-        let power = measured.power;
-        accumulate_measured_kcl(&m, idx, f, t, p, current, kcl, kcl_scale)?;
-        powers.scale = math!(
-            upward(powers.scale, power.abs(), F::Power, "power scale"),
-            idx
-        );
-        if kind == 0 {
-            if power < 0. {
-                return Err(m.phys(
-                    F::Power,
-                    idx,
-                    "P_MNA resistor absorbed negative power".into(),
-                ));
-            }
-            math!(
-                add_stamp(&mut powers.resistor, power, F::Power, "resistor power"),
-                idx
-            );
-        } else if matches!(kind, 1 | 2) {
-            math!(
-                add_stamp(&mut powers.source, -power, F::Power, "source power"),
-                idx
-            );
-        } else if kind == 4 {
-            math!(
-                add_stamp(&mut powers.capacitor, power, F::Power, "capacitor power"),
-                idx
-            );
-            math!(
-                add_stamp(
-                    &mut powers.capacitor_e,
-                    measured.stored.unwrap(),
-                    F::EnergyOverflow,
-                    "capacitor energy"
-                ),
-                idx
-            );
-        } else {
-            math!(
-                add_stamp(&mut powers.inductor, power, F::Power, "inductor power"),
-                idx
-            );
-            math!(
-                add_stamp(
-                    &mut powers.inductor_e,
-                    measured.stored.unwrap(),
-                    F::EnergyOverflow,
-                    "inductor energy"
-                ),
-                idx
-            );
-        }
-        if matches!(kind, 4 | 5) {
-            let branch = col.unwrap();
-            let (y, z) = if kind == 4 {
-                (voltage, current)
-            } else {
-                (current, voltage)
-            };
-            let (yi, zi) = if kind == 4 {
-                (
-                    math!(interval_voltage(x, f, t, p, F::StorageLaw), idx),
-                    Interval::point(current),
-                )
-            } else {
-                (
-                    Interval::point(current),
-                    math!(interval_voltage(x, f, t, p, F::StorageLaw), idx),
-                )
-            };
-            if let Some((h, c, old, older)) = history {
-                let StorageLawWitness {
-                    oldy,
-                    oldi,
-                    delta_i,
-                    older_data,
-                    signed,
-                    local_scale,
-                } = storage_law_witness(
-                    &m, idx, kind, f, t, p, branch, x, y, yi, zi, parameter, c, old, older,
-                )?;
-                let defect = signed.abs_upper();
-                max_storage = max_storage.max(math!(
-                    guard_relative(defect, local_scale, F::StorageLaw, "storage law"),
-                    idx
-                ));
-                let e = if let Some((old2, old2i, dpi)) = older_data {
-                    let v = math!(
-                        bdf2_storage_energy(
-                            y,
-                            oldy,
-                            old2,
-                            yi,
-                            oldi,
-                            old2i,
-                            delta_i,
-                            dpi,
-                            zi,
-                            parameter,
-                            h,
-                            c,
-                            power,
-                            local_scale,
-                            fixed_grid,
-                        ),
-                        idx
-                    );
-                    if let Some(fixed) = v.fixed_g {
-                        let g = g_energy.as_mut().expect("genuine fixed-grid G accumulator");
-                        let (gc, gd) = if kind == 4 {
-                            (&mut g.capacitor_change, &mut g.capacitor_dissipation)
-                        } else {
-                            (&mut g.inductor_change, &mut g.inductor_dissipation)
-                        };
-                        math!(
-                            add_stamp(gc, fixed.g_change, F::EnergyOverflow, "BDF2 G change"),
-                            idx
-                        );
-                        math!(
-                            add_stamp(
-                                gd,
-                                fixed.g_dissipation,
-                                F::EnergyOverflow,
-                                "BDF2 G dissipation"
-                            ),
-                            idx
-                        );
-                        g.maximum_defect = g.maximum_defect.max(fixed.g_defect);
-                    }
-                    v.common
-                } else {
-                    math!(
-                        storage_energy(
-                            y,
-                            oldy,
-                            yi,
-                            oldi,
-                            delta_i,
-                            z,
-                            zi,
-                            parameter,
-                            h,
-                            c.a0,
-                            power,
-                            delta_h,
-                            local_scale
-                        ),
-                        idx
-                    )
-                };
-                if kind == 4 {
-                    math!(
-                        add_stamp(
-                            &mut energies.capacitor_change,
-                            e.change,
-                            F::EnergyOverflow,
-                            "capacitor step change"
-                        ),
-                        idx
-                    );
-                    math!(
-                        add_stamp(
-                            &mut energies.capacitor_damping,
-                            e.damping,
-                            F::EnergyOverflow,
-                            "capacitor step damping"
-                        ),
-                        idx
-                    );
-                } else {
-                    math!(
-                        add_stamp(
-                            &mut energies.inductor_change,
-                            e.change,
-                            F::EnergyOverflow,
-                            "inductor step change"
-                        ),
-                        idx
-                    );
-                    math!(
-                        add_stamp(
-                            &mut energies.inductor_damping,
-                            e.damping,
-                            F::EnergyOverflow,
-                            "inductor step damping"
-                        ),
-                        idx
-                    );
-                }
-                energies.maximum_defect = energies.maximum_defect.max(e.defect);
-                energies.allow = math!(
-                    upward(
-                        energies.allow,
-                        e.allowance,
-                        F::EnergyOverflow,
-                        "aggregate allowance"
-                    ),
-                    idx
-                );
-            } else {
-                let defect =
-                    math!(yi.minus(Interval::point(initial), F::StorageLaw), idx).abs_upper();
-                let local_scale = math!(
-                    upward(
-                        yi.abs_upper(),
-                        initial.abs(),
-                        F::StorageLaw,
-                        "initial storage scale"
-                    ),
-                    idx
-                );
-                max_storage = max_storage.max(math!(
-                    guard_relative(defect, local_scale, F::StorageLaw, "initial storage law"),
-                    idx
-                ));
-            }
-        } else if let Some((h, _, _, _)) = history {
-            let work = math!(energy_mul(h, power, "branch work"), idx);
-            if kind == 0 {
-                math!(
-                    add_stamp(
-                        &mut energies.resistor,
-                        work,
-                        F::EnergyOverflow,
-                        "resistor work"
-                    ),
-                    idx
-                );
-            } else {
-                math!(
-                    add_stamp(
-                        &mut energies.source,
-                        -work,
-                        F::EnergyOverflow,
-                        "source work"
-                    ),
-                    idx
-                );
-            }
-            let primitive = math!(
-                Interval::point(h)
-                    .times(Interval::point(voltage), F::EnergyOverflow)
-                    .and_then(|v| v.times(Interval::point(current), F::EnergyOverflow))
-                    .and_then(|v| v.error(work, F::EnergyOverflow)),
-                idx
-            );
-            let allow = math!(
-                upward(
-                    primitive,
-                    upper_product(REL, work.abs(), F::EnergyOverflow, "branch work tolerance")
-                        .map_err(|(code, message)| m.phys(code, idx, message))?,
-                    F::EnergyOverflow,
-                    "branch allowance"
-                ),
-                idx
-            );
-            energies.allow = math!(
-                upward(
-                    energies.allow,
-                    allow,
-                    F::EnergyOverflow,
-                    "aggregate allowance"
-                ),
-                idx
-            );
-        }
+        physical_device(
+            &m,
+            idx,
+            kind,
+            f,
+            t,
+            p,
+            parameter,
+            initial,
+            col,
+            x,
+            history,
+            fixed_grid,
+            delta_h,
+            kcl,
+            kcl_scale,
+            &mut powers,
+            &mut energies,
+            &mut g_energy,
+            &mut max_storage,
+        )?;
     }
     original_scale_scan(&mut m, a, x, scale)?;
     let mut max_row = 0_f64;
@@ -3033,100 +3216,19 @@ fn audit(
     for i in 0..p {
         m.pay(Some(i as u64), 1)?;
         let idx = Some(i as u64);
-        let bound = math!(stamp_bound(kcl[i], F::Kcl), idx);
-        math!(
-            guard_relative(bound, kcl_scale[i], F::Kcl, "measured KCL"),
-            idx
-        );
-        max_kcl = max_kcl.max(kcl[i].value.abs());
+        let (absolute, _) = physical_kcl(&m, idx, i, kcl, kcl_scale)?;
+        max_kcl = max_kcl.max(absolute);
     }
     m.pay(None, 1)?;
-    let (power_balance, power_bound) = math!(
-        categories_balance(
-            powers.source,
-            &[powers.resistor, powers.capacitor, powers.inductor],
-            F::Power
-        ),
-        None
-    );
-    math!(
-        guard_relative(power_bound, powers.scale, F::Power, "power balance"),
-        None
-    );
-    let energy = if history.is_some() {
-        let (energy_balance, bound) = math!(
-            categories_balance(
-                energies.source,
-                &[
-                    energies.resistor,
-                    energies.capacitor_change,
-                    energies.inductor_change,
-                    energies.capacitor_damping,
-                    energies.inductor_damping
-                ],
-                F::EnergyOverflow
-            ),
-            None
-        );
-        if bound > energies.allow {
-            return Err(m.phys(
-                F::EnergyBalance,
-                None,
-                "P_MNA aggregate energy balance".into(),
-            ));
-        }
-        if let Some(g_energy) = g_energy {
-            Some(NativeRlcIntervalEnergyV1::Bdf2(NativeRlcBdf2EnergyV1 {
-                source_work_j: energies.source.value,
-                resistor_work_j: energies.resistor.value,
-                capacitor_change_j: energies.capacitor_change.value,
-                inductor_change_j: energies.inductor_change.value,
-                capacitor_discrete_defect_j: energies.capacitor_damping.value,
-                inductor_discrete_defect_j: energies.inductor_damping.value,
-                capacitor_g_change_j: g_energy.capacitor_change.value,
-                inductor_g_change_j: g_energy.inductor_change.value,
-                capacitor_g_dissipation_j: g_energy.capacitor_dissipation.value,
-                inductor_g_dissipation_j: g_energy.inductor_dissipation.value,
-                energy_balance_j: energy_balance,
-                reciprocal_mismatch_bound: delta_h,
-                max_storage_energy_defect_j: energies.maximum_defect,
-                max_g_identity_defect_j: g_energy.maximum_defect,
-                energy_allowance_j: energies.allow,
-            }))
-        } else if bdf2 {
-            Some(NativeRlcIntervalEnergyV1::VariableBdf2(
-                NativeRlcVariableBdf2EnergyV1 {
-                    source_work_j: energies.source.value,
-                    resistor_work_j: energies.resistor.value,
-                    capacitor_change_j: energies.capacitor_change.value,
-                    inductor_change_j: energies.inductor_change.value,
-                    capacitor_discrete_defect_j: energies.capacitor_damping.value,
-                    inductor_discrete_defect_j: energies.inductor_damping.value,
-                    energy_balance_j: energy_balance,
-                    reciprocal_mismatch_bound: delta_h,
-                    max_storage_energy_defect_j: energies.maximum_defect,
-                    energy_allowance_j: energies.allow,
-                },
-            ))
-        } else {
-            Some(NativeRlcIntervalEnergyV1::BackwardEuler(
-                NativeRlcEnergyV1 {
-                    source_work_j: energies.source.value,
-                    resistor_work_j: energies.resistor.value,
-                    capacitor_change_j: energies.capacitor_change.value,
-                    inductor_change_j: energies.inductor_change.value,
-                    capacitor_be_damping_j: energies.capacitor_damping.value,
-                    inductor_be_damping_j: energies.inductor_damping.value,
-                    energy_balance_j: energy_balance,
-                    reciprocal_mismatch_bound: delta_h,
-                    max_storage_energy_defect_j: energies.maximum_defect,
-                    energy_allowance_j: energies.allow,
-                },
-            ))
-        }
-    } else {
-        None
-    };
+    let (power_balance, energy) = physical_balance(
+        &m,
+        &powers,
+        &energies,
+        g_energy,
+        history.is_some(),
+        bdf2,
+        delta_h,
+    )?;
     let work = m.seal()?;
     for r in 0..4 {
         d.release(&m, r, cancel)?;
@@ -3156,6 +3258,822 @@ fn audit(
     };
     Ok((ar, physical))
 }
+
+enumeration!(NativeMnaPhysicalAuditStageV1 {
+    Entry,
+    Bind,
+    Validate,
+    SourceCheck,
+    AuditAdmit,
+    Allocate,
+    Initialize,
+    Device,
+    Kcl,
+    Balance,
+    Seal,
+    Release
+});
+enumeration!(NativeMnaPhysicalAuditRoleV1 { Kcl, KclScale });
+use NativeMnaPhysicalAuditRoleV1 as PR;
+use NativeMnaPhysicalAuditStageV1 as PS;
+impl PR {
+    const ALL: [Self; 2] = [Self::Kcl, Self::KclScale];
+    fn op(self) -> RoleOp {
+        RoleOp {
+            lane: Lane::MnaPhysical(self),
+            role: self as usize,
+        }
+    }
+}
+#[derive(Debug, PartialEq)]
+pub enum NativeMnaPhysicalAuditCauseV1 {
+    Input {
+        operand: NativeMnaCorrectionOperandV1,
+        code: NativeMnaCorrectionCodeV1,
+        raw_word: Option<u64>,
+        need: Option<u128>,
+        cap: Option<u128>,
+    },
+    UnsupportedMode {
+        method: NativeMnaEvaluationMethodV1,
+    },
+    UnsupportedKind {
+        tag: u64,
+    },
+    Invariant,
+    Physics {
+        code: NativeRlcPhysicsCodeV1,
+        message: String,
+    },
+    VoltageSourceLaw {
+        message: String,
+    },
+    Ledger {
+        error: E,
+    },
+    Native {
+        role: Option<PR>,
+        native_phase: GroupPhaseV1,
+        error: E,
+    },
+}
+use NativeMnaPhysicalAuditCauseV1 as PC;
+#[derive(Debug, PartialEq)]
+pub struct NativeMnaPhysicalAuditErrorV1 {
+    pub stage: PS,
+    pub index: Option<u64>,
+    pub cause: PC,
+    pub lengths: [u64; 2],
+    pub requested_bytes: [u128; 2],
+    pub actual_capacity_bytes: [Option<u64>; 2],
+    pub work: WorkPrepayReceiptV1,
+}
+type PA<T> = Result<T, NativeMnaPhysicalAuditErrorV1>;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaPhysicalReceiptV1 {
+    pub max_kcl_a: f64,
+    pub max_kcl_relative: f64,
+    pub max_voltage_source_relative: f64,
+    pub max_storage_relative: f64,
+    pub source_delivered_w: f64,
+    pub resistor_absorbed_w: f64,
+    pub capacitor_absorbed_w: f64,
+    pub inductor_absorbed_w: f64,
+    pub power_balance_w: f64,
+    pub capacitor_stored_j: f64,
+    pub inductor_stored_j: f64,
+    pub energy: Option<NativeRlcIntervalEnergyV1>,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaPhysicalAuditReceiptV1 {
+    pub descriptor: NativeMnaEvaluationDescriptorV1,
+    pub lengths: [u64; 2],
+    pub requested_bytes: [u128; 2],
+    pub actual_capacity_bytes: [u64; 2],
+    pub history_owner_ids: [Option<ResourceOwnerIdV1>; 2],
+    pub distinct_history_bytes: u128,
+    pub work: WorkPrepayReceiptV1,
+    pub physical: NativeMnaPhysicalReceiptV1,
+}
+const PHYSICAL_ROLES: [RoleSpec; 2] = [
+    RoleSpec::new(NativePrimitive::MnaStamp, false),
+    RoleSpec::new(NativePrimitive::F64, false),
+];
+#[derive(Clone, Copy, Default)]
+struct PhysicalProgress {
+    lengths: [u64; 2],
+    requested: [u128; 2],
+    actual: [Option<u64>; 2],
+}
+impl PhysicalProgress {
+    fn fail(
+        self,
+        stage: PS,
+        index: Option<u64>,
+        cause: PC,
+        work: WorkPrepayReceiptV1,
+    ) -> NativeMnaPhysicalAuditErrorV1 {
+        NativeMnaPhysicalAuditErrorV1 {
+            stage,
+            index,
+            cause,
+            lengths: self.lengths,
+            requested_bytes: self.requested,
+            actual_capacity_bytes: self.actual,
+            work,
+        }
+    }
+    fn native(
+        mut self,
+        stage: PS,
+        role: Option<PR>,
+        phase: GroupPhaseV1,
+        error: E,
+        actual: Option<u64>,
+        work: WorkPrepayReceiptV1,
+    ) -> NativeMnaPhysicalAuditErrorV1 {
+        if let (Some(r), Some(a)) = (role, actual) {
+            self.actual[r as usize] = Some(a);
+        }
+        self.fail(
+            stage,
+            None,
+            PC::Native {
+                role,
+                native_phase: phase,
+                error,
+            },
+            work,
+        )
+    }
+}
+struct PackedPhysicalDraft<'j> {
+    res: PhaseReservation<'j, 2>,
+    kcl: Option<NativeBuffer<Stamp>>,
+    scale: Option<NativeBuffer<f64>>,
+}
+impl Drop for PackedPhysicalDraft<'_> {
+    fn drop(&mut self) {
+        if self.res.active != 0 {
+            drop_shared(PR::Kcl.op(), &mut self.kcl, &mut None);
+            drop_shared(PR::KclScale.op(), &mut self.scale, &mut None);
+            let _ = self.res.release_roles(self.res.active);
+        }
+    }
+}
+struct PackedPhysicalMeter<'j, 'c> {
+    work: WorkPrepayV1<'j, 'c>,
+    progress: PhysicalProgress,
+    stage: PS,
+    cancel: &'c AtomicBool,
+}
+impl PhysicalFaultMapper for PackedPhysicalMeter<'_, '_> {
+    type Error = NativeMnaPhysicalAuditErrorV1;
+    fn phys(&self, code: F, index: Option<u64>, message: String) -> Self::Error {
+        self.fail(index, PC::Physics { code, message })
+    }
+}
+impl PackedPhysicalMeter<'_, '_> {
+    fn fail(&self, index: Option<u64>, cause: PC) -> NativeMnaPhysicalAuditErrorV1 {
+        self.progress
+            .fail(self.stage, index, cause, self.work.receipt())
+    }
+    fn pay(&mut self, index: Option<u64>, role: Option<PR>, cost: u64) -> PA<()> {
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaPhysicalBeforeAction {
+            stage: self.stage,
+            index,
+            role,
+            cost,
+        });
+        self.work
+            .charge(cost)
+            .map_err(|error| self.fail(index, PC::Ledger { error }))?;
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaPhysicalAfterAction {
+            stage: self.stage,
+            index,
+            role,
+            cost,
+            work: self.work.receipt(),
+        });
+        check_cancel(self.cancel).map_err(|error| self.fail(index, PC::Ledger { error }))?;
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaPhysicalBeforeData {
+            stage: self.stage,
+            index,
+            role,
+            cost,
+        });
+        #[cfg(not(test))]
+        let _ = role;
+        Ok(())
+    }
+    fn init<T: NativeElement>(
+        &mut self,
+        role: PR,
+        values: &mut Vec<T>,
+        n: usize,
+        value: T,
+    ) -> PA<()> {
+        self.stage = PS::Initialize;
+        let mut i = 0;
+        while i < n {
+            let count = (n - i).min(256);
+            self.pay(Some(i as u64), Some(role), count as u64)?;
+            values.resize(i + count, value);
+            i += count;
+        }
+        Ok(())
+    }
+}
+#[cfg(test)]
+pub(crate) struct MnaPhysicalBindObservationV1<'a> {
+    pub descriptor: &'a NativeMnaEvaluationDescriptorV1,
+    pub records: &'a [u64],
+    pub parameters: &'a [f64],
+    pub structural_ptr: &'a [u64],
+    pub structural_rows: &'a [u64],
+    pub branch_kinds: Option<&'a [u64]>,
+    pub x: &'a [f64],
+    pub previous: Option<&'a [f64]>,
+    pub older: Option<&'a [f64]>,
+    pub f: &'a [f64],
+    pub ferr: &'a [f64],
+    pub j: &'a [f64],
+    pub numeric_ptr: &'a [u64],
+    pub numeric_rows: &'a [u64],
+}
+#[cfg(test)]
+type MnaPhysicalBindProbe = Box<dyn for<'a> FnMut(MnaPhysicalBindObservationV1<'a>)>;
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static TEST_MNA_PHYSICAL_BIND_PROBE:std::cell::RefCell<Option<MnaPhysicalBindProbe>>=std::cell::RefCell::new(None);
+}
+fn physical_auth_error(e: NativeMnaCorrectionErrorV1) -> NativeMnaPhysicalAuditErrorV1 {
+    use NativeMnaCorrectionCauseV1 as CC;
+    use NativeMnaCorrectionStageV1 as CS;
+    let stage = match e.stage {
+        CS::Entry => PS::Entry,
+        CS::Bind => PS::Bind,
+        _ => PS::Validate,
+    };
+    let (index, cause) = match e.cause {
+        CC::Input {
+            operand,
+            code,
+            index,
+            raw_word,
+            need,
+            cap,
+        } => (
+            index,
+            PC::Input {
+                operand,
+                code,
+                raw_word,
+                need,
+                cap,
+            },
+        ),
+        CC::Ledger { error, index, .. } => (index, PC::Ledger { error }),
+        _ => (None, PC::Invariant),
+    };
+    PhysicalProgress::default().fail(stage, index, cause, WorkPrepayReceiptV1::default())
+}
+impl JobBudgetV1 {
+    /// Independent physical-law diagnostic of an authenticated supplied evaluation.
+    /// Raw histories are not certified accepted states; this does not solve or
+    /// advance time, or prove the represented F/J residual.
+    pub fn audit_native_mna_physical_v1<'j>(
+        &'j self,
+        evaluation: &NativeMnaEvaluationV1<'j>,
+        cancel: &AtomicBool,
+    ) -> PA<NativeMnaPhysicalAuditReceiptV1> {
+        self.audit_mna_physical_view(evaluation.view(), cancel)
+    }
+    pub(super) fn audit_mna_physical_view(
+        &self,
+        evaluation: super::context_mna_structure::NativeMnaEvaluationView<'_, '_>,
+        cancel: &AtomicBool,
+    ) -> PA<NativeMnaPhysicalAuditReceiptV1> {
+        use NativeMnaEvaluationMethodV1 as Mode;
+        let entry = |error| {
+            PhysicalProgress::default().fail(
+                PS::Entry,
+                None,
+                PC::Ledger { error },
+                WorkPrepayReceiptV1::default(),
+            )
+        };
+        let state = self.ctx.admission(cancel).map_err(entry)?;
+        state.job(self.key).map_err(entry)?;
+        let descriptor = self
+            .authenticate_mna_evaluation(evaluation, state)
+            .map_err(physical_auth_error)?;
+        let structure = evaluation.structure();
+        let records = structure.source_records().as_slice();
+        let parameters = structure.source_parameters().as_slice();
+        let kinds = structure.branch_kinds().map(|p| p.as_slice());
+        let x = evaluation.iterate().as_slice();
+        let pins = evaluation.mode().history();
+        let [previous, older] = pins.map(|p| p.map(|x| x.as_slice()));
+        #[cfg(test)]
+        TEST_MNA_PHYSICAL_BIND_PROBE.with(|probe| {
+            if let Some(f) = probe.borrow_mut().as_mut() {
+                f(MnaPhysicalBindObservationV1 {
+                    descriptor: &descriptor,
+                    records,
+                    parameters,
+                    structural_ptr: structure.col_ptr().as_slice(),
+                    structural_rows: structure.row_idx().as_slice(),
+                    branch_kinds: kinds,
+                    x,
+                    previous,
+                    older,
+                    f: evaluation.residual().as_slice(),
+                    ferr: evaluation.residual_sum_error().as_slice(),
+                    j: evaluation.jacobian_values().as_slice(),
+                    numeric_ptr: evaluation.col_ptr().as_slice(),
+                    numeric_rows: evaluation.row_idx().as_slice(),
+                });
+            }
+        });
+        let invalid = || {
+            PhysicalProgress::default().fail(
+                PS::Validate,
+                None,
+                PC::Invariant,
+                WorkPrepayReceiptV1::default(),
+            )
+        };
+        let (history, bdf2, fixed_grid) = match descriptor.mode {
+            Mode::Static => {
+                return Err(PhysicalProgress::default().fail(
+                    PS::Validate,
+                    None,
+                    PC::UnsupportedMode {
+                        method: descriptor.mode,
+                    },
+                    WorkPrepayReceiptV1::default(),
+                ));
+            }
+            Mode::Initial => (None, false, false),
+            Mode::BackwardEuler | Mode::Bdf2 => {
+                let d = descriptor.discretization.ok_or_else(invalid)?;
+                let c = ImplicitDiscretization {
+                    inv_h: f64::from_bits(d.inv_h_bits),
+                    a0: f64::from_bits(d.a0_bits),
+                    ratio: d.ratio_bits.map(f64::from_bits),
+                    an: f64::from_bits(d.an_bits),
+                    ap: f64::from_bits(d.ap_bits),
+                };
+                (
+                    Some((
+                        f64::from_bits(d.h_bits),
+                        c,
+                        previous.ok_or_else(invalid)?,
+                        older,
+                    )),
+                    c.is_bdf2(),
+                    c.is_bdf2() && d.previous_h_bits == Some(d.h_bits),
+                )
+            }
+        };
+        let tariff = if fixed_grid {
+            640
+        } else if bdf2 {
+            512
+        } else if history.is_some() {
+            320
+        } else {
+            256
+        };
+        let p = descriptor.source.nodes as usize;
+        let devices = descriptor.source.devices;
+        if u128::from(devices) * 5 != records.len() as u128
+            || descriptor.source.nodes as u128 > usize::MAX as u128
+        {
+            return Err(invalid());
+        }
+        let mut m = PackedPhysicalMeter {
+            work: WorkPrepayV1::new(self, cancel),
+            progress: PhysicalProgress::default(),
+            stage: PS::SourceCheck,
+            cancel,
+        };
+        let mut offset = 0usize;
+        let mut branch = 0usize;
+        for k in 0..devices {
+            m.pay(Some(k), None, 16)?;
+            let r = &records[5 * k as usize..5 * k as usize + 5];
+            let kind = super::context_mna_compile::static_topology(p as u64, r, false)
+                .map_err(|_| m.fail(Some(k), PC::Invariant))?;
+            if !matches!(r[0], 0 | 1 | 2 | 4 | 5) {
+                return Err(m.fail(Some(k), PC::UnsupportedKind { tag: r[0] }));
+            }
+            offset = offset
+                .checked_add(kind.parameter_arity())
+                .filter(|&v| v <= parameters.len())
+                .ok_or_else(|| m.fail(Some(k), PC::Invariant))?;
+            if kind.has_branch() {
+                if kinds.and_then(|v| v.get(branch)).copied() != Some(r[0]) {
+                    return Err(m.fail(Some(k), PC::Invariant));
+                }
+                branch += 1;
+            }
+        }
+        if offset != parameters.len()
+            || branch != kinds.map_or(0, |v| v.len())
+            || p.checked_add(branch) != Some(x.len())
+        {
+            return Err(m.fail(None, PC::Invariant));
+        }
+        m.progress.lengths = [p as u64; 2];
+        m.progress.requested = PHYSICAL_ROLES.map(|s| s.bytes(p as u64));
+        m.stage = PS::AuditAdmit;
+        let mut draft = PackedPhysicalDraft {
+            res: PhaseReservation::new(self, &PHYSICAL_ROLES),
+            kcl: None,
+            scale: None,
+        };
+        let floor = 3 * p as u128 + u128::from(tariff) * u128::from(devices) + 1;
+        draft
+            .res
+            .admit_stage::<2, 0>(
+                [0, 1],
+                m.progress.lengths,
+                m.work.additional_needed(floor),
+                cancel,
+            )
+            .map_err(|e| {
+                m.progress.native(
+                    PS::AuditAdmit,
+                    e.role.map(|v| PR::ALL[v]),
+                    e.phase,
+                    e.error,
+                    None,
+                    m.work.receipt(),
+                )
+            })?;
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaPhysicalAfterReservation);
+        m.stage = PS::Allocate;
+        macro_rules! allocate_role {
+            ($role:expr,$field:ident) => {{
+                let (_, actual) =
+                    allocate_shared(&draft.res, $role.op(), &mut draft.$field, cancel).map_err(
+                        |e| {
+                            m.progress.native(
+                                PS::Allocate,
+                                Some($role),
+                                e.phase,
+                                e.error,
+                                e.actual,
+                                m.work.receipt(),
+                            )
+                        },
+                    )?;
+                m.progress.actual[$role as usize] = Some(actual);
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaPhysicalAfterNative {
+                    role: $role,
+                    actual_capacity_bytes: actual,
+                    ptr: draft.$field.as_mut().unwrap().get_mut().as_ptr() as usize,
+                });
+            }};
+        }
+        allocate_role!(PR::Kcl, kcl);
+        allocate_role!(PR::KclScale, scale);
+        let kcl = draft.kcl.as_mut().unwrap().get_mut();
+        let scale = draft.scale.as_mut().unwrap().get_mut();
+        m.init(PR::Kcl, kcl, p, Stamp::default())?;
+        m.init(PR::KclScale, scale, p, 0.)?;
+        let mut powers = Powers::default();
+        let mut energies = Energies::default();
+        let mut g = fixed_grid.then(GEnergy::default);
+        let mut max_storage = 0_f64;
+        let mut max_voltage = 0_f64;
+        let mut delta_h = 0.;
+        m.stage = PS::Device;
+        offset = 0;
+        let mut next = p;
+        for k in 0..devices {
+            m.pay(Some(k), None, tariff)?;
+            let idx = Some(k);
+            if k == 0
+                && let Some((h, c, _, _)) = history
+            {
+                delta_h = physical_reciprocal_bound(h, c)
+                    .map_err(|(code, msg)| m.phys(code, idx, msg))?;
+            }
+            let r = &records[5 * k as usize..5 * k as usize + 5];
+            let (kind, f, t) = (r[0], r[1] as usize, r[2] as usize);
+            let parameter = parameters[offset];
+            let initial = if matches!(kind, 4 | 5) {
+                parameters[offset + 1]
+            } else {
+                0.
+            };
+            offset += if matches!(kind, 4 | 5) { 2 } else { 1 };
+            let col = if matches!(kind, 1 | 4 | 5) {
+                let c = next;
+                next += 1;
+                Some(c)
+            } else {
+                None
+            };
+            if kind == 1 {
+                let relative = (|| -> Math<f64> {
+                    let v = interval_voltage(x, f, t, p, F::StorageLaw)?;
+                    let defect = v
+                        .minus(Interval::point(parameter), F::StorageLaw)?
+                        .abs_upper();
+                    let scale = upward(
+                        v.abs_upper(),
+                        parameter.abs(),
+                        F::StorageLaw,
+                        "voltage-source local scale",
+                    )?;
+                    guard_relative(defect, scale, F::StorageLaw, "prescribed voltage source")
+                })()
+                .map_err(|(_, message)| m.fail(idx, PC::VoltageSourceLaw { message }))?;
+                max_voltage = max_voltage.max(relative);
+            }
+            physical_device(
+                &m,
+                idx,
+                kind,
+                f,
+                t,
+                p,
+                parameter,
+                initial,
+                col,
+                x,
+                history,
+                fixed_grid,
+                delta_h,
+                kcl,
+                scale,
+                &mut powers,
+                &mut energies,
+                &mut g,
+                &mut max_storage,
+            )?;
+        }
+        m.stage = PS::Kcl;
+        let mut max_kcl = 0_f64;
+        let mut max_kcl_relative = 0_f64;
+        for i in 0..p {
+            m.pay(Some(i as u64), None, 1)?;
+            let (a, r) = physical_kcl(&m, Some(i as u64), i, kcl, scale)?;
+            max_kcl = max_kcl.max(a);
+            max_kcl_relative = max_kcl_relative.max(r);
+        }
+        m.stage = PS::Balance;
+        m.pay(None, None, 1)?;
+        let (power_balance, energy) =
+            physical_balance(&m, &powers, &energies, g, history.is_some(), bdf2, delta_h)?;
+        let physical = NativeMnaPhysicalReceiptV1 {
+            max_kcl_a: max_kcl,
+            max_kcl_relative,
+            max_voltage_source_relative: max_voltage,
+            max_storage_relative: max_storage,
+            source_delivered_w: powers.source.value,
+            resistor_absorbed_w: powers.resistor.value,
+            capacitor_absorbed_w: powers.capacitor.value,
+            inductor_absorbed_w: powers.inductor.value,
+            power_balance_w: power_balance,
+            capacitor_stored_j: powers.capacitor_e.value,
+            inductor_stored_j: powers.inductor_e.value,
+            energy,
+        };
+        let progress = m.progress;
+        let before = m.work.receipt();
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaPhysicalBeforeSeal);
+        let work = m
+            .work
+            .seal()
+            .map_err(|error| progress.fail(PS::Seal, None, PC::Ledger { error }, before))?;
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaPhysicalAfterSeal { work });
+        macro_rules! release_role {
+            ($role:expr,$field:ident) => {{
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaPhysicalBeforeRelease { role: $role });
+                release_scratch_shared(
+                    &mut draft.res,
+                    $role.op(),
+                    &mut draft.$field,
+                    progress.actual[$role as usize],
+                    cancel,
+                )
+                .map_err(|e| {
+                    progress.native(PS::Release, Some($role), e.phase, e.error, e.actual, work)
+                })?;
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaPhysicalAfterRelease { role: $role });
+            }};
+        }
+        release_role!(PR::Kcl, kcl);
+        release_role!(PR::KclScale, scale);
+        check_cancel(cancel)
+            .map_err(|error| progress.fail(PS::Release, None, PC::Ledger { error }, work))?;
+        let mut distinct_history_bytes = 0;
+        if let Some(a) = pins[0] {
+            distinct_history_bytes += u128::from(a.capacity_bytes());
+        }
+        if let Some(b) = pins[1]
+            && pins[0].is_none_or(|a| a.owner_id() != b.owner_id())
+        {
+            distinct_history_bytes += u128::from(b.capacity_bytes());
+        }
+        Ok(NativeMnaPhysicalAuditReceiptV1 {
+            descriptor,
+            lengths: progress.lengths,
+            requested_bytes: progress.requested,
+            actual_capacity_bytes: progress.actual.map(|v| v.unwrap()),
+            history_owner_ids: descriptor.history_owner_ids,
+            distinct_history_bytes,
+            work,
+            physical,
+        })
+    }
+}
+
+// Packed diagnostic has no retained linear-solver frame, no frozen
+// coefficient reconstruction or output owner. Authentication is sequential
+// with the actual two-role working set. ContextInner is one allocation.
+const PHYSICAL_VIEW_BYTES: usize =
+    size_of::<super::context_mna_structure::NativeMnaEvaluationView>()
+        + size_of::<&NativeMnaEvaluationV1>()
+        + size_of::<&JobBudgetV1>()
+        + size_of::<&AtomicBool>()
+        + size_of::<NativeMnaEvaluationDescriptorV1>()
+        + size_of::<&NativeMnaStructureV1>()
+        + size_of::<[Option<&PinnedF64V1>; 2]>()
+        + size_of::<Option<PhysicalHistory>>()
+        + size_of::<[&[u64]; 2]>()
+        + size_of::<[&[f64]; 2]>()
+        + size_of::<[Option<&[f64]>; 2]>()
+        + size_of::<Option<&[u64]>>()
+        + size_of::<[usize; 16]>();
+const PHYSICAL_ACTIVE_BYTES: usize = size_of::<ContextInner>()
+    + PHYSICAL_VIEW_BYTES
+    + size_of::<PackedPhysicalMeter>()
+    + size_of::<PackedPhysicalDraft>();
+const PHYSICAL_COMMON_BYTES: usize =
+    PHYSICAL_ACTIVE_BYTES + size_of::<NativeMnaPhysicalAuditErrorV1>();
+const PHYSICAL_ADMIT_BYTES: usize = PHYSICAL_COMMON_BYTES
+    + size_of::<MutexGuard<'static, LedgerState>>()
+    + 2 * size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + 2 * size_of::<ReservationEntry>()
+    + size_of::<StageFailure>()
+    + size_of::<[usize; 24]>();
+// Each allocation is sequential: the actual NativeBuffer lives in the
+// Draft (never a second buffer); only the borrow and the immediate
+// NativeBuffer::new move accompany native_reserve. Ledger before_native
+// and inspect_actual do not coexist with allocator or mapped error.
+const PHYSICAL_ALLOCATE_CALL_BYTES: usize = size_of::<RoleOp>()
+    + size_of::<RoleSpec>()
+    + size_of::<RoleFailure>()
+    + size_of::<&mut Option<NativeBuffer<Stamp>>>()
+    + size_of::<&mut Vec<Stamp>>()
+    + size_of::<[u128; 4]>()
+    + size_of::<[usize; 8]>();
+const PHYSICAL_BEFORE_NATIVE_BYTES: usize = size_of::<MutexGuard<'static, LedgerState>>()
+    + size_of::<RoleRecord>()
+    + size_of::<ReservationEntry>()
+    + size_of::<[usize; 8]>();
+const PHYSICAL_ACTUAL_BYTES: usize = size_of::<MutexGuard<'static, LedgerState>>()
+    + size_of::<Reservation<'static>>()
+    + 2 * size_of::<ReservationEntry>()
+    + size_of::<ResolvedResourcePolicyV1>()
+    + size_of::<&JobEntry>()
+    + size_of::<&mut JobEntry>()
+    + size_of::<E>()
+    + size_of::<[u128; 8]>()
+    + size_of::<[usize; 12]>();
+const PHYSICAL_NATIVE_RESERVE_BYTES: usize = max_role(
+    size_of::<NativeBuffer<Stamp>>(),
+    size_of::<NativeBuffer<f64>>(),
+) + size_of::<&mut Vec<Stamp>>()
+    + size_of::<[usize; 12]>();
+const PHYSICAL_ALLOCATE_BYTES: usize = max_role(
+    PHYSICAL_ACTIVE_BYTES
+        + PHYSICAL_ALLOCATE_CALL_BYTES
+        + max_role(
+            PHYSICAL_BEFORE_NATIVE_BYTES,
+            max_role(PHYSICAL_ACTUAL_BYTES, PHYSICAL_NATIVE_RESERVE_BYTES),
+        ),
+    PHYSICAL_COMMON_BYTES
+        + size_of::<RoleFailure>()
+        + size_of::<PhysicalProgress>()
+        + size_of::<WorkPrepayReceiptV1>(),
+);
+const PHYSICAL_LOOP_BYTES: usize = PHYSICAL_COMMON_BYTES
+    + size_of::<Powers>()
+    + size_of::<Energies>()
+    + size_of::<Option<GEnergy>>()
+    + size_of::<&mut [Stamp]>()
+    + size_of::<&mut [f64]>()
+    + size_of::<[usize; 32]>();
+const PHYSICAL_PAID_BYTES: usize = PHYSICAL_LOOP_BYTES
+    + size_of::<MutexGuard<'static, LedgerState>>()
+    + size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + 2 * size_of::<E>()
+    + size_of::<[u128; 12]>();
+const PHYSICAL_ARITHMETIC_BYTES: usize = PHYSICAL_LOOP_BYTES
+    + max_role(
+        RLC_RAW_VOLTAGE_DELTA_BYTES + size_of::<StorageLawWitness>() + 16 * size_of::<Interval>(),
+        size_of::<Bdf2StorageStep>() + 32 * size_of::<Interval>() + size_of::<StorageLawWitness>(),
+    )
+    + size_of::<[u128; 12]>()
+    + size_of::<[usize; 12]>();
+// The actual release takes one raw NativeBuffer out of its Draft slot;
+// the other slot remains live. Error unwinding may also have the
+// generic optional pending Arc (always None here). The moved buffer
+// is dropped before release_roles locks the ledger.
+const PHYSICAL_DROP_BUFFER_BYTES: usize = size_of::<RoleOp>()
+    + max_role(
+        size_of::<Option<NativeBuffer<Stamp>>>(),
+        size_of::<Option<NativeBuffer<f64>>>(),
+    )
+    + size_of::<&mut Option<NativeBuffer<Stamp>>>()
+    + size_of::<Option<Arc<OwnerInner<f64>>>>()
+    + size_of::<[usize; 8]>();
+const PHYSICAL_RELEASE_ROLES_BYTES: usize = size_of::<MutexGuard<'static, LedgerState>>()
+    + size_of::<[Option<(Key, Key)>; 2]>()
+    + max_role(
+        size_of::<RoleRecord>()
+            + size_of::<RoleSpec>()
+            + size_of::<ReservationEntry>()
+            + size_of::<&OwnerEntry>()
+            + size_of::<&PinEntry>()
+            + size_of::<[usize; 12]>(),
+        max_role(
+            size_of::<JobEntry>()
+                + size_of::<&mut JobEntry>()
+                + size_of::<[u64; 6]>()
+                + size_of::<[usize; 4]>(),
+            size_of::<E>(),
+        ),
+    );
+const PHYSICAL_RELEASE_CALL_BYTES: usize = size_of::<RoleOp>()
+    + size_of::<RoleFailure>()
+    + size_of::<Option<u64>>()
+    + size_of::<[usize; 8]>()
+    + max_role(PHYSICAL_DROP_BUFFER_BYTES, PHYSICAL_RELEASE_ROLES_BYTES);
+const PHYSICAL_ERROR_DROP_BYTES: usize =
+    PHYSICAL_COMMON_BYTES + max_role(PHYSICAL_DROP_BUFFER_BYTES, PHYSICAL_RELEASE_ROLES_BYTES);
+const PHYSICAL_RELEASE_BYTES: usize = size_of::<ContextInner>()
+    + PHYSICAL_VIEW_BYTES
+    + size_of::<PackedPhysicalDraft>()
+    + size_of::<PhysicalProgress>()
+    + size_of::<NativeMnaPhysicalReceiptV1>()
+    + 2 * size_of::<WorkPrepayReceiptV1>()
+    + max_role(
+        PHYSICAL_RELEASE_CALL_BYTES,
+        size_of::<NativeMnaPhysicalAuditErrorV1>() + size_of::<RoleFailure>(),
+    )
+    + size_of::<[usize; 16]>();
+const PHYSICAL_RETURN_BYTES: usize = max_role(
+    PHYSICAL_RELEASE_BYTES,
+    size_of::<ContextInner>()
+        + PHYSICAL_VIEW_BYTES
+        + size_of::<PackedPhysicalDraft>()
+        + size_of::<PhysicalProgress>()
+        + size_of::<NativeMnaPhysicalReceiptV1>()
+        + size_of::<WorkPrepayReceiptV1>()
+        + size_of::<PA<NativeMnaPhysicalAuditReceiptV1>>()
+        + size_of::<[usize; 16]>(),
+);
+pub const NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1: [usize; 7] = [
+    max_role(
+        super::context_mna_correction::MNA_CORRECTION_METADATA_ROLES_V1[0],
+        size_of::<NativeMnaCorrectionErrorV1>()
+            + size_of::<NativeMnaPhysicalAuditErrorV1>()
+            + size_of::<&NativeMnaEvaluationV1>()
+            + size_of::<[usize; 8]>(),
+    ),
+    PHYSICAL_ADMIT_BYTES,
+    PHYSICAL_ALLOCATE_BYTES,
+    PHYSICAL_PAID_BYTES,
+    PHYSICAL_ARITHMETIC_BYTES,
+    PHYSICAL_ERROR_DROP_BYTES,
+    PHYSICAL_RETURN_BYTES,
+];
+const _: () = {
+    let mut i = 0;
+    while i < NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1.len() {
+        assert!(NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1[i] <= SHELL_BYTES as usize);
+        i += 1;
+    }
+};
 
 fn equation_probe_layout(
     source: &SourcePins<'_>,

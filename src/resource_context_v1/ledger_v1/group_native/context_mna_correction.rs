@@ -1541,7 +1541,7 @@ impl JobBudgetV1 {
     // private trial and its original audit end in this scoped function.
     // The temporary pins, policy, source descriptor copy and partial paid
     // summary do not cross its return into a new evaluator transaction.
-    fn authenticate_mna_evaluation(
+    pub(super) fn authenticate_mna_evaluation(
         &self,
         evaluation: NativeMnaEvaluationView<'_, '_>,
         mut state: MutexGuard<'_, LedgerState>,
