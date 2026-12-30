@@ -15,7 +15,7 @@ enum TextError {
     TextCount { offset: u64 },
     Invariant,
 }
-impl From<TextError> for Cause {
+impl From<TextError> for SimpleCause {
     fn from(error: TextError) -> Self {
         match error {
             TextError::Ledger { error } => Self::Ledger { error },
@@ -585,8 +585,8 @@ fn mark(stage: S) -> &'static [u8] {
         _ => unreachable!("internal section"),
     }
 }
-fn failed(stage: S, job: &JobBudgetV1, cause: TextError) -> NativePhysicsRunErrorV1 {
-    Progress::default().fail(stage, cause.into(), Some(job))
+fn failed(stage: S, cause: TextError) -> IngressFailure {
+    ingress_failure(stage, cause.into())
 }
 impl Carrier for TextCursor {
     const FORMAT: &'static str = "NVMNATEXT1";
@@ -612,9 +612,9 @@ impl Carrier for TextCursor {
             comment: false,
         }
     }
-    fn header(&mut self, job: &JobBudgetV1, cancel: &AtomicBool) -> Run<DeckHeader> {
+    fn header(&mut self, job: &JobBudgetV1, cancel: &AtomicBool) -> IngressRun<DeckHeader> {
         self.marker(job, S::Header, b"NVMNATEXT1", cancel)
-            .map_err(|e| failed(S::Header, job, e))?;
+            .map_err(|e| failed(S::Header, e))?;
         let parsed = (|| {
             let mut counts = [0u64; 7];
             let mut offsets = [0u64; 7];
@@ -654,7 +654,7 @@ impl Carrier for TextCursor {
                 sections,
             })
         })();
-        parsed.map_err(|e| failed(S::Extent, job, e))
+        parsed.map_err(|e| failed(S::Extent, e))
     }
     fn u64s<'j>(
         &mut self,
@@ -663,9 +663,9 @@ impl Carrier for TextCursor {
         stage: S,
         nodes: u64,
         cancel: &AtomicBool,
-    ) -> Run<PinnedU64V1<'j>> {
+    ) -> IngressRun<PinnedU64V1<'j>> {
         self.marker(job, stage, mark(stage), cancel)
-            .map_err(|e| failed(stage, job, e))?;
+            .map_err(|e| failed(stage, e))?;
         let out = job
             .allocate_transaction(
                 sec.words,
@@ -679,7 +679,7 @@ impl Carrier for TextCursor {
                 cancel,
                 &mut None,
             )
-            .map_err(|e| failed(stage, job, e))?;
+            .map_err(|e| failed(stage, e))?;
         let pin = PinnedU64V1 {
             job,
             key: out.key,
@@ -703,9 +703,9 @@ impl Carrier for TextCursor {
         records: Option<&PinnedU64V1<'j>>,
         ordinals: Option<&PinnedU64V1<'j>>,
         cancel: &AtomicBool,
-    ) -> Run<PinnedF64V1<'j>> {
+    ) -> IngressRun<PinnedF64V1<'j>> {
         self.marker(job, stage, mark(stage), cancel)
-            .map_err(|e| failed(stage, job, e))?;
+            .map_err(|e| failed(stage, e))?;
         let out = job
             .allocate_transaction(
                 sec.words,
@@ -721,7 +721,7 @@ impl Carrier for TextCursor {
                 cancel,
                 &mut None,
             )
-            .map_err(|e| failed(stage, job, e))?;
+            .map_err(|e| failed(stage, e))?;
         let pin = PinnedF64V1 {
             job,
             key: out.key,
@@ -745,10 +745,10 @@ pub(super) const TEXT_HEADER_ROLE: usize = size_of::<TextCursor>()
     + size_of::<[usize; 8]>()
     + size_of::<DeckHeader>()
     + size_of::<Parse<Option<Token>>>()
-    + size_of::<Run<DeckHeader>>()
+    + size_of::<IngressRun<DeckHeader>>()
     + size_of::<TextError>()
     + size_of::<std::io::Result<usize>>()
-    + size_of::<Cause>();
+    + size_of::<SimpleCause>();
 pub(super) const TEXT_INGRESS_ROLE: usize = size_of::<TextCursor>()
     + host_max([size_of::<U64Initializer>(), size_of::<F64Initializer>()])
     + F64_NATIVE_ROLE_BYTES_V1
@@ -761,7 +761,7 @@ pub(super) const TEXT_INGRESS_ROLE: usize = size_of::<TextCursor>()
     + size_of::<Kind>()
     + size_of::<TextError>()
     + size_of::<std::io::Result<usize>>()
-    + size_of::<Cause>()
+    + size_of::<SimpleCause>()
     + host_max([
         size_of::<NativeAllocation<u64>>(),
         size_of::<NativeAllocation<f64>>(),
@@ -769,4 +769,7 @@ pub(super) const TEXT_INGRESS_ROLE: usize = size_of::<TextCursor>()
     + host_max([size_of::<PinnedU64V1>(), size_of::<PinnedF64V1>()])
     + size_of::<Option<u64>>()
     + size_of::<Parse<Option<Token>>>()
-    + host_max([size_of::<Run<PinnedU64V1>>(), size_of::<Run<PinnedF64V1>>()]);
+    + host_max([
+        size_of::<IngressRun<PinnedU64V1>>(),
+        size_of::<IngressRun<PinnedF64V1>>(),
+    ]);

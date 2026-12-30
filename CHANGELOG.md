@@ -8,6 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N2d3a：共享物理宿主内部紧凑错误传播、单一真实失败槽、初始/单步/结束分阶段释放临时回执，保留公开错误和真实资源行为；实际直接库调用 Debug 2MiB 56/56（父版22项栈溢出），优化版1MiB/2MiB均通过，增加跨平台直接低栈回归。[说明](docs/NV-NATIVE-PHYSICS-DIRECT-HOST.md)。
 - N2d2b：可编辑带单位的原生物理文本载体NVMNATEXT1，流式真实计量、统一原生求解器、紧凑私有错误、真实EOF和取消；CLI单同步工作线程明确申请系统栈以处理Windows调试栈问题，直接库接口不变。[说明](docs/NV-NATIVE-PHYSICS-TEXT.md)。
 - N2d2a：新增用户可直接运行的原生时变物理CLI；真实NVMNA001输入所有者、同一计划/滚动求解、单观测NDJSON、真实接受与输出前缀、显式拒绝及资源账目。含合成RC示例与真实独立数值对照。[说明](docs/NV-NATIVE-PHYSICS-CLI.md)。
 - N2d1b：真实不可变时间/方法计划、实际逐项选择、统一原生推进与真实完成态。[说明](docs/NV-NATIVE-MNA-DRIVEN-SCHEDULE.md)。

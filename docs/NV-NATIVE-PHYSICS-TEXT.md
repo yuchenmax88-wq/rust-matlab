@@ -1,6 +1,6 @@
 # Native scheduled physics: editable text input (N2d2b)
 
-[English](#try-the-example) · [简体中文](#中文说明) · [Binary carrier and original native CLI](NV-NATIVE-PHYSICS-CLI.md)
+[English](#try-the-example) · [简体中文](#中文说明) · [Binary carrier and original native CLI](NV-NATIVE-PHYSICS-CLI.md) · [Direct native host architecture](NV-NATIVE-PHYSICS-DIRECT-HOST.md)
 
 ## Try the example
 
@@ -151,8 +151,10 @@ and [expanded CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/528
 identified native RC debug child stack overflow on Windows. This candidate
 fixes the CLI host stack path with one explicit worker; the entire frozen
 CLI suite actually ran with 1 MiB and 2 MiB Linux main-stack limits in both
-debug and optimized, with outputs identical to the usual stack. The new
-remote Windows runs must still verify the platform result. Actual clean
+debug and optimized, with outputs identical to the usual stack. The [new standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52838319516)
+passed on Linux and Windows; [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52838319606)
+also passed. The previously observed Windows CLI stack overflow was thus
+resolved for these actual CI workloads. Actual clean
 Linux gates: 1,199 default / 1,237 expanded tests, zero failures and 37
 ignored in each; only two new public test names, no removals; 49/49 numerical
 acceptance, strict default/disabled/expanded Clippy and fmt, actual offline

@@ -142,8 +142,146 @@ impl Progress {
             job: job.and_then(|j| j.snapshot().ok()),
         }
     }
-    fn ledger(self, stage: S, job: &JobBudgetV1, error: E) -> NativePhysicsRunErrorV1 {
-        self.fail(stage, Cause::Ledger { error }, Some(job))
+}
+// The compact host path never propagates unrelated numerical diagnostic
+// variants through successful ingress, output or control-flow operations.
+enum SimpleCause {
+    InvalidOptions,
+    Ledger { error: E },
+    FileIo { offset: u64 },
+    FileFormat { offset: u64 },
+    TextSyntax { offset: u64 },
+    TextNumber { offset: u64 },
+    TextUnit { offset: u64 },
+    TextCount { offset: u64 },
+    Nonfinite { index: u64, bits: u64, offset: u64 },
+    InputLimit { need: u64, cap: u64 },
+    Extent { expected: u64, actual: u64 },
+    Observe { index: u64, unknowns: u64 },
+    ResponseLimit { need: u64, cap: u64 },
+    OutputIo,
+    OutputFormat,
+    Invariant,
+}
+impl From<SimpleCause> for Cause {
+    fn from(cause: SimpleCause) -> Self {
+        match cause {
+            SimpleCause::InvalidOptions => Self::InvalidOptions,
+            SimpleCause::Ledger { error } => Self::Ledger { error },
+            SimpleCause::FileIo { offset } => Self::FileIo { offset },
+            SimpleCause::FileFormat { offset } => Self::FileFormat { offset },
+            SimpleCause::TextSyntax { offset } => Self::TextSyntax { offset },
+            SimpleCause::TextNumber { offset } => Self::TextNumber { offset },
+            SimpleCause::TextUnit { offset } => Self::TextUnit { offset },
+            SimpleCause::TextCount { offset } => Self::TextCount { offset },
+            SimpleCause::Nonfinite {
+                index,
+                bits,
+                offset,
+            } => Self::Nonfinite {
+                index,
+                bits,
+                offset,
+            },
+            SimpleCause::InputLimit { need, cap } => Self::InputLimit { need, cap },
+            SimpleCause::Extent { expected, actual } => Self::Extent { expected, actual },
+            SimpleCause::Observe { index, unknowns } => Self::Observe { index, unknowns },
+            SimpleCause::ResponseLimit { need, cap } => Self::ResponseLimit { need, cap },
+            SimpleCause::OutputIo => Self::OutputIo,
+            SimpleCause::OutputFormat => Self::OutputFormat,
+            SimpleCause::Invariant => Self::Invariant,
+        }
+    }
+}
+struct IngressFailure {
+    stage: S,
+    cause: SimpleCause,
+}
+type IngressRun<T> = Result<T, IngressFailure>;
+fn ingress_failure(stage: S, cause: SimpleCause) -> IngressFailure {
+    IngressFailure { stage, cause }
+}
+struct Stop;
+type SmallRun<T> = Result<T, Stop>;
+struct FailureSlot(Option<NativePhysicsRunErrorV1>);
+pub(super) const NATIVE_PHYSICS_HOST_FAILURE_SLOT_BYTES_V1: usize = size_of::<FailureSlot>();
+impl FailureSlot {
+    #[cold]
+    #[inline(never)]
+    fn record(&mut self, p: Progress, stage: S, cause: Cause, job: Option<&JobBudgetV1>) -> Stop {
+        assert!(
+            self.0.is_none(),
+            "native physics first failure already recorded"
+        );
+        self.0 = Some(p.fail(stage, cause, job));
+        #[cfg(test)]
+        {
+            let actual = self.0.as_ref().expect("recorded");
+            checkpoint(TestPoint::NativePhysicsFailureRecorded {
+                stage: actual.stage,
+                accepted_prefix: actual.accepted_prefix,
+                emitted_prefix: actual.emitted_prefix,
+                response_bytes: actual.response_bytes,
+                job: actual.job,
+            });
+        }
+        Stop
+    }
+    #[cold]
+    #[inline(never)]
+    fn simple(
+        &mut self,
+        p: Progress,
+        stage: S,
+        cause: SimpleCause,
+        job: Option<&JobBudgetV1>,
+    ) -> Stop {
+        self.record(p, stage, cause.into(), job)
+    }
+    #[cold]
+    #[inline(never)]
+    fn ingress(&mut self, cause: IngressFailure, job: &JobBudgetV1) -> Stop {
+        self.simple(Progress::default(), cause.stage, cause.cause, Some(job))
+    }
+    fn ledger(&mut self, p: Progress, stage: S, job: &JobBudgetV1, error: E) -> Stop {
+        self.simple(p, stage, SimpleCause::Ledger { error }, Some(job))
+    }
+    #[cold]
+    #[inline(never)]
+    fn source(
+        &mut self,
+        p: Progress,
+        stage: S,
+        error: NativeMnaErrorV1,
+        job: &JobBudgetV1,
+    ) -> Stop {
+        self.record(p, stage, Cause::Source { error }, Some(job))
+    }
+    #[cold]
+    #[inline(never)]
+    fn drive(&mut self, p: Progress, error: NativeMnaDriveErrorV1, job: &JobBudgetV1) -> Stop {
+        self.record(p, S::Drive, Cause::Drive { error }, Some(job))
+    }
+    #[cold]
+    #[inline(never)]
+    fn schedule(
+        &mut self,
+        p: Progress,
+        error: NativeMnaDrivenScheduleErrorV1,
+        job: &JobBudgetV1,
+    ) -> Stop {
+        self.record(p, S::Schedule, Cause::Schedule { error }, Some(job))
+    }
+    #[cold]
+    #[inline(never)]
+    fn trajectory(
+        &mut self,
+        p: Progress,
+        stage: S,
+        error: NativeMnaDrivenScheduledTrajectoryErrorV1,
+        job: &JobBudgetV1,
+    ) -> Stop {
+        self.record(p, stage, Cause::Trajectory { error }, Some(job))
     }
 }
 fn valid_options(o: NativePhysicsOptionsV1) -> bool {
@@ -172,14 +310,14 @@ struct DeckHeader {
     devices: u64,
     sections: [Section; 8],
 }
-fn parse_header(raw: &[u8; 64], actual: u64) -> Result<DeckHeader, Cause> {
+fn parse_header(raw: &[u8; 64], actual: u64) -> Result<DeckHeader, SimpleCause> {
     if &raw[..8] != b"NVMNA001" {
-        return Err(Cause::FileFormat { offset: 0 });
+        return Err(SimpleCause::FileFormat { offset: 0 });
     }
     let word = |at: usize| u64::from_le_bytes(raw[at..at + 8].try_into().expect("header word"));
     let nodes = word(8);
     if nodes as u128 > isize::MAX as u128 {
-        return Err(Cause::FileFormat { offset: 8 });
+        return Err(SimpleCause::FileFormat { offset: 8 });
     }
     let devices = word(16);
     let params = word(24);
@@ -189,10 +327,10 @@ fn parse_header(raw: &[u8; 64], actual: u64) -> Result<DeckHeader, Cause> {
     let guess = word(56);
     let records = devices
         .checked_mul(5)
-        .ok_or(Cause::FileFormat { offset: 16 })?;
+        .ok_or(SimpleCause::FileFormat { offset: 16 })?;
     let table = driven
         .checked_mul(knots)
-        .ok_or(Cause::FileFormat { offset: 40 })?;
+        .ok_or(SimpleCause::FileFormat { offset: 40 })?;
     let counts = [
         records, params, driven, knots, table, targets, targets, guess,
     ];
@@ -204,7 +342,7 @@ fn parse_header(raw: &[u8; 64], actual: u64) -> Result<DeckHeader, Cause> {
     let mut start = 64u128;
     for (i, n) in counts.into_iter().enumerate() {
         let bytes = u128::from(n) * 8;
-        let bad = || Cause::FileFormat {
+        let bad = || SimpleCause::FileFormat {
             offset: count_offsets[i],
         };
         if bytes > isize::MAX as u128 || bytes > usize::MAX as u128 {
@@ -219,9 +357,9 @@ fn parse_header(raw: &[u8; 64], actual: u64) -> Result<DeckHeader, Cause> {
             .filter(|x| *x <= u128::from(u64::MAX))
             .ok_or_else(bad)?;
     }
-    let expected = u64::try_from(start).map_err(|_| Cause::FileFormat { offset: 56 })?;
+    let expected = u64::try_from(start).map_err(|_| SimpleCause::FileFormat { offset: 56 })?;
     if expected != actual {
-        return Err(Cause::Extent { expected, actual });
+        return Err(SimpleCause::Extent { expected, actual });
     }
     Ok(DeckHeader {
         nodes,
@@ -229,39 +367,39 @@ fn parse_header(raw: &[u8; 64], actual: u64) -> Result<DeckHeader, Cause> {
         sections,
     })
 }
-fn read_header(file: &mut File, job: &JobBudgetV1, cancel: &AtomicBool) -> Run<[u8; 64]> {
-    let p = Progress::default();
+fn read_header(file: &mut File, job: &JobBudgetV1, cancel: &AtomicBool) -> IngressRun<[u8; 64]> {
     #[cfg(test)]
     checkpoint(TestPoint::NativePhysicsBeforeHeader {});
     job.debit_ingress(64, 64, cancel)
-        .map_err(|e| p.ledger(S::Header, job, e))?;
+        .map_err(|e| ingress_failure(S::Header, SimpleCause::Ledger { error: e }))?;
     #[cfg(test)]
     checkpoint(TestPoint::NativePhysicsAfterHeaderAuthorization {});
     let mut raw = [0u8; 64];
     let mut at = 0;
     while at < raw.len() {
-        check_cancel(cancel).map_err(|e| p.ledger(S::Header, job, e))?;
+        check_cancel(cancel)
+            .map_err(|e| ingress_failure(S::Header, SimpleCause::Ledger { error: e }))?;
         let n = file
             .read(&mut raw[at..])
-            .map_err(|_| p.fail(S::Header, Cause::FileIo { offset: at as u64 }, Some(job)))?;
+            .map_err(|_| ingress_failure(S::Header, SimpleCause::FileIo { offset: at as u64 }))?;
         if n == 0 {
-            return Err(p.fail(
+            return Err(ingress_failure(
                 S::Header,
-                Cause::FileFormat { offset: at as u64 },
-                Some(job),
+                SimpleCause::FileFormat { offset: at as u64 },
             ));
         }
         at += n;
-        check_cancel(cancel).map_err(|e| p.ledger(S::Header, job, e))?;
+        check_cancel(cancel)
+            .map_err(|e| ingress_failure(S::Header, SimpleCause::Ledger { error: e }))?;
     }
     Ok(raw)
 }
-fn section_cause(error: FileF64Error, section: Section) -> Cause {
+fn section_cause(error: FileF64Error, section: Section) -> SimpleCause {
     match error {
-        FileF64Error::Ledger(error) => Cause::Ledger { error },
-        FileF64Error::Format(offset) => Cause::FileFormat { offset },
-        FileF64Error::Io(offset) => Cause::FileIo { offset },
-        FileF64Error::Nonfinite { index, bits } => Cause::Nonfinite {
+        FileF64Error::Ledger(error) => SimpleCause::Ledger { error },
+        FileF64Error::Format(offset) => SimpleCause::FileFormat { offset },
+        FileF64Error::Io(offset) => SimpleCause::FileIo { offset },
+        FileF64Error::Nonfinite { index, bits } => SimpleCause::Nonfinite {
             index,
             bits,
             offset: section.offset + 8 * index,
@@ -275,9 +413,9 @@ fn ingest_f64<'j>(
     stage: S,
     final_section: bool,
     cancel: &AtomicBool,
-) -> Run<PinnedF64V1<'j>> {
+) -> IngressRun<PinnedF64V1<'j>> {
     job.import_f64_file_section(file, section.words, section.offset, final_section, cancel)
-        .map_err(|e| Progress::default().fail(stage, section_cause(e, section), Some(job)))
+        .map_err(|e| ingress_failure(stage, section_cause(e, section)))
 }
 fn ingest_u64<'j>(
     job: &'j JobBudgetV1,
@@ -285,9 +423,9 @@ fn ingest_u64<'j>(
     section: Section,
     stage: S,
     cancel: &AtomicBool,
-) -> Run<PinnedU64V1<'j>> {
+) -> IngressRun<PinnedU64V1<'j>> {
     job.import_u64_file_section(file, section.words, section.offset, false, cancel)
-        .map_err(|e| Progress::default().fail(stage, section_cause(e, section), Some(job)))
+        .map_err(|e| ingress_failure(stage, section_cause(e, section)))
 }
 
 trait Carrier: Sized {
@@ -297,7 +435,7 @@ trait Carrier: Sized {
         cancel: &AtomicBool,
     ) -> R<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1)>;
     fn new(file: File, actual: u64) -> Self;
-    fn header(&mut self, job: &JobBudgetV1, cancel: &AtomicBool) -> Run<DeckHeader>;
+    fn header(&mut self, job: &JobBudgetV1, cancel: &AtomicBool) -> IngressRun<DeckHeader>;
     fn u64s<'j>(
         &mut self,
         job: &'j JobBudgetV1,
@@ -305,7 +443,7 @@ trait Carrier: Sized {
         stage: S,
         nodes: u64,
         cancel: &AtomicBool,
-    ) -> Run<PinnedU64V1<'j>>;
+    ) -> IngressRun<PinnedU64V1<'j>>;
     #[allow(clippy::too_many_arguments)]
     fn f64s<'j>(
         &mut self,
@@ -316,7 +454,7 @@ trait Carrier: Sized {
         records: Option<&PinnedU64V1<'j>>,
         ordinals: Option<&PinnedU64V1<'j>>,
         cancel: &AtomicBool,
-    ) -> Run<PinnedF64V1<'j>>;
+    ) -> IngressRun<PinnedF64V1<'j>>;
 }
 struct BinaryCarrier {
     file: File,
@@ -337,14 +475,16 @@ impl Carrier for BinaryCarrier {
     fn new(file: File, actual: u64) -> Self {
         Self { file, actual }
     }
-    fn header(&mut self, job: &JobBudgetV1, cancel: &AtomicBool) -> Run<DeckHeader> {
+    fn header(&mut self, job: &JobBudgetV1, cancel: &AtomicBool) -> IngressRun<DeckHeader> {
         let raw = read_header(&mut self.file, job, cancel)?;
         parse_header(&raw, self.actual).map_err(|cause| {
             let stage = match cause {
-                Cause::Extent { .. } | Cause::FileFormat { offset: 8..=56 } => S::Extent,
+                SimpleCause::Extent { .. } | SimpleCause::FileFormat { offset: 8..=56 } => {
+                    S::Extent
+                }
                 _ => S::Header,
             };
-            Progress::default().fail(stage, cause, Some(job))
+            ingress_failure(stage, cause)
         })
     }
     fn u64s<'j>(
@@ -354,7 +494,7 @@ impl Carrier for BinaryCarrier {
         stage: S,
         _nodes: u64,
         cancel: &AtomicBool,
-    ) -> Run<PinnedU64V1<'j>> {
+    ) -> IngressRun<PinnedU64V1<'j>> {
         ingest_u64(job, &mut self.file, sec, stage, cancel)
     }
     #[allow(clippy::too_many_arguments)] // Same typed carrier boundary as text.
@@ -367,7 +507,7 @@ impl Carrier for BinaryCarrier {
         _records: Option<&PinnedU64V1<'j>>,
         _ordinals: Option<&PinnedU64V1<'j>>,
         cancel: &AtomicBool,
-    ) -> Run<PinnedF64V1<'j>> {
+    ) -> IngressRun<PinnedF64V1<'j>> {
         ingest_f64(job, &mut self.file, sec, stage, stage == S::Guess, cancel)
     }
 }
@@ -682,7 +822,13 @@ fn end_line(
         opts.response_bytes
     )
 }
-fn begin_frame(job: &JobBudgetV1, p: Progress, stage: S, cancel: &AtomicBool) -> Run<Line> {
+fn begin_frame(
+    job: &JobBudgetV1,
+    p: Progress,
+    stage: S,
+    cancel: &AtomicBool,
+    fail: &mut FailureSlot,
+) -> SmallRun<()> {
     #[cfg(test)]
     checkpoint(TestPoint::NativePhysicsBeforeOutputWork {
         stage,
@@ -690,14 +836,14 @@ fn begin_frame(job: &JobBudgetV1, p: Progress, stage: S, cancel: &AtomicBool) ->
         emitted_prefix: p.emitted_prefix,
     });
     job.debit_work(128, cancel)
-        .map_err(|e| p.ledger(stage, job, e))?;
+        .map_err(|e| fail.ledger(p, stage, job, e))?;
     #[cfg(test)]
     checkpoint(TestPoint::NativePhysicsAfterOutputWork {
         stage,
         accepted_prefix: p.accepted_prefix,
         emitted_prefix: p.emitted_prefix,
     });
-    Ok(Line::new())
+    Ok(())
 }
 fn authorize_frame(
     job: &JobBudgetV1,
@@ -706,16 +852,18 @@ fn authorize_frame(
     line: &Line,
     opts: NativePhysicsOptionsV1,
     cancel: &AtomicBool,
-) -> Run<()> {
+    fail: &mut FailureSlot,
+) -> SmallRun<()> {
     let bytes = line.len as u64;
     let next = p
         .response_bytes
         .checked_add(bytes)
-        .ok_or_else(|| p.fail(stage, Cause::Invariant, Some(job)))?;
+        .ok_or_else(|| fail.simple(*p, stage, SimpleCause::Invariant, Some(job)))?;
     if next > opts.response_bytes {
-        return Err(p.fail(
+        return Err(fail.simple(
+            *p,
             stage,
-            Cause::ResponseLimit {
+            SimpleCause::ResponseLimit {
                 need: next,
                 cap: opts.response_bytes,
             },
@@ -723,7 +871,7 @@ fn authorize_frame(
         ));
     }
     job.debit_payload(bytes, cancel)
-        .map_err(|e| p.ledger(stage, job, e))?;
+        .map_err(|e| fail.ledger(*p, stage, job, e))?;
     p.response_bytes = next;
     Ok(())
 }
@@ -733,7 +881,8 @@ fn write_frame(
     stage: S,
     line: &Line,
     writer: &mut dyn Write,
-) -> Run<()> {
+    fail: &mut FailureSlot,
+) -> SmallRun<()> {
     #[cfg(test)]
     checkpoint(TestPoint::NativePhysicsBeforeOutputWrite {
         stage,
@@ -744,12 +893,13 @@ fn write_frame(
     writer
         .write_all(line.bytes())
         .and_then(|()| writer.flush())
-        .map_err(|_| p.fail(stage, Cause::OutputIo, Some(job)))?;
+        .map_err(|_| fail.simple(*p, stage, SimpleCause::OutputIo, Some(job)))?;
     if stage == S::OutputState {
         p.emitted_prefix = p.accepted_prefix;
     }
     Ok(())
 }
+#[allow(clippy::too_many_arguments)] // Explicit metered output and causal failure slot.
 fn emit_frame(
     job: &JobBudgetV1,
     p: &mut Progress,
@@ -758,9 +908,10 @@ fn emit_frame(
     opts: NativePhysicsOptionsV1,
     writer: &mut dyn Write,
     cancel: &AtomicBool,
-) -> Run<()> {
-    authorize_frame(job, p, stage, line, opts, cancel)?;
-    write_frame(job, p, stage, line, writer)
+    fail: &mut FailureSlot,
+) -> SmallRun<()> {
+    authorize_frame(job, p, stage, line, opts, cancel, fail)?;
+    write_frame(job, p, stage, line, writer, fail)
 }
 #[allow(clippy::too_many_arguments)] // Explicit genuine cursor/receipt, metered job and sink.
 fn emit_state(
@@ -773,15 +924,17 @@ fn emit_state(
     opts: NativePhysicsOptionsV1,
     writer: &mut dyn Write,
     cancel: &AtomicBool,
-) -> Run<()> {
-    let mut line = begin_frame(job, *p, S::OutputState, cancel)?;
+    fail: &mut FailureSlot,
+) -> SmallRun<()> {
+    begin_frame(job, *p, S::OutputState, cancel, fail)?;
+    let mut line = Line::new();
     let value = *cursor
         .current_as_slice()
         .get(opts.observe as usize)
-        .ok_or_else(|| p.fail(S::OutputState, Cause::Invariant, Some(job)))?;
+        .ok_or_else(|| fail.simple(*p, S::OutputState, SimpleCause::Invariant, Some(job)))?;
     state_line(&mut line, selection, receipt, older, value)
-        .map_err(|_| p.fail(S::OutputState, Cause::OutputFormat, Some(job)))?;
-    emit_frame(job, p, S::OutputState, &line, opts, writer, cancel)?;
+        .map_err(|_| fail.simple(*p, S::OutputState, SimpleCause::OutputFormat, Some(job)))?;
+    emit_frame(job, p, S::OutputState, &line, opts, writer, cancel, fail)?;
     Ok(())
 }
 
@@ -799,36 +952,68 @@ fn run_carrier<T: Carrier>(
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> Run<NativePhysicsRunReceiptV1> {
+    let mut failure = FailureSlot(None);
+    match run_inner::<T>(path, options, writer, cancel, &mut failure) {
+        Ok(receipt) => {
+            assert!(
+                failure.0.is_none(),
+                "native physics success recorded failure"
+            );
+            Ok(receipt)
+        }
+        Err(Stop) => Err(failure
+            .0
+            .take()
+            .expect("native physics missing first failure")),
+    }
+}
+#[inline(never)]
+fn run_inner<T: Carrier>(
+    path: &Path,
+    options: NativePhysicsOptionsV1,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+    fail: &mut FailureSlot,
+) -> SmallRun<NativePhysicsRunReceiptV1> {
     let mut p = Progress::default();
     if !valid_options(options) {
-        return Err(p.fail(S::Options, Cause::InvalidOptions, None));
+        return Err(fail.simple(p, S::Options, SimpleCause::InvalidOptions, None));
     }
     let (ctx, mut permit) = T::context(options, cancel)
-        .map_err(|error| p.fail(S::Context, Cause::Ledger { error }, None))?;
+        .map_err(|error| fail.simple(p, S::Context, SimpleCause::Ledger { error }, None))?;
     let job = ctx
         .open_job(options.limits, cancel)
-        .map_err(|error| p.fail(S::Context, Cause::Ledger { error }, None))?;
-    // Refuse stable nonregular inputs before opening (a FIFO may block).
-    // Recheck the actual opened handle; no claim of a race-free pathname.
+        .map_err(|error| fail.simple(p, S::Context, SimpleCause::Ledger { error }, None))?;
+    // Stable nonregular input is rejected before opening; recheck actual handle.
     let preflight = std::fs::metadata(path)
-        .map_err(|_| p.fail(S::Open, Cause::FileIo { offset: 0 }, Some(&job)))?;
+        .map_err(|_| fail.simple(p, S::Open, SimpleCause::FileIo { offset: 0 }, Some(&job)))?;
     if !preflight.is_file() {
-        return Err(p.fail(S::Open, Cause::FileFormat { offset: 0 }, Some(&job)));
+        return Err(fail.simple(
+            p,
+            S::Open,
+            SimpleCause::FileFormat { offset: 0 },
+            Some(&job),
+        ));
     }
-    // One regular file handle, exact extent from that handle, no initial magic probe.
-    let file =
-        File::open(path).map_err(|_| p.fail(S::Open, Cause::FileIo { offset: 0 }, Some(&job)))?;
+    let file = File::open(path)
+        .map_err(|_| fail.simple(p, S::Open, SimpleCause::FileIo { offset: 0 }, Some(&job)))?;
     let info = file
         .metadata()
-        .map_err(|_| p.fail(S::Open, Cause::FileIo { offset: 0 }, Some(&job)))?;
+        .map_err(|_| fail.simple(p, S::Open, SimpleCause::FileIo { offset: 0 }, Some(&job)))?;
     if !info.is_file() {
-        return Err(p.fail(S::Open, Cause::FileFormat { offset: 0 }, Some(&job)));
+        return Err(fail.simple(
+            p,
+            S::Open,
+            SimpleCause::FileFormat { offset: 0 },
+            Some(&job),
+        ));
     }
     let actual = info.len();
     if actual > options.input_bytes {
-        return Err(p.fail(
+        return Err(fail.simple(
+            p,
             S::Open,
-            Cause::InputLimit {
+            SimpleCause::InputLimit {
                 need: actual,
                 cap: options.input_bytes,
             },
@@ -836,54 +1021,79 @@ fn run_carrier<T: Carrier>(
         ));
     }
     let mut carrier = T::new(file, actual);
-    let deck = carrier.header(&job, cancel)?;
+    let deck = carrier
+        .header(&job, cancel)
+        .map_err(|e| fail.ingress(e, &job))?;
     let sec = deck.sections;
-    let records = carrier.u64s(&job, sec[0], S::Topology, deck.nodes, cancel)?;
-    let parameters = carrier.f64s(
-        &job,
-        sec[1],
-        S::Parameters,
-        deck.nodes,
-        Some(&records),
-        None,
-        cancel,
-    )?;
-    let source = job
-        .bind_native_mna_source_v1(deck.nodes, &records, &parameters, cancel)
-        .map_err(|error| p.fail(S::Source, Cause::Source { error }, Some(&job)))?;
-    let structure = job
-        .compile_native_mna_structure_v1(&source, cancel)
-        .map_err(|error| p.fail(S::Structure, Cause::Source { error }, Some(&job)))?;
-    let ordinals = carrier.u64s(&job, sec[2], S::Ordinals, deck.nodes, cancel)?;
-    let knots = carrier.f64s(&job, sec[3], S::Knots, deck.nodes, None, None, cancel)?;
-    let table = carrier.f64s(
-        &job,
-        sec[4],
-        S::Table,
-        deck.nodes,
-        Some(&records),
-        Some(&ordinals),
-        cancel,
-    )?;
-    let (program, _) = job
-        .bind_native_mna_drive_program_v1(&structure, &ordinals, &knots, &table, cancel)
-        .map_err(|error| p.fail(S::Drive, Cause::Drive { error }, Some(&job)))?;
-    let targets = carrier.f64s(&job, sec[5], S::Targets, deck.nodes, None, None, cancel)?;
-    let methods = carrier.u64s(&job, sec[6], S::Methods, deck.nodes, cancel)?;
-    let (plan, _) = job
-        .bind_native_mna_driven_schedule_v1(&permit, &targets, &methods, cancel)
-        .map_err(|error| p.fail(S::Schedule, Cause::Schedule { error }, Some(&job)))?;
-    let guess = carrier.f64s(&job, sec[7], S::Guess, deck.nodes, None, None, cancel)?;
+    let records = carrier
+        .u64s(&job, sec[0], S::Topology, deck.nodes, cancel)
+        .map_err(|e| fail.ingress(e, &job))?;
+    let parameters = carrier
+        .f64s(
+            &job,
+            sec[1],
+            S::Parameters,
+            deck.nodes,
+            Some(&records),
+            None,
+            cancel,
+        )
+        .map_err(|e| fail.ingress(e, &job))?;
+    let source = match job.bind_native_mna_source_v1(deck.nodes, &records, &parameters, cancel) {
+        Ok(value) => value,
+        Err(error) => return Err(fail.source(p, S::Source, error, &job)),
+    };
+    let structure = match job.compile_native_mna_structure_v1(&source, cancel) {
+        Ok(value) => value,
+        Err(error) => return Err(fail.source(p, S::Structure, error, &job)),
+    };
+    let ordinals = carrier
+        .u64s(&job, sec[2], S::Ordinals, deck.nodes, cancel)
+        .map_err(|e| fail.ingress(e, &job))?;
+    let knots = carrier
+        .f64s(&job, sec[3], S::Knots, deck.nodes, None, None, cancel)
+        .map_err(|e| fail.ingress(e, &job))?;
+    let table = carrier
+        .f64s(
+            &job,
+            sec[4],
+            S::Table,
+            deck.nodes,
+            Some(&records),
+            Some(&ordinals),
+            cancel,
+        )
+        .map_err(|e| fail.ingress(e, &job))?;
+    let (program, _) =
+        match job.bind_native_mna_drive_program_v1(&structure, &ordinals, &knots, &table, cancel) {
+            Ok(value) => value,
+            Err(error) => return Err(fail.drive(p, error, &job)),
+        };
+    let targets = carrier
+        .f64s(&job, sec[5], S::Targets, deck.nodes, None, None, cancel)
+        .map_err(|e| fail.ingress(e, &job))?;
+    let methods = carrier
+        .u64s(&job, sec[6], S::Methods, deck.nodes, cancel)
+        .map_err(|e| fail.ingress(e, &job))?;
+    let (plan, _) =
+        match job.bind_native_mna_driven_schedule_v1(&permit, &targets, &methods, cancel) {
+            Ok(value) => value,
+            Err(error) => return Err(fail.schedule(p, error, &job)),
+        };
+    let guess = carrier
+        .f64s(&job, sec[7], S::Guess, deck.nodes, None, None, cancel)
+        .map_err(|e| fail.ingress(e, &job))?;
     drop(carrier);
     let structure_receipt = structure.receipt();
     let src = structure_receipt.source;
     if src.devices != deck.devices {
-        return Err(p.fail(S::Structure, Cause::Invariant, Some(&job)));
+        return Err(fail.simple(p, S::Structure, SimpleCause::Invariant, Some(&job)));
     }
     if options.observe >= src.unknowns {
-        return Err(p.fail(
+        return Err(fail.simple(
+            p,
             S::Observe,
-            Cause::Observe {
+            SimpleCause::Observe {
                 index: options.observe,
                 unknowns: src.unknowns,
             },
@@ -896,9 +1106,9 @@ fn run_carrier<T: Carrier>(
         "A"
     };
     let (gm, policy) = policies(src.unknowns);
-    // Header is actual bound model/plan metadata; not a successful state.
     {
-        let mut line = begin_frame(&job, p, S::OutputHeader, cancel)?;
+        begin_frame(&job, p, S::OutputHeader, cancel, fail)?;
+        let mut line = Line::new();
         header_line::<T>(
             &mut line,
             src,
@@ -909,7 +1119,7 @@ fn run_carrier<T: Carrier>(
             gm,
             policy,
         )
-        .map_err(|_| p.fail(S::OutputHeader, Cause::OutputFormat, Some(&job)))?;
+        .map_err(|_| fail.simple(p, S::OutputHeader, SimpleCause::OutputFormat, Some(&job)))?;
         emit_frame(
             &job,
             &mut p,
@@ -918,89 +1128,165 @@ fn run_carrier<T: Carrier>(
             options,
             writer,
             cancel,
+            fail,
         )?;
     }
-    let (mut cursor, initial) = job
-        .start_native_mna_driven_scheduled_trajectory_v1(
-            &mut permit,
-            &plan,
-            &structure,
-            &guess,
-            &program,
-            gm,
-            policy,
-            cancel,
-        )
-        .map_err(|error| p.fail(S::Initial, Cause::Trajectory { error }, Some(&job)))?;
+    let mut cursor = initial_and_emit(
+        &job,
+        &mut permit,
+        &plan,
+        &structure,
+        &guess,
+        &program,
+        gm,
+        policy,
+        &mut p,
+        options,
+        writer,
+        cancel,
+        fail,
+    )?;
+    drop(guess);
+    while let PullProgress::More = pull_and_emit(
+        &job,
+        &mut permit,
+        &mut cursor,
+        &structure,
+        &program,
+        gm,
+        policy,
+        &mut p,
+        options,
+        writer,
+        cancel,
+        fail,
+    )? {}
+    // Keep all genuine retained input owners and cursor live through the footer.
+    footer(&job, &mut p, options, writer, cancel, fail)
+}
+// Distinct, small success envelopes release the actual step receipt at the end
+// of each phase. No retained full pull or initial receipt in run_inner.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)] // All are genuine lower transaction inputs.
+fn initial_and_emit<'p, 'a, 'j>(
+    job: &'j JobBudgetV1,
+    permit: &mut NativeMnaDrivenScheduledPermitV1,
+    plan: &'p NativeMnaDrivenScheduleV1<'a, 'j>,
+    structure: &NativeMnaStructureV1<'j>,
+    guess: &PinnedF64V1<'j>,
+    program: &NativeMnaDriveProgramV1<'_, 'j>,
+    gm: GmresPolicyV1,
+    policy: NativeMnaNonlinearPolicyV1,
+    p: &mut Progress,
+    opts: NativePhysicsOptionsV1,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+    fail: &mut FailureSlot,
+) -> SmallRun<NativeMnaDrivenScheduledTrajectoryV1<'p, 'a, 'j>> {
+    let (cursor, initial) = match job.start_native_mna_driven_scheduled_trajectory_v1(
+        permit, plan, structure, guess, program, gm, policy, cancel,
+    ) {
+        Ok(value) => value,
+        Err(error) => return Err(fail.trajectory(*p, S::Initial, error, job)),
+    };
     p.accepted_prefix = 1;
     emit_state(
-        &job,
-        &mut p,
+        job,
+        p,
         &cursor,
         &initial.selection,
         &initial.acceptance,
         None,
-        options,
+        opts,
         writer,
         cancel,
+        fail,
     )?;
-    drop(guess);
-    loop {
-        let pull = job
-            .pull_native_mna_driven_scheduled_trajectory_v1(
-                &mut permit,
-                &mut cursor,
-                &structure,
-                &program,
-                None,
-                gm,
-                policy,
-                cancel,
-            )
-            .map_err(|error| p.fail(S::Advance, Cause::Trajectory { error }, Some(&job)))?;
-        match pull {
-            NativeMnaDrivenScheduledPullV1::Finished { last_step_index: _ } => break,
-            NativeMnaDrivenScheduledPullV1::Advanced { selection, advance } => {
-                // Accepted state is genuine before attempting output. Count from
-                // its actual selected ordinal; plan length bounds this addition.
-                p.accepted_prefix = selection.ordinal + 1;
-                let result = match &advance.receipt {
-                    NativeMnaDrivenTrajectoryStepReceiptV1::BackwardEuler(receipt) => emit_state(
-                        &job, &mut p, &cursor, &selection, receipt, None, options, writer, cancel,
-                    ),
-                    NativeMnaDrivenTrajectoryStepReceiptV1::Bdf2(receipt) => emit_state(
-                        &job,
-                        &mut p,
-                        &cursor,
-                        &selection,
-                        &receipt.acceptance,
-                        Some(receipt.older_lineage_id),
-                        options,
-                        writer,
-                        cancel,
-                    ),
-                };
-                // Any retired owner is released outside the lower transaction,
-                // after the observation and actual sink attempt.
-                drop(advance);
-                result?;
+    Ok(cursor)
+}
+enum PullProgress {
+    More,
+    Done,
+}
+#[inline(never)]
+#[allow(clippy::too_many_arguments)] // Actual cursor, permit, policies and metered sink.
+fn pull_and_emit<'j>(
+    job: &'j JobBudgetV1,
+    permit: &mut NativeMnaDrivenScheduledPermitV1,
+    cursor: &mut NativeMnaDrivenScheduledTrajectoryV1<'_, '_, 'j>,
+    structure: &NativeMnaStructureV1<'j>,
+    program: &NativeMnaDriveProgramV1<'_, 'j>,
+    gm: GmresPolicyV1,
+    policy: NativeMnaNonlinearPolicyV1,
+    p: &mut Progress,
+    opts: NativePhysicsOptionsV1,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+    fail: &mut FailureSlot,
+) -> SmallRun<PullProgress> {
+    let pull = match job.pull_native_mna_driven_scheduled_trajectory_v1(
+        permit, cursor, structure, program, None, gm, policy, cancel,
+    ) {
+        Ok(value) => value,
+        Err(error) => return Err(fail.trajectory(*p, S::Advance, error, job)),
+    };
+    match pull {
+        NativeMnaDrivenScheduledPullV1::Finished { last_step_index: _ } => Ok(PullProgress::Done),
+        NativeMnaDrivenScheduledPullV1::Advanced { selection, advance } => {
+            p.accepted_prefix = selection.ordinal + 1;
+            let result = match &advance.receipt {
+                NativeMnaDrivenTrajectoryStepReceiptV1::BackwardEuler(receipt) => emit_state(
+                    job, p, cursor, &selection, receipt, None, opts, writer, cancel, fail,
+                ),
+                NativeMnaDrivenTrajectoryStepReceiptV1::Bdf2(receipt) => emit_state(
+                    job,
+                    p,
+                    cursor,
+                    &selection,
+                    &receipt.acceptance,
+                    Some(receipt.older_lineage_id),
+                    opts,
+                    writer,
+                    cancel,
+                    fail,
+                ),
+            };
+            // Record error snapshot before retiring the genuine obsolete owner.
+            #[cfg(test)]
+            if let Some(retired) = &advance.retired {
+                checkpoint(TestPoint::NativePhysicsBeforeRetiredDrop {
+                    owner: retired.values().owner_id(),
+                    accepted_prefix: p.accepted_prefix,
+                    emitted_prefix: p.emitted_prefix,
+                });
             }
+            drop(advance);
+            result?;
+            Ok(PullProgress::More)
         }
     }
-    // Genuine Done. Only now emit a success marker. Snapshot before footer bytes
-    // excludes own payload by schema; returned snapshot is after payload debit.
-    let mut line = begin_frame(&job, p, S::OutputEnd, cancel)?;
+}
+#[inline(never)]
+fn footer(
+    job: &JobBudgetV1,
+    p: &mut Progress,
+    options: NativePhysicsOptionsV1,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+    fail: &mut FailureSlot,
+) -> SmallRun<NativePhysicsRunReceiptV1> {
+    begin_frame(job, *p, S::OutputEnd, cancel, fail)?;
+    let mut line = Line::new();
     let before = job
         .snapshot()
-        .map_err(|e| p.ledger(S::OutputEnd, &job, e))?;
-    end_line(&mut line, p, before, options)
-        .map_err(|_| p.fail(S::OutputEnd, Cause::OutputFormat, Some(&job)))?;
-    authorize_frame(&job, &mut p, S::OutputEnd, &line, options, cancel)?;
+        .map_err(|e| fail.ledger(*p, S::OutputEnd, job, e))?;
+    end_line(&mut line, *p, before, options)
+        .map_err(|_| fail.simple(*p, S::OutputEnd, SimpleCause::OutputFormat, Some(job)))?;
+    authorize_frame(job, p, S::OutputEnd, &line, options, cancel, fail)?;
     let final_job = job
         .snapshot()
-        .map_err(|e| p.ledger(S::OutputEnd, &job, e))?;
-    write_frame(&job, &mut p, S::OutputEnd, &line, writer)?;
-    // No fallible ledger check or cancellation follows the final writer.
+        .map_err(|e| fail.ledger(*p, S::OutputEnd, job, e))?;
+    write_frame(job, p, S::OutputEnd, &line, writer, fail)?;
     Ok(NativePhysicsRunReceiptV1 {
         accepted_prefix: p.accepted_prefix,
         emitted_prefix: p.emitted_prefix,
@@ -1046,102 +1332,354 @@ const fn host_max<const N: usize>(a: [usize; N]) -> usize {
     }
     m
 }
-pub const NATIVE_PHYSICS_METADATA_ROLES_V1: [usize; 8] = [
-    HOST_ARGS
-        + size_of::<ContextInner>()
-        + size_of::<ResourceContextQuoteV1>()
-        + size_of::<NativeMnaDrivenScheduledPermitV1>()
-        + size_of::<File>()
-        + size_of::<std::fs::Metadata>()
-        + size_of::<[u8; 64]>()
-        + size_of::<[u64; 8]>()
-        + size_of::<DeckHeader>()
-        + size_of::<ResourceJobSnapshotV1>()
-        + size_of::<NativePhysicsRunErrorV1>(),
-    HOST_LOWER
-        + size_of::<NativeMnaDrivenScheduledPermitV1>()
-        + size_of::<NativeMnaDrivenScheduleV1>()
-        + size_of::<File>()
-        + super::f64_file::FILE_SECTION_METADATA_ROLE
-        + size_of::<NativePhysicsRunErrorV1>(),
-    HOST_LOWER
-        + size_of::<File>()
-        + size_of::<NativeMnaDrivenScheduledPermitV1>()
-        + host_max(MNA_STRUCTURE_METADATA_ROLES_V1)
-        + size_of::<NativePhysicsRunErrorV1>(),
-    HOST_LOWER
-        + size_of::<File>()
-        + host_max([
-            host_max(NATIVE_MNA_DRIVE_METADATA_ROLES_V1)
-                + size_of::<NativeMnaDrivenScheduledPermitV1>(),
-            NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_ROLES_V1[1],
-        ])
-        + size_of::<NativePhysicsRunErrorV1>(),
-    HOST_LOWER + NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_ROLES_V1[4],
-    HOST_LOWER
-        + host_max([
+// The single caller-owned failure slot is live throughout the compact body.
+// A public Cause and its constructing error exist only on the cold failure
+// path; the stored slot is a separate actual object, not a numeric allocation.
+const HOST_SLOT: usize = NATIVE_PHYSICS_HOST_FAILURE_SLOT_BYTES_V1 + size_of::<&mut FailureSlot>();
+// A failure mapper forwards precisely one typed error into Cause. The
+// lower Result envelope at its call site is accounted by the phase role;
+// this is the actual forwarded payload, moved (not another stored owner).
+// Copy/borrow argument sets remain live across mapper -> record -> fail.
+const COLD_MAPPER_ARGS: usize = size_of::<&mut FailureSlot>()
+    + size_of::<Progress>()
+    + size_of::<S>()
+    + host_max([size_of::<Option<&JobBudgetV1>>(), size_of::<&JobBudgetV1>()]);
+const COLD_RECORD_ARGS: usize = size_of::<&mut FailureSlot>()
+    + size_of::<Progress>()
+    + size_of::<S>()
+    + size_of::<Option<&JobBudgetV1>>();
+const PROGRESS_FAIL_ARGS: usize =
+    size_of::<Progress>() + size_of::<S>() + size_of::<Option<&JobBudgetV1>>();
+const COLD_FORWARDED_PAYLOAD: usize = host_max([
+    size_of::<SimpleCause>(),
+    size_of::<NativeMnaErrorV1>(),
+    size_of::<NativeMnaDriveErrorV1>(),
+    size_of::<NativeMnaDrivenScheduleErrorV1>(),
+    size_of::<NativeMnaDrivenScheduledTrajectoryErrorV1>(),
+    size_of::<Cause>(),
+]);
+// The moved payload occupies one role; the actual constructing public error
+// and recorded outer slot are separate. No repeated public error per token.
+// These two actual compact forwarders only precede the simple mapper.
+// IngressFailure.cause and ledger's E are moved into that mapper, so their
+// payload is already represented by COLD_FORWARDED_PAYLOAD. The distinct
+// original copied stage/progress and reborrowed slot/job arguments remain.
+const INGRESS_FORWARD_ARGS: usize =
+    size_of::<&mut FailureSlot>() + size_of::<S>() + size_of::<&JobBudgetV1>();
+const LEDGER_FORWARD_ARGS: usize = size_of::<&mut FailureSlot>()
+    + size_of::<Progress>()
+    + size_of::<S>()
+    + size_of::<&JobBudgetV1>();
+const COLD_BOUNDARY: usize = COLD_MAPPER_ARGS
+    + COLD_RECORD_ARGS
+    + PROGRESS_FAIL_ARGS
+    + COLD_FORWARDED_PAYLOAD
+    + size_of::<NativePhysicsRunErrorV1>()
+    + size_of::<Option<ResourceJobSnapshotV1>>()
+    + size_of::<Stop>()
+    + host_max([0, INGRESS_FORWARD_ARGS, LEDGER_FORWARD_ARGS]);
+const INGRESS_RETURN: usize = host_max([
+    size_of::<IngressRun<PinnedU64V1>>(),
+    size_of::<IngressRun<PinnedF64V1>>(),
+]);
+const SOURCE_RETURN: usize = host_max([
+    size_of::<Result<NativeMnaSourceV1, NativeMnaErrorV1>>(),
+    size_of::<Result<NativeMnaStructureV1, NativeMnaErrorV1>>(),
+]);
+const DRIVE_RETURN: usize = host_max([
+    size_of::<Result<(NativeMnaDriveProgramV1, NativeMnaDriveBindReceiptV1), NativeMnaDriveErrorV1>>(
+    ),
+    size_of::<
+        Result<
+            (
+                NativeMnaDrivenScheduleV1,
+                NativeMnaDrivenScheduleBindReceiptV1,
+            ),
+            NativeMnaDrivenScheduleErrorV1,
+        >,
+    >(),
+]);
+const INITIAL_RETURN: usize = size_of::<
+    Result<
+        (
+            NativeMnaDrivenScheduledTrajectoryV1,
+            NativeMnaDrivenScheduledInitialReceiptV1,
+        ),
+        NativeMnaDrivenScheduledTrajectoryErrorV1,
+    >,
+>();
+const PULL_RETURN: usize =
+    size_of::<Result<NativeMnaDrivenScheduledPullV1, NativeMnaDrivenScheduledTrajectoryErrorV1>>();
+const PHASE_COMMON_REFS: usize = size_of::<&JobBudgetV1>()
+    + size_of::<&mut NativeMnaDrivenScheduledPermitV1>()
+    + size_of::<&NativeMnaStructureV1>()
+    + size_of::<&NativeMnaDriveProgramV1>()
+    + size_of::<GmresPolicyV1>()
+    + size_of::<NativeMnaNonlinearPolicyV1>()
+    + size_of::<&mut Progress>()
+    + size_of::<NativePhysicsOptionsV1>()
+    + size_of::<&mut dyn Write>()
+    + size_of::<&AtomicBool>()
+    + size_of::<&mut FailureSlot>();
+const INITIAL_REFS: usize =
+    PHASE_COMMON_REFS + size_of::<&NativeMnaDrivenScheduleV1>() + size_of::<&PinnedF64V1>();
+const PULL_REFS: usize = PHASE_COMMON_REFS + size_of::<&mut NativeMnaDrivenScheduledTrajectoryV1>();
+const RETAINED_PLAN: usize =
+    size_of::<NativeMnaDrivenScheduledPermitV1>() + size_of::<NativeMnaDrivenScheduleV1>();
+// Output has real nested borrow/copy roles, separate from the outer
+// initial/pull helper. The Line is owned once by its caller; nested helpers
+// retain only borrowed Line references. Begin is disjoint from Line creation;
+// authorization and write are sequential alternatives, not simultaneous.
+const BEGIN_FRAME_ARGS: usize = size_of::<&JobBudgetV1>()
+    + size_of::<Progress>()
+    + size_of::<S>()
+    + size_of::<&AtomicBool>()
+    + size_of::<&mut FailureSlot>();
+const BEGIN_FRAME_ROLE: usize = BEGIN_FRAME_ARGS
+    + size_of::<SmallRun<()>>()
+    + host_max([size_of::<Result<(), E>>(), COLD_BOUNDARY]);
+const AUTHORIZE_FRAME_ARGS: usize = size_of::<&JobBudgetV1>()
+    + size_of::<&mut Progress>()
+    + size_of::<S>()
+    + size_of::<&Line>()
+    + size_of::<NativePhysicsOptionsV1>()
+    + size_of::<&AtomicBool>()
+    + size_of::<&mut FailureSlot>();
+const AUTHORIZE_FRAME_ROLE: usize = AUTHORIZE_FRAME_ARGS
+    + size_of::<[u64; 2]>()
+    + size_of::<SmallRun<()>>()
+    + host_max([size_of::<Result<(), E>>(), COLD_BOUNDARY]);
+const WRITE_FRAME_ARGS: usize = size_of::<&JobBudgetV1>()
+    + size_of::<&mut Progress>()
+    + size_of::<S>()
+    + size_of::<&Line>()
+    + size_of::<&mut dyn Write>()
+    + size_of::<&mut FailureSlot>();
+const WRITE_FRAME_ROLE: usize = WRITE_FRAME_ARGS
+    + size_of::<&[u8]>()
+    + size_of::<SmallRun<()>>()
+    + host_max([size_of::<std::io::Result<()>>(), COLD_BOUNDARY]);
+const EMIT_FRAME_ARGS: usize = size_of::<&JobBudgetV1>()
+    + size_of::<&mut Progress>()
+    + size_of::<S>()
+    + size_of::<&Line>()
+    + size_of::<NativePhysicsOptionsV1>()
+    + size_of::<&mut dyn Write>()
+    + size_of::<&AtomicBool>()
+    + size_of::<&mut FailureSlot>();
+const EMIT_FRAME_ROLE: usize = EMIT_FRAME_ARGS
+    + size_of::<SmallRun<()>>()
+    + host_max([AUTHORIZE_FRAME_ROLE, WRITE_FRAME_ROLE]);
+const EMIT_STATE_ARGS: usize = size_of::<&JobBudgetV1>()
+    + size_of::<&mut Progress>()
+    + size_of::<&NativeMnaDrivenScheduledTrajectoryV1>()
+    + size_of::<&NativeMnaDrivenScheduleSelectionReceiptV1>()
+    + size_of::<&NativeMnaDrivenAcceptanceReceiptV1>()
+    + size_of::<Option<u64>>()
+    + size_of::<NativePhysicsOptionsV1>()
+    + size_of::<&mut dyn Write>()
+    + size_of::<&AtomicBool>()
+    + size_of::<&mut FailureSlot>();
+const FORMAT_CALL: usize = size_of::<fmt::Arguments>() + size_of::<fmt::Result>();
+const STATE_LINE_ARGS: usize = size_of::<&mut Line>()
+    + size_of::<&NativeMnaDrivenScheduleSelectionReceiptV1>()
+    + size_of::<&NativeMnaDrivenAcceptanceReceiptV1>()
+    + size_of::<Option<u64>>()
+    + size_of::<f64>();
+// These are state_line's actual retained ref/label locals before formatting.
+// None owns or copies the acceptance, state, physical, count, or work data.
+const STATE_LINE_LOCALS: usize = size_of::<&NativeMnaInitialAcceptanceReceiptV1>()
+    + size_of::<&NativeMnaAcceptedStateDescriptorV1>()
+    + size_of::<&NativeMnaPhysicalReceiptV1>()
+    + size_of::<&NativeMnaNonlinearCountsV1>()
+    + size_of::<&WorkPrepayReceiptV1>()
+    + 3 * size_of::<&str>();
+const OPTIONAL_ROLE: usize =
+    size_of::<&mut Line>() + size_of::<Option<u64>>() + size_of::<u64>() + FORMAT_CALL;
+const ENERGY_ROLE: usize = size_of::<&mut Line>()
+    + host_max([
+        size_of::<Option<NativeRlcIntervalEnergyV1>>(),
+        size_of::<NativeRlcEnergyV1>(),
+        size_of::<NativeRlcBdf2EnergyV1>(),
+        size_of::<NativeRlcVariableBdf2EnergyV1>(),
+    ])
+    + FORMAT_CALL;
+// The initial/second formatting calls have disjoint scalar temporaries.
+// At the final energy call, only the actual physical ref remains needed.
+const STATE_LINE_ROLE: usize = STATE_LINE_ARGS
+    + host_max([
+        STATE_LINE_LOCALS
+            + host_max([
+                FORMAT_CALL + size_of::<f64>(),
+                OPTIONAL_ROLE,
+                FORMAT_CALL + size_of::<u64>(),
+            ]),
+        size_of::<&NativeMnaPhysicalReceiptV1>() + ENERGY_ROLE,
+    ]);
+const STATE_OUTPUT_ROLE: usize = size_of::<ContextInner>()
+    + EMIT_STATE_ARGS
+    + size_of::<SmallRun<()>>()
+    + host_max([
+        BEGIN_FRAME_ROLE,
+        size_of::<Line>()
+            + size_of::<f64>()
+            + host_max([STATE_LINE_ROLE, COLD_BOUNDARY, EMIT_FRAME_ROLE]),
+    ]);
+const HEADER_LINE_ARGS: usize = size_of::<&mut Line>()
+    + size_of::<NativeMnaSourceDescriptorV1>()
+    + size_of::<&NativeMnaStructureReceiptV1>()
+    + size_of::<NativeMnaDrivenScheduleDescriptorV1>()
+    + size_of::<NativePhysicsOptionsV1>()
+    + size_of::<&str>()
+    + size_of::<GmresPolicyV1>()
+    + size_of::<NativeMnaNonlinearPolicyV1>();
+const PAIR_ROLE: usize = size_of::<&mut Line>() + size_of::<[ResourceOwnerIdV1; 2]>() + FORMAT_CALL;
+const HEADER_FRAME_ROLE: usize = size_of::<ContextInner>()
+    + host_max([
+        BEGIN_FRAME_ROLE,
+        size_of::<Line>()
+            + host_max([
+                HEADER_LINE_ARGS + host_max([FORMAT_CALL, PAIR_ROLE]),
+                COLD_BOUNDARY,
+                EMIT_FRAME_ROLE,
+            ]),
+    ]);
+const FOOTER_ARGS: usize = size_of::<&JobBudgetV1>()
+    + size_of::<&mut Progress>()
+    + size_of::<NativePhysicsOptionsV1>()
+    + size_of::<&mut dyn Write>()
+    + size_of::<&AtomicBool>()
+    + size_of::<&mut FailureSlot>();
+const END_LINE_ARGS: usize = size_of::<&mut Line>()
+    + size_of::<Progress>()
+    + size_of::<ResourceJobSnapshotV1>()
+    + size_of::<NativePhysicsOptionsV1>();
+// Before and final snapshots are sequential; the first is copied into
+// end_line then no longer used. The final snapshot remains live through
+// the actual writer attempt and is moved into the completion receipt.
+const FOOTER_FRAME_ROLE: usize = FOOTER_ARGS
+    + size_of::<ContextInner>()
+    + size_of::<SmallRun<NativePhysicsRunReceiptV1>>()
+    + host_max([
+        BEGIN_FRAME_ROLE,
+        size_of::<Line>()
+            + host_max([
+                size_of::<Result<ResourceJobSnapshotV1, E>>() + COLD_BOUNDARY,
+                size_of::<ResourceJobSnapshotV1>() + END_LINE_ARGS + FORMAT_CALL,
+                AUTHORIZE_FRAME_ROLE,
+                size_of::<ResourceJobSnapshotV1>() + WRITE_FRAME_ROLE,
+                size_of::<NativePhysicsRunReceiptV1>(),
+            ]),
+    ]);
+const HEADER_ROLE: usize = HOST_ARGS
+    + HOST_SLOT
+    + size_of::<ContextInner>()
+    + size_of::<ResourceContextQuoteV1>()
+    + size_of::<NativeMnaDrivenScheduledPermitV1>()
+    + size_of::<std::fs::Metadata>();
+const CARRIER_BINARY: usize = size_of::<BinaryCarrier>();
+const CARRIER_TEXT: usize = size_of::<text::TextCursor>();
+const INGRESS_ROLE: usize = HOST_LOWER
+    + HOST_SLOT
+    + size_of::<NativeMnaDrivenScheduledPermitV1>()
+    + size_of::<NativeMnaDrivenScheduleV1>();
+const STRUCTURE_ROLE: usize = HOST_LOWER
+    + HOST_SLOT
+    + size_of::<NativeMnaDrivenScheduledPermitV1>()
+    + host_max([
+        host_max(MNA_STRUCTURE_METADATA_ROLES_V1),
+        SOURCE_RETURN + COLD_BOUNDARY,
+    ]);
+const DRIVE_ROLE: usize = HOST_LOWER
+    + HOST_SLOT
+    + host_max([
+        host_max(NATIVE_MNA_DRIVE_METADATA_ROLES_V1)
+            + size_of::<NativeMnaDrivenScheduledPermitV1>(),
+        NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_ROLES_V1[1],
+        size_of::<NativeMnaDrivenScheduledPermitV1>() + DRIVE_RETURN + COLD_BOUNDARY,
+    ]);
+const INITIAL_ROLE: usize = HOST_LOWER
+    + HOST_SLOT
+    + INITIAL_REFS
+    + size_of::<SmallRun<NativeMnaDrivenScheduledTrajectoryV1>>()
+    + host_max([
+        NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_ROLES_V1[4],
+        RETAINED_PLAN + INITIAL_RETURN + COLD_BOUNDARY,
+        RETAINED_PLAN
+            + size_of::<NativeMnaDrivenScheduledTrajectoryV1>()
+            + size_of::<NativeMnaDrivenScheduledInitialReceiptV1>()
+            + STATE_OUTPUT_ROLE,
+    ]);
+const PULL_ROLE: usize = HOST_LOWER
+    + HOST_SLOT
+    + PULL_REFS
+    + size_of::<SmallRun<PullProgress>>()
+    + host_max([
+        host_max([
             NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_ROLES_V1[2],
             NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_ROLES_V1[3],
             NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_ROLES_V1[5],
             NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_ROLES_V1[6],
         ]),
-    HOST_NONLOWER
-        + size_of::<ContextInner>()
-        + size_of::<Line>()
+        RETAINED_PLAN
+            + size_of::<NativeMnaDrivenScheduledTrajectoryV1>()
+            + PULL_RETURN
+            + COLD_BOUNDARY,
+        RETAINED_PLAN
+            + size_of::<NativeMnaDrivenScheduledTrajectoryV1>()
+            + size_of::<NativeMnaDrivenScheduledPullV1>()
+            + STATE_OUTPUT_ROLE,
+    ]);
+const HEADER_OUTPUT_ROLE: usize = HOST_LOWER
+    + HOST_SLOT
+    + size_of::<NativeMnaDrivenScheduledPermitV1>()
+    + size_of::<NativeMnaDrivenScheduleV1>()
+    + HEADER_FRAME_ROLE;
+const FOOTER_ROLE: usize = HOST_NONLOWER
+    + HOST_SLOT
+    + host_max([
+        FOOTER_FRAME_ROLE,
+        size_of::<Run<NativePhysicsRunReceiptV1>>(),
+    ]);
+pub const NATIVE_PHYSICS_METADATA_ROLES_V1: [usize; 8] = [
+    HEADER_ROLE
+        + CARRIER_BINARY
         + host_max([
-            size_of::<NativeMnaDrivenScheduledInitialReceiptV1>(),
-            size_of::<NativeMnaDrivenScheduledPullV1>(),
-        ])
-        + size_of::<ResourceJobSnapshotV1>()
-        + size_of::<NativePhysicsRunErrorV1>()
-        + size_of::<fmt::Arguments>()
-        + size_of::<std::io::Error>()
-        + size_of::<[u64; 8]>(),
-    HOST_NONLOWER
-        + size_of::<ContextInner>()
-        + size_of::<NativePhysicsRunErrorV1>()
-        + size_of::<ResourceJobSnapshotV1>()
-        + size_of::<NativePhysicsRunReceiptV1>(),
+            size_of::<[u8; 64]>() + size_of::<[u64; 8]>() + size_of::<IngressRun<DeckHeader>>(),
+            COLD_BOUNDARY,
+        ]),
+    INGRESS_ROLE
+        + CARRIER_BINARY
+        + host_max([
+            super::f64_file::FILE_SECTION_METADATA_ROLE - size_of::<File>(),
+            INGRESS_RETURN + COLD_BOUNDARY,
+        ]),
+    STRUCTURE_ROLE + CARRIER_BINARY,
+    DRIVE_ROLE + CARRIER_BINARY,
+    INITIAL_ROLE,
+    PULL_ROLE,
+    HEADER_OUTPUT_ROLE,
+    FOOTER_ROLE,
 ];
 pub const NATIVE_PHYSICS_METADATA_SHELL_BYTES_V1: u64 = {
     let m = host_max(NATIVE_PHYSICS_METADATA_ROLES_V1);
     assert!(m as u128 <= u64::MAX as u128);
     m as u64
 };
-
-// The text cursor lives only through typed ingress and binding, not the
-// solver/output. The binary role vector remains the original contract.
 pub const NATIVE_PHYSICS_TEXT_METADATA_ROLES_V1: [usize; 8] = [
-    HOST_ARGS
-        + size_of::<ContextInner>()
-        + size_of::<ResourceContextQuoteV1>()
-        + size_of::<NativeMnaDrivenScheduledPermitV1>()
-        + size_of::<std::fs::Metadata>()
-        + text::TEXT_HEADER_ROLE
-        + size_of::<ResourceJobSnapshotV1>()
-        + size_of::<NativePhysicsRunErrorV1>(),
-    HOST_LOWER
-        + size_of::<NativeMnaDrivenScheduledPermitV1>()
-        + size_of::<NativeMnaDrivenScheduleV1>()
-        + text::TEXT_INGRESS_ROLE
-        + size_of::<NativePhysicsRunErrorV1>(),
-    HOST_LOWER
-        + size_of::<text::TextCursor>()
-        + size_of::<NativeMnaDrivenScheduledPermitV1>()
-        + host_max(MNA_STRUCTURE_METADATA_ROLES_V1)
-        + size_of::<NativePhysicsRunErrorV1>(),
-    HOST_LOWER
-        + size_of::<text::TextCursor>()
+    HEADER_ROLE + CARRIER_TEXT + host_max([text::TEXT_HEADER_ROLE - CARRIER_TEXT, COLD_BOUNDARY]),
+    INGRESS_ROLE
+        + CARRIER_TEXT
         + host_max([
-            host_max(NATIVE_MNA_DRIVE_METADATA_ROLES_V1)
-                + size_of::<NativeMnaDrivenScheduledPermitV1>(),
-            NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_ROLES_V1[1],
-        ])
-        + size_of::<NativePhysicsRunErrorV1>(),
-    NATIVE_PHYSICS_METADATA_ROLES_V1[4],
-    NATIVE_PHYSICS_METADATA_ROLES_V1[5],
-    NATIVE_PHYSICS_METADATA_ROLES_V1[6],
-    NATIVE_PHYSICS_METADATA_ROLES_V1[7],
+            text::TEXT_INGRESS_ROLE - CARRIER_TEXT,
+            INGRESS_RETURN + COLD_BOUNDARY,
+        ]),
+    STRUCTURE_ROLE + CARRIER_TEXT,
+    DRIVE_ROLE + CARRIER_TEXT,
+    INITIAL_ROLE,
+    PULL_ROLE,
+    HEADER_OUTPUT_ROLE,
+    FOOTER_ROLE,
 ];
 pub const NATIVE_PHYSICS_TEXT_METADATA_SHELL_BYTES_V1: u64 = {
     let m = host_max(NATIVE_PHYSICS_TEXT_METADATA_ROLES_V1);

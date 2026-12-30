@@ -32,8 +32,9 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最近GitHub完整验证节点 | [`6a4a337`](https://github.com/yuchenmax88-wq/rust-matlab/commit/6a4a337b31784205246ffca0c822163a92ca2268)：N2d1b可执行显式时间计划；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52823157618)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52823157682)均通过。 |
-| **可编辑原生物理文本载体（N2d2b）** | 共用统一原生求解；真实RC/RLC、带符号零、失败前缀、单位及字节偏移；独立32个用例文件、10组资源测试，调试/优化输出一致。CLI明确工作线程栈，Linux 1/2MiB主栈对照通过，Windows远端待验。默认1199/扩展1237项通过。[运行与格式](docs/NV-NATIVE-PHYSICS-TEXT.md#中文说明) |
+| 最近GitHub完整验证节点 | [`9e632c3`](https://github.com/yuchenmax88-wq/rust-matlab/commit/9e632c3be3529ad041e1b4a1bac33f09a9a8c128)：N2d2b可编辑原生物理文本与CLI栈修复；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52838319516)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52838319606)均通过。 |
+| **共享原生库宿主栈优化（N2d3a）** | Debug 2MiB直接调用56/56通过（父版22项溢出），优化版2MiB/1MiB各56/56；Debug 1MiB仍有边界。数值、输出、资源快照一致，资源5组通过；默认1201/扩展1239项通过，新CI待验。[说明](docs/NV-NATIVE-PHYSICS-DIRECT-HOST.md#中文说明) |
+| **可编辑原生物理文本载体（N2d2b）** | 共用统一原生求解；真实RC/RLC、带符号零、失败前缀、单位及字节偏移；独立32个用例文件、10组资源测试，调试/优化输出一致。CLI明确工作线程栈，Linux 1/2MiB主栈对照通过，[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52838319516) Linux/Windows均通过，[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52838319606)通过。默认1199/扩展1237项通过。[运行与格式](docs/NV-NATIVE-PHYSICS-TEXT.md#中文说明) |
 | **用户可运行原生时间计划物理CLI（N2d2a）** | 实际离线RC电压/支路电流、真实当前态预测、显式二进制模型及NDJSON凭证；独立11输入场景、10组资源实测，调试/优化输出逐字节一致；默认1197/扩展1235项通过，[标准](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52830660042)及[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52830659908)在Windows发现同一原生RC调试栈溢出，Linux通过，N2d2b修复CLI宿主栈。[运行与格式](docs/NV-NATIVE-PHYSICS-CLI.md#中文说明) |
 | **原生MNA可执行显式时间计划（N2d1b）** | 真实不可变时间与方法数组、逐项计价并复用统一求解、真实结束态。实际10万项计划及连通10万节点；数值5/资源8组、默认1195/扩展1233项通过，[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52823157618)通过，[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52823157682)通过。[契约](docs/NV-NATIVE-MNA-DRIVEN-SCHEDULE.md#中文说明) |
 | **原生MNA滚动时间步控制器（N2d1a）** | 显式BE/BDF2目标、真实双历史滚动、实际凭证与调用方释放旧状态。实际连通10万节点/20万未知量；数值4/资源5组、默认1194/扩展1232项通过，[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52817643682)通过，[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52817643632)通过。[契约](docs/NV-NATIVE-MNA-DRIVEN-TRAJECTORY.md#中文说明) |
@@ -247,6 +248,8 @@ cargo run --locked --offline --example offline
 ```
 
 Windows 原生命令行为 `target\release\ruat.exe`。也可参照[公开 RLC 电路演示](docs/demo/README.md#2-复算串联-rlc)。
+
+**Rust 直接嵌入原生求解：**[库宿主架构及真实低栈验证](docs/NV-NATIVE-PHYSICS-DIRECT-HOST.md#中文说明)。调用者自己的线程、输出对象，统一数值内核。
 
 **直接编辑原生电路：**[文本格式、运行命令及真实RC/RLC验证](docs/NV-NATIVE-PHYSICS-TEXT.md#中文说明)。与二进制载体共享同一原生求解器。
 

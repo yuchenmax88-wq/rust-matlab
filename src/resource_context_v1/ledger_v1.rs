@@ -2908,6 +2908,20 @@ enum TestPoint {
         work: WorkPrepayReceiptV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsFailureRecorded {
+        stage: NativePhysicsStageV1,
+        accepted_prefix: u64,
+        emitted_prefix: u64,
+        response_bytes: u64,
+        job: Option<ResourceJobSnapshotV1>,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsBeforeRetiredDrop {
+        owner: ResourceOwnerIdV1,
+        accepted_prefix: u64,
+        emitted_prefix: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     NativePhysicsBeforeHeader {},
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     NativePhysicsAfterHeaderAuthorization {},
