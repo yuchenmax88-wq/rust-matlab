@@ -112,6 +112,7 @@ fn independent_d2_100k_nonlinear_continuation_v() {
         pivot_tolerance: 1e-14,
     };
     let policy = NativeMnaCorrectionPolicyV1 {
+        direction_profile: NativeMnaDirectionProfileV1::Unprojected,
         damping: 0.5,
         acceptance: NativeMnaCorrectionAcceptanceV1::StrictRepresentedDescent(
             NativeMnaMeritScaleV1 {

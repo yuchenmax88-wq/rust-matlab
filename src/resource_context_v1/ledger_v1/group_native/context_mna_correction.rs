@@ -31,8 +31,15 @@ pub enum NativeMnaCorrectionAcceptanceV1 {
     RepresentedTolerance(NativeMnaCorrectionToleranceV1),
     StrictRepresentedDescent(NativeMnaMeritScaleV1),
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NativeMnaDirectionProfileV1 {
+    #[default]
+    Unprojected,
+    ExactOriginalSingleton,
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeMnaCorrectionPolicyV1 {
+    pub direction_profile: NativeMnaDirectionProfileV1,
     pub damping: f64,
     pub acceptance: NativeMnaCorrectionAcceptanceV1,
 }
@@ -182,6 +189,7 @@ pub struct NativeMnaCorrectionSolverPrefixV1 {
     pub requested_bytes: [u128; 2],
     pub actual_capacity_bytes: [u64; 2],
     pub distinct_input_bytes: u128,
+    pub projection: Option<GmresExactProjectionReceiptV1>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeMnaCorrectionReceiptV1 {
@@ -193,6 +201,7 @@ pub struct NativeMnaCorrectionReceiptV1 {
     pub normalization: NativeMnaNormalizationReceiptV1,
     pub normalized_csc_prepaid: u128,
     pub solver: GmresReceiptV1,
+    pub projection: Option<GmresExactProjectionReceiptV1>,
     pub original_audit: NativeMnaCorrectionAuditReceiptV1,
     pub candidate_scale: Option<NativeMnaDampingReceiptV1>,
     pub candidate_add: F64AllocationReceiptV1,
@@ -360,6 +369,7 @@ fn prefix(p: GmresPrivatePrefixV1) -> NativeMnaCorrectionSolverPrefixV1 {
         requested_bytes: p.requested_bytes,
         actual_capacity_bytes: p.actual_capacity_bytes,
         distinct_input_bytes: p.distinct_input_bytes,
+        projection: p.projection,
     }
 }
 struct Meter<'j, 'c> {
@@ -759,6 +769,29 @@ impl AuditDraft<'_> {
             work: m.receipt(),
         }
     }
+}
+#[cfg(test)]
+pub(crate) struct MnaOriginalProjectionBindObservationV1<'a> {
+    pub original_csc_owner_ids: [ResourceOwnerIdV1; 3],
+    pub original_ptr: &'a [u64],
+    pub original_rows: &'a [u64],
+    pub original_values: &'a [f64],
+    pub original_rhs_owner_id: Option<ResourceOwnerIdV1>,
+    pub original_rhs: Option<&'a [f64]>,
+    pub normalized_csc_owner_ids: [ResourceOwnerIdV1; 3],
+    pub normalized_ptr: &'a [u64],
+    pub normalized_rows: &'a [u64],
+    pub normalized_values: &'a [f64],
+    pub normalized_rhs_owner_id: ResourceOwnerIdV1,
+    pub normalized_rhs: &'a [f64],
+}
+#[cfg(test)]
+type OriginalProjectionBindObserver =
+    Option<Box<dyn for<'a> FnMut(MnaOriginalProjectionBindObservationV1<'a>)>>;
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_MNA_ORIGINAL_PROJECTION_BIND_PROBE:
+        std::cell::RefCell<OriginalProjectionBindObserver> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
 pub(crate) struct MnaCorrectionAuditObservationV1<'a> {
@@ -1437,6 +1470,7 @@ struct SolvedReceiptPrefix<'j> {
     normalization: NativeMnaNormalizationReceiptV1,
     normalized_csc_prepaid: u128,
     solver: GmresReceiptV1,
+    projection: Option<GmresExactProjectionReceiptV1>,
     original_audit: NativeMnaCorrectionAuditReceiptV1,
 }
 impl SolvedReceiptPrefix<'_> {
@@ -1646,9 +1680,15 @@ impl JobBudgetV1 {
             receipt: normalization,
         } = normalize(self, &original, &negative, cancel).map_err(|e| wrap!(St::Normalize, e))?;
         completed.normalization = Some(normalization.work.prepaid);
-        // The genuine negative RHS receipt remains; its numeric pin has no
-        // further consumer after normalization.
-        drop(negative);
+        // Only the explicit original-coordinate proof keeps this genuine
+        // immutable negative RHS owner alive. Ordinary release stays early.
+        let negative = match trial_policy.direction_profile {
+            NativeMnaDirectionProfileV1::Unprojected => {
+                drop(negative);
+                None
+            }
+            NativeMnaDirectionProfileV1::ExactOriginalSingleton => Some(negative),
+        };
         let (normal, normalized_csc_prepaid) = self
             .validate_csc_accounted(
                 shape,
@@ -1665,16 +1705,51 @@ impl JobBudgetV1 {
         let solved = {
             let f = evaluation.residual().as_slice();
             let units = evaluation.row_units();
-            self.gmres_csc_checked_trial(&normal, &rhs, policy, cancel, |delta, _| {
-                let result = audit(self, &original, f, delta, units, cancel);
-                if let Ok(r) = &result {
-                    audited_paid.set(Some(r.work.prepaid));
+            #[cfg(test)]
+            TEST_MNA_ORIGINAL_PROJECTION_BIND_PROBE.with(|p| {
+                if let Some(probe) = p.borrow_mut().as_mut() {
+                    probe(MnaOriginalProjectionBindObservationV1 {
+                        original_csc_owner_ids: [
+                            original.ptr_pin.owner_id(),
+                            original.row_pin.owner_id(),
+                            original.value_pin.owner_id(),
+                        ],
+                        original_ptr: original.col_ptr(),
+                        original_rows: original.row_idx(),
+                        original_values: original.values(),
+                        original_rhs_owner_id: negative.as_ref().map(|v| v.owner_id()),
+                        original_rhs: negative.as_ref().map(|v| v.as_slice()),
+                        normalized_csc_owner_ids: [
+                            normal.ptr_pin.owner_id(),
+                            normal.row_pin.owner_id(),
+                            normal.value_pin.owner_id(),
+                        ],
+                        normalized_ptr: normal.col_ptr(),
+                        normalized_rows: normal.row_idx(),
+                        normalized_values: normal.values(),
+                        normalized_rhs_owner_id: rhs.owner_id(),
+                        normalized_rhs: rhs.as_slice(),
+                    });
                 }
-                result
-            })
+            });
+            self.gmres_csc_checked_trial(
+                &normal,
+                &rhs,
+                negative.as_ref().map(|v| (&original, v)),
+                policy,
+                cancel,
+                |delta, _| {
+                    let result = audit(self, &original, f, delta, units, cancel);
+                    if let Ok(r) = &result {
+                        audited_paid.set(Some(r.work.prepaid));
+                    }
+                    result
+                },
+            )
         };
+        drop(negative);
         completed.original_audit = audited_paid.get();
-        let (delta, solver, original_audit) = match solved {
+        let (delta, solver, projection, original_audit) = match solved {
             Ok(result) => result,
             Err(GmresTrialFailure::Failed(GmresCheckedFailure::Solve(e))) => {
                 return Err(wrap!(St::Solve, Cause::Gmres(e)));
@@ -1723,6 +1798,7 @@ impl JobBudgetV1 {
                 normalization,
                 normalized_csc_prepaid,
                 solver,
+                projection,
                 original_audit,
             },
         ))
@@ -1929,6 +2005,7 @@ impl JobBudgetV1 {
             normalization: prefix.normalization,
             normalized_csc_prepaid: prefix.normalized_csc_prepaid,
             solver: prefix.solver,
+            projection: prefix.projection,
             original_audit: prefix.original_audit,
             candidate_scale,
             candidate_add,
@@ -2002,10 +2079,46 @@ const SOLVE_OUTER: usize = OUTER
 // The caller's real f slice and RowUnits survive through the inner
 // GMRES call, borrowed by its already-priced decider closure. Their
 // scope ends before mapping the returned trial or dropping the pins.
-const SOLVE_TRIAL_OUTER: usize = SOLVE_OUTER + size_of::<&[f64]>() + size_of::<RowUnits>();
-const SOLVER_ACTIVE: usize = SOLVE_TRIAL_OUTER
+const ORIGINAL_PROOF_PIN: usize = size_of::<Option<PinnedF64V1>>();
+const ORIGINAL_PROOF_ARGUMENT: usize = size_of::<Option<(&CanonicalCscViewV1, &PinnedF64V1)>>();
+// Existing canonical validator runs with both normalized owners and the
+// selected borrowed original proof authority live; it does not allocate.
+const NORMALIZED_VALIDATION: usize = SOLVE_OUTER
+    + 2 * size_of::<PinnedF64V1>()
+    + ORIGINAL_PROOF_PIN
+    + super::super::csc_native::CSC_VALIDATION_METADATA_BYTES_V1;
+const SOLVE_TRIAL_OUTER: usize = SOLVE_OUTER
+    + size_of::<&[f64]>()
+    + size_of::<RowUnits>()
+    + ORIGINAL_PROOF_PIN
+    + ORIGINAL_PROOF_ARGUMENT;
+const SOLVER_ORDINARY_ACTIVE: usize = SOLVE_TRIAL_OUTER
     + size_of::<PinnedF64V1>()
     + max3(super::context_gmres::GMRES_METADATA_ROLES_V2);
+// Proof runs only after ordinary GMRES, while its Draft, Meter,
+// controls and actual caller pins remain. Do not also retain allocation,
+// reservation/prepare and independent SpMV subframes of ordinary active.
+const SOLVER_PROJECTION_ACTIVE: usize = size_of::<ContextInner>()
+    + TRIAL_CALLER
+    + super::context_gmres::GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2
+    + super::context_gmres::GMRES_EXACT_PROJECTION_EXTRA_BYTES_V1
+    // Parent polish inputs remain borrowed during the proof. The actual
+    // prepaid ledger transaction holds one guard at a time.
+    + size_of::<MutexGuard<'static, LedgerState>>()
+    + size_of::<&[f64]>()
+    + 2 * size_of::<&mut [f64]>()
+    + size_of::<GmresPolicyV1>();
+// A changed private candidate receives the real normalized residual
+// only after the proof's row-scan frame is dead. Retain its actual compact
+// completed proof and copied input/slice roles, not the proof's pay frame.
+const SOLVER_RECHECK_ACTIVE: usize = SOLVE_TRIAL_OUTER
+    + size_of::<PinnedF64V1>()
+    + super::context_gmres::GMRES_METADATA_ROLES_V2[1]
+    + super::context_gmres::GMRES_EXACT_RECHECK_EXTRA_BYTES_V1;
+const SOLVER_ACTIVE: usize = max_role(
+    SOLVER_ORDINARY_ACTIVE,
+    max_role(SOLVER_PROJECTION_ACTIVE, SOLVER_RECHECK_ACTIVE),
+);
 // Audit additionally receives copied f and candidate delta slices and
 // one copied RowUnits (actual borrowed tag slice and scalar dimensions).
 const AUDIT_OUTER: usize = SOLVE_TRIAL_OUTER
@@ -2063,6 +2176,7 @@ const TRIAL_ACCEPT: usize = size_of::<ContextInner>()
         super::context_gmres::GMRES_TRIAL_ACCEPT_FINAL_BYTES_V1,
     )
     + size_of::<NativeMnaCorrectionAuditReceiptV1>()
+    + size_of::<Option<GmresExactProjectionReceiptV1>>()
     + size_of::<[usize; 16]>();
 // Actual F64 pin cleanup: the pin ledger pass finishes before the
 // last-owner destructor. Its owner shell was already accounted at the
@@ -2095,11 +2209,60 @@ const DOMAIN_TERMINAL_DROP: usize = size_of::<ContextInner>()
     + size_of::<&AtomicBool>()
     + NORMAL_PIN_CLEANUP
     + size_of::<[usize; 16]>();
+// Normalized CSC validation fails before the generic trial or the explicit
+// negative-owner drop. Its mapped error coexists with all three live pins
+// for the selected profile, released sequentially through the same cleanup.
+const EARLY_VALIDATION_DROP: usize = size_of::<ContextInner>()
+    + size_of::<NativeMnaCorrectionErrorV1>()
+    + 2 * size_of::<PinnedF64V1>()
+    + ORIGINAL_PROOF_PIN
+    + size_of::<&JobBudgetV1>()
+    + size_of::<&AtomicBool>()
+    + size_of::<CanonicalCscViewV1>()
+    + NORMAL_PIN_CLEANUP
+    + size_of::<[usize; 16]>();
+// At generic wrapper return the real f/units and two normalized owners and
+// optional negative are still caller-live. The private solver frame/decider
+// has ended; use the sequential full/narrow return sizing, not a second
+// already-formed correction error or duplicate audit/solver envelopes.
+// The original Option argument was moved to the wrapper; its actual
+// single role is included by the wrapper return helper.
+const GENERIC_TRIAL_RETURN: usize = SOLVE_OUTER
+    + size_of::<&[f64]>()
+    + size_of::<RowUnits>()
+    + ORIGINAL_PROOF_PIN
+    + size_of::<CanonicalCscViewV1>()
+    + 2 * size_of::<PinnedF64V1>()
+    + super::context_gmres::gmres_generic_trial_return_role_v1::<
+        NativeMnaCorrectionAuditErrorV1,
+        NativeMnaCorrectionAuditReceiptV1,
+    >();
 const DOMAIN_SUCCESS_DROP: usize = size_of::<ContextInner>()
     + SOLVE_OUTER
     + 3 * size_of::<PinnedF64V1>()
     + size_of::<GmresReceiptV1>()
+    + size_of::<Option<GmresExactProjectionReceiptV1>>()
     + size_of::<NativeMnaCorrectionAuditReceiptV1>()
+    + NORMAL_PIN_CLEANUP
+    + size_of::<[usize; 16]>();
+// The selected negative owner is dropped after the shared solver returned;
+// the callback and private draft are dead. Its cleanup overlaps the real
+// returned trial tuple/error and two normalized owners, not mapped errors.
+const ORIGINAL_PROOF_DROP: usize = size_of::<ContextInner>()
+    + SOLVE_OUTER
+    + 2 * size_of::<PinnedF64V1>()
+    + ORIGINAL_PROOF_PIN
+    + size_of::<
+        Result<
+            (
+                PinnedF64V1,
+                GmresReceiptV1,
+                Option<GmresExactProjectionReceiptV1>,
+                NativeMnaCorrectionAuditReceiptV1,
+            ),
+            CorrectionTrialFailure,
+        >,
+    >()
     + NORMAL_PIN_CLEANUP
     + size_of::<[usize; 16]>();
 const AFTER_SOLVE: usize = size_of::<SolvedReceiptPrefix>()
@@ -2280,7 +2443,16 @@ pub const MNA_CORRECTION_METADATA_ROLES_V1: [usize; 8] = [
                 + size_of::<[usize; 24]>(),
         ),
     ),
-    max_role(SOLVER_ACTIVE, max_role(TRIAL_ACCEPT, DOMAIN_SUCCESS_DROP)),
+    max_role(
+        max_role(NORMALIZED_VALIDATION, SOLVER_ACTIVE),
+        max_role(
+            GENERIC_TRIAL_RETURN,
+            max_role(
+                TRIAL_ACCEPT,
+                max_role(DOMAIN_SUCCESS_DROP, ORIGINAL_PROOF_DROP),
+            ),
+        ),
+    ),
     max_role(
         AUDIT_ADMIT,
         max_role(
@@ -2294,7 +2466,13 @@ pub const MNA_CORRECTION_METADATA_ROLES_V1: [usize; 8] = [
     ),
     max_role(
         TRIAL_TERMINAL,
-        max_role(DOMAIN_TERMINAL_INPUT, DOMAIN_TERMINAL_DROP),
+        max_role(
+            DOMAIN_TERMINAL_INPUT,
+            max_role(
+                EARLY_VALIDATION_DROP,
+                max_role(DOMAIN_TERMINAL_DROP, ORIGINAL_PROOF_DROP),
+            ),
+        ),
     ),
     max_role(
         max_role(
@@ -2340,6 +2518,7 @@ const _: () = {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeMnaNonlinearPolicyV1 {
+    pub direction_profile: NativeMnaDirectionProfileV1,
     pub tolerance: NativeMnaCorrectionToleranceV1,
     pub scales: NativeMnaMeritScaleV1,
     pub initial_damping: f64,
@@ -2407,6 +2586,7 @@ pub struct NativeMnaNonlinearDecisionReceiptV1 {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeMnaNonlinearReceiptV1 {
+    pub last_completed_projection: Option<GmresExactProjectionReceiptV1>,
     pub source: NativeMnaSourceDescriptorV1,
     pub structure_owner_ids: [ResourceOwnerIdV1; 2],
     pub initial_x_owner_id: ResourceOwnerIdV1,
@@ -2514,6 +2694,7 @@ pub enum NativeMnaNonlinearCauseV1 {
 }
 #[derive(Debug, PartialEq)]
 pub struct NativeMnaNonlinearErrorV1 {
+    pub last_completed_projection: Option<GmresExactProjectionReceiptV1>,
     pub stage: NativeMnaNonlinearStageV1,
     pub counts: NativeMnaNonlinearCountsV1,
     pub work: NativeMnaNonlinearWorkV1,
@@ -2529,6 +2710,7 @@ use NativeMnaNonlinearStageV1 as NSt;
 type NA<T> = Result<T, NativeMnaNonlinearErrorV1>;
 #[derive(Default)]
 struct NonlinearProgress {
+    last_completed_projection: Option<GmresExactProjectionReceiptV1>,
     counts: NativeMnaNonlinearCountsV1,
     work: NativeMnaNonlinearWorkV1,
     initial_check: Option<NativeMnaInitialCheckReceiptV1>,
@@ -2537,6 +2719,7 @@ struct NonlinearProgress {
 impl NonlinearProgress {
     fn fail(&self, stage: NSt, cause: NCause) -> NativeMnaNonlinearErrorV1 {
         NativeMnaNonlinearErrorV1 {
+            last_completed_projection: self.last_completed_projection,
             stage,
             counts: self.counts,
             work: self.work,
@@ -2575,6 +2758,7 @@ impl NonlinearProgress {
         final_decision: Option<NativeMnaNonlinearDecisionReceiptV1>,
     ) -> NativeMnaNonlinearReceiptV1 {
         NativeMnaNonlinearReceiptV1 {
+            last_completed_projection: self.last_completed_projection,
             source: initial.source,
             structure_owner_ids: initial.structure_owner_ids,
             initial_x_owner_id: initial.x_owner_id,
@@ -2899,6 +3083,7 @@ fn nonlinear_direction_completed(
         .ok_or_else(|| p.fail(stage, NCause::Invariant))?;
     p.work = work;
     p.counts.directions_completed = count;
+    p.last_completed_projection = prefix.projection;
     Ok(())
 }
 fn nonlinear_application_completed(
@@ -3117,6 +3302,7 @@ impl JobBudgetV1 {
             }
             let index = nonlinear_direction_schedule(self, cancel, &mut p)?;
             let trial_policy = NativeMnaCorrectionPolicyV1 {
+                direction_profile: policy.direction_profile,
                 damping: policy.initial_damping,
                 acceptance: NativeMnaCorrectionAcceptanceV1::RepresentedTolerance(policy.tolerance),
             };
@@ -3542,6 +3728,7 @@ mod tests {
             pivot_tolerance: 1e-14,
         };
         let policy = NativeMnaNonlinearPolicyV1 {
+            direction_profile: NativeMnaDirectionProfileV1::Unprojected,
             tolerance: NativeMnaCorrectionToleranceV1 {
                 absolute_a: 0.5,
                 absolute_v: 0.,
@@ -3656,6 +3843,7 @@ mod tests {
                 &evaluation,
                 policy,
                 NativeMnaCorrectionPolicyV1 {
+                    direction_profile: NativeMnaDirectionProfileV1::Unprojected,
                     damping: 1.,
                     acceptance: NativeMnaCorrectionAcceptanceV1::RepresentedTolerance(tolerance),
                 },
@@ -3699,6 +3887,7 @@ mod tests {
                 &evaluation,
                 policy,
                 NativeMnaCorrectionPolicyV1 {
+                    direction_profile: NativeMnaDirectionProfileV1::Unprojected,
                     damping: 1.,
                     acceptance: NativeMnaCorrectionAcceptanceV1::RepresentedTolerance(tolerance),
                 },
@@ -3733,6 +3922,7 @@ mod tests {
                 &evaluation,
                 policy,
                 NativeMnaCorrectionPolicyV1 {
+                    direction_profile: NativeMnaDirectionProfileV1::Unprojected,
                     damping: 0.5,
                     acceptance: NativeMnaCorrectionAcceptanceV1::StrictRepresentedDescent(
                         NativeMnaMeritScaleV1 {
@@ -3758,6 +3948,7 @@ mod tests {
         assert_eq!(x.as_slice(), &[1., 1., 0.125]);
         drop(candidate);
         let trial_policy = NativeMnaCorrectionPolicyV1 {
+            direction_profile: NativeMnaDirectionProfileV1::Unprojected,
             damping: 1.,
             acceptance: NativeMnaCorrectionAcceptanceV1::RepresentedTolerance(tolerance),
         };
@@ -3939,6 +4130,7 @@ mod retained_scale_v {
             scale_v: 1.,
         };
         let policy = NativeMnaCorrectionPolicyV1 {
+            direction_profile: NativeMnaDirectionProfileV1::Unprojected,
             damping: 1.,
             acceptance: NativeMnaCorrectionAcceptanceV1::StrictRepresentedDescent(scales),
         };

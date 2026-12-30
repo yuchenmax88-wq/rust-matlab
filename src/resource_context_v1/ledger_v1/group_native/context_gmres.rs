@@ -123,12 +123,12 @@ pub struct GmresReceiptV1 {
     pub distinct_input_bytes: u128,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NativeRlcProjectionAlgorithmV1 {
+pub enum GmresExactProjectionAlgorithmV1 {
     ExactOriginalSingletonV1,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NativeRlcProjectionReceiptV1 {
-    pub algorithm: NativeRlcProjectionAlgorithmV1,
+pub struct GmresExactProjectionReceiptV1 {
+    pub algorithm: GmresExactProjectionAlgorithmV1,
     pub sweeps: u64,
     pub proved_columns: u64,
     pub changed_columns: u64,
@@ -137,6 +137,8 @@ pub struct NativeRlcProjectionReceiptV1 {
     pub final_normalized_residual_bits: u64,
     pub rechecked: bool,
 }
+pub type NativeRlcProjectionAlgorithmV1 = GmresExactProjectionAlgorithmV1;
+pub type NativeRlcProjectionReceiptV1 = GmresExactProjectionReceiptV1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeRlcPriorAlgorithmV1 {
     ExactOriginalPriorV1,
@@ -1854,9 +1856,42 @@ pub(super) enum GmresTrialFailure<X, R, T, D> {
     },
 }
 type GmresGenericTrialResult<'j, R, D> = Result<
-    (PinnedF64V1<'j>, GmresReceiptV1, D),
+    (
+        PinnedF64V1<'j>,
+        GmresReceiptV1,
+        Option<GmresExactProjectionReceiptV1>,
+        D,
+    ),
     GmresTrialFailure<std::convert::Infallible, R, (), D>,
 >;
+// The optional original profile uses the shared full return, then moves its
+// selected fields into the narrow generic wrapper result. Account either
+// returned envelope at its real boundary, not both as concurrent copies.
+pub(super) const fn gmres_generic_trial_return_role_v1<R, D>() -> usize {
+    let full = size_of::<
+        Result<
+            (
+                PinnedF64V1<'static>,
+                GmresReceiptV1,
+                Option<GmresExactProjectionReceiptV1>,
+                Option<NativeRlcPriorReceiptV1>,
+                Option<NativeRlcEquationCorrectionReceiptV1>,
+                Option<NativeRlcRowProjectionReceiptV1>,
+                (),
+                Option<D>,
+            ),
+            GmresTrialFailure<std::convert::Infallible, R, (), D>,
+        >,
+    >();
+    let narrow = size_of::<GmresGenericTrialResult<'static, R, D>>();
+    size_of::<&JobBudgetV1>()
+        + size_of::<&CanonicalCscViewV1>()
+        + size_of::<&PinnedF64V1>()
+        + size_of::<Option<(&CanonicalCscViewV1, &PinnedF64V1)>>()
+        + size_of::<GmresPolicyV1>()
+        + size_of::<&AtomicBool>()
+        + trial_max_role(full, narrow)
+}
 impl<X, R, T, D> From<GmresCheckedFailure<X>> for GmresTrialFailure<X, R, T, D> {
     fn from(e: GmresCheckedFailure<X>) -> Self {
         Self::Failed(e)
@@ -2035,21 +2070,22 @@ impl JobBudgetV1 {
             decision.expect("explicit trial decision"),
         ))
     }
-    /// One generic private correction trial, without an original/RLC
-    /// projection policy. Existing real pre/post decision barriers and
+    /// One generic private correction trial, with an explicitly selected
+    /// original-coordinate proof and no prior or authored equation profile. Existing real pre/post decision barriers and
     /// terminal solver prefix are preserved.
     pub(super) fn gmres_csc_checked_trial<'j, R, D>(
         &'j self,
         matrix: &CanonicalCscViewV1<'_>,
         rhs: &PinnedF64V1<'_>,
+        original: Option<(&CanonicalCscViewV1<'_>, &PinnedF64V1<'_>)>,
         p: GmresPolicyV1,
         cancel: &AtomicBool,
         decide: impl FnOnce(&[f64], &()) -> Result<D, R>,
     ) -> GmresGenericTrialResult<'j, R, D> {
-        let (x, receipt, _, _, _, _, (), decision) = self.gmres_csc_checked_policy(
+        let (x, receipt, projection, _, _, _, (), decision) = self.gmres_csc_checked_policy(
             matrix,
             rhs,
-            None,
+            original.map(|(matrix, rhs)| (matrix, rhs, None)),
             None,
             p,
             cancel,
@@ -2059,6 +2095,7 @@ impl JobBudgetV1 {
         Ok((
             x,
             receipt,
+            projection,
             decision.expect("explicit generic trial decision"),
         ))
     }
@@ -2708,6 +2745,16 @@ pub(super) const GMRES_EXACT_PROJECTION_EXTRA_BYTES_V1: usize = size_of::<ExactO
     + 2 * size_of::<E>()
     + size_of::<[u128; 12]>()
     + size_of::<[usize; 32]>();
+// Normalized residual recheck starts only after the singleton proof
+// returned. No known/state/remaining scan or pay-refill frame survives;
+// retain its completed proof and polish_candidate's actual borrowed inputs
+// and scalar controls alongside the existing shared residual active role.
+pub(super) const GMRES_EXACT_RECHECK_EXTRA_BYTES_V1: usize = size_of::<ExactOriginalInputs>()
+    + size_of::<Matrix>()
+    + size_of::<ExactProjection>()
+    + size_of::<&[f64]>()
+    + 2 * size_of::<&mut [f64]>()
+    + size_of::<[usize; 4]>();
 pub(super) const GMRES_EXACT_PRIOR_EXTRA_BYTES_V1: usize = size_of::<ExactOriginalInputs>()
     + size_of::<ExactPriorInput>()
     + 2 * size_of::<Matrix>()

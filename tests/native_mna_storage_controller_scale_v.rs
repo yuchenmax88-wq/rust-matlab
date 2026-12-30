@@ -188,6 +188,7 @@ fn public_native_mna_storage_controller_131072_nodes_one_be_direction() {
         pivot_tolerance: 1e-14,
     };
     let policy = NativeMnaNonlinearPolicyV1 {
+        direction_profile: NativeMnaDirectionProfileV1::Unprojected,
         tolerance: NativeMnaCorrectionToleranceV1 {
             absolute_a: 0.,
             absolute_v: 0.,
@@ -315,6 +316,7 @@ fn public_native_mna_storage_controller_131072_nodes_one_be_direction() {
         }
         let before_root = ctx.snapshot().unwrap();
         let root_policy = NativeMnaNonlinearPolicyV1 {
+            direction_profile: NativeMnaDirectionProfileV1::Unprojected,
             max_accepted_iterations: 0,
             ..policy
         };

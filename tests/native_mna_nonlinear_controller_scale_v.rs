@@ -118,6 +118,7 @@ fn public_nonlinear_controller_100k_one_direction_two_trials() {
     let before = ctx.snapshot().unwrap();
     assert_eq!(before.payload_spent, PAYLOAD);
     let policy = NativeMnaNonlinearPolicyV1 {
+        direction_profile: NativeMnaDirectionProfileV1::Unprojected,
         tolerance: NativeMnaCorrectionToleranceV1 {
             absolute_a: 0.,
             absolute_v: 0.,
@@ -279,6 +280,7 @@ fn public_nonlinear_controller_coupled_tolerance_and_initial_root() {
     let ev = job.evaluate_native_mna_v1(&st, &x, &NO).unwrap();
     assert_eq!(ev.jacobian_values().as_slice(), &[3., -1., -1., 3.]);
     let policy = NativeMnaNonlinearPolicyV1 {
+        direction_profile: NativeMnaDirectionProfileV1::Unprojected,
         tolerance: NativeMnaCorrectionToleranceV1 {
             absolute_a: 0.15,
             absolute_v: 0.,

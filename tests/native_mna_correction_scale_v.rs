@@ -107,6 +107,7 @@ fn independent_n0c_100k_diagonal_correction_v() {
             &ev,
             policy,
             NativeMnaCorrectionPolicyV1 {
+                direction_profile: NativeMnaDirectionProfileV1::Unprojected,
                 damping: 1.,
                 acceptance: NativeMnaCorrectionAcceptanceV1::RepresentedTolerance(tol),
             },
