@@ -2908,6 +2908,39 @@ enum TestPoint {
         work: WorkPrepayReceiptV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsBeforeHeader {},
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsAfterHeaderAuthorization {},
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsBeforeFileRead {
+        offset: u64,
+        words: u64,
+        is_f64: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsBeforeFileEof {
+        offset: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsBeforeOutputWork {
+        stage: NativePhysicsStageV1,
+        accepted_prefix: u64,
+        emitted_prefix: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsAfterOutputWork {
+        stage: NativePhysicsStageV1,
+        accepted_prefix: u64,
+        emitted_prefix: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsBeforeOutputWrite {
+        stage: NativePhysicsStageV1,
+        bytes: u64,
+        accepted_prefix: u64,
+        emitted_prefix: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaScheduleBeforePair {
         stage: group_native::NativeMnaDrivenScheduleStageV1,
         ordinal: u64,
@@ -4919,6 +4952,10 @@ pub use f64_native::*;
 mod f64_file;
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub(crate) use f64_file::FileF64Error;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+mod native_physics;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use native_physics::*;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod f64_resource;

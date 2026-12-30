@@ -6047,12 +6047,32 @@ pub fn create_native_mna_driven_scheduled_context_v1(
     slots: LedgerSlotsV1,
     cancel: &AtomicBool,
 ) -> Result<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1), E> {
-    let context = create_context_with_shell(
+    create_scheduled_context_with_shell(
         request,
         slots,
         cancel,
         NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_SHELL_BYTES_V1,
-    )?;
+    )
+}
+pub(crate) fn create_native_physics_scheduled_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1), E> {
+    create_scheduled_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_PHYSICS_METADATA_SHELL_BYTES_V1,
+    )
+}
+fn create_scheduled_context_with_shell(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+    shell: u64,
+) -> Result<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1), E> {
+    let context = create_context_with_shell(request, slots, cancel, shell)?;
     let driven = NativeMnaDrivenPermitV1 {
         transient: NativeMnaTransientPermitV1 {
             nonlinear: NativeMnaNonlinearPermitV1 {

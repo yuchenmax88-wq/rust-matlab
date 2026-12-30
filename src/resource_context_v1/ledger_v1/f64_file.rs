@@ -11,9 +11,38 @@ pub(crate) enum FileF64Error {
     Io(u64),
     Nonfinite { index: u64, bits: u64 },
 }
-struct FileF64Initializer<'a>(&'a mut File, u64);
-impl NativeInitializer for FileF64Initializer<'_> {
-    type Element = f64;
+trait FileWord: NativeElement {
+    const WORK: u64;
+    const IS_F64: bool;
+    fn decode(bits: u64, index: u64) -> Result<Self, FileF64Error>;
+}
+impl FileWord for f64 {
+    const WORK: u64 = 3;
+    const IS_F64: bool = true;
+    fn decode(bits: u64, index: u64) -> Result<Self, FileF64Error> {
+        let value = f64::from_bits(bits);
+        if !value.is_finite() {
+            return Err(FileF64Error::Nonfinite { index, bits });
+        }
+        Ok(value)
+    }
+}
+impl FileWord for u64 {
+    const WORK: u64 = 2;
+    const IS_F64: bool = false;
+    fn decode(bits: u64, _index: u64) -> Result<Self, FileF64Error> {
+        Ok(bits)
+    }
+}
+struct FileWordsInitializer<'a, T, const FINAL: bool, const OBSERVED: bool> {
+    file: &'a mut File,
+    offset: u64,
+    word: std::marker::PhantomData<T>,
+}
+impl<T: FileWord, const FINAL: bool, const OBSERVED: bool> NativeInitializer
+    for FileWordsInitializer<'_, T, FINAL, OBSERVED>
+{
+    type Element = T;
     type Failure = FileF64Error;
     fn ledger(e: E) -> Self::Failure {
         FileF64Error::Ledger(e)
@@ -24,7 +53,7 @@ impl NativeInitializer for FileF64Initializer<'_> {
     fn initialize(
         self,
         job: &JobBudgetV1,
-        dest: &mut Vec<f64>,
+        dest: &mut Vec<T>,
         n: u64,
         _: u64,
         cancel: &AtomicBool,
@@ -32,17 +61,26 @@ impl NativeInitializer for FileF64Initializer<'_> {
         let mut i = 0;
         while i < n {
             let count = (n - i).min(256);
-            job.debit_ingress(u128::from(count) * 3, count * 8, cancel)
+            job.debit_ingress(u128::from(count) * u128::from(T::WORK), count * 8, cancel)
                 .map_err(Self::ledger)?;
+            #[cfg(test)]
+            if OBSERVED {
+                checkpoint(TestPoint::NativePhysicsBeforeFileRead {
+                    offset: self.offset + i * 8,
+                    words: count,
+                    is_f64: T::IS_F64,
+                });
+            }
+            let _ = (OBSERVED, T::IS_F64);
             let mut raw = [0u8; 2048];
             let limit = count as usize * 8;
             let mut at = 0usize;
             let mut decoded = 0usize;
             while at < limit {
                 check_cancel(cancel).map_err(Self::ledger)?;
-                let off = self.1 + i * 8 + at as u64;
+                let off = self.offset + i * 8 + at as u64;
                 let got = self
-                    .0
+                    .file
                     .read(&mut raw[at..limit])
                     .map_err(|_| FileF64Error::Io(off))?;
                 if got == 0 {
@@ -57,14 +95,7 @@ impl NativeInitializer for FileF64Initializer<'_> {
                     let bits = u64::from_le_bytes(
                         raw[decoded..decoded + 8].try_into().expect("complete word"),
                     );
-                    let x = f64::from_bits(bits);
-                    if !x.is_finite() {
-                        return Err(FileF64Error::Nonfinite {
-                            index: i + (decoded / 8) as u64,
-                            bits,
-                        });
-                    }
-                    dest.push(x);
+                    dest.push(T::decode(bits, i + (decoded / 8) as u64)?);
                     decoded += 8;
                 }
             }
@@ -72,10 +103,17 @@ impl NativeInitializer for FileF64Initializer<'_> {
         }
         // One metadata EOF sentinel, not a numerical payload word. Reject any
         // observed trailing data before the common owner transaction commits.
+        if !FINAL {
+            return Ok(());
+        }
         check_cancel(cancel).map_err(Self::ledger)?;
-        let offset = self.1 + n * 8;
+        let offset = self.offset + n * 8;
+        #[cfg(test)]
+        if OBSERVED {
+            checkpoint(TestPoint::NativePhysicsBeforeFileEof { offset });
+        }
         let got = self
-            .0
+            .file
             .read(&mut [0u8; 1])
             .map_err(|_| FileF64Error::Io(offset))?;
         check_cancel(cancel).map_err(Self::ledger)?;
@@ -105,36 +143,90 @@ impl JobBudgetV1 {
         if !(16..=80).contains(&header_len) || !header_len.is_multiple_of(8) {
             return Err(FileF64Error::Format(8));
         }
-        let bytes = n
-            .checked_mul(8)
-            .filter(|b| *b <= isize::MAX as u64 && b.checked_add(header_len).is_some())
-            .ok_or(FileF64Error::Format(8))?;
-        let mut actual = None;
-        let out = self.allocate_transaction(
-            n,
-            bytes,
-            u128::from(n) * 3,
-            FileF64Initializer(file, header_len),
-            cancel,
-            &mut actual,
-        )?;
+        let out = self.import_file_words::<f64, true, false>(file, n, header_len, cancel)?;
         Ok(PinnedF64V1 {
             job: self,
             key: out.key,
             owner: TrackedF64V1 { inner: out.owner },
         })
     }
+    pub(crate) fn import_f64_file_section<'j>(
+        &'j self,
+        file: &mut File,
+        n: u64,
+        offset: u64,
+        final_section: bool,
+        cancel: &AtomicBool,
+    ) -> Result<PinnedF64V1<'j>, FileF64Error> {
+        let out = if final_section {
+            self.import_file_words::<f64, true, true>(file, n, offset, cancel)?
+        } else {
+            self.import_file_words::<f64, false, true>(file, n, offset, cancel)?
+        };
+        Ok(PinnedF64V1 {
+            job: self,
+            key: out.key,
+            owner: TrackedF64V1 { inner: out.owner },
+        })
+    }
+    pub(crate) fn import_u64_file_section<'j>(
+        &'j self,
+        file: &mut File,
+        n: u64,
+        offset: u64,
+        final_section: bool,
+        cancel: &AtomicBool,
+    ) -> Result<PinnedU64V1<'j>, FileF64Error> {
+        let out = if final_section {
+            self.import_file_words::<u64, true, true>(file, n, offset, cancel)?
+        } else {
+            self.import_file_words::<u64, false, true>(file, n, offset, cancel)?
+        };
+        Ok(PinnedU64V1 {
+            job: self,
+            key: out.key,
+            owner: TrackedU64V1 { inner: out.owner },
+        })
+    }
+    fn import_file_words<T: FileWord, const FINAL: bool, const OBSERVED: bool>(
+        &self,
+        file: &mut File,
+        n: u64,
+        offset: u64,
+        cancel: &AtomicBool,
+    ) -> Result<NativeAllocation<T>, FileF64Error> {
+        let bytes = n
+            .checked_mul(8)
+            .filter(|b| *b <= isize::MAX as u64 && b.checked_add(offset).is_some())
+            .ok_or(FileF64Error::Format(if OBSERVED { offset } else { 8 }))?;
+        let mut actual = None;
+        self.allocate_transaction(
+            n,
+            bytes,
+            u128::from(n) * u128::from(T::WORK),
+            FileWordsInitializer::<T, FINAL, OBSERVED> {
+                file,
+                offset,
+                word: std::marker::PhantomData,
+            },
+            cancel,
+            &mut actual,
+        )
+    }
 }
 // Conservative existing native operation shell plus file strategy, diagnostic,
 // fixed decoder/metadata and call records; no numeric buffer in this role.
+pub(super) const FILE_SECTION_METADATA_ROLE: usize = F64_NATIVE_ROLE_BYTES_V1
+    + size_of::<File>()
+    + size_of::<FileWordsInitializer<'static, f64, true, false>>() * 2
+    + size_of::<FileF64Error>() * 3
+    + size_of::<[u64; 32]>()
+    + size_of::<[u8; 2048]>();
+const _: () = assert!(FILE_SECTION_METADATA_ROLE <= SHELL_BYTES as usize);
 const _: () = assert!(
-    F64_NATIVE_ROLE_BYTES_V1
-        + size_of::<File>()
-        + size_of::<FileF64Initializer<'static>>() * 2
-        + size_of::<FileF64Error>() * 3
-        + size_of::<[u64; 32]>()
-        + size_of::<[u8; 2048]>()
-        <= SHELL_BYTES as usize
+    size_of::<OwnerInner<u64>>() == size_of::<OwnerInner<f64>>()
+        && size_of::<FileWordsInitializer<'static, u64, true, true>>()
+            == size_of::<FileWordsInitializer<'static, f64, true, false>>()
 );
 
 #[cfg(test)]
@@ -262,7 +354,7 @@ mod actual_file_tests {
         }
         let role = F64_NATIVE_ROLE_BYTES_V1
             + size_of::<File>()
-            + size_of::<FileF64Initializer<'static>>() * 2
+            + size_of::<FileWordsInitializer<'static, f64, true, false>>() * 2
             + size_of::<FileF64Error>() * 3
             + size_of::<[u64; 32]>()
             + size_of::<[u8; 2048]>();

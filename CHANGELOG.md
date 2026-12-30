@@ -8,6 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N2d2a：新增用户可直接运行的原生时变物理CLI；真实NVMNA001输入所有者、同一计划/滚动求解、单观测NDJSON、真实接受与输出前缀、显式拒绝及资源账目。含合成RC示例与真实独立数值对照。[说明](docs/NV-NATIVE-PHYSICS-CLI.md)。
 - N2d1b：真实不可变时间/方法计划、实际逐项选择、统一原生推进与真实完成态。[说明](docs/NV-NATIVE-MNA-DRIVEN-SCHEDULE.md)。
 - N2d1a：统一真实滚动仿真入口，显式BE/BDF2目标，实际双历史所有权轮换及旧状态返回，失败保留真实历史。[说明](docs/NV-NATIVE-MNA-DRIVEN-TRAJECTORY.md)。
 - N2c3：驱动BDF2真实双历史推进，前序相邻谱系/同一驱动程序鉴权，复用同一采样、方程及严格固定/变步长离散能量审计。[说明](docs/NV-NATIVE-MNA-DRIVEN-BDF2.md)。
