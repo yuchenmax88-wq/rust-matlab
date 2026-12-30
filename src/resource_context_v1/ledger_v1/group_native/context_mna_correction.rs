@@ -3537,8 +3537,8 @@ pub fn create_native_mna_nonlinear_context_v1(
     };
     Ok((context, permit))
 }
-// Dedicated Initial acceptance authority. No other permit issuance and no
-// accepted history/time advancement yet.
+// Dedicated accepted-state authority, one private serialized lineage.
+// Initial and genuine single-history BE; no BDF2/adaptive/event stepping.
 pub struct NativeMnaTransientPermitV1 {
     nonlinear: NativeMnaNonlinearPermitV1,
     next_lineage: u64,
@@ -3568,11 +3568,11 @@ pub struct NativeMnaAcceptedStateV1<'j> {
     x: PinnedF64V1<'j>,
     descriptor: NativeMnaAcceptedStateDescriptorV1,
 }
-impl NativeMnaAcceptedStateV1<'_> {
+impl<'j> NativeMnaAcceptedStateV1<'j> {
     pub fn descriptor(&self) -> NativeMnaAcceptedStateDescriptorV1 {
         self.descriptor
     }
-    pub fn values(&self) -> &PinnedF64V1<'_> {
+    pub fn values(&self) -> &PinnedF64V1<'j> {
         debug_assert!(std::ptr::eq(self.origin_job, self.x.job));
         &self.x
     }
@@ -3612,6 +3612,10 @@ pub enum NativeMnaInitialAcceptanceOperandV1 {
     Guess,
     InitialTime,
     Lineage,
+    PreviousState,
+    TargetTime,
+    StepSize,
+    StepIndex,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaInitialAcceptanceCodeV1 {
@@ -3621,6 +3625,9 @@ pub enum NativeMnaInitialAcceptanceCodeV1 {
     Shape,
     NonFiniteTime,
     LineageExhausted,
+    NonIncreasingTime,
+    InvalidStepSize,
+    StepIndexExhausted,
 }
 #[derive(Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)] // actual typed lower result, no untracked heap
@@ -3662,6 +3669,27 @@ pub struct NativeMnaInitialAcceptanceReceiptV1 {
     pub disposition: NativeMnaInitialAcceptanceDispositionV1,
     pub time_validation: WorkPrepayReceiptV1,
     pub publication: WorkPrepayReceiptV1,
+}
+/// Shared Initial/BE evidence; initial_evaluation is the actual pre-controller
+/// guess evaluation for either mode.
+pub type NativeMnaTransientAcceptanceReceiptV1 = NativeMnaInitialAcceptanceReceiptV1;
+pub type NativeMnaTransientAcceptanceErrorV1 = NativeMnaInitialAcceptanceErrorV1;
+
+#[derive(Clone, Copy)]
+enum AcceptanceRequest<'a, 'j> {
+    Initial {
+        time: f64,
+    },
+    BackwardEuler {
+        previous: &'a NativeMnaAcceptedStateV1<'j>,
+        target_time: f64,
+    },
+}
+struct AcceptanceTime<'a> {
+    mode: NativeMnaEvaluationModeV1<'a>,
+    time_bits: u64,
+    step_index: u64,
+    predecessor_lineage_id: Option<u64>,
 }
 use NativeMnaInitialAcceptanceCauseV1 as AC;
 use NativeMnaInitialAcceptanceCodeV1 as ACode;
@@ -3751,6 +3779,8 @@ fn acceptance_seal(
 #[cfg(test)]
 pub(crate) struct MnaInitialAcceptanceTerminalObservationV1<'a> {
     pub disposition: NativeMnaInitialAcceptanceDispositionV1,
+    pub previous_lineage_id: Option<u64>,
+    pub history: Option<&'a [f64]>,
     pub nonlinear: &'a NativeMnaNonlinearReceiptV1,
     pub descriptor: &'a NativeMnaEvaluationDescriptorV1,
     pub records: &'a [u64],
@@ -3787,6 +3817,63 @@ impl JobBudgetV1 {
         NativeMnaAcceptedStateV1<'j>,
         NativeMnaInitialAcceptanceReceiptV1,
     )> {
+        self.accept_mna_state(
+            permit,
+            structure,
+            guess,
+            AcceptanceRequest::Initial { time: initial_time },
+            gmres,
+            policy,
+            cancel,
+        )
+    }
+    /// Advance one immutable genuinely accepted state by Backward Euler to an
+    /// explicit target time. A parent may branch, and can drop after return.
+    #[allow(clippy::too_many_arguments)] // explicit parent, target, actual permit and policies
+    pub fn accept_native_mna_be_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaTransientPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        previous: &NativeMnaAcceptedStateV1<'j>,
+        target_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaAcceptedStateV1<'j>,
+            NativeMnaTransientAcceptanceReceiptV1,
+        ),
+        NativeMnaTransientAcceptanceErrorV1,
+    > {
+        self.accept_mna_state(
+            permit,
+            structure,
+            guess,
+            AcceptanceRequest::BackwardEuler {
+                previous,
+                target_time,
+            },
+            gmres,
+            policy,
+            cancel,
+        )
+    }
+    #[allow(clippy::too_many_arguments)] // one shared transaction; no duplicate solver or evaluator
+    fn accept_mna_state<'j>(
+        &'j self,
+        permit: &mut NativeMnaTransientPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        request: AcceptanceRequest<'_, 'j>,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> IA<(
+        NativeMnaAcceptedStateV1<'j>,
+        NativeMnaInitialAcceptanceReceiptV1,
+    )> {
         let mut completed = NativeMnaInitialAcceptanceCompletedV1::default();
         let entry = |error| completed.fail(AS::Entry, AC::Ledger { error }, None);
         let mut guard = self.ctx.admission(cancel).map_err(entry)?;
@@ -3815,25 +3902,160 @@ impl JobBudgetV1 {
                 None,
             ));
         }
+        if let AcceptanceRequest::BackwardEuler { previous, .. } = request {
+            let bad =
+                |code| completed.fail(AS::Bind, initial_input(AO::PreviousState, code, None), None);
+            if !Arc::ptr_eq(&self.ctx, &previous.origin_job.ctx) {
+                return Err(bad(ACode::ForeignContext));
+            }
+            if self.key != previous.origin_job.key || !std::ptr::eq(self, previous.origin_job) {
+                return Err(bad(ACode::WrongJob));
+            }
+            let x = &previous.x;
+            if !std::ptr::eq(x.job, previous.origin_job) {
+                return Err(completed.fail(AS::Bind, AC::Invariant, None));
+            }
+            let values = self
+                .bind_source(&mut guard, x.job, x.key, &x.owner.inner)
+                .map_err(|e| match e {
+                    SourceBindingError::ForeignContext => bad(ACode::ForeignContext),
+                    SourceBindingError::WrongJob => bad(ACode::WrongJob),
+                    SourceBindingError::Ledger(error) => {
+                        completed.fail(AS::Bind, AC::Ledger { error }, None)
+                    }
+                })?;
+            let d = &previous.descriptor;
+            if d.source != sr.source
+                || d.structure_owner_ids != sr.owner_ids
+                || d.branch_kind_owner_id != sr.branch_kind_owner_id
+            {
+                return Err(bad(ACode::WrongSource));
+            }
+            // Genuine immutable private descriptor plus current live owner/pin.
+            let phase_ok = match d.method {
+                NativeMnaEvaluationMethodV1::Initial => {
+                    d.step_index == 0 && d.h_bits.is_none() && d.predecessor_lineage_id.is_none()
+                }
+                NativeMnaEvaluationMethodV1::BackwardEuler => {
+                    d.step_index > 0
+                        && d.h_bits.is_some_and(|bits| {
+                            let h = f64::from_bits(bits);
+                            h.is_finite() && h > 0.
+                        })
+                        && d.predecessor_lineage_id
+                            .is_some_and(|lineage| lineage > 0 && lineage < d.lineage_id)
+                }
+                _ => false,
+            };
+            if !phase_ok
+                || d.lineage_id == 0
+                || d.lineage_id >= permit.next_lineage
+                || d.x_owner_id != x.owner_id()
+                || d.capacity_bytes != x.capacity_bytes()
+                || values.len() as u128 != u128::from(d.source.unknowns)
+            {
+                return Err(completed.fail(AS::Bind, AC::Invariant, None));
+            }
+        }
         drop(guard);
         #[cfg(test)]
-        checkpoint(TestPoint::MnaInitialAcceptanceAfterBind {
-            guess_owner_id: guess.owner_id(),
-            structure_owner_ids: sr.owner_ids,
-            branch_kind_owner_id: sr.branch_kind_owner_id,
-        });
-        let time_work = acceptance_paid(self, cancel, AS::ValidateTime, &completed)?;
-        if !initial_time.is_finite() {
-            return Err(completed.fail(
-                AS::ValidateTime,
-                initial_input(
-                    AO::InitialTime,
-                    ACode::NonFiniteTime,
-                    Some(initial_time.to_bits()),
-                ),
-                Some(time_work.receipt()),
-            ));
+        match request {
+            AcceptanceRequest::Initial { .. } => {
+                checkpoint(TestPoint::MnaInitialAcceptanceAfterBind {
+                    guess_owner_id: guess.owner_id(),
+                    structure_owner_ids: sr.owner_ids,
+                    branch_kind_owner_id: sr.branch_kind_owner_id,
+                })
+            }
+            AcceptanceRequest::BackwardEuler { previous, .. } => {
+                checkpoint(TestPoint::MnaBeAcceptanceAfterBind {
+                    guess_owner_id: guess.owner_id(),
+                    structure_owner_ids: sr.owner_ids,
+                    branch_kind_owner_id: sr.branch_kind_owner_id,
+                    previous_lineage_id: previous.descriptor.lineage_id,
+                    previous_owner_id: previous.x.owner_id(),
+                })
+            }
         }
+        let time_work = acceptance_paid(self, cancel, AS::ValidateTime, &completed)?;
+        let time = match request {
+            AcceptanceRequest::Initial { time } => {
+                if !time.is_finite() {
+                    return Err(completed.fail(
+                        AS::ValidateTime,
+                        initial_input(AO::InitialTime, ACode::NonFiniteTime, Some(time.to_bits())),
+                        Some(time_work.receipt()),
+                    ));
+                }
+                AcceptanceTime {
+                    mode: NativeMnaEvaluationModeV1::Initial,
+                    time_bits: time.to_bits(),
+                    step_index: 0,
+                    predecessor_lineage_id: None,
+                }
+            }
+            AcceptanceRequest::BackwardEuler {
+                previous,
+                target_time,
+            } => {
+                let fail = |operand, code, bits| {
+                    completed.fail(
+                        AS::ValidateTime,
+                        initial_input(operand, code, Some(bits)),
+                        Some(time_work.receipt()),
+                    )
+                };
+                if !target_time.is_finite() {
+                    return Err(fail(
+                        AO::TargetTime,
+                        ACode::NonFiniteTime,
+                        target_time.to_bits(),
+                    ));
+                }
+                let prior_time = f64::from_bits(previous.descriptor.time_bits);
+                if !prior_time.is_finite() {
+                    return Err(completed.fail(
+                        AS::ValidateTime,
+                        AC::Invariant,
+                        Some(time_work.receipt()),
+                    ));
+                }
+                if target_time <= prior_time {
+                    return Err(fail(
+                        AO::TargetTime,
+                        ACode::NonIncreasingTime,
+                        target_time.to_bits(),
+                    ));
+                }
+                // Exactly one represented subtraction. No recomputation from
+                // decimal or inverse step, no lower reciprocal preflight.
+                let h = target_time - prior_time;
+                if !h.is_finite() || h <= 0. {
+                    return Err(fail(AO::StepSize, ACode::InvalidStepSize, h.to_bits()));
+                }
+                let step_index =
+                    previous
+                        .descriptor
+                        .step_index
+                        .checked_add(1)
+                        .ok_or_else(|| {
+                            fail(
+                                AO::StepIndex,
+                                ACode::StepIndexExhausted,
+                                previous.descriptor.step_index,
+                            )
+                        })?;
+                AcceptanceTime {
+                    mode: NativeMnaEvaluationModeV1::BackwardEuler {
+                        h,
+                        previous: &previous.x,
+                    },
+                    time_bits: target_time.to_bits(),
+                    step_index,
+                    predecessor_lineage_id: Some(previous.descriptor.lineage_id),
+                }
+            }
+        };
         if permit.next_lineage.checked_add(1).is_none() {
             return Err(completed.fail(
                 AS::ValidateTime,
@@ -3847,7 +4069,12 @@ impl JobBudgetV1 {
         }
         completed.time_validation = Some(acceptance_seal(time_work, AS::ValidateTime, &completed)?);
 
-        let mode = NativeMnaEvaluationModeV1::Initial;
+        let AcceptanceTime {
+            mode,
+            time_bits,
+            step_index,
+            predecessor_lineage_id,
+        } = time;
         let initial = self
             .evaluate_parts_mode(structure, guess, mode, cancel)
             .map_err(|e| completed.fail(AS::Evaluate, AC::Evaluation(e), None))?;
@@ -3867,6 +4094,8 @@ impl JobBudgetV1 {
             if let Some(callback) = probe.borrow_mut().as_mut() {
                 callback(MnaInitialAcceptanceTerminalObservationV1 {
                     disposition,
+                    previous_lineage_id: predecessor_lineage_id,
+                    history: view.mode().history()[0].map(PinnedF64V1::as_slice),
                     nonlinear: &terminal.receipt,
                     descriptor: view.descriptor_ref(),
                     records: structure.source_records().as_slice(),
@@ -3936,7 +4165,36 @@ impl JobBudgetV1 {
                 .expect("converged represented tolerance")
                 .final_eval_descriptor
             || final_desc.x_owner_id != x.owner_id()
-            || final_desc.mode != NativeMnaEvaluationMethodV1::Initial
+            || final_desc.mode != mode.method()
+            || final_desc.source != sr.source
+            || final_desc.structure_owner_ids != sr.owner_ids
+            || final_desc.branch_kind_owner_id != sr.branch_kind_owner_id
+            || final_desc.history_owner_ids
+                != mode.history().map(|pin| pin.map(PinnedF64V1::owner_id))
+            || match (mode.steps(), final_desc.discretization.as_ref()) {
+                (None, None) => false,
+                (Some((h, None)), Some(d)) => {
+                    d.h_bits != h.to_bits() || d.previous_h_bits.is_some() || d.ratio_bits.is_some()
+                }
+                _ => true,
+            }
+            || !matches!(
+                (
+                    mode.method(),
+                    completed
+                        .physical
+                        .as_ref()
+                        .expect("sealed physical")
+                        .physical
+                        .energy
+                        .as_ref()
+                ),
+                (NativeMnaEvaluationMethodV1::Initial, None)
+                    | (
+                        NativeMnaEvaluationMethodV1::BackwardEuler,
+                        Some(NativeRlcIntervalEnergyV1::BackwardEuler(_))
+                    )
+            )
         {
             return Err(completed.fail(AS::Publish, AC::Invariant, Some(work.receipt())));
         }
@@ -3953,11 +4211,11 @@ impl JobBudgetV1 {
             source: final_desc.source,
             structure_owner_ids: final_desc.structure_owner_ids,
             branch_kind_owner_id: final_desc.branch_kind_owner_id,
-            method: NativeMnaEvaluationMethodV1::Initial,
-            step_index: 0,
-            time_bits: initial_time.to_bits(),
-            h_bits: None,
-            predecessor_lineage_id: None,
+            method: mode.method(),
+            step_index,
+            time_bits,
+            h_bits: final_desc.discretization.map(|d| d.h_bits),
+            predecessor_lineage_id,
             x_owner_id: x.owner_id(),
             capacity_bytes: x.capacity_bytes(),
         };
@@ -4285,7 +4543,7 @@ const _: () = assert!(
     NONLINEAR_TERMINAL_PROJECTION_BYTES <= NATIVE_MNA_NONLINEAR_METADATA_SHELL_BYTES_V1 as usize
 );
 
-// Genuine Initial wrapper retained roles. The nested core role tables
+// Genuine shared Initial/BE wrapper retained roles. The nested core role tables
 // already account for ContextInner; the wrapper retains only its actual
 // references/permit/partial receipts (one ContextInner on nonnested paths).
 const TRANSIENT_OUTER: usize = size_of::<NativeMnaInitialAcceptanceCompletedV1>()
@@ -4295,9 +4553,25 @@ const TRANSIENT_OUTER: usize = size_of::<NativeMnaInitialAcceptanceCompletedV1>(
     + size_of::<&NativeMnaStructureV1>()
     + size_of::<&PinnedF64V1>()
     + size_of::<&AtomicBool>()
-    + size_of::<f64>()
+    + size_of::<&NativeMnaStructureReceiptV1>()
     + size_of::<GmresPolicyV1>()
     + size_of::<NativeMnaNonlinearPolicyV1>();
+// The request retains one short previous-state reference, not another
+// numerical owner or an accepted descriptor copy. After validation the
+// request is dead; mode + scalars are destructured from AcceptanceTime.
+const TRANSIENT_REQUEST: usize = size_of::<AcceptanceRequest>();
+const TRANSIENT_VALIDATED: usize = size_of::<AcceptanceTime>();
+const TRANSIENT_PREVIOUS_BIND: usize = size_of::<&NativeMnaAcceptedStateV1>()
+    + size_of::<&NativeMnaAcceptedStateDescriptorV1>()
+    + size_of::<&PinnedF64V1>()
+    + size_of::<&[f64]>()
+    + size_of::<Option<u64>>()
+    + size_of::<f64>()
+    + size_of::<SourceBindingError>();
+const TRANSIENT_TIME_VALIDATE: usize = size_of::<&NativeMnaAcceptedStateV1>()
+    + size_of::<[f64; 3]>() // target, sealed prior, one represented h
+    + size_of::<u64>() // checked step increment
+    + size_of::<WorkPrepayReceiptV1>();
 const TRANSIENT_BIND: usize = size_of::<ContextInner>()
     + size_of::<MutexGuard<'static, LedgerState>>()
     + size_of::<&JobEntry>()
@@ -4367,12 +4641,18 @@ const TRANSIENT_ERROR_DROP: usize = size_of::<ContextInner>()
     + NORMAL_PIN_CLEANUP;
 // After real move/repin the initial/final temporary evaluation parts are
 // gone; publication retains only x and actual compact completed evidence.
+const TRANSIENT_PUBLISH_MODE_CHECK: usize = size_of::<&NativeMnaEvaluationDescriptorV1>()
+    + max_role(
+        size_of::<[Option<&PinnedF64V1>; 2]>() + size_of::<[Option<ResourceOwnerIdV1>; 2]>(),
+        size_of::<Option<(f64, Option<f64>)>>() + size_of::<Option<&NativeMnaDiscretizationV1>>(),
+    )
+    + size_of::<Option<&NativeRlcIntervalEnergyV1>>();
 const TRANSIENT_PUBLISH: usize = size_of::<PinnedF64V1>()
     + size_of::<NativeMnaAcceptedStateDescriptorV1>()
     + size_of::<NativeMnaInitialAcceptanceDispositionV1>()
     + size_of::<[u64; 2]>()
     + max_role(
-        TRANSIENT_METER,
+        TRANSIENT_METER + TRANSIENT_PUBLISH_MODE_CHECK,
         TRANSIENT_BIND
             + size_of::<WorkPrepayReceiptV1>()
             + size_of::<NativeMnaInitialAcceptanceReceiptV1>(),
@@ -4383,18 +4663,25 @@ const TRANSIENT_RETURN: usize = size_of::<NativeMnaAcceptedStateV1>()
     + size_of::<NativeMnaInitialAcceptanceDispositionV1>()
     + size_of::<WorkPrepayReceiptV1>();
 pub const NATIVE_MNA_TRANSIENT_METADATA_ROLES_V1: [usize; 9] = [
-    TRANSIENT_OUTER + max_role(TRANSIENT_BIND, TRANSIENT_METER),
-    TRANSIENT_OUTER + TRANSIENT_EVAL,
-    TRANSIENT_OUTER + TRANSIENT_SOLVE,
-    TRANSIENT_OUTER + TRANSIENT_PHYSICAL,
     TRANSIENT_OUTER
+        + TRANSIENT_REQUEST
+        + max_role(
+            TRANSIENT_BIND + TRANSIENT_PREVIOUS_BIND,
+            TRANSIENT_METER + TRANSIENT_TIME_VALIDATE + TRANSIENT_VALIDATED,
+        ),
+    TRANSIENT_OUTER + TRANSIENT_VALIDATED + TRANSIENT_EVAL,
+    TRANSIENT_OUTER + TRANSIENT_VALIDATED + TRANSIENT_SOLVE,
+    TRANSIENT_OUTER + TRANSIENT_VALIDATED + TRANSIENT_PHYSICAL,
+    TRANSIENT_OUTER
+        + TRANSIENT_VALIDATED
         + max_role(
             TRANSIENT_REPIN,
             size_of::<ContextInner>() + NORMAL_PIN_CLEANUP,
         ),
-    TRANSIENT_OUTER + TRANSIENT_ERROR_DROP,
-    TRANSIENT_OUTER + TRANSIENT_PUBLISH,
+    TRANSIENT_OUTER + TRANSIENT_VALIDATED + TRANSIENT_ERROR_DROP,
+    TRANSIENT_OUTER + TRANSIENT_VALIDATED + TRANSIENT_PUBLISH,
     TRANSIENT_OUTER
+        + TRANSIENT_VALIDATED
         + max_role(
             TRANSIENT_RETURN,
             size_of::<NativeMnaInitialAcceptanceErrorV1>()

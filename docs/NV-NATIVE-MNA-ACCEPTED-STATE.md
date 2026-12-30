@@ -72,8 +72,7 @@ comparison with MATLAB.
 Full Linux gates: default 1,184 and expanded 1,222 tests passed, zero failed,
 28 ignored; strict formatting and Clippy (default, no-default and four-feature
 union), 49/49 numerical acceptance, actual optimized release CLI and offline
-WASM/Node (17 FFT vectors, 8,074 bitwise components, zero network). Remote CI
-pending for this commit.
+WASM/Node (17 FFT vectors, 8,074 bitwise components, zero network). [Standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52772475054) passed; opt-in CI pending.
 
 ## 中文说明
 
@@ -93,7 +92,7 @@ KCL、源及储能规律。初值合格则重用同一真实数值所有者；�
 
 Linux 全量门禁：默认1184、扩展1222项通过，0失败、28忽略；
 严格格式、三配置 Clippy、49/49数值验收、优化发行 CLI、实际离线WASM/Node
-（FFT17、8074位级对照、零网络）通过。本提交远端CI待验。
+（FFT17、8074位级对照、零网络）通过。[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52772475054)通过，扩展CI待验。
 
 下一阶段才以真实已接受历史和目标时间推进BE，随后接入认证BDF2双历史，
 不引入独立积分器、伪造历史或固定工程规模上限。
