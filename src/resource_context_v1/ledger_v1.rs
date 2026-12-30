@@ -2908,6 +2908,17 @@ enum TestPoint {
         work: WorkPrepayReceiptV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivenBdf2AcceptanceAfterBind {
+        program_owner_ids: [ResourceOwnerIdV1; 3],
+        structure_owner_ids: [ResourceOwnerIdV1; 2],
+        branch_kind_owner_id: Option<ResourceOwnerIdV1>,
+        guess_owner_id: ResourceOwnerIdV1,
+        previous_lineage_id: u64,
+        previous_owner_id: ResourceOwnerIdV1,
+        older_lineage_id: u64,
+        older_owner_id: ResourceOwnerIdV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaDrivenBeAcceptanceAfterBind {
         program_owner_ids: [ResourceOwnerIdV1; 3],
         structure_owner_ids: [ResourceOwnerIdV1; 2],
@@ -5240,10 +5251,11 @@ pub use group_native::{
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
-    NATIVE_MNA_DRIVEN_BE_METADATA_ROLES_V1, NATIVE_MNA_DRIVEN_METADATA_ROLES_V1,
-    NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1, NativeMnaDrivenAcceptanceErrorV1,
-    NativeMnaDrivenAcceptanceReceiptV1, NativeMnaDrivenAcceptanceStageV1,
-    NativeMnaDrivenAcceptedStateDescriptorV1, NativeMnaDrivenAcceptedStateV1,
+    NATIVE_MNA_DRIVEN_BDF2_METADATA_ROLES_V1, NATIVE_MNA_DRIVEN_BE_METADATA_ROLES_V1,
+    NATIVE_MNA_DRIVEN_METADATA_ROLES_V1, NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1,
+    NativeMnaDrivenAcceptanceErrorV1, NativeMnaDrivenAcceptanceReceiptV1,
+    NativeMnaDrivenAcceptanceStageV1, NativeMnaDrivenAcceptedStateDescriptorV1,
+    NativeMnaDrivenAcceptedStateV1, NativeMnaDrivenBdf2AcceptanceReceiptV1,
     NativeMnaDrivenCursorPhaseV1, NativeMnaDrivenPermitV1, create_native_mna_driven_context_v1,
     quote_native_mna_driven_context_v1,
 };

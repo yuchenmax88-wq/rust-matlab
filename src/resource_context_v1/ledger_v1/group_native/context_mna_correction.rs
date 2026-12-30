@@ -4672,6 +4672,76 @@ pub struct NativeMnaDrivenAcceptanceReceiptV1 {
     pub program: NativeMnaDriveProgramDescriptorV1,
     pub sample: NativeMnaDrivePwlReceiptV1,
 }
+/// Accepted driven BDF2 evidence includes the two genuine lineage keys,
+/// even when their immutable numerical owners alias.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaDrivenBdf2AcceptanceReceiptV1 {
+    pub acceptance: NativeMnaDrivenAcceptanceReceiptV1,
+    pub previous_lineage_id: u64,
+    pub older_lineage_id: u64,
+}
+// Only the final inline envelope differs. All actual source sampling,
+// nonlinear/physical work and publication use the same transaction.
+trait DrivenAcceptanceEnvelope: Sized {
+    fn assemble(
+        acceptance: NativeMnaTransientAcceptanceReceiptV1,
+        program: NativeMnaDriveProgramDescriptorV1,
+        sample: NativeMnaDrivePwlReceiptV1,
+        previous: Option<u64>,
+        older: Option<u64>,
+    ) -> Option<Self>;
+}
+impl DrivenAcceptanceEnvelope for NativeMnaDrivenAcceptanceReceiptV1 {
+    fn assemble(
+        acceptance: NativeMnaTransientAcceptanceReceiptV1,
+        program: NativeMnaDriveProgramDescriptorV1,
+        sample: NativeMnaDrivePwlReceiptV1,
+        previous: Option<u64>,
+        older: Option<u64>,
+    ) -> Option<Self> {
+        if older.is_some()
+            || acceptance.state.predecessor_lineage_id != previous
+            || match acceptance.state.method {
+                NativeMnaEvaluationMethodV1::Initial => previous.is_some(),
+                NativeMnaEvaluationMethodV1::BackwardEuler => previous.is_none(),
+                _ => true,
+            }
+        {
+            return None;
+        }
+        Some(Self {
+            acceptance,
+            program,
+            sample,
+        })
+    }
+}
+impl DrivenAcceptanceEnvelope for NativeMnaDrivenBdf2AcceptanceReceiptV1 {
+    fn assemble(
+        acceptance: NativeMnaTransientAcceptanceReceiptV1,
+        program: NativeMnaDriveProgramDescriptorV1,
+        sample: NativeMnaDrivePwlReceiptV1,
+        previous: Option<u64>,
+        older: Option<u64>,
+    ) -> Option<Self> {
+        if acceptance.state.method != NativeMnaEvaluationMethodV1::Bdf2
+            || acceptance.state.predecessor_lineage_id != previous
+        {
+            return None;
+        }
+        let previous_lineage_id = previous?;
+        let older_lineage_id = older?;
+        Some(Self {
+            acceptance: NativeMnaDrivenAcceptanceReceiptV1 {
+                acceptance,
+                program,
+                sample,
+            },
+            previous_lineage_id,
+            older_lineage_id,
+        })
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaDrivenAcceptanceStageV1 {
     Entry,
@@ -4843,11 +4913,92 @@ impl JobBudgetV1 {
         )
     }
 
+    /// One explicit BDF2 step from two genuine adjacent driven states.
+    /// Both histories must belong to the same bound source program. The
+    /// reported source work is discrete endpoint work, not a continuum
+    /// PWL integral or an adaptive-error guarantee.
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_native_mna_driven_bdf2_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        older: &NativeMnaDrivenAcceptedStateV1<'j>,
+        target_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaDrivenAcceptedStateV1<'j>,
+            NativeMnaDrivenBdf2AcceptanceReceiptV1,
+        ),
+        NativeMnaDrivenAcceptanceErrorV1,
+    > {
+        use NativeMnaDrivenAcceptanceErrorV1 as DE;
+        let previous_program = &previous.program;
+        let older_program = &older.program;
+        let (time, completed) = self.bind_mna_acceptance::<DE, _, _>(
+            &permit.transient,
+            structure,
+            guess,
+            AcceptanceRequest::Bdf2 {
+                previous: &previous.state,
+                older: &older.state,
+                target_time,
+            },
+            cancel,
+            move |guard| {
+                // The common bind has already authenticated both actual
+                // base histories and their genuine adjacent pair. Authenticate
+                // current program, then compare both private wrapper identities
+                // in the same previous-before-older order; no numeric reads.
+                self.authenticate_driven_program(structure, program, guard)
+                    .map_err(|error| DE::Program { error })?;
+                let wrong_program = |operand| DE::Acceptance {
+                    error: NativeMnaInitialAcceptanceErrorV1 {
+                        stage: AS::Bind,
+                        cause: initial_input(operand, ACode::WrongSource, None),
+                        completed: NativeMnaInitialAcceptanceCompletedV1::default(),
+                        active_work: None,
+                    },
+                    sample: None,
+                };
+                if previous_program != program.descriptor_ref() {
+                    return Err(wrong_program(AO::PreviousState));
+                }
+                if older_program != program.descriptor_ref() {
+                    return Err(wrong_program(AO::OlderState));
+                }
+                Ok(())
+            },
+            |_sr| {
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaDrivenBdf2AcceptanceAfterBind {
+                    program_owner_ids: program.descriptor().drive_owner_ids,
+                    structure_owner_ids: _sr.owner_ids,
+                    branch_kind_owner_id: _sr.branch_kind_owner_id,
+                    guess_owner_id: guess.owner_id(),
+                    previous_lineage_id: previous.state.descriptor.lineage_id,
+                    previous_owner_id: previous.state.x.owner_id(),
+                    older_lineage_id: older.state.descriptor.lineage_id,
+                    older_owner_id: older.state.x.owner_id(),
+                });
+                true
+            },
+        )?;
+        self.finish_driven_acceptance(
+            permit, structure, guess, program, time, completed, gmres, policy, cancel,
+        )
+    }
+
     // The common validated transaction retains only the authentic contained
     // history pin in AcceptanceTime, never an extra accepted wrapper or
-    // old sample. Both driven entry points execute this one body.
+    // old sample. All driven entry points execute this one body.
     #[allow(clippy::too_many_arguments)]
-    fn finish_driven_acceptance<'j>(
+    fn finish_driven_acceptance<'j, R: DrivenAcceptanceEnvelope>(
         &'j self,
         permit: &mut NativeMnaDrivenPermitV1,
         structure: &NativeMnaStructureV1<'j>,
@@ -4858,13 +5009,7 @@ impl JobBudgetV1 {
         gmres: GmresPolicyV1,
         policy: NativeMnaNonlinearPolicyV1,
         cancel: &AtomicBool,
-    ) -> Result<
-        (
-            NativeMnaDrivenAcceptedStateV1<'j>,
-            NativeMnaDrivenAcceptanceReceiptV1,
-        ),
-        NativeMnaDrivenAcceptanceErrorV1,
-    > {
+    ) -> Result<(NativeMnaDrivenAcceptedStateV1<'j>, R), NativeMnaDrivenAcceptanceErrorV1> {
         use NativeMnaDrivenAcceptanceErrorV1 as DE;
         let (sample, sample_receipt) = self
             .sample_native_mna_drive_pwl_v1(
@@ -4908,23 +5053,7 @@ impl JobBudgetV1 {
             disposition,
             completed,
             cancel,
-            |acceptance, prev, older| {
-                if older.is_some()
-                    || acceptance.state.predecessor_lineage_id != prev
-                    || match acceptance.state.method {
-                        NativeMnaEvaluationMethodV1::Initial => prev.is_some(),
-                        NativeMnaEvaluationMethodV1::BackwardEuler => prev.is_none(),
-                        _ => true,
-                    }
-                {
-                    return None;
-                }
-                Some(NativeMnaDrivenAcceptanceReceiptV1 {
-                    acceptance,
-                    program,
-                    sample: sample_receipt,
-                })
-            },
+            |acceptance, prev, older| R::assemble(acceptance, program, sample_receipt, prev, older),
             |state, receipt| (NativeMnaDrivenAcceptedStateV1 { state, program }, receipt),
         )
         .map_err(wrap)
@@ -5621,6 +5750,51 @@ pub const NATIVE_MNA_DRIVEN_BE_METADATA_ROLES_V1: [usize; 8] = {
 };
 const _: () = assert!(
     max_roles(NATIVE_MNA_DRIVEN_BE_METADATA_ROLES_V1)
+        <= NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1 as usize
+);
+
+// Both private program descriptor borrows survive only the genuine
+// BDF2 bind. The existing history role already prices both actual
+// base pins, sequential per-token auth and their adjacency check.
+const DRIVEN_BDF2_BIND: usize = DRIVEN_OUTER
+    + TRANSIENT_REQUEST
+    + 2 * size_of::<&NativeMnaDriveProgramDescriptorV1>()
+    + max_role(
+        TRANSIENT_BIND
+            + max_role(
+                TRANSIENT_HISTORY_BIND,
+                max_role(DRIVEN_AUTH, DRIVEN_BE_PROGRAM_COMPARE),
+            ),
+        TRANSIENT_METER + TRANSIENT_TIME_VALIDATE + TRANSIENT_VALIDATED,
+    );
+// Exactly the new inline dual-key envelope at actual publication. No
+// other successful envelope exists during lower numerical or drop work.
+const DRIVEN_BDF2_PUBLISH: usize = DRIVEN_OUTER
+    + TRANSIENT_VALIDATED
+    + size_of::<NativeMnaDriveProgramDescriptorV1>()
+    + size_of::<NativeMnaDrivePwlReceiptV1>()
+    + size_of::<PinnedF64V1>()
+    + size_of::<NativeMnaAcceptedStateDescriptorV1>()
+    + size_of::<NativeMnaInitialAcceptanceDispositionV1>()
+    + size_of::<[u64; 2]>()
+    + max_role(
+        TRANSIENT_METER + TRANSIENT_PUBLISH_MODE_CHECK,
+        TRANSIENT_BIND
+            + size_of::<WorkPrepayReceiptV1>()
+            + max_role(
+                size_of::<Option<NativeMnaDrivenBdf2AcceptanceReceiptV1>>(),
+                size_of::<NativeMnaDrivenAcceptedStateV1>()
+                    + size_of::<NativeMnaDrivenBdf2AcceptanceReceiptV1>(),
+            ),
+    );
+pub const NATIVE_MNA_DRIVEN_BDF2_METADATA_ROLES_V1: [usize; 8] = {
+    let mut roles = NATIVE_MNA_DRIVEN_METADATA_ROLES_V1;
+    roles[0] = DRIVEN_BDF2_BIND;
+    roles[6] = DRIVEN_BDF2_PUBLISH;
+    roles
+};
+const _: () = assert!(
+    max_roles(NATIVE_MNA_DRIVEN_BDF2_METADATA_ROLES_V1)
         <= NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1 as usize
 );
 

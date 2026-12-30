@@ -96,8 +96,7 @@ expanded test names remain, with exactly two new public BE tests.
 Strict formatting and three strict Clippy configurations,
 49/49 independent acceptance, optimized CLI, offline WASM/Node
 (17 FFT vectors, 8,074 bitwise components, zero network) all
-passed. CLI/HTML/WASM bytes match the previous build. Remote CI
-for this exact commit is pending.
+passed. CLI/HTML/WASM bytes match the previous build. Exact N2c2 [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52807095594) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52807095758) passed.
 
 ## 中文说明
 
@@ -120,4 +119,4 @@ t1源功200000J、电阻耗能100000J、储能增量50000J、离散阻尼50000J�
 KCL及能量平衡误差为0。当前仅BE离散推进，后续BDF2双历史、
 自适应与事件需各自验收。
 
-Linux完整默认1192、扩展1230项通过，0失败、34明确忽略（新增10万节点单独实跑）；保留上一版1262个扩展测试名称并新增2项BE公开测试。严格格式、三配置Clippy、49/49独立验收、优化CLI、离线WASM/Node（FFT17组、8074位级分量、零网络）通过。CLI/HTML/WASM与前版一致；当前提交远端CI待验。
+Linux完整默认1192、扩展1230项通过，0失败、34明确忽略（新增10万节点单独实跑）；保留上一版1262个扩展测试名称并新增2项BE公开测试。严格格式、三配置Clippy、49/49独立验收、优化CLI、离线WASM/Node（FFT17组、8074位级分量、零网络）通过。CLI/HTML/WASM与前版一致；当前提交[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52807095594)和[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52807095758)均通过。
