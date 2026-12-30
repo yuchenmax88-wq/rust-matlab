@@ -2922,6 +2922,42 @@ enum TestPoint {
         emitted_prefix: u64,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsObservationBeforeOutputWork {
+        frame: NativePhysicsObservationFrameV2,
+        work: u128,
+        progress: NativePhysicsObservationProgressV2,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsObservationAfterOutputWork {
+        frame: NativePhysicsObservationFrameV2,
+        work: u128,
+        progress: NativePhysicsObservationProgressV2,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsObservationRead {
+        ordinal: u64,
+        index: u64,
+        bits: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsObservationBeforeOutputWrite {
+        frame: NativePhysicsObservationFrameV2,
+        bytes: u64,
+        progress: NativePhysicsObservationProgressV2,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsObservationFailureRecorded {
+        stage: NativePhysicsStageV1,
+        frame: Option<NativePhysicsObservationFrameV2>,
+        progress: NativePhysicsObservationProgressV2,
+        job: Option<ResourceJobSnapshotV1>,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsObservationBeforeRetiredDrop {
+        owner: ResourceOwnerIdV1,
+        progress: NativePhysicsObservationProgressV2,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     NativePhysicsBeforeHeader {},
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     NativePhysicsAfterHeaderAuthorization {},

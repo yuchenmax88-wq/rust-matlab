@@ -6078,6 +6078,30 @@ pub(crate) fn create_native_physics_text_scheduled_context_v1(
         NATIVE_PHYSICS_TEXT_METADATA_SHELL_BYTES_V1,
     )
 }
+pub(crate) fn create_native_physics_observation_scheduled_context_v2(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1), E> {
+    create_scheduled_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_PHYSICS_OBSERVATION_METADATA_SHELL_BYTES_V2,
+    )
+}
+pub(crate) fn create_native_physics_text_observation_scheduled_context_v2(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1), E> {
+    create_scheduled_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_PHYSICS_TEXT_OBSERVATION_METADATA_SHELL_BYTES_V2,
+    )
+}
 fn create_scheduled_context_with_shell(
     request: ResourceRequestV1,
     slots: LedgerSlotsV1,

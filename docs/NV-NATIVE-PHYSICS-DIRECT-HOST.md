@@ -77,8 +77,7 @@ the real first error and retired-state drop ordering, actual inline failure
 slot and fresh quote/one-short capacity. Debug and optimized actual role
 vectors agree: inline failure slot 7,312 B, dedicated maximum logical host
 metadata shell 37,633 B for both carriers. This is typed logical scope,
-not an OS stack peak or numeric memory cap. New Windows remote CI pending;
-previous N2d2b standard and expanded CI are confirmed green.
+not an OS stack peak or numeric memory cap. N2d3a [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52846261172) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52846261098) both passed.
 
 ## 中文说明
 
@@ -92,7 +91,6 @@ Rust 库调用，清理原有共享运行器宽错误值反复复制、临时步
 实际父版本 Debug 2MiB 直接调用 56 项中 22 项因栈溢出失败；8MiB 全部
 通过。优化版父版本 1MiB 已全部通过。这是基线而非宣传。新版本实测 Debug 2MiB 56项全部通过，优化版2MiB/1MiB同样56项全部通过，
 实际数值、错误、输出及完整资源快照与父版本充足栈参考一致。Debug 1MiB
-仍有22项失败，仅为诊断结果，不宣称全部底层栈问题消失。等待本阶段真实
-Windows CI 确认新增直接库回归。系统栈占用不等于模型规模或
+仍有22项失败，仅为诊断结果，不宣称全部底层栈问题消失。本阶段的远端[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52846261172)和[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52846261098)均已通过。系统栈占用不等于模型规模或
 数值常驻内存；实际资源作用域使用新测量的内部类型，不能把旧作用域字节
 盲目冻结。

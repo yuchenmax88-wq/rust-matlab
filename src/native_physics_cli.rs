@@ -125,8 +125,23 @@ fn schedule_fields(s: &mut String, e: &NativeMnaDrivenScheduleErrorV1) {
     }
 }
 fn diagnostic(e: &NativePhysicsRunErrorV1) -> String {
+    diagnostic_native(
+        e.stage,
+        &e.cause,
+        e.accepted_prefix,
+        e.emitted_prefix,
+        e.response_bytes,
+    )
+}
+fn diagnostic_native(
+    stage: NativePhysicsStageV1,
+    cause: &NativePhysicsCauseV1,
+    accepted: u64,
+    emitted: u64,
+    response: u64,
+) -> String {
     use NativePhysicsCauseV1 as C;
-    let name = match e.cause {
+    let name = match cause {
         C::InvalidOptions => "InvalidOptions",
         C::Ledger { .. } => "Ledger",
         C::FileIo { .. } => "FileIo",
@@ -151,9 +166,9 @@ fn diagnostic(e: &NativePhysicsRunErrorV1) -> String {
     };
     let mut s = format!(
         "native-physics stage={:?} cause={} accepted_prefix={} emitted_prefix={} response_bytes={}",
-        e.stage, name, e.accepted_prefix, e.emitted_prefix, e.response_bytes
+        stage, name, accepted, emitted, response
     );
-    match &e.cause {
+    match cause {
         C::FileIo { offset }
         | C::FileFormat { offset }
         | C::TextSyntax { offset }
@@ -219,67 +234,171 @@ fn diagnostic(e: &NativePhysicsRunErrorV1) -> String {
     }
     s
 }
-fn parse(args: &[OsString]) -> Option<(NativePhysicsOptionsV1, bool)> {
-    let (start, text) = match args.len() {
-        21 => (1, false),
-        23 if args[1] == "--format" => (
+fn observation_diagnostic(e: &NativePhysicsObservationRunErrorV2) -> String {
+    let p = e.progress;
+    let mut s = match &e.cause {
+        NativePhysicsObservationCauseV2::Native(cause) => diagnostic_native(
+            e.stage,
+            cause,
+            p.accepted_prefix,
+            p.emitted_prefix,
+            p.response_bytes,
+        ),
+        NativePhysicsObservationCauseV2::ObserveRange {
+            start,
+            count,
+            unknowns,
+        } => format!(
+            "native-physics stage={:?} cause=ObserveRange accepted_prefix={} emitted_prefix={} response_bytes={} start={start} count={count} unknowns={unknowns}",
+            e.stage, p.accepted_prefix, p.emitted_prefix, p.response_bytes
+        ),
+    };
+    s.push_str(" active_ordinal=");
+    if let Some(ordinal) = p.active_ordinal {
+        let _ = write!(s, "{ordinal}");
+    } else {
+        s.push_str("none");
+    }
+    let _ = write!(
+        s,
+        " state_begin_emitted={} observations_emitted={}",
+        p.state_begin_emitted, p.observations_emitted
+    );
+    use NativePhysicsObservationFrameV2 as F;
+    match e.frame {
+        None => s.push_str(" frame=none"),
+        Some(F::Header) => s.push_str(" frame=header"),
+        Some(F::End) => s.push_str(" frame=end"),
+        Some(F::StateBegin { ordinal }) => {
+            let _ = write!(s, " frame=state_begin frame_ordinal={ordinal}");
+        }
+        Some(F::StateEnd { ordinal }) => {
+            let _ = write!(s, " frame=state_end frame_ordinal={ordinal}");
+        }
+        Some(F::Observations {
+            ordinal,
+            start,
+            count,
+        }) => {
+            let _ = write!(
+                s,
+                " frame=observations frame_ordinal={ordinal} frame_start={start} frame_count={count}"
+            );
+        }
+    }
+    s
+}
+#[derive(Clone, Copy)]
+enum ParsedOptions {
+    Single(NativePhysicsOptionsV1),
+    Observation(NativePhysicsObservationOptionsV2),
+}
+fn parse(args: &[OsString]) -> Option<(ParsedOptions, bool)> {
+    if args.is_empty() {
+        return None;
+    }
+    let (start, text) = if args.get(1).is_some_and(|s| s == "--format") {
+        (
             3,
-            match args[2].to_str()? {
+            match args.get(2)?.to_str()? {
                 "binary" => false,
                 "text" => true,
                 _ => return None,
             },
-        ),
-        _ => return None,
+        )
+    } else {
+        (1, false)
     };
-    let mut values = [None; 10];
-    for pair in args[start..].as_chunks::<2>().0 {
-        let i = match pair[0].to_str()? {
-            "--observe" => 0,
-            "--resident-bytes" => 1,
-            "--work-credits" => 2,
-            "--payload-bytes" => 3,
-            "--metadata-bytes" => 4,
-            "--owner-slots" => 5,
-            "--pin-slots" => 6,
-            "--reservation-slots" => 7,
-            "--input-bytes" => 8,
-            "--response-bytes" => 9,
+    let numeric = |v: &str| -> Option<u128> {
+        if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        v.parse().ok()
+    };
+    let mut values = [None; 9];
+    let mut selection = None;
+    let mut single = None;
+    let mut i = start;
+    while i < args.len() {
+        let flag = args[i].to_str()?;
+        i += 1;
+        if matches!(flag, "--observe" | "--observe-range" | "--observe-all") {
+            if single.is_some() || selection.is_some() {
+                return None;
+            }
+            match flag {
+                "--observe" => {
+                    single = Some(u64::try_from(numeric(args.get(i)?.to_str()?)?).ok()?);
+                    i += 1;
+                }
+                "--observe-range" => {
+                    let (a, b) = args.get(i)?.to_str()?.split_once(':')?;
+                    let start = u64::try_from(numeric(a)?).ok()?;
+                    let count = u64::try_from(numeric(b)?).ok()?;
+                    if count == 0 {
+                        return None;
+                    }
+                    selection = Some(NativePhysicsObservationSelectionV2::Range { start, count });
+                    i += 1;
+                }
+                _ => selection = Some(NativePhysicsObservationSelectionV2::All),
+            }
+            continue;
+        }
+        let k = match flag {
+            "--resident-bytes" => 0,
+            "--work-credits" => 1,
+            "--payload-bytes" => 2,
+            "--metadata-bytes" => 3,
+            "--owner-slots" => 4,
+            "--pin-slots" => 5,
+            "--reservation-slots" => 6,
+            "--input-bytes" => 7,
+            "--response-bytes" => 8,
             _ => return None,
         };
-        if values[i].is_some() {
+        if values[k].is_some() {
             return None;
         }
-        let v = pair[1].to_str()?;
-        if v.is_empty() || !v.bytes().all(|x| x.is_ascii_digit()) {
-            return None;
-        }
-        values[i] = Some(v.parse::<u128>().ok()?);
+        values[k] = Some(numeric(args.get(i)?.to_str()?)?);
+        i += 1;
     }
     let u64v = |i: usize| u64::try_from(values[i]?).ok();
     let u32v = |i: usize| u32::try_from(values[i]?).ok();
-    Some((
-        NativePhysicsOptionsV1 {
-            limits: ResourceLimitsV1 {
-                resident_bytes: u64v(1)?,
-                work_credits: values[2]?,
-                payload_bytes: u64v(3)?,
-                disk_bytes: 0,
-                workers: 1,
-            },
-            slots: LedgerSlotsV1 {
-                jobs: 1,
-                owners: u32v(5)?,
-                reservations: u32v(7)?,
-                pins: u32v(6)?,
-                metadata_bytes: u64v(4)?,
-            },
-            observe: u64v(0)?,
-            input_bytes: u64v(8)?,
-            response_bytes: u64v(9)?,
-        },
-        text,
-    ))
+    let limits = ResourceLimitsV1 {
+        resident_bytes: u64v(0)?,
+        work_credits: values[1]?,
+        payload_bytes: u64v(2)?,
+        disk_bytes: 0,
+        workers: 1,
+    };
+    let slots = LedgerSlotsV1 {
+        jobs: 1,
+        owners: u32v(4)?,
+        reservations: u32v(6)?,
+        pins: u32v(5)?,
+        metadata_bytes: u64v(3)?,
+    };
+    let input_bytes = u64v(7)?;
+    let response_bytes = u64v(8)?;
+    let options = if let Some(observe) = single {
+        ParsedOptions::Single(NativePhysicsOptionsV1 {
+            limits,
+            slots,
+            input_bytes,
+            response_bytes,
+            observe,
+        })
+    } else {
+        ParsedOptions::Observation(NativePhysicsObservationOptionsV2 {
+            limits,
+            slots,
+            input_bytes,
+            response_bytes,
+            selection: selection?,
+        })
+    };
+    Some((options, text))
 }
 pub(crate) fn execute(args: &[OsString]) -> u8 {
     let Some((options, text)) = parse(args) else {
@@ -314,20 +433,38 @@ pub(crate) fn execute(args: &[OsString]) -> u8 {
         }
     })
 }
-fn execute_native(path: &Path, options: NativePhysicsOptionsV1, text: bool) -> u8 {
+fn execute_native(path: &Path, options: ParsedOptions, text: bool) -> u8 {
     let cancel = AtomicBool::new(false);
     let stdout = std::io::stdout();
     let mut writer = stdout.lock();
-    let result = if text {
-        run_native_physics_text_v1(path, options, &mut writer, &cancel)
-    } else {
-        run_native_physics_v1(path, options, &mut writer, &cancel)
-    };
-    match result {
-        Ok(_) => 0,
-        Err(error) => {
-            eprintln!("{}", diagnostic(&error));
-            2
+    match options {
+        ParsedOptions::Single(options) => {
+            let result = if text {
+                run_native_physics_text_v1(path, options, &mut writer, &cancel)
+            } else {
+                run_native_physics_v1(path, options, &mut writer, &cancel)
+            };
+            match result {
+                Ok(_) => 0,
+                Err(error) => {
+                    eprintln!("{}", diagnostic(&error));
+                    2
+                }
+            }
+        }
+        ParsedOptions::Observation(options) => {
+            let result = if text {
+                run_native_physics_text_observation_v2(path, options, &mut writer, &cancel)
+            } else {
+                run_native_physics_observation_v2(path, options, &mut writer, &cancel)
+            };
+            match result {
+                Ok(_) => 0,
+                Err(error) => {
+                    eprintln!("{}", observation_diagnostic(&error));
+                    2
+                }
+            }
         }
     }
 }

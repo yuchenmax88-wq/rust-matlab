@@ -1,7 +1,9 @@
 //! File/stream adapter for the single authenticated native scheduled engine.
 #![allow(clippy::result_large_err)]
 use super::*;
+mod observation;
 mod text;
+pub use observation::*;
 use std::{
     fmt::{self, Write as _},
     fs::File,
@@ -227,6 +229,22 @@ impl FailureSlot {
         }
         Stop
     }
+}
+trait HostFailure<P> {
+    fn simple(&mut self, p: P, stage: S, cause: SimpleCause, job: Option<&JobBudgetV1>) -> Stop;
+    fn ingress(&mut self, cause: IngressFailure, job: &JobBudgetV1) -> Stop;
+    fn source(&mut self, p: P, stage: S, error: NativeMnaErrorV1, job: &JobBudgetV1) -> Stop;
+    fn drive(&mut self, p: P, error: NativeMnaDriveErrorV1, job: &JobBudgetV1) -> Stop;
+    fn schedule(&mut self, p: P, error: NativeMnaDrivenScheduleErrorV1, job: &JobBudgetV1) -> Stop;
+    fn trajectory(
+        &mut self,
+        p: P,
+        stage: S,
+        error: NativeMnaDrivenScheduledTrajectoryErrorV1,
+        job: &JobBudgetV1,
+    ) -> Stop;
+}
+impl HostFailure<Progress> for FailureSlot {
     #[cold]
     #[inline(never)]
     fn simple(
@@ -242,9 +260,6 @@ impl FailureSlot {
     #[inline(never)]
     fn ingress(&mut self, cause: IngressFailure, job: &JobBudgetV1) -> Stop {
         self.simple(Progress::default(), cause.stage, cause.cause, Some(job))
-    }
-    fn ledger(&mut self, p: Progress, stage: S, job: &JobBudgetV1, error: E) -> Stop {
-        self.simple(p, stage, SimpleCause::Ledger { error }, Some(job))
     }
     #[cold]
     #[inline(never)]
@@ -282,6 +297,11 @@ impl FailureSlot {
         job: &JobBudgetV1,
     ) -> Stop {
         self.record(p, stage, Cause::Trajectory { error }, Some(job))
+    }
+}
+impl FailureSlot {
+    fn ledger(&mut self, p: Progress, stage: S, job: &JobBudgetV1, error: E) -> Stop {
+        self.simple(p, stage, SimpleCause::Ledger { error }, Some(job))
     }
 }
 fn valid_options(o: NativePhysicsOptionsV1) -> bool {
@@ -913,31 +933,215 @@ fn emit_frame(
     authorize_frame(job, p, stage, line, opts, cancel, fail)?;
     write_frame(job, p, stage, line, writer, fail)
 }
-#[allow(clippy::too_many_arguments)] // Explicit genuine cursor/receipt, metered job and sink.
-fn emit_state(
-    job: &JobBudgetV1,
-    p: &mut Progress,
-    cursor: &NativeMnaDrivenScheduledTrajectoryV1<'_, '_, '_>,
-    selection: &NativeMnaDrivenScheduleSelectionReceiptV1,
-    receipt: &NativeMnaDrivenAcceptanceReceiptV1,
-    older: Option<u64>,
-    opts: NativePhysicsOptionsV1,
-    writer: &mut dyn Write,
-    cancel: &AtomicBool,
-    fail: &mut FailureSlot,
-) -> SmallRun<()> {
-    begin_frame(job, *p, S::OutputState, cancel, fail)?;
-    let mut line = Line::new();
-    let value = *cursor
-        .current_as_slice()
-        .get(opts.observe as usize)
-        .ok_or_else(|| fail.simple(*p, S::OutputState, SimpleCause::Invariant, Some(job)))?;
-    state_line(&mut line, selection, receipt, older, value)
-        .map_err(|_| fail.simple(*p, S::OutputState, SimpleCause::OutputFormat, Some(job)))?;
-    emit_frame(job, p, S::OutputState, &line, opts, writer, cancel, fail)?;
-    Ok(())
+trait HostLane {
+    type Options: Copy;
+    type Progress: Copy + Default;
+    type Slot: HostFailure<Self::Progress>;
+    type Resolved: Copy;
+    type Receipt;
+    fn valid(options: Self::Options) -> bool;
+    fn limits(options: Self::Options) -> ResourceLimitsV1;
+    fn input_cap(options: Self::Options) -> u64;
+    fn context<T: Carrier>(
+        options: Self::Options,
+        cancel: &AtomicBool,
+    ) -> R<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1)>;
+    fn resolve(
+        options: Self::Options,
+        src: NativeMnaSourceDescriptorV1,
+        job: &JobBudgetV1,
+        p: Self::Progress,
+        fail: &mut Self::Slot,
+    ) -> SmallRun<Self::Resolved>;
+    #[allow(clippy::too_many_arguments)]
+    fn emit_header<T: Carrier>(
+        job: &JobBudgetV1,
+        p: &mut Self::Progress,
+        src: NativeMnaSourceDescriptorV1,
+        structure: &NativeMnaStructureReceiptV1,
+        plan: NativeMnaDrivenScheduleDescriptorV1,
+        opts: Self::Options,
+        resolved: Self::Resolved,
+        gm: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        writer: &mut dyn Write,
+        cancel: &AtomicBool,
+        fail: &mut Self::Slot,
+    ) -> SmallRun<()>;
+    fn accept(p: &mut Self::Progress, ordinal: u64);
+    #[cfg(test)]
+    fn retired(owner: ResourceOwnerIdV1, p: Self::Progress);
+    #[allow(clippy::too_many_arguments)]
+    fn emit_state(
+        job: &JobBudgetV1,
+        p: &mut Self::Progress,
+        cursor: &NativeMnaDrivenScheduledTrajectoryV1<'_, '_, '_>,
+        selection: &NativeMnaDrivenScheduleSelectionReceiptV1,
+        receipt: &NativeMnaDrivenAcceptanceReceiptV1,
+        older: Option<u64>,
+        opts: Self::Options,
+        resolved: Self::Resolved,
+        writer: &mut dyn Write,
+        cancel: &AtomicBool,
+        fail: &mut Self::Slot,
+    ) -> SmallRun<()>;
+    fn footer(
+        job: &JobBudgetV1,
+        p: &mut Self::Progress,
+        options: Self::Options,
+        writer: &mut dyn Write,
+        cancel: &AtomicBool,
+        fail: &mut Self::Slot,
+    ) -> SmallRun<Self::Receipt>;
 }
+struct SingleLane;
+impl HostLane for SingleLane {
+    type Options = NativePhysicsOptionsV1;
+    type Progress = Progress;
+    type Slot = FailureSlot;
+    type Resolved = ();
+    type Receipt = NativePhysicsRunReceiptV1;
+    #[inline(always)]
+    fn valid(options: Self::Options) -> bool {
+        valid_options(options)
+    }
+    #[inline(always)]
+    fn limits(options: Self::Options) -> ResourceLimitsV1 {
+        options.limits
+    }
+    #[inline(always)]
+    fn input_cap(options: Self::Options) -> u64 {
+        options.input_bytes
+    }
+    #[inline(always)]
+    fn context<T: Carrier>(
+        options: Self::Options,
+        cancel: &AtomicBool,
+    ) -> R<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1)> {
+        T::context(options, cancel)
+    }
+    fn resolve(
+        options: Self::Options,
+        src: NativeMnaSourceDescriptorV1,
+        job: &JobBudgetV1,
+        p: Progress,
+        fail: &mut FailureSlot,
+    ) -> SmallRun<()> {
+        if options.observe >= src.unknowns {
+            return Err(fail.simple(
+                p,
+                S::Observe,
+                SimpleCause::Observe {
+                    index: options.observe,
+                    unknowns: src.unknowns,
+                },
+                Some(job),
+            ));
+        }
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn emit_header<T: Carrier>(
+        job: &JobBudgetV1,
+        p: &mut Progress,
+        src: NativeMnaSourceDescriptorV1,
+        structure: &NativeMnaStructureReceiptV1,
+        plan: NativeMnaDrivenScheduleDescriptorV1,
+        options: NativePhysicsOptionsV1,
+        _resolved: (),
+        gm: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        writer: &mut dyn Write,
+        cancel: &AtomicBool,
+        fail: &mut FailureSlot,
+    ) -> SmallRun<()> {
+        let unit = if options.observe < src.nodes {
+            "V"
+        } else {
+            "A"
+        };
+        begin_frame(job, *p, S::OutputHeader, cancel, fail)?;
+        let mut line = Line::new();
+        header_line::<T>(&mut line, src, structure, plan, options, unit, gm, policy)
+            .map_err(|_| fail.simple(*p, S::OutputHeader, SimpleCause::OutputFormat, Some(job)))?;
+        emit_frame(
+            job,
+            p,
+            S::OutputHeader,
+            &line,
+            options,
+            writer,
+            cancel,
+            fail,
+        )
+    }
+    #[inline(always)]
+    fn accept(p: &mut Progress, ordinal: u64) {
+        p.accepted_prefix = ordinal + 1;
+    }
+    #[cfg(test)]
+    fn retired(owner: ResourceOwnerIdV1, p: Progress) {
+        checkpoint(TestPoint::NativePhysicsBeforeRetiredDrop {
+            owner,
+            accepted_prefix: p.accepted_prefix,
+            emitted_prefix: p.emitted_prefix,
+        });
+    }
+    #[allow(clippy::too_many_arguments)] // Explicit genuine cursor/receipt, metered job and sink.
+    fn emit_state(
+        job: &JobBudgetV1,
+        p: &mut Progress,
+        cursor: &NativeMnaDrivenScheduledTrajectoryV1<'_, '_, '_>,
+        selection: &NativeMnaDrivenScheduleSelectionReceiptV1,
+        receipt: &NativeMnaDrivenAcceptanceReceiptV1,
+        older: Option<u64>,
+        opts: NativePhysicsOptionsV1,
+        _resolved: (),
+        writer: &mut dyn Write,
+        cancel: &AtomicBool,
+        fail: &mut FailureSlot,
+    ) -> SmallRun<()> {
+        begin_frame(job, *p, S::OutputState, cancel, fail)?;
+        let mut line = Line::new();
+        let value = *cursor
+            .current_as_slice()
+            .get(opts.observe as usize)
+            .ok_or_else(|| fail.simple(*p, S::OutputState, SimpleCause::Invariant, Some(job)))?;
+        state_line(&mut line, selection, receipt, older, value)
+            .map_err(|_| fail.simple(*p, S::OutputState, SimpleCause::OutputFormat, Some(job)))?;
+        emit_frame(job, p, S::OutputState, &line, opts, writer, cancel, fail)?;
+        Ok(())
+    }
 
+    #[inline(never)]
+    fn footer(
+        job: &JobBudgetV1,
+        p: &mut Progress,
+        options: NativePhysicsOptionsV1,
+        writer: &mut dyn Write,
+        cancel: &AtomicBool,
+        fail: &mut FailureSlot,
+    ) -> SmallRun<NativePhysicsRunReceiptV1> {
+        begin_frame(job, *p, S::OutputEnd, cancel, fail)?;
+        let mut line = Line::new();
+        let before = job
+            .snapshot()
+            .map_err(|e| fail.ledger(*p, S::OutputEnd, job, e))?;
+        end_line(&mut line, *p, before, options)
+            .map_err(|_| fail.simple(*p, S::OutputEnd, SimpleCause::OutputFormat, Some(job)))?;
+        authorize_frame(job, p, S::OutputEnd, &line, options, cancel, fail)?;
+        let final_job = job
+            .snapshot()
+            .map_err(|e| fail.ledger(*p, S::OutputEnd, job, e))?;
+        write_frame(job, p, S::OutputEnd, &line, writer, fail)?;
+        Ok(NativePhysicsRunReceiptV1 {
+            accepted_prefix: p.accepted_prefix,
+            emitted_prefix: p.emitted_prefix,
+            response_bytes: p.response_bytes,
+            job: final_job,
+        })
+    }
+}
 pub fn run_native_physics_v1(
     path: &Path,
     options: NativePhysicsOptionsV1,
@@ -953,7 +1157,7 @@ fn run_carrier<T: Carrier>(
     cancel: &AtomicBool,
 ) -> Run<NativePhysicsRunReceiptV1> {
     let mut failure = FailureSlot(None);
-    match run_inner::<T>(path, options, writer, cancel, &mut failure) {
+    match run_inner::<T, SingleLane>(path, options, writer, cancel, &mut failure) {
         Ok(receipt) => {
             assert!(
                 failure.0.is_none(),
@@ -968,21 +1172,21 @@ fn run_carrier<T: Carrier>(
     }
 }
 #[inline(never)]
-fn run_inner<T: Carrier>(
+fn run_inner<T: Carrier, L: HostLane>(
     path: &Path,
-    options: NativePhysicsOptionsV1,
+    options: L::Options,
     writer: &mut dyn Write,
     cancel: &AtomicBool,
-    fail: &mut FailureSlot,
-) -> SmallRun<NativePhysicsRunReceiptV1> {
-    let mut p = Progress::default();
-    if !valid_options(options) {
+    fail: &mut L::Slot,
+) -> SmallRun<L::Receipt> {
+    let mut p = L::Progress::default();
+    if !L::valid(options) {
         return Err(fail.simple(p, S::Options, SimpleCause::InvalidOptions, None));
     }
-    let (ctx, mut permit) = T::context(options, cancel)
+    let (ctx, mut permit) = L::context::<T>(options, cancel)
         .map_err(|error| fail.simple(p, S::Context, SimpleCause::Ledger { error }, None))?;
     let job = ctx
-        .open_job(options.limits, cancel)
+        .open_job(L::limits(options), cancel)
         .map_err(|error| fail.simple(p, S::Context, SimpleCause::Ledger { error }, None))?;
     // Stable nonregular input is rejected before opening; recheck actual handle.
     let preflight = std::fs::metadata(path)
@@ -1009,13 +1213,13 @@ fn run_inner<T: Carrier>(
         ));
     }
     let actual = info.len();
-    if actual > options.input_bytes {
+    if actual > L::input_cap(options) {
         return Err(fail.simple(
             p,
             S::Open,
             SimpleCause::InputLimit {
                 need: actual,
-                cap: options.input_bytes,
+                cap: L::input_cap(options),
             },
             Some(&job),
         ));
@@ -1089,49 +1293,23 @@ fn run_inner<T: Carrier>(
     if src.devices != deck.devices {
         return Err(fail.simple(p, S::Structure, SimpleCause::Invariant, Some(&job)));
     }
-    if options.observe >= src.unknowns {
-        return Err(fail.simple(
-            p,
-            S::Observe,
-            SimpleCause::Observe {
-                index: options.observe,
-                unknowns: src.unknowns,
-            },
-            Some(&job),
-        ));
-    }
-    let unit = if options.observe < src.nodes {
-        "V"
-    } else {
-        "A"
-    };
+    let resolved = L::resolve(options, src, &job, p, fail)?;
     let (gm, policy) = policies(src.unknowns);
-    {
-        begin_frame(&job, p, S::OutputHeader, cancel, fail)?;
-        let mut line = Line::new();
-        header_line::<T>(
-            &mut line,
-            src,
-            &structure_receipt,
-            plan.descriptor(),
-            options,
-            unit,
-            gm,
-            policy,
-        )
-        .map_err(|_| fail.simple(p, S::OutputHeader, SimpleCause::OutputFormat, Some(&job)))?;
-        emit_frame(
-            &job,
-            &mut p,
-            S::OutputHeader,
-            &line,
-            options,
-            writer,
-            cancel,
-            fail,
-        )?;
-    }
-    let mut cursor = initial_and_emit(
+    L::emit_header::<T>(
+        &job,
+        &mut p,
+        src,
+        &structure_receipt,
+        plan.descriptor(),
+        options,
+        resolved,
+        gm,
+        policy,
+        writer,
+        cancel,
+        fail,
+    )?;
+    let mut cursor = initial_and_emit::<L>(
         &job,
         &mut permit,
         &plan,
@@ -1142,12 +1320,13 @@ fn run_inner<T: Carrier>(
         policy,
         &mut p,
         options,
+        resolved,
         writer,
         cancel,
         fail,
     )?;
     drop(guess);
-    while let PullProgress::More = pull_and_emit(
+    while let PullProgress::More = pull_and_emit::<L>(
         &job,
         &mut permit,
         &mut cursor,
@@ -1157,18 +1336,19 @@ fn run_inner<T: Carrier>(
         policy,
         &mut p,
         options,
+        resolved,
         writer,
         cancel,
         fail,
     )? {}
     // Keep all genuine retained input owners and cursor live through the footer.
-    footer(&job, &mut p, options, writer, cancel, fail)
+    L::footer(&job, &mut p, options, writer, cancel, fail)
 }
 // Distinct, small success envelopes release the actual step receipt at the end
 // of each phase. No retained full pull or initial receipt in run_inner.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)] // All are genuine lower transaction inputs.
-fn initial_and_emit<'p, 'a, 'j>(
+fn initial_and_emit<'p, 'a, 'j, L: HostLane>(
     job: &'j JobBudgetV1,
     permit: &mut NativeMnaDrivenScheduledPermitV1,
     plan: &'p NativeMnaDrivenScheduleV1<'a, 'j>,
@@ -1177,11 +1357,12 @@ fn initial_and_emit<'p, 'a, 'j>(
     program: &NativeMnaDriveProgramV1<'_, 'j>,
     gm: GmresPolicyV1,
     policy: NativeMnaNonlinearPolicyV1,
-    p: &mut Progress,
-    opts: NativePhysicsOptionsV1,
+    p: &mut L::Progress,
+    opts: L::Options,
+    resolved: L::Resolved,
     writer: &mut dyn Write,
     cancel: &AtomicBool,
-    fail: &mut FailureSlot,
+    fail: &mut L::Slot,
 ) -> SmallRun<NativeMnaDrivenScheduledTrajectoryV1<'p, 'a, 'j>> {
     let (cursor, initial) = match job.start_native_mna_driven_scheduled_trajectory_v1(
         permit, plan, structure, guess, program, gm, policy, cancel,
@@ -1189,8 +1370,8 @@ fn initial_and_emit<'p, 'a, 'j>(
         Ok(value) => value,
         Err(error) => return Err(fail.trajectory(*p, S::Initial, error, job)),
     };
-    p.accepted_prefix = 1;
-    emit_state(
+    L::accept(p, initial.selection.ordinal);
+    L::emit_state(
         job,
         p,
         &cursor,
@@ -1198,6 +1379,7 @@ fn initial_and_emit<'p, 'a, 'j>(
         &initial.acceptance,
         None,
         opts,
+        resolved,
         writer,
         cancel,
         fail,
@@ -1210,7 +1392,7 @@ enum PullProgress {
 }
 #[inline(never)]
 #[allow(clippy::too_many_arguments)] // Actual cursor, permit, policies and metered sink.
-fn pull_and_emit<'j>(
+fn pull_and_emit<'j, L: HostLane>(
     job: &'j JobBudgetV1,
     permit: &mut NativeMnaDrivenScheduledPermitV1,
     cursor: &mut NativeMnaDrivenScheduledTrajectoryV1<'_, '_, 'j>,
@@ -1218,11 +1400,12 @@ fn pull_and_emit<'j>(
     program: &NativeMnaDriveProgramV1<'_, 'j>,
     gm: GmresPolicyV1,
     policy: NativeMnaNonlinearPolicyV1,
-    p: &mut Progress,
-    opts: NativePhysicsOptionsV1,
+    p: &mut L::Progress,
+    opts: L::Options,
+    resolved: L::Resolved,
     writer: &mut dyn Write,
     cancel: &AtomicBool,
-    fail: &mut FailureSlot,
+    fail: &mut L::Slot,
 ) -> SmallRun<PullProgress> {
     let pull = match job.pull_native_mna_driven_scheduled_trajectory_v1(
         permit, cursor, structure, program, None, gm, policy, cancel,
@@ -1233,12 +1416,12 @@ fn pull_and_emit<'j>(
     match pull {
         NativeMnaDrivenScheduledPullV1::Finished { last_step_index: _ } => Ok(PullProgress::Done),
         NativeMnaDrivenScheduledPullV1::Advanced { selection, advance } => {
-            p.accepted_prefix = selection.ordinal + 1;
+            L::accept(p, selection.ordinal);
             let result = match &advance.receipt {
-                NativeMnaDrivenTrajectoryStepReceiptV1::BackwardEuler(receipt) => emit_state(
-                    job, p, cursor, &selection, receipt, None, opts, writer, cancel, fail,
+                NativeMnaDrivenTrajectoryStepReceiptV1::BackwardEuler(receipt) => L::emit_state(
+                    job, p, cursor, &selection, receipt, None, opts, resolved, writer, cancel, fail,
                 ),
-                NativeMnaDrivenTrajectoryStepReceiptV1::Bdf2(receipt) => emit_state(
+                NativeMnaDrivenTrajectoryStepReceiptV1::Bdf2(receipt) => L::emit_state(
                     job,
                     p,
                     cursor,
@@ -1246,6 +1429,7 @@ fn pull_and_emit<'j>(
                     &receipt.acceptance,
                     Some(receipt.older_lineage_id),
                     opts,
+                    resolved,
                     writer,
                     cancel,
                     fail,
@@ -1254,11 +1438,7 @@ fn pull_and_emit<'j>(
             // Record error snapshot before retiring the genuine obsolete owner.
             #[cfg(test)]
             if let Some(retired) = &advance.retired {
-                checkpoint(TestPoint::NativePhysicsBeforeRetiredDrop {
-                    owner: retired.values().owner_id(),
-                    accepted_prefix: p.accepted_prefix,
-                    emitted_prefix: p.emitted_prefix,
-                });
+                L::retired(retired.values().owner_id(), *p);
             }
             drop(advance);
             result?;
@@ -1266,35 +1446,6 @@ fn pull_and_emit<'j>(
         }
     }
 }
-#[inline(never)]
-fn footer(
-    job: &JobBudgetV1,
-    p: &mut Progress,
-    options: NativePhysicsOptionsV1,
-    writer: &mut dyn Write,
-    cancel: &AtomicBool,
-    fail: &mut FailureSlot,
-) -> SmallRun<NativePhysicsRunReceiptV1> {
-    begin_frame(job, *p, S::OutputEnd, cancel, fail)?;
-    let mut line = Line::new();
-    let before = job
-        .snapshot()
-        .map_err(|e| fail.ledger(*p, S::OutputEnd, job, e))?;
-    end_line(&mut line, *p, before, options)
-        .map_err(|_| fail.simple(*p, S::OutputEnd, SimpleCause::OutputFormat, Some(job)))?;
-    authorize_frame(job, p, S::OutputEnd, &line, options, cancel, fail)?;
-    let final_job = job
-        .snapshot()
-        .map_err(|e| fail.ledger(*p, S::OutputEnd, job, e))?;
-    write_frame(job, p, S::OutputEnd, &line, writer, fail)?;
-    Ok(NativePhysicsRunReceiptV1 {
-        accepted_prefix: p.accepted_prefix,
-        emitted_prefix: p.emitted_prefix,
-        response_bytes: p.response_bytes,
-        job: final_job,
-    })
-}
-
 // Genuine outer retained roles. Numeric owner buffers have separate ledger
 // capacity admission; these are only inline host handles/metadata.
 const HOST_ARGS: usize = size_of::<NativePhysicsOptionsV1>()
@@ -1630,11 +1781,30 @@ const PULL_ROLE: usize = HOST_LOWER
             + size_of::<NativeMnaDrivenScheduledPullV1>()
             + STATE_OUTPUT_ROLE,
     ]);
+const V1_HEADER_ADAPTER_ARGS: usize = size_of::<&JobBudgetV1>()
+    + size_of::<&mut Progress>()
+    + size_of::<NativeMnaSourceDescriptorV1>()
+    + size_of::<&NativeMnaStructureReceiptV1>()
+    + size_of::<NativeMnaDrivenScheduleDescriptorV1>()
+    + size_of::<NativePhysicsOptionsV1>()
+    + size_of::<()>()
+    + size_of::<GmresPolicyV1>()
+    + size_of::<NativeMnaNonlinearPolicyV1>()
+    + size_of::<&mut dyn Write>()
+    + size_of::<&AtomicBool>()
+    + size_of::<&mut FailureSlot>();
+const V1_RESOLVE_ARGS: usize = size_of::<NativePhysicsOptionsV1>()
+    + size_of::<NativeMnaSourceDescriptorV1>()
+    + size_of::<&JobBudgetV1>()
+    + size_of::<Progress>()
+    + size_of::<&mut FailureSlot>();
 const HEADER_OUTPUT_ROLE: usize = HOST_LOWER
     + HOST_SLOT
-    + size_of::<NativeMnaDrivenScheduledPermitV1>()
-    + size_of::<NativeMnaDrivenScheduleV1>()
-    + HEADER_FRAME_ROLE;
+    + RETAINED_PLAN
+    + host_max([
+        V1_HEADER_ADAPTER_ARGS + HEADER_FRAME_ROLE,
+        V1_RESOLVE_ARGS + COLD_BOUNDARY,
+    ]);
 const FOOTER_ROLE: usize = HOST_NONLOWER
     + HOST_SLOT
     + host_max([
@@ -1686,3 +1856,6 @@ pub const NATIVE_PHYSICS_TEXT_METADATA_SHELL_BYTES_V1: u64 = {
     assert!(m as u128 <= u64::MAX as u128);
     m as u64
 };
+
+pub(super) const NATIVE_PHYSICS_OBSERVATION_FAILURE_SLOT_BYTES_V2: usize =
+    size_of::<observation::ObservationFailureSlot>();
