@@ -1,5 +1,6 @@
 //! Arbitrary-iterate authored static F(x), summation-error and numeric J.
 //! Structural CSC remains authenticated and immutable; no rank/solve claim.
+use super::super::context_mna_drive::{DriveCursorLane, DriveLane, UndrivenSeal};
 use super::*;
 use crate::physics::{
     JacobianEntries, LinearStampFaultKind, NATIVE_DIODE_ROLE_BYTES, NativeDiodeLawError,
@@ -153,7 +154,8 @@ enum Coordinates<'j> {
 }
 /// Actual native result owners, independent of the input-borrow duration.
 /// Only the evaluator constructs these parts; a borrowed view is not authority.
-pub(in super::super) struct NativeMnaEvaluationParts<'j> {
+pub(in super::super) struct NativeMnaEvaluationParts<'j, D: DriveLane = UndrivenSeal> {
+    drive: D,
     f: PinnedF64V1<'j>,
     f_error: PinnedF64V1<'j>,
     j_values: PinnedF64V1<'j>,
@@ -162,19 +164,19 @@ pub(in super::super) struct NativeMnaEvaluationParts<'j> {
     receipt: NativeMnaEvaluationReceiptV1,
 }
 #[derive(Clone, Copy)]
-pub(in super::super) struct NativeMnaEvaluationView<'a, 'j> {
+pub(in super::super) struct NativeMnaEvaluationView<'a, 'j, D: DriveLane = UndrivenSeal> {
     structure: &'a NativeMnaStructureV1<'j>,
     x: &'a PinnedF64V1<'j>,
-    parts: &'a NativeMnaEvaluationParts<'j>,
+    parts: &'a NativeMnaEvaluationParts<'j, D>,
     mode: NativeMnaEvaluationModeV1<'a>,
 }
-impl<'j> NativeMnaEvaluationParts<'j> {
+impl<'j, D: DriveLane> NativeMnaEvaluationParts<'j, D> {
     pub(in super::super) fn view<'a>(
         &'a self,
         structure: &'a NativeMnaStructureV1<'j>,
         x: &'a PinnedF64V1<'j>,
         mode: NativeMnaEvaluationModeV1<'a>,
-    ) -> NativeMnaEvaluationView<'a, 'j> {
+    ) -> NativeMnaEvaluationView<'a, 'j, D> {
         NativeMnaEvaluationView {
             structure,
             x,
@@ -183,7 +185,10 @@ impl<'j> NativeMnaEvaluationParts<'j> {
         }
     }
 }
-impl<'a, 'j> NativeMnaEvaluationView<'a, 'j> {
+impl<'a, 'j, D: DriveLane> NativeMnaEvaluationView<'a, 'j, D> {
+    pub(in super::super) fn drive(self) -> D {
+        self.parts.drive
+    }
     pub(in super::super) fn row_units(self) -> RowUnits<'a> {
         let source = self.parts.receipt.descriptor.source;
         RowUnits {
@@ -522,12 +527,13 @@ pub(crate) struct MnaStorageStampObservationV1<'a> {
 type StorageObserver = Option<Box<dyn for<'a> FnMut(MnaStorageStampObservationV1<'a>)>>;
 #[cfg(test)]
 thread_local! {pub(crate) static TEST_MNA_STORAGE_STAMP_PROBE:std::cell::RefCell<StorageObserver>=const{std::cell::RefCell::new(None)};}
-fn stamp_devices(
+fn stamp_devices<D: DriveLane>(
     m: &mut Meter<'_, '_>,
     src: Geometry<'_>,
     residual: &mut [Stamp],
     jacobian: &mut [Stamp],
     cancel: &AtomicBool,
+    drive: D,
 ) -> A<()> {
     let desc = src.desc.source;
     let n = desc.unknowns as usize;
@@ -543,6 +549,7 @@ fn stamp_devices(
         fault: false,
     };
     let mut offset = 0usize;
+    let mut cursor = drive.cursor();
     for index in 0..desc.devices {
         m.pay(Some(index), tariff)?;
         let i = index as usize * 5;
@@ -553,6 +560,49 @@ fn stamp_devices(
             .checked_add(kind.parameter_arity())
             .filter(|&v| v <= src.parameters.len())
             .ok_or_else(|| m.inv(Inv::CountInvariant, Some(index)))?;
+        let effective = if D::COST != 0 {
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaDrivenBeforeCursorAction {
+                phase: NativeMnaDrivenCursorPhaseV1::Evaluation,
+                record: index,
+                cost: D::COST,
+                work: m.receipt(),
+            });
+            m.pay(Some(index), D::COST)?;
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaDrivenAfterCursorAction {
+                phase: NativeMnaDrivenCursorPhaseV1::Evaluation,
+                record: index,
+                cost: D::COST,
+                work: m.receipt(),
+            });
+            check_cancel(cancel).map_err(|e| m.ledger(Some(index), e))?;
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaDrivenBeforeCursorData {
+                phase: NativeMnaDrivenCursorPhaseV1::Evaluation,
+                record: index,
+                cost: D::COST,
+            });
+            check_cancel(cancel).map_err(|e| m.ledger(Some(index), e))?;
+            let (_selected, value) = cursor
+                .select(
+                    index,
+                    r[0],
+                    (kind != NativeMnaDeviceKind::Diode).then(|| src.parameters[offset]),
+                )
+                .map_err(|_| m.inv(Inv::CountInvariant, Some(index)))?;
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaDrivenAfterCursorData {
+                phase: NativeMnaDrivenCursorPhaseV1::Evaluation,
+                record: index,
+                tag: r[0],
+                selected_index: _selected,
+                effective_bits: value.map(f64::to_bits),
+            });
+            value
+        } else {
+            None
+        };
         if kind == NativeMnaDeviceKind::Diode {
             m.pay(Some(index), 512)?;
             check_cancel(cancel).map_err(|e| m.ledger(Some(index), e))?;
@@ -677,7 +727,7 @@ fn stamp_devices(
             from: r[1] as usize,
             to: r[2] as usize,
             sense,
-            parameter: src.parameters[offset],
+            parameter: effective.unwrap_or_else(|| src.parameters[offset]),
             initial: if kind.is_storage() {
                 Some(src.parameters[offset + 1])
             } else {
@@ -701,7 +751,7 @@ fn stamp_devices(
         }
         offset = end;
     }
-    if next != n || offset != src.parameters.len() {
+    if next != n || offset != src.parameters.len() || !cursor.finished() {
         return Err(m.inv(Inv::CountInvariant, None));
     }
     Ok(())
@@ -864,8 +914,18 @@ impl JobBudgetV1 {
         mode: NativeMnaEvaluationModeV1<'_>,
         cancel: &AtomicBool,
     ) -> Result<NativeMnaEvaluationParts<'j>, NativeMnaModeEvaluationErrorV1> {
+        self.evaluate_parts_lane(structure, x, mode, UndrivenSeal, cancel)
+    }
+    pub(in super::super) fn evaluate_parts_lane<'j, D: DriveLane>(
+        &'j self,
+        structure: &NativeMnaStructureV1<'j>,
+        x: &PinnedF64V1<'j>,
+        mode: NativeMnaEvaluationModeV1<'_>,
+        drive: D,
+        cancel: &AtomicBool,
+    ) -> Result<NativeMnaEvaluationParts<'j, D>, NativeMnaModeEvaluationErrorV1> {
         let mut coefficient_work = None;
-        let result = (|| -> A<NativeMnaEvaluationParts<'j>> {
+        let result = (|| -> A<NativeMnaEvaluationParts<'j, D>> {
             let mut m = Meter {
                 phase: P::Evaluate,
                 stage: S::Entry,
@@ -919,7 +979,26 @@ impl JobBudgetV1 {
                 })
                 .transpose()?;
             let history_owner_ids = history.map(|p| p.map(PinnedF64V1::owner_id));
+            if !drive.bind(self, structure, &mut state) {
+                return Err(m.input(
+                    Operand::Structure,
+                    Code::WrongSource,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ));
+            }
             drop(state);
+            #[cfg(test)]
+            drive.observe(
+                NativeMnaDrivenEndpointPhaseV1::EvaluationBound,
+                rec,
+                par,
+                iterate,
+                None,
+            );
             m.stage = S::Validate;
             let sr = &structure.receipt;
             let desc = sr.source;
@@ -1036,6 +1115,18 @@ impl JobBudgetV1 {
                     distinct_input_bytes += u128::from(pin.capacity_bytes());
                 }
             }
+            if D::COST != 0 {
+                distinct_input_bytes += drive.extra_bytes(&[
+                    Some(records.owner_id()),
+                    Some(ptr.owner_id()),
+                    Some(rows.owner_id()),
+                    structure.branch_kinds.as_ref().map(PinnedU64V1::owner_id),
+                    Some(parameters.owner_id()),
+                    Some(x.owner_id()),
+                    history_owner_ids[0],
+                    history_owner_ids[1],
+                ]);
+            }
             let (evaluation, discretization) = if let Some((h, prior)) = mode.steps() {
                 m.stage = S::Coefficient;
                 let bits = prior.map(f64::to_bits);
@@ -1118,7 +1209,8 @@ impl JobBudgetV1 {
             };
             m.stage = S::Initialize;
             m.work = Some(WorkPrepayV1::new(self, cancel));
-            let init_floor = u128::from(n) + u128::from(s);
+            let init_floor =
+                u128::from(n) + u128::from(s) + u128::from(D::COST) * u128::from(desc.devices);
             m.barrier(init_floor)?;
             let mut d = EvalDraft {
                 res: PhaseReservation::new(self, &EVAL_TABLE),
@@ -1163,7 +1255,7 @@ impl JobBudgetV1 {
                 &mut []
             };
             m.stage = S::Stamp;
-            stamp_devices(&mut m, src, f, j, cancel)?;
+            stamp_devices(&mut m, src, f, j, cancel, drive)?;
             let k = check_stamps(&mut m, src, f, j)?;
             let compact = k < s;
             m.stage = S::Publish;
@@ -1311,6 +1403,7 @@ impl JobBudgetV1 {
                 numeric_coordinate_owner_ids,
             };
             Ok(NativeMnaEvaluationParts {
+                drive,
                 coordinates,
                 receipt: NativeMnaEvaluationReceiptV1 {
                     descriptor,

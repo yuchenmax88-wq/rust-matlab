@@ -603,6 +603,70 @@ impl JobBudgetV1 {
         }
     }
 
+    fn authenticate_drive_origin(&self, program: &NativeMnaDriveProgramV1<'_, '_>) -> A<()> {
+        let completed = NativeMnaDriveCompletedV1::default();
+        let wrong = |code| completed.fail(S::Bind, input(O::Program, code, None, None), None);
+        if !Arc::ptr_eq(&self.ctx, &program.origin_job.ctx) {
+            return Err(wrong(Code::ForeignContext));
+        }
+        if self.key != program.origin_job.key || !std::ptr::eq(self, program.origin_job) {
+            return Err(wrong(Code::WrongJob));
+        }
+        Ok(())
+    }
+    fn authenticate_drive_program_bound(
+        &self,
+        program: &NativeMnaDriveProgramV1<'_, '_>,
+        guard: &mut LedgerState,
+    ) -> A<()> {
+        let completed = NativeMnaDriveCompletedV1::default();
+        let wrong = |code| completed.fail(S::Bind, input(O::Program, code, None, None), None);
+        let inputs = DriveInputs {
+            structure: program.structure,
+            ordinals: program.ordinals,
+            times: program.times,
+            values: program.values,
+        };
+        self.bind_drive_inputs(inputs, guard)
+            .map_err(|cause| completed.fail(S::Bind, cause, None))?;
+        let d = &program.descriptor;
+        // An authentic private descriptor must exactly describe the
+        // same live source/structure/table generation and metadata.
+        if d.source_count == 0
+            || d.knot_count == 0
+            || u128::from(d.source_count) != inputs.ordinals.as_slice().len() as u128
+            || u128::from(d.knot_count) != inputs.times.as_slice().len() as u128
+            || u128::from(d.value_count) != inputs.values.as_slice().len() as u128
+            || u128::from(d.source_count) * u128::from(d.knot_count) != u128::from(d.value_count)
+            || *d != inputs.descriptor(d.source_count, d.knot_count, d.value_count)
+        {
+            return Err(wrong(Code::WrongSource));
+        }
+        Ok(())
+    }
+
+    pub(super) fn authenticate_driven_program(
+        &self,
+        structure: &NativeMnaStructureV1<'_>,
+        program: &NativeMnaDriveProgramV1<'_, '_>,
+        guard: &mut LedgerState,
+    ) -> A<()> {
+        self.authenticate_drive_origin(program)?;
+        let d = program.descriptor;
+        let sr = structure.receipt_ref();
+        if d.source != sr.source
+            || d.structure_owner_ids != sr.owner_ids
+            || d.branch_kind_owner_id != sr.branch_kind_owner_id
+        {
+            return Err(NativeMnaDriveCompletedV1::default().fail(
+                S::Bind,
+                input(O::Program, Code::WrongSource, None, None),
+                None,
+            ));
+        }
+        self.authenticate_drive_program_bound(program, guard)
+    }
+
     fn drive_sample_lookup<'j, 'c>(
         &'j self,
         permit: Option<&NativeMnaDrivePwlPermitV1>,
@@ -617,34 +681,15 @@ impl JobBudgetV1 {
         if permit.is_some_and(|p| !Arc::ptr_eq(&self.ctx, &p.context)) {
             return Err(NativeMnaDrivePwlErrorV1::WrongPermitContext);
         }
-        let wrong = |code| completed.fail(S::Bind, input(O::Program, code, None, None), None);
-        if !Arc::ptr_eq(&self.ctx, &program.origin_job.ctx) {
-            return Err(wrong(Code::ForeignContext).into());
-        }
-        if self.key != program.origin_job.key || !std::ptr::eq(self, program.origin_job) {
-            return Err(wrong(Code::WrongJob).into());
-        }
+        self.authenticate_drive_origin(program)?;
+        self.authenticate_drive_program_bound(program, &mut guard)?;
         let inputs = DriveInputs {
             structure: program.structure,
             ordinals: program.ordinals,
             times: program.times,
             values: program.values,
         };
-        self.bind_drive_inputs(inputs, &mut guard)
-            .map_err(|cause| completed.fail(S::Bind, cause, None))?;
         let d = &program.descriptor;
-        // An authentic private descriptor must exactly describe the
-        // same live source/structure/table generation and metadata.
-        if d.source_count == 0
-            || d.knot_count == 0
-            || u128::from(d.source_count) != inputs.ordinals.as_slice().len() as u128
-            || u128::from(d.knot_count) != inputs.times.as_slice().len() as u128
-            || u128::from(d.value_count) != inputs.values.as_slice().len() as u128
-            || u128::from(d.source_count) * u128::from(d.knot_count) != u128::from(d.value_count)
-            || *d != inputs.descriptor(d.source_count, d.knot_count, d.value_count)
-        {
-            return Err(wrong(Code::WrongSource).into());
-        }
         drop(guard);
         after_bind(inputs);
         let mut time = DriveMeter::new(self, cancel, S::TimeValidation, completed, 64);
@@ -873,7 +918,7 @@ const _: () = {
 
 // Dedicated stateless PWL scope, privately tied to one genuine context.
 pub struct NativeMnaDrivePwlPermitV1 {
-    context: Arc<ContextInner>,
+    pub(super) context: Arc<ContextInner>,
 }
 impl std::fmt::Debug for NativeMnaDrivePwlPermitV1 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1625,3 +1670,311 @@ pub const NATIVE_MNA_DRIVE_PWL_METADATA_SHELL_BYTES_V1: u64 = {
     assert!(max as u128 <= u64::MAX as u128);
     max as u64
 };
+
+// One sealed lane accompanies each actual evaluation result. The old
+// specialization is a zero-sized marker; neither lane exposes a constructor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) struct UndrivenSeal;
+pub(super) struct DriveEndpoint<'s, 'p, 'a, 'j> {
+    sample: &'s NativeMnaDrivePwlSampleV1<'p, 'a, 'j>,
+    descriptor: NativeMnaDrivePwlDescriptorV1,
+}
+impl<'s, 'p, 'a, 'j> DriveEndpoint<'s, 'p, 'a, 'j> {
+    pub(super) fn new(sample: &'s NativeMnaDrivePwlSampleV1<'p, 'a, 'j>) -> Self {
+        Self {
+            sample,
+            descriptor: sample.descriptor(),
+        }
+    }
+    fn program(&self) -> &NativeMnaDriveProgramV1<'a, 'j> {
+        match self.sample {
+            NativeMnaDrivePwlSampleV1::Exact(s) => s.program,
+            NativeMnaDrivePwlSampleV1::Interpolated(s) => s.program,
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub(super) struct DrivenSeal<'e, 's, 'p, 'a, 'j>(pub(super) &'e DriveEndpoint<'s, 'p, 'a, 'j>);
+impl PartialEq for DrivenSeal<'_, '_, '_, '_, '_> {
+    fn eq(&self, rhs: &Self) -> bool {
+        std::ptr::eq(self.0, rhs.0) && self.0.descriptor == rhs.0.descriptor
+    }
+}
+impl Eq for DrivenSeal<'_, '_, '_, '_, '_> {}
+// Only the test observer names the existing six independently borrowed
+// numerical views; the production representation and all callbacks are unchanged.
+#[cfg(test)]
+type DrivenEndpointNumericObservation<'d, 'f, 'e, 'v, 'p, 'r> = (
+    &'d NativeMnaEvaluationDescriptorV1,
+    &'f [f64],
+    &'e [f64],
+    &'v [f64],
+    &'p [u64],
+    &'r [u64],
+);
+pub(in super::super) trait DriveLane: Copy + Eq {
+    type Cursor: DriveCursorLane;
+    const COST: u64;
+    fn cursor(self) -> Self::Cursor;
+    fn bind(
+        self,
+        job: &JobBudgetV1,
+        structure: &NativeMnaStructureV1<'_>,
+        guard: &mut LedgerState,
+    ) -> bool;
+    fn local(self, job: &JobBudgetV1, structure: &NativeMnaStructureV1<'_>) -> bool;
+    fn extra_bytes(self, existing: &[Option<ResourceOwnerIdV1>]) -> u128;
+    #[cfg(test)]
+    fn observe(
+        self,
+        phase: NativeMnaDrivenEndpointPhaseV1,
+        records: &[u64],
+        parameters: &[f64],
+        iterate: &[f64],
+        output: Option<DrivenEndpointNumericObservation<'_, '_, '_, '_, '_, '_>>,
+    );
+}
+impl DriveLane for UndrivenSeal {
+    type Cursor = UndrivenCursor;
+    const COST: u64 = 0;
+    fn cursor(self) -> Self::Cursor {
+        UndrivenCursor
+    }
+    fn bind(self, _: &JobBudgetV1, _: &NativeMnaStructureV1<'_>, _: &mut LedgerState) -> bool {
+        true
+    }
+    fn local(self, _: &JobBudgetV1, _: &NativeMnaStructureV1<'_>) -> bool {
+        true
+    }
+    fn extra_bytes(self, _: &[Option<ResourceOwnerIdV1>]) -> u128 {
+        0
+    }
+    #[cfg(test)]
+    fn observe(
+        self,
+        _: NativeMnaDrivenEndpointPhaseV1,
+        _: &[u64],
+        _: &[f64],
+        _: &[f64],
+        _: Option<DrivenEndpointNumericObservation<'_, '_, '_, '_, '_, '_>>,
+    ) {
+    }
+}
+impl<'e, 's, 'p, 'a, 'j> DriveLane for DrivenSeal<'e, 's, 'p, 'a, 'j> {
+    type Cursor = DrivenCursor<'e>;
+    const COST: u64 = 8;
+    fn cursor(self) -> Self::Cursor {
+        DrivenCursor {
+            ordinals: self.0.sample.record_ordinals(),
+            row: self.0.sample.values(),
+            next: 0,
+        }
+    }
+    fn bind(
+        self,
+        job: &JobBudgetV1,
+        structure: &NativeMnaStructureV1<'_>,
+        guard: &mut LedgerState,
+    ) -> bool {
+        if job
+            .authenticate_driven_program(structure, self.0.program(), guard)
+            .is_err()
+            || !self.local(job, structure)
+        {
+            return false;
+        }
+        match self.0.sample {
+            NativeMnaDrivePwlSampleV1::Exact(s) => {
+                let d = s.descriptor;
+                d.program == self.0.program().descriptor
+                    && d.row_len == d.program.source_count
+                    && d.row_start
+                        .checked_add(d.row_len)
+                        .and_then(|end| s.program.values().get(d.row_start as usize..end as usize))
+                        .is_some_and(|row| std::ptr::eq(row, s.row))
+            }
+            NativeMnaDrivePwlSampleV1::Interpolated(s) => {
+                let d = s.descriptor;
+                d.program == self.0.program().descriptor
+                    && d.output_owner_id == s.row.owner_id()
+                    && d.actual_capacity_bytes == s.row.capacity_bytes()
+                    && d.value_count == s.row.as_slice().len() as u64
+                    && job
+                        .bind_source(guard, s.row.job, s.row.key, &s.row.owner.inner)
+                        .is_ok()
+            }
+        }
+    }
+    fn local(self, job: &JobBudgetV1, structure: &NativeMnaStructureV1<'_>) -> bool {
+        let p = self.0.program();
+        let sr = structure.receipt_ref();
+        std::ptr::eq(job, p.origin_job)
+            && Arc::ptr_eq(&job.ctx, &p.origin_job.ctx)
+            && p.descriptor.source == sr.source
+            && p.descriptor.structure_owner_ids == sr.owner_ids
+            && p.descriptor.branch_kind_owner_id == sr.branch_kind_owner_id
+            && self.0.descriptor == self.0.sample.descriptor()
+    }
+    fn extra_bytes(self, existing: &[Option<ResourceOwnerIdV1>]) -> u128 {
+        let p = self.0.program();
+        let mut entries = [
+            Some((p.ordinals.owner_id(), p.ordinals.capacity_bytes())),
+            Some((p.times.owner_id(), p.times.capacity_bytes())),
+            Some((p.values.owner_id(), p.values.capacity_bytes())),
+            None,
+        ];
+        if let NativeMnaDrivePwlSampleV1::Interpolated(s) = self.0.sample {
+            entries[3] = Some((s.row.owner_id(), s.row.capacity_bytes()));
+        }
+        entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| {
+                let (id, bytes) = (*e)?;
+                (!existing.contains(&Some(id)) && !entries[..i].iter().flatten().any(|x| x.0 == id))
+                    .then_some(u128::from(bytes))
+            })
+            .sum()
+    }
+    #[cfg(test)]
+    fn observe(
+        self,
+        phase: NativeMnaDrivenEndpointPhaseV1,
+        records: &[u64],
+        parameters: &[f64],
+        iterate: &[f64],
+        output: Option<DrivenEndpointNumericObservation<'_, '_, '_, '_, '_, '_>>,
+    ) {
+        TEST_MNA_DRIVEN_ENDPOINT_PROBE.with(|p| {
+            if let Some(f) = p.borrow_mut().as_mut() {
+                f(MnaDrivenEndpointObservationV1 {
+                    phase,
+                    sample: &self.0.descriptor,
+                    ordinals: self.0.sample.record_ordinals(),
+                    row: self.0.sample.values(),
+                    records,
+                    parameters,
+                    iterate,
+                    descriptor: output.map(|v| v.0),
+                    f: output.map(|v| v.1),
+                    ferr: output.map(|v| v.2),
+                    j: output.map(|v| v.3),
+                    ptr: output.map(|v| v.4),
+                    rows: output.map(|v| v.5),
+                });
+            }
+        });
+    }
+}
+pub(in super::super) trait DriveCursorLane {
+    fn select(
+        &mut self,
+        record: u64,
+        tag: u64,
+        base: Option<f64>,
+    ) -> Result<(Option<u64>, Option<f64>), ()>;
+    fn finished(&self) -> bool;
+}
+pub(in super::super) struct UndrivenCursor;
+impl DriveCursorLane for UndrivenCursor {
+    fn select(
+        &mut self,
+        _: u64,
+        _: u64,
+        base: Option<f64>,
+    ) -> Result<(Option<u64>, Option<f64>), ()> {
+        Ok((None, base))
+    }
+    fn finished(&self) -> bool {
+        true
+    }
+}
+pub(super) struct DrivenCursor<'a> {
+    ordinals: &'a [u64],
+    row: &'a [f64],
+    next: usize,
+}
+impl DriveCursorLane for DrivenCursor<'_> {
+    fn select(
+        &mut self,
+        record: u64,
+        tag: u64,
+        base: Option<f64>,
+    ) -> Result<(Option<u64>, Option<f64>), ()> {
+        if let Some(&next) = self.ordinals.get(self.next) {
+            if next < record {
+                return Err(());
+            }
+            if next == record {
+                if !matches!(tag, 1 | 2) {
+                    return Err(());
+                }
+                let i = self.next;
+                let value = *self.row.get(i).ok_or(())?;
+                self.next += 1;
+                return Ok((Some(i as u64), Some(value)));
+            }
+        }
+        Ok((None, base))
+    }
+    fn finished(&self) -> bool {
+        self.next == self.ordinals.len() && self.next == self.row.len()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaDrivenCursorPhaseV1 {
+    Evaluation,
+    Physical,
+}
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaDrivenEndpointPhaseV1 {
+    EvaluationBound,
+    ConvergedTerminal,
+    PhysicalBound,
+}
+#[cfg(test)]
+pub(crate) struct MnaDrivenEndpointObservationV1<'a> {
+    pub phase: NativeMnaDrivenEndpointPhaseV1,
+    pub sample: &'a NativeMnaDrivePwlDescriptorV1,
+    pub ordinals: &'a [u64],
+    pub row: &'a [f64],
+    pub records: &'a [u64],
+    pub parameters: &'a [f64],
+    pub iterate: &'a [f64],
+    pub descriptor: Option<&'a NativeMnaEvaluationDescriptorV1>,
+    pub f: Option<&'a [f64]>,
+    pub ferr: Option<&'a [f64]>,
+    pub j: Option<&'a [f64]>,
+    pub ptr: Option<&'a [u64]>,
+    pub rows: Option<&'a [u64]>,
+}
+#[cfg(test)]
+type DrivenEndpointProbe = Box<dyn for<'a> FnMut(MnaDrivenEndpointObservationV1<'a>)>;
+#[cfg(test)]
+thread_local! {pub(crate) static TEST_MNA_DRIVEN_ENDPOINT_PROBE:std::cell::RefCell<Option<DrivenEndpointProbe>>=const{std::cell::RefCell::new(None)};}
+
+// Authentication reuses the real bind carrier descriptor (including its
+// distinct-byte roster), not a new table or allocation.
+pub(super) const DRIVEN_AUTH_ROLE: usize = role_max(
+    // Actual shared program carrier bind, identity and sequential base-source checks.
+    size_of::<DriveInputs>()
+        + size_of::<NativeMnaDriveProgramDescriptorV1>()
+        + size_of::<NativeMnaDriveCompletedV1>()
+        + size_of::<[Option<(ResourceOwnerIdV1, u64)>; 8]>()
+        + size_of::<SourceBindingError>()
+        + size_of::<[usize; 4]>(),
+    // After carrier authentication, only one actual exact/interpolated
+    // descriptor copy or the PWL variant comparison and pin/range refs.
+    role_max(
+        size_of::<NativeMnaDrivePwlDescriptorV1>(),
+        role_max(
+            size_of::<NativeMnaDriveSampleDescriptorV1>(),
+            size_of::<NativeMnaDriveInterpolatedDescriptorV1>(),
+        ),
+    ) + size_of::<&NativeMnaDriveProgramV1>()
+        + size_of::<&NativeMnaStructureReceiptV1>()
+        + size_of::<Option<&[f64]>>()
+        + size_of::<Option<std::ops::Range<usize>>>()
+        + size_of::<SourceBindingError>(),
+);

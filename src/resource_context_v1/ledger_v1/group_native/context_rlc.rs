@@ -3,6 +3,7 @@
 #![allow(clippy::large_enum_variant)]
 #![allow(clippy::needless_range_loop)]
 use super::super::work_prepay::{WorkPrepayReceiptV1, WorkPrepayV1};
+use super::context_mna_drive::{DriveCursorLane, DriveLane};
 use super::*;
 
 macro_rules! enumeration {
@@ -3552,9 +3553,9 @@ impl JobBudgetV1 {
     ) -> PA<NativeMnaPhysicalAuditReceiptV1> {
         self.audit_mna_physical_view(evaluation.view(), cancel)
     }
-    pub(super) fn audit_mna_physical_view(
+    pub(super) fn audit_mna_physical_view<D: DriveLane>(
         &self,
-        evaluation: super::context_mna_structure::NativeMnaEvaluationView<'_, '_>,
+        evaluation: super::context_mna_structure::NativeMnaEvaluationView<'_, '_, D>,
         cancel: &AtomicBool,
     ) -> PA<NativeMnaPhysicalAuditReceiptV1> {
         use NativeMnaEvaluationMethodV1 as Mode;
@@ -3576,6 +3577,21 @@ impl JobBudgetV1 {
         let parameters = structure.source_parameters().as_slice();
         let kinds = structure.branch_kinds().map(|p| p.as_slice());
         let x = evaluation.iterate().as_slice();
+        #[cfg(test)]
+        evaluation.drive().observe(
+            NativeMnaDrivenEndpointPhaseV1::PhysicalBound,
+            records,
+            parameters,
+            x,
+            Some((
+                evaluation.descriptor_ref(),
+                evaluation.residual().as_slice(),
+                evaluation.residual_sum_error().as_slice(),
+                evaluation.jacobian_values().as_slice(),
+                evaluation.col_ptr().as_slice(),
+                evaluation.row_idx().as_slice(),
+            )),
+        );
         let pins = evaluation.mode().history();
         let [previous, older] = pins.map(|p| p.map(|x| x.as_slice()));
         #[cfg(test)]
@@ -3697,7 +3713,7 @@ impl JobBudgetV1 {
             kcl: None,
             scale: None,
         };
-        let floor = 3 * p as u128 + u128::from(tariff) * u128::from(devices) + 1;
+        let floor = 3 * p as u128 + u128::from(tariff + D::COST) * u128::from(devices) + 1;
         draft
             .res
             .admit_stage::<2, 0>(
@@ -3758,6 +3774,7 @@ impl JobBudgetV1 {
         m.stage = PS::Device;
         offset = 0;
         let mut next = p;
+        let mut cursor = evaluation.drive().cursor();
         for k in 0..devices {
             m.pay(Some(k), None, tariff)?;
             let idx = Some(k);
@@ -3769,7 +3786,45 @@ impl JobBudgetV1 {
             }
             let r = &records[5 * k as usize..5 * k as usize + 5];
             let (kind, f, t) = (r[0], r[1] as usize, r[2] as usize);
-            let parameter = parameters[offset];
+            let parameter = if D::COST != 0 {
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaDrivenBeforeCursorAction {
+                    phase: NativeMnaDrivenCursorPhaseV1::Physical,
+                    record: k,
+                    cost: D::COST,
+                    work: m.work.receipt(),
+                });
+                m.pay(Some(k), None, D::COST)?;
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaDrivenAfterCursorAction {
+                    phase: NativeMnaDrivenCursorPhaseV1::Physical,
+                    record: k,
+                    cost: D::COST,
+                    work: m.work.receipt(),
+                });
+                check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaDrivenBeforeCursorData {
+                    phase: NativeMnaDrivenCursorPhaseV1::Physical,
+                    record: k,
+                    cost: D::COST,
+                });
+                check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
+                let (_selected, value) = cursor
+                    .select(k, kind, Some(parameters[offset]))
+                    .map_err(|_| m.fail(idx, PC::Invariant))?;
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaDrivenAfterCursorData {
+                    phase: NativeMnaDrivenCursorPhaseV1::Physical,
+                    record: k,
+                    tag: kind,
+                    selected_index: _selected,
+                    effective_bits: value.map(f64::to_bits),
+                });
+                value.ok_or_else(|| m.fail(idx, PC::Invariant))?
+            } else {
+                parameters[offset]
+            };
             let initial = if matches!(kind, 4 | 5) {
                 parameters[offset + 1]
             } else {
@@ -3821,6 +3876,9 @@ impl JobBudgetV1 {
                 &mut g,
                 &mut max_storage,
             )?;
+        }
+        if !cursor.finished() {
+            return Err(m.fail(None, PC::Invariant));
         }
         m.stage = PS::Kcl;
         let mut max_kcl = 0_f64;

@@ -76,7 +76,7 @@ and adds the two public sampling tests. Strict formatting, three strict
 Clippy configurations, 49/49 independent acceptance, optimized CLI, and
 offline WASM/Node passed (17 FFT vectors, 8,074 bitwise components, zero
 network). The HTML and WASM are byte-identical to the preceding build.
-Remote CI for this exact new commit is pending.
+Exact N2b [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52794466554) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52794466475) passed.
 
 ## 中文说明
 
@@ -100,4 +100,4 @@ push一次，成功仅有一个独立数值所有者/pin。出错或取消时
 此次只完成采样提供器，不称已接入时变物理求解、连续能量积分、
 自适应步长或事件处理。
 
-Linux全量默认1190项、扩展1228项通过，0失败、32明确忽略（新增10万路单独实跑）；扩展测试保留此前1258个测试名称且新增2个公开采样测试。严格格式、三配置Clippy、49/49独立验收、优化CLI、离线WASM/Node（FFT17、8074位级分量、零网络）全部通过。HTML/WASM与前版一致，当前提交远端CI待验。
+Linux全量默认1190项、扩展1228项通过，0失败、32明确忽略（新增10万路单独实跑）；扩展测试保留此前1258个测试名称且新增2个公开采样测试。严格格式、三配置Clippy、49/49独立验收、优化CLI、离线WASM/Node（FFT17、8074位级分量、零网络）全部通过。HTML/WASM与前版一致，N2b [标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52794466554)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52794466475)通过。

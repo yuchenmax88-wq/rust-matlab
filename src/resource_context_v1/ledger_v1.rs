@@ -2908,6 +2908,40 @@ enum TestPoint {
         work: WorkPrepayReceiptV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivenAcceptanceAfterBind {
+        program_owner_ids: [ResourceOwnerIdV1; 3],
+        structure_owner_ids: [ResourceOwnerIdV1; 2],
+        branch_kind_owner_id: Option<ResourceOwnerIdV1>,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivenBeforeCursorAction {
+        phase: group_native::NativeMnaDrivenCursorPhaseV1,
+        record: u64,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivenAfterCursorAction {
+        phase: group_native::NativeMnaDrivenCursorPhaseV1,
+        record: u64,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivenBeforeCursorData {
+        phase: group_native::NativeMnaDrivenCursorPhaseV1,
+        record: u64,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivenAfterCursorData {
+        phase: group_native::NativeMnaDrivenCursorPhaseV1,
+        record: u64,
+        tag: u64,
+        selected_index: Option<u64>,
+        effective_bits: Option<u64>,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaInitialAcceptanceAfterBind {
         guess_owner_id: ResourceOwnerIdV1,
         structure_owner_ids: [ResourceOwnerIdV1; 2],
@@ -5167,6 +5201,11 @@ pub(crate) use group_native::{MnaDriveSampleObservationV1, TEST_MNA_DRIVE_SAMPLE
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[allow(unused_imports)]
 pub(crate) use group_native::{
+    MnaDrivenEndpointObservationV1, NativeMnaDrivenEndpointPhaseV1, TEST_MNA_DRIVEN_ENDPOINT_PROBE,
+};
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[allow(unused_imports)]
+pub(crate) use group_native::{
     MnaInitialAcceptanceTerminalObservationV1, TEST_MNA_INITIAL_ACCEPTANCE_TERMINAL_PROBE,
 };
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
@@ -5189,6 +5228,14 @@ pub use group_native::{
     NativeMnaDrivePwlPermitV1, NativeMnaDrivePwlReceiptV1, NativeMnaDrivePwlSampleV1,
     NativeMnaDrivePwlStageV1, create_native_mna_drive_pwl_context_v1,
     quote_native_mna_drive_pwl_context_v1,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NATIVE_MNA_DRIVEN_METADATA_ROLES_V1, NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1,
+    NativeMnaDrivenAcceptanceErrorV1, NativeMnaDrivenAcceptanceReceiptV1,
+    NativeMnaDrivenAcceptanceStageV1, NativeMnaDrivenAcceptedStateDescriptorV1,
+    NativeMnaDrivenAcceptedStateV1, NativeMnaDrivenCursorPhaseV1, NativeMnaDrivenPermitV1,
+    create_native_mna_driven_context_v1, quote_native_mna_driven_context_v1,
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{

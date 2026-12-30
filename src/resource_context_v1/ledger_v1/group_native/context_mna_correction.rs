@@ -7,6 +7,7 @@ use super::context_gmres::{
     GmresCheckedFailure, GmresTrialFailure, exact_product_equal, finite_sum_with_roundoff,
     policy as gmres_policy,
 };
+use super::context_mna_drive::{DriveEndpoint, DriveLane, DrivenSeal, UndrivenSeal};
 use super::context_mna_solve::accumulate_row_max;
 use super::context_mna_structure::{NativeMnaEvaluationParts, NativeMnaEvaluationView, RowUnits};
 use super::*;
@@ -971,9 +972,9 @@ fn audit(
         work,
     })
 }
-fn verify(
+fn verify<D: DriveLane>(
     job: &JobBudgetV1,
-    evaluation: NativeMnaEvaluationView<'_, '_>,
+    evaluation: NativeMnaEvaluationView<'_, '_, D>,
     tolerance: NativeMnaCorrectionToleranceV1,
     cancel: &AtomicBool,
     completed: NativeMnaCorrectionPaidV1,
@@ -1171,10 +1172,10 @@ impl MeritAccumulator {
         }
     }
 }
-fn verify_merit(
+fn verify_merit<D: DriveLane>(
     job: &JobBudgetV1,
-    old: NativeMnaEvaluationView<'_, '_>,
-    new: NativeMnaEvaluationView<'_, '_>,
+    old: NativeMnaEvaluationView<'_, '_, D>,
+    new: NativeMnaEvaluationView<'_, '_, D>,
     scales: NativeMnaMeritScaleV1,
     cancel: &AtomicBool,
     completed: NativeMnaCorrectionPaidV1,
@@ -1288,16 +1289,18 @@ fn verify_merit(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct EquationKey {
+struct EquationKey<D: DriveLane = UndrivenSeal> {
+    drive: D,
     method: NativeMnaEvaluationMethodV1,
     history_owner_ids: [Option<ResourceOwnerIdV1>; 2],
     h_bits: Option<u64>,
     previous_h_bits: Option<u64>,
     branch_kind_owner_id: Option<ResourceOwnerIdV1>,
 }
-impl EquationKey {
-    fn from_desc(d: &NativeMnaEvaluationDescriptorV1) -> Self {
+impl<D: DriveLane> EquationKey<D> {
+    fn from_desc(d: &NativeMnaEvaluationDescriptorV1, drive: D) -> Self {
         Self {
+            drive,
             method: d.mode,
             history_owner_ids: d.history_owner_ids,
             h_bits: d.discretization.as_ref().map(|c| c.h_bits),
@@ -1316,8 +1319,8 @@ fn sealed_coefficient(work: &Option<WorkPrepayReceiptV1>, w: u128) -> bool {
             && r.barriers == 2
     })
 }
-fn mode_matches(
-    evaluation: NativeMnaEvaluationView<'_, '_>,
+fn mode_matches<D: DriveLane>(
+    evaluation: NativeMnaEvaluationView<'_, '_, D>,
     desc: &NativeMnaEvaluationDescriptorV1,
 ) -> bool {
     let mode = evaluation.mode();
@@ -1361,8 +1364,8 @@ fn mode_matches(
         _ => false,
     }
 }
-fn view_matches(
-    evaluation: NativeMnaEvaluationView<'_, '_>,
+fn view_matches<D: DriveLane>(
+    evaluation: NativeMnaEvaluationView<'_, '_, D>,
     input_desc: &NativeMnaEvaluationDescriptorV1,
 ) -> bool {
     let structure = evaluation.structure();
@@ -1423,7 +1426,10 @@ fn view_matches(
             .flatten()
             .any(|p| p.len() != n))
 }
-fn view_local(job: &JobBudgetV1, evaluation: NativeMnaEvaluationView<'_, '_>) -> bool {
+fn view_local<D: DriveLane>(
+    job: &JobBudgetV1,
+    evaluation: NativeMnaEvaluationView<'_, '_, D>,
+) -> bool {
     macro_rules! local {
         ($pin:expr) => {{
             let pin = $pin;
@@ -1432,7 +1438,8 @@ fn view_local(job: &JobBudgetV1, evaluation: NativeMnaEvaluationView<'_, '_>) ->
                 && Arc::ptr_eq(&job.ctx, &pin.owner.inner.ctx)
         }};
     }
-    local!(evaluation.iterate())
+    evaluation.drive().local(job, evaluation.structure())
+        && local!(evaluation.iterate())
         && local!(evaluation.residual())
         && local!(evaluation.residual_sum_error())
         && local!(evaluation.jacobian_values())
@@ -1453,10 +1460,10 @@ fn view_local(job: &JobBudgetV1, evaluation: NativeMnaEvaluationView<'_, '_>) ->
         && local!(evaluation.col_ptr())
         && local!(evaluation.row_idx())
 }
-fn same_equation(
+fn same_equation<D: DriveLane>(
     job: &JobBudgetV1,
-    old: NativeMnaEvaluationView<'_, '_>,
-    new: NativeMnaEvaluationView<'_, '_>,
+    old: NativeMnaEvaluationView<'_, '_, D>,
+    new: NativeMnaEvaluationView<'_, '_, D>,
 ) -> bool {
     let a = old.descriptor_ref();
     let b = new.descriptor_ref();
@@ -1465,13 +1472,13 @@ fn same_equation(
         && view_local(job, new)
         && view_matches(old, a)
         && view_matches(new, b)
-        && EquationKey::from_desc(a) == EquationKey::from_desc(b)
+        && EquationKey::from_desc(a, old.drive()) == EquationKey::from_desc(b, new.drive())
 }
-struct SolvedReceiptPrefix<'j> {
+struct SolvedReceiptPrefix<'j, D: DriveLane = UndrivenSeal> {
     origin_job: &'j JobBudgetV1,
     origin_x_owner_id: ResourceOwnerIdV1,
     origin_f_owner_id: ResourceOwnerIdV1,
-    equation: EquationKey,
+    equation: EquationKey<D>,
     receipts: CompletedSolveReceipts,
 }
 struct CompletedSolveReceipts {
@@ -1484,7 +1491,7 @@ struct CompletedSolveReceipts {
     defect_refinement: Option<GmresExactDefectReceiptV1>,
     original_audit: NativeMnaCorrectionAuditReceiptV1,
 }
-impl std::ops::Deref for SolvedReceiptPrefix<'_> {
+impl<D: DriveLane> std::ops::Deref for SolvedReceiptPrefix<'_, D> {
     type Target = CompletedSolveReceipts;
     fn deref(&self) -> &Self::Target {
         &self.receipts
@@ -1573,9 +1580,9 @@ impl JobBudgetV1 {
             .map_err(|e| (Op::Iterate, e))?;
         Ok(())
     }
-    pub(super) fn authenticate_mna_evaluation(
+    pub(super) fn authenticate_mna_evaluation<D: DriveLane>(
         &self,
-        evaluation: NativeMnaEvaluationView<'_, '_>,
+        evaluation: NativeMnaEvaluationView<'_, '_, D>,
         mut state: MutexGuard<'_, LedgerState>,
     ) -> A<NativeMnaEvaluationDescriptorV1> {
         let completed = NativeMnaCorrectionPaidV1::default();
@@ -1609,6 +1616,12 @@ impl JobBudgetV1 {
             }
         }
 
+        if !evaluation.drive().bind(self, structure, &mut state) {
+            return Err(wrap!(
+                St::Bind,
+                input(Op::Evaluation, Code::WrongSource, None, None, None)
+            ));
+        }
         authenticate!(evaluation.residual(), Op::Residual);
         authenticate!(evaluation.residual_sum_error(), Op::ResidualSumError);
         authenticate!(evaluation.jacobian_values(), Op::JacobianValue);
@@ -1628,13 +1641,13 @@ impl JobBudgetV1 {
         }
         Ok(*input_desc)
     }
-    fn correct_mna_solve_prefix<'j>(
+    fn correct_mna_solve_prefix<'j, D: DriveLane>(
         &'j self,
-        evaluation: NativeMnaEvaluationView<'_, 'j>,
+        evaluation: NativeMnaEvaluationView<'_, 'j, D>,
         policy: GmresPolicyV1,
         trial_policy: &NativeMnaCorrectionPolicyV1,
         cancel: &AtomicBool,
-    ) -> A<(PinnedF64V1<'j>, SolvedReceiptPrefix<'j>)> {
+    ) -> A<(PinnedF64V1<'j>, SolvedReceiptPrefix<'j, D>)> {
         let entry = |error| NativeMnaCorrectionErrorV1 {
             stage: St::Entry,
             completed: NativeMnaCorrectionPaidV1::default(),
@@ -1654,7 +1667,7 @@ impl JobBudgetV1 {
                 d.source.unknowns,
                 d.x_owner_id,
                 d.output_owner_ids[0],
-                EquationKey::from_desc(&d),
+                EquationKey::from_desc(&d, evaluation.drive()),
             )
         };
         let mut completed = NativeMnaCorrectionPaidV1::default();
@@ -1855,12 +1868,12 @@ impl JobBudgetV1 {
             },
         ))
     }
-    fn apply_direction<'j>(
+    fn apply_direction<'j, D: DriveLane>(
         &'j self,
-        evaluation: NativeMnaEvaluationView<'_, 'j>,
+        evaluation: NativeMnaEvaluationView<'_, 'j, D>,
         delta: DirectionLease<'_, 'j>,
         damping: f64,
-        prefix: &SolvedReceiptPrefix<'j>,
+        prefix: &SolvedReceiptPrefix<'j, D>,
         cancel: &AtomicBool,
     ) -> A<(
         PinnedF64V1<'j>,
@@ -1887,7 +1900,7 @@ impl JobBudgetV1 {
                 || !local!(delta.pin())
                 || !view_local(self, evaluation)
                 || !view_matches(evaluation, desc)
-                || EquationKey::from_desc(desc) != prefix.equation
+                || EquationKey::from_desc(desc, evaluation.drive()) != prefix.equation
                 || delta.pin().owner_id() != prefix.solver.owner
                 || evaluation.iterate().owner_id() != prefix.origin_x_owner_id
                 || evaluation.residual().owner_id() != prefix.origin_f_owner_id
@@ -2973,9 +2986,9 @@ fn nonlinear_policy(
     p.work.validate = total;
     Ok(())
 }
-fn nonlinear_initial(
+fn nonlinear_initial<D: DriveLane>(
     job: &JobBudgetV1,
-    view: NativeMnaEvaluationView<'_, '_>,
+    view: NativeMnaEvaluationView<'_, '_, D>,
     tolerance: NativeMnaCorrectionToleranceV1,
     cancel: &AtomicBool,
     p: &mut NonlinearProgress,
@@ -3126,8 +3139,8 @@ fn nonlinear_trial_schedule(
     p.counts.trials_issued = next;
     Ok((index, lambda, backtracks))
 }
-fn nonlinear_direction_completed(
-    prefix: &SolvedReceiptPrefix<'_>,
+fn nonlinear_direction_completed<D: DriveLane>(
+    prefix: &SolvedReceiptPrefix<'_, D>,
     p: &mut NonlinearProgress,
 ) -> NA<()> {
     let stage = NSt::Direction;
@@ -3177,10 +3190,10 @@ fn nonlinear_application_completed(
     };
     Ok(())
 }
-fn nonlinear_decision(
+fn nonlinear_decision<D: DriveLane>(
     job: &JobBudgetV1,
-    old: NativeMnaEvaluationView<'_, '_>,
-    new: NativeMnaEvaluationView<'_, '_>,
+    old: NativeMnaEvaluationView<'_, '_, D>,
+    new: NativeMnaEvaluationView<'_, '_, D>,
     policy: NativeMnaNonlinearPolicyV1,
     cancel: &AtomicBool,
     p: &mut NonlinearProgress,
@@ -3299,29 +3312,29 @@ fn nonlinear_decision(
     p.last_completed_decision = Some(receipt);
     Ok(receipt)
 }
-struct OwnedCurrent<'j> {
-    parts: NativeMnaEvaluationParts<'j>,
+struct OwnedCurrent<'j, D: DriveLane = UndrivenSeal> {
+    parts: NativeMnaEvaluationParts<'j, D>,
     x: PinnedF64V1<'j>,
 }
 #[allow(clippy::large_enum_variant)] // Inline genuine owned state, no invisible heap.
-enum Current<'a, 'j> {
-    Initial(NativeMnaEvaluationView<'a, 'j>),
-    Owned(OwnedCurrent<'j>),
+enum Current<'a, 'j, D: DriveLane = UndrivenSeal> {
+    Initial(NativeMnaEvaluationView<'a, 'j, D>),
+    Owned(OwnedCurrent<'j, D>),
 }
-impl<'a, 'j> Current<'a, 'j> {
+impl<'a, 'j, D: DriveLane> Current<'a, 'j, D> {
     fn view<'b>(
         &'b self,
         structure: &'b NativeMnaStructureV1<'j>,
         mode: NativeMnaEvaluationModeV1<'b>,
-    ) -> NativeMnaEvaluationView<'b, 'j> {
+    ) -> NativeMnaEvaluationView<'b, 'j, D> {
         match self {
             Self::Initial(view) => *view,
             Self::Owned(current) => current.parts.view(structure, &current.x, mode),
         }
     }
 }
-struct Converged<'a, 'j> {
-    current: Current<'a, 'j>,
+struct Converged<'a, 'j, D: DriveLane = UndrivenSeal> {
+    current: Current<'a, 'j, D>,
     receipt: NativeMnaNonlinearReceiptV1,
 }
 impl JobBudgetV1 {
@@ -3348,14 +3361,14 @@ impl JobBudgetV1 {
             }
         })
     }
-    fn solve_mna_terminal<'a, 'j>(
+    fn solve_mna_terminal<'a, 'j, D: DriveLane>(
         &'j self,
         permit: &mut NativeMnaNonlinearPermitV1,
-        initial: NativeMnaEvaluationView<'a, 'j>,
+        initial: NativeMnaEvaluationView<'a, 'j, D>,
         gmres: GmresPolicyV1,
         policy: NativeMnaNonlinearPolicyV1,
         cancel: &AtomicBool,
-    ) -> NA<Converged<'a, 'j>> {
+    ) -> NA<Converged<'a, 'j, D>> {
         let mut p = NonlinearProgress::default();
         let entry = |error| {
             p.fail(
@@ -3464,7 +3477,7 @@ impl JobBudgetV1 {
                     .map_err(|e| p.fail(NSt::Candidate, NCause::Correction(e)))?;
                 nonlinear_application_completed(scale, add, &mut p)?;
                 let parts = self
-                    .evaluate_parts_mode(structure, &candidate, mode, cancel)
+                    .evaluate_parts_lane(structure, &candidate, mode, initial.drive(), cancel)
                     .map_err(|e| p.fail(NSt::Reevaluate, NCause::Evaluation(e)))?;
                 let new = parts.view(structure, &candidate, mode);
                 let re = new.receipt();
@@ -4050,12 +4063,64 @@ impl JobBudgetV1 {
         policy: NativeMnaNonlinearPolicyV1,
         cancel: &AtomicBool,
     ) -> IA<(NativeMnaAcceptedStateV1<'j>, R)> {
+        let (time, completed) = self
+            .bind_mna_acceptance::<NativeMnaInitialAcceptanceErrorV1, _, _>(
+                permit,
+                structure,
+                guess,
+                request,
+                cancel,
+                |_| Ok(()),
+                |_| false,
+            )?;
+        let (x, disposition, completed) = self.solve_acceptance_ready(
+            permit,
+            structure,
+            guess,
+            &time,
+            completed,
+            UndrivenSeal,
+            gmres,
+            policy,
+            cancel,
+        )?;
+        self.publish_mna_acceptance(
+            permit,
+            structure,
+            time,
+            x,
+            disposition,
+            completed,
+            cancel,
+            R::assemble,
+            |state, r| (state, r),
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn bind_mna_acceptance<
+        'a,
+        'j,
+        Err: From<NativeMnaInitialAcceptanceErrorV1>,
+        B: FnOnce(&mut LedgerState) -> Result<(), Err>,
+        H: FnOnce(&NativeMnaStructureReceiptV1) -> bool,
+    >(
+        &'j self,
+        permit: &NativeMnaTransientPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        request: AcceptanceRequest<'a, 'j>,
+        cancel: &AtomicBool,
+        bind_program: B,
+        after_bind: H,
+    ) -> Result<(AcceptanceTime<'a>, NativeMnaInitialAcceptanceCompletedV1), Err> {
         let mut completed = NativeMnaInitialAcceptanceCompletedV1::default();
         let entry = |error| completed.fail(AS::Entry, AC::Ledger { error }, None);
         let mut guard = self.ctx.admission(cancel).map_err(entry)?;
         guard.job(self.key).map_err(entry)?;
         if !Arc::ptr_eq(&self.ctx, &permit.nonlinear.context) {
-            return Err(completed.fail(AS::Entry, AC::WrongPermitContext, None));
+            return Err(completed
+                .fail(AS::Entry, AC::WrongPermitContext, None)
+                .into());
         }
         self.authenticate_mna_input_pins(structure, guess, &mut guard)
             .map_err(|(op, e)| completed.fail(AS::Bind, initial_bind_error(op, e), None))?;
@@ -4072,11 +4137,13 @@ impl JobBudgetV1 {
                 ]
             || sr.branch_kind_owner_id != structure.branch_kinds().map(PinnedU64V1::owner_id)
         {
-            return Err(completed.fail(
-                AS::Bind,
-                initial_input(AO::Structure, ACode::WrongSource, None),
-                None,
-            ));
+            return Err(completed
+                .fail(
+                    AS::Bind,
+                    initial_input(AO::Structure, ACode::WrongSource, None),
+                    None,
+                )
+                .into());
         }
         // Current source/guess authentication above precedes each genuine
         // predecessor auth, and previous precedes older. Pair checks only
@@ -4104,63 +4171,78 @@ impl JobBudgetV1 {
             let p = &previous.descriptor;
             let o = &older.descriptor;
             if p.method == NativeMnaEvaluationMethodV1::Initial {
-                return Err(completed.fail(
-                    AS::Bind,
-                    initial_input(AO::PreviousState, ACode::InvalidHistoryPhase, None),
-                    None,
-                ));
+                return Err(completed
+                    .fail(
+                        AS::Bind,
+                        initial_input(AO::PreviousState, ACode::InvalidHistoryPhase, None),
+                        None,
+                    )
+                    .into());
             }
             if p.predecessor_lineage_id != Some(o.lineage_id)
                 || o.step_index.checked_add(1) != Some(p.step_index)
                 || f64::from_bits(o.time_bits) >= f64::from_bits(p.time_bits)
             {
-                return Err(completed.fail(
-                    AS::Bind,
-                    initial_input(AO::OlderState, ACode::WrongPredecessor, None),
-                    None,
-                ));
+                return Err(completed
+                    .fail(
+                        AS::Bind,
+                        initial_input(AO::OlderState, ACode::WrongPredecessor, None),
+                        None,
+                    )
+                    .into());
             }
         }
+        bind_program(&mut guard)?;
         drop(guard);
         #[cfg(test)]
-        match request {
-            AcceptanceRequest::Initial { .. } => {
-                checkpoint(TestPoint::MnaInitialAcceptanceAfterBind {
-                    guess_owner_id: guess.owner_id(),
-                    structure_owner_ids: sr.owner_ids,
-                    branch_kind_owner_id: sr.branch_kind_owner_id,
-                })
-            }
-            AcceptanceRequest::BackwardEuler { previous, .. } => {
-                checkpoint(TestPoint::MnaBeAcceptanceAfterBind {
+        if !after_bind(sr) {
+            match request {
+                AcceptanceRequest::Initial { .. } => {
+                    checkpoint(TestPoint::MnaInitialAcceptanceAfterBind {
+                        guess_owner_id: guess.owner_id(),
+                        structure_owner_ids: sr.owner_ids,
+                        branch_kind_owner_id: sr.branch_kind_owner_id,
+                    })
+                }
+                AcceptanceRequest::BackwardEuler { previous, .. } => {
+                    checkpoint(TestPoint::MnaBeAcceptanceAfterBind {
+                        guess_owner_id: guess.owner_id(),
+                        structure_owner_ids: sr.owner_ids,
+                        branch_kind_owner_id: sr.branch_kind_owner_id,
+                        previous_lineage_id: previous.descriptor.lineage_id,
+                        previous_owner_id: previous.x.owner_id(),
+                    })
+                }
+                AcceptanceRequest::Bdf2 {
+                    previous, older, ..
+                } => checkpoint(TestPoint::MnaBdf2AcceptanceAfterBind {
                     guess_owner_id: guess.owner_id(),
                     structure_owner_ids: sr.owner_ids,
                     branch_kind_owner_id: sr.branch_kind_owner_id,
                     previous_lineage_id: previous.descriptor.lineage_id,
                     previous_owner_id: previous.x.owner_id(),
-                })
+                    older_lineage_id: older.descriptor.lineage_id,
+                    older_owner_id: older.x.owner_id(),
+                }),
             }
-            AcceptanceRequest::Bdf2 {
-                previous, older, ..
-            } => checkpoint(TestPoint::MnaBdf2AcceptanceAfterBind {
-                guess_owner_id: guess.owner_id(),
-                structure_owner_ids: sr.owner_ids,
-                branch_kind_owner_id: sr.branch_kind_owner_id,
-                previous_lineage_id: previous.descriptor.lineage_id,
-                previous_owner_id: previous.x.owner_id(),
-                older_lineage_id: older.descriptor.lineage_id,
-                older_owner_id: older.x.owner_id(),
-            }),
         }
+        #[cfg(not(test))]
+        let _ = after_bind;
         let time_work = acceptance_paid(self, cancel, AS::ValidateTime, &completed)?;
         let time = match request {
             AcceptanceRequest::Initial { time } => {
                 if !time.is_finite() {
-                    return Err(completed.fail(
-                        AS::ValidateTime,
-                        initial_input(AO::InitialTime, ACode::NonFiniteTime, Some(time.to_bits())),
-                        Some(time_work.receipt()),
-                    ));
+                    return Err(completed
+                        .fail(
+                            AS::ValidateTime,
+                            initial_input(
+                                AO::InitialTime,
+                                ACode::NonFiniteTime,
+                                Some(time.to_bits()),
+                            ),
+                            Some(time_work.receipt()),
+                        )
+                        .into());
                 }
                 AcceptanceTime {
                     mode: NativeMnaEvaluationModeV1::Initial,
@@ -4187,32 +4269,29 @@ impl JobBudgetV1 {
                     )
                 };
                 if !target_time.is_finite() {
-                    return Err(fail(
-                        AO::TargetTime,
-                        ACode::NonFiniteTime,
-                        target_time.to_bits(),
-                    ));
+                    return Err(
+                        fail(AO::TargetTime, ACode::NonFiniteTime, target_time.to_bits()).into(),
+                    );
                 }
                 let prior_time = f64::from_bits(previous.descriptor.time_bits);
                 if !prior_time.is_finite() {
-                    return Err(completed.fail(
-                        AS::ValidateTime,
-                        AC::Invariant,
-                        Some(time_work.receipt()),
-                    ));
+                    return Err(completed
+                        .fail(AS::ValidateTime, AC::Invariant, Some(time_work.receipt()))
+                        .into());
                 }
                 if target_time <= prior_time {
                     return Err(fail(
                         AO::TargetTime,
                         ACode::NonIncreasingTime,
                         target_time.to_bits(),
-                    ));
+                    )
+                    .into());
                 }
                 // Exactly one represented subtraction. No recomputation from
                 // decimal or inverse step, no lower reciprocal preflight.
                 let h = target_time - prior_time;
                 if !h.is_finite() || h <= 0. {
-                    return Err(fail(AO::StepSize, ACode::InvalidStepSize, h.to_bits()));
+                    return Err(fail(AO::StepSize, ACode::InvalidStepSize, h.to_bits()).into());
                 }
                 let step_index =
                     previous
@@ -4266,27 +4345,46 @@ impl JobBudgetV1 {
             }
         };
         if permit.next_lineage.checked_add(1).is_none() {
-            return Err(completed.fail(
-                AS::ValidateTime,
-                initial_input(
-                    AO::Lineage,
-                    ACode::LineageExhausted,
-                    Some(permit.next_lineage),
-                ),
-                Some(time_work.receipt()),
-            ));
+            return Err(completed
+                .fail(
+                    AS::ValidateTime,
+                    initial_input(
+                        AO::Lineage,
+                        ACode::LineageExhausted,
+                        Some(permit.next_lineage),
+                    ),
+                    Some(time_work.receipt()),
+                )
+                .into());
         }
         completed.time_validation = Some(acceptance_seal(time_work, AS::ValidateTime, &completed)?);
 
-        let AcceptanceTime {
-            mode,
-            time_bits,
-            step_index,
-            predecessor_lineage_id,
-            older_lineage_id,
-        } = time;
+        Ok((time, completed))
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn solve_acceptance_ready<'j, D: DriveLane>(
+        &'j self,
+        permit: &mut NativeMnaTransientPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        time: &AcceptanceTime<'_>,
+        mut completed: NativeMnaInitialAcceptanceCompletedV1,
+        drive: D,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> IA<(
+        PinnedF64V1<'j>,
+        NativeMnaInitialAcceptanceDispositionV1,
+        NativeMnaInitialAcceptanceCompletedV1,
+    )> {
+        let mode = time.mode;
+        #[cfg(test)]
+        let predecessor_lineage_id = time.predecessor_lineage_id;
+        #[cfg(test)]
+        let older_lineage_id = time.older_lineage_id;
         let initial = self
-            .evaluate_parts_mode(structure, guess, mode, cancel)
+            .evaluate_parts_lane(structure, guess, mode, drive, cancel)
             .map_err(|e| completed.fail(AS::Evaluate, AC::Evaluation(e), None))?;
         let initial_view = initial.view(structure, guess, mode);
         completed.initial_evaluation = Some(initial_view.receipt());
@@ -4299,6 +4397,24 @@ impl JobBudgetV1 {
             Current::Owned(_) => AD::MovedCorrected,
         };
         let view = terminal.current.view(structure, mode);
+        if D::COST != 0 && view.drive() != drive {
+            return Err(completed.fail(AS::Solve, AC::Invariant, None));
+        }
+        #[cfg(test)]
+        view.drive().observe(
+            NativeMnaDrivenEndpointPhaseV1::ConvergedTerminal,
+            structure.source_records().as_slice(),
+            structure.source_parameters().as_slice(),
+            view.iterate().as_slice(),
+            Some((
+                view.descriptor_ref(),
+                view.residual().as_slice(),
+                view.residual_sum_error().as_slice(),
+                view.jacobian_values().as_slice(),
+                view.col_ptr().as_slice(),
+                view.row_idx().as_slice(),
+            )),
+        );
         #[cfg(test)]
         TEST_MNA_INITIAL_ACCEPTANCE_TERMINAL_PROBE.with(|probe| {
             if let Some(callback) = probe.borrow_mut().as_mut() {
@@ -4364,6 +4480,35 @@ impl JobBudgetV1 {
                 ptr: x.as_slice().as_ptr() as usize,
             });
         }
+        Ok((x, disposition, completed))
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn publish_mna_acceptance<
+        'j,
+        T,
+        R,
+        F: FnOnce(NativeMnaTransientAcceptanceReceiptV1, Option<u64>, Option<u64>) -> Option<R>,
+        W: FnOnce(NativeMnaAcceptedStateV1<'j>, R) -> T,
+    >(
+        &'j self,
+        permit: &mut NativeMnaTransientPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        time: AcceptanceTime<'_>,
+        x: PinnedF64V1<'j>,
+        disposition: NativeMnaInitialAcceptanceDispositionV1,
+        completed: NativeMnaInitialAcceptanceCompletedV1,
+        cancel: &AtomicBool,
+        assemble: F,
+        wrap_state: W,
+    ) -> IA<T> {
+        let AcceptanceTime {
+            mode,
+            time_bits,
+            step_index,
+            predecessor_lineage_id,
+            older_lineage_id,
+        } = time;
+        let sr = structure.receipt_ref();
         let work = acceptance_paid(self, cancel, AS::Publish, &completed)?;
         let final_desc = &completed
             .physical
@@ -4473,19 +4618,235 @@ impl JobBudgetV1 {
             time_validation: completed.time_validation.expect("sealed time validation"),
             publication,
         };
-        let receipt = R::assemble(receipt, predecessor_lineage_id, older_lineage_id)
+        let receipt = assemble(receipt, predecessor_lineage_id, older_lineage_id)
             .ok_or_else(|| completed.fail(AS::Publish, AC::Invariant, Some(publication)))?;
+        let state = NativeMnaAcceptedStateV1 {
+            origin_job: self,
+            x,
+            descriptor,
+        };
+        let result = wrap_state(state, receipt);
         permit.next_lineage = next;
         drop(guard);
-        Ok((
-            NativeMnaAcceptedStateV1 {
-                origin_job: self,
-                x,
-                descriptor,
-            },
-            receipt,
-        ))
+        Ok(result)
     }
+}
+
+pub struct NativeMnaDrivenPermitV1 {
+    transient: NativeMnaTransientPermitV1,
+    pwl: NativeMnaDrivePwlPermitV1,
+}
+impl std::fmt::Debug for NativeMnaDrivenPermitV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeMnaDrivenPermitV1")
+            .finish_non_exhaustive()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaDrivenAcceptedStateDescriptorV1 {
+    pub state: NativeMnaAcceptedStateDescriptorV1,
+    pub program: NativeMnaDriveProgramDescriptorV1,
+}
+#[derive(Debug)]
+pub struct NativeMnaDrivenAcceptedStateV1<'j> {
+    state: NativeMnaAcceptedStateV1<'j>,
+    program: NativeMnaDriveProgramDescriptorV1,
+}
+impl<'j> NativeMnaDrivenAcceptedStateV1<'j> {
+    pub fn descriptor(&self) -> NativeMnaDrivenAcceptedStateDescriptorV1 {
+        NativeMnaDrivenAcceptedStateDescriptorV1 {
+            state: self.state.descriptor(),
+            program: self.program,
+        }
+    }
+    pub fn values(&self) -> &PinnedF64V1<'j> {
+        self.state.values()
+    }
+    pub fn as_slice(&self) -> &[f64] {
+        self.values().as_slice()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaDrivenAcceptanceReceiptV1 {
+    pub acceptance: NativeMnaTransientAcceptanceReceiptV1,
+    pub program: NativeMnaDriveProgramDescriptorV1,
+    pub sample: NativeMnaDrivePwlReceiptV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaDrivenAcceptanceStageV1 {
+    Entry,
+    Bind,
+    ValidateTime,
+    Sample,
+    Evaluate,
+    Solve,
+    Physical,
+    Repin,
+    Publish,
+}
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeMnaDrivenAcceptanceErrorV1 {
+    Acceptance {
+        error: NativeMnaInitialAcceptanceErrorV1,
+        sample: Option<NativeMnaDrivePwlReceiptV1>,
+    },
+    Program {
+        error: NativeMnaDriveErrorV1,
+    },
+    Sample {
+        time_validation: WorkPrepayReceiptV1,
+        error: NativeMnaDrivePwlErrorV1,
+    },
+}
+impl From<NativeMnaInitialAcceptanceErrorV1> for NativeMnaDrivenAcceptanceErrorV1 {
+    fn from(error: NativeMnaInitialAcceptanceErrorV1) -> Self {
+        Self::Acceptance {
+            error,
+            sample: None,
+        }
+    }
+}
+impl NativeMnaDrivenAcceptanceErrorV1 {
+    pub fn stage(&self) -> NativeMnaDrivenAcceptanceStageV1 {
+        use NativeMnaDrivenAcceptanceStageV1 as T;
+        match self {
+            Self::Program { .. } => T::Bind,
+            Self::Sample { .. } => T::Sample,
+            Self::Acceptance { error, .. } => match error.stage {
+                AS::Entry => T::Entry,
+                AS::Bind => T::Bind,
+                AS::ValidateTime => T::ValidateTime,
+                AS::Evaluate => T::Evaluate,
+                AS::Solve => T::Solve,
+                AS::Physical => T::Physical,
+                AS::Repin => T::Repin,
+                AS::Publish => T::Publish,
+            },
+        }
+    }
+}
+impl JobBudgetV1 {
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_native_mna_driven_initial_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        initial_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaDrivenAcceptedStateV1<'j>,
+            NativeMnaDrivenAcceptanceReceiptV1,
+        ),
+        NativeMnaDrivenAcceptanceErrorV1,
+    > {
+        use NativeMnaDrivenAcceptanceErrorV1 as DE;
+        let (time, completed) = self.bind_mna_acceptance::<DE, _, _>(
+            &permit.transient,
+            structure,
+            guess,
+            AcceptanceRequest::Initial { time: initial_time },
+            cancel,
+            |guard| {
+                self.authenticate_driven_program(structure, program, guard)
+                    .map_err(|error| DE::Program { error })
+            },
+            |_sr| {
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaDrivenAcceptanceAfterBind {
+                    program_owner_ids: program.descriptor().drive_owner_ids,
+                    structure_owner_ids: _sr.owner_ids,
+                    branch_kind_owner_id: _sr.branch_kind_owner_id,
+                });
+                true
+            },
+        )?;
+        let (sample, sample_receipt) = self
+            .sample_native_mna_drive_pwl_v1(&permit.pwl, program, initial_time, cancel)
+            .map_err(|error| DE::Sample {
+                time_validation: completed.time_validation.expect("sealed acceptance time"),
+                error,
+            })?;
+        let wrap = |error| DE::Acceptance {
+            error,
+            sample: Some(sample_receipt),
+        };
+        let prepared = {
+            let endpoint = DriveEndpoint::new(&sample);
+            self.solve_acceptance_ready(
+                &mut permit.transient,
+                structure,
+                guess,
+                &time,
+                completed,
+                DrivenSeal(&endpoint),
+                gmres,
+                policy,
+                cancel,
+            )
+        };
+        // The sample row is a temporary genuine owner, released before any
+        // irreversible publication or final admission, including on failure.
+        drop(sample);
+        let (x, disposition, completed) = prepared.map_err(wrap)?;
+        let program = program.descriptor();
+        self.publish_mna_acceptance(
+            &mut permit.transient,
+            structure,
+            time,
+            x,
+            disposition,
+            completed,
+            cancel,
+            |acceptance, prev, older| {
+                if prev.is_some() || older.is_some() {
+                    return None;
+                }
+                Some(NativeMnaDrivenAcceptanceReceiptV1 {
+                    acceptance,
+                    program,
+                    sample: sample_receipt,
+                })
+            },
+            |state, receipt| (NativeMnaDrivenAcceptedStateV1 { state, program }, receipt),
+        )
+        .map_err(wrap)
+    }
+}
+pub fn quote_native_mna_driven_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> Result<ResourceContextQuoteV1, E> {
+    quote_context_with_shell(request, slots, NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1)
+}
+pub fn create_native_mna_driven_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<(ResourceContextV1, NativeMnaDrivenPermitV1), E> {
+    let context = create_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1,
+    )?;
+    let permit = NativeMnaDrivenPermitV1 {
+        transient: NativeMnaTransientPermitV1 {
+            nonlinear: NativeMnaNonlinearPermitV1 {
+                context: Arc::clone(&context.inner),
+            },
+            next_lineage: 1,
+        },
+        pwl: NativeMnaDrivePwlPermitV1 {
+            context: Arc::clone(&context.inner),
+        },
+    };
+    Ok((context, permit))
 }
 
 pub fn quote_native_mna_transient_context_v1(
@@ -4950,6 +5311,172 @@ pub const NATIVE_MNA_TRANSIENT_METADATA_SHELL_BYTES_V1: u64 = {
     );
     assert!(max as u128 <= u64::MAX as u128);
     max as u64
+};
+
+type SizedDrivenSeal = DrivenSeal<'static, 'static, 'static, 'static, 'static>;
+const DRIVEN_PARTS_DELTA: usize =
+    size_of::<NativeMnaEvaluationParts<SizedDrivenSeal>>() - size_of::<NativeMnaEvaluationParts>();
+const DRIVEN_VIEW_DELTA: usize =
+    size_of::<NativeMnaEvaluationView<SizedDrivenSeal>>() - size_of::<NativeMnaEvaluationView>();
+const DRIVEN_PREFIX_DELTA: usize =
+    size_of::<SolvedReceiptPrefix<SizedDrivenSeal>>() - size_of::<SolvedReceiptPrefix>();
+const DRIVEN_KEY_DELTA: usize =
+    size_of::<EquationKey<SizedDrivenSeal>>() - size_of::<EquationKey>();
+const DRIVEN_CURRENT_DELTA: usize = size_of::<Current<SizedDrivenSeal>>() - size_of::<Current>();
+const DRIVEN_TERMINAL_DELTA: usize =
+    size_of::<Converged<SizedDrivenSeal>>() - size_of::<Converged>();
+// Real cursor, bounded owner roster, temporary source generation descriptor and
+// sample-referent authentication; never another numerical buffer or ContextInner.
+const DRIVEN_AUTH: usize = super::context_mna_drive::DRIVEN_AUTH_ROLE;
+const DRIVEN_CURSOR: usize =
+    size_of::<super::context_mna_drive::DrivenCursor>() + size_of::<(Option<u64>, Option<f64>)>();
+const DRIVEN_ROSTER: usize = size_of::<[Option<ResourceOwnerIdV1>; 8]>()
+    + size_of::<[Option<(ResourceOwnerIdV1, u64)>; 4]>()
+    + size_of::<(ResourceOwnerIdV1, u64)>();
+const DRIVEN_EVAL: usize = max_roles([
+    MNA_EVALUATION_METADATA_ROLES_V1[0]
+        + size_of::<SizedDrivenSeal>()
+        + max_role(DRIVEN_AUTH, DRIVEN_ROSTER),
+    MNA_EVALUATION_METADATA_ROLES_V1[1] + size_of::<SizedDrivenSeal>(),
+    MNA_EVALUATION_METADATA_ROLES_V1[2] + size_of::<SizedDrivenSeal>() + DRIVEN_CURSOR,
+    MNA_EVALUATION_METADATA_ROLES_V1[3] + size_of::<SizedDrivenSeal>() + DRIVEN_PARTS_DELTA,
+]);
+const DRIVEN_SOLVE: usize = max_role(
+    NATIVE_MNA_NONLINEAR_METADATA_SHELL_BYTES_V1 as usize
+        + DRIVEN_CURRENT_DELTA
+        + DRIVEN_PREFIX_DELTA
+        + DRIVEN_PARTS_DELTA
+        + 2 * DRIVEN_VIEW_DELTA
+        + 2 * DRIVEN_KEY_DELTA
+        + size_of::<SizedDrivenSeal>()
+        + max_role(DRIVEN_AUTH, max_role(DRIVEN_CURSOR, DRIVEN_ROSTER)),
+    NONLINEAR_TERMINAL_PROJECTION_BYTES + DRIVEN_TERMINAL_DELTA,
+);
+const DRIVEN_PHYSICAL: usize = max_roles(NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1)
+    + max_role(DRIVEN_AUTH, DRIVEN_CURSOR)
+    + DRIVEN_VIEW_DELTA;
+const DRIVEN_OUTER: usize = TRANSIENT_OUTER
+    + size_of::<NativeMnaDrivePwlPermitV1>()
+    + size_of::<&mut NativeMnaDrivenPermitV1>()
+    + size_of::<&NativeMnaDriveProgramV1>();
+const DRIVEN_RETAINED_SAMPLE: usize = size_of::<NativeMnaDrivePwlSampleV1>()
+    + size_of::<NativeMnaDrivePwlReceiptV1>()
+    + size_of::<DriveEndpoint>()
+    + size_of::<&NativeMnaDrivePwlReceiptV1>();
+// Provider wide arithmetic/draft roles die before the solver. The active
+// endpoint retains only the actual row carrier, descriptor and sample receipt.
+pub const NATIVE_MNA_DRIVEN_METADATA_ROLES_V1: [usize; 8] = [
+    DRIVEN_OUTER
+        + TRANSIENT_REQUEST
+        + max_role(
+            TRANSIENT_BIND + DRIVEN_AUTH,
+            TRANSIENT_METER + TRANSIENT_TIME_VALIDATE + TRANSIENT_VALIDATED,
+        ),
+    DRIVEN_OUTER + TRANSIENT_VALIDATED + NATIVE_MNA_DRIVE_PWL_METADATA_SHELL_BYTES_V1 as usize,
+    DRIVEN_OUTER + TRANSIENT_VALIDATED + DRIVEN_RETAINED_SAMPLE + DRIVEN_EVAL,
+    DRIVEN_OUTER
+        + TRANSIENT_VALIDATED
+        + DRIVEN_RETAINED_SAMPLE
+        + TRANSIENT_INITIAL_PARTS
+        + DRIVEN_PARTS_DELTA
+        + DRIVEN_VIEW_DELTA
+        + DRIVEN_SOLVE,
+    DRIVEN_OUTER
+        + TRANSIENT_VALIDATED
+        + DRIVEN_RETAINED_SAMPLE
+        + TRANSIENT_INITIAL_PARTS
+        + DRIVEN_PARTS_DELTA
+        + DRIVEN_VIEW_DELTA
+        + size_of::<Converged>()
+        + DRIVEN_TERMINAL_DELTA
+        + size_of::<NativeMnaInitialAcceptanceDispositionV1>()
+        + DRIVEN_PHYSICAL,
+    // Adequate terminal repin/real predecessor evaluation pin cleanup
+    // precedes the destruction of the temporary sampling owner. The
+    // endpoint, sample and exact receipt still remain in the caller.
+    max_role(
+        DRIVEN_OUTER
+            + TRANSIENT_VALIDATED
+            + DRIVEN_RETAINED_SAMPLE
+            + max_role(
+                TRANSIENT_REPIN,
+                size_of::<ContextInner>() + NORMAL_PIN_CLEANUP,
+            ),
+        // After prepare returns, its actual terminal evaluation pins
+        // and endpoint are dead. Only the sample owner/receipt and the
+        // successful x/disposition/completed evidence remain while the
+        // one real sample owner is released.
+        DRIVEN_OUTER
+            + TRANSIENT_VALIDATED
+            + size_of::<NativeMnaDrivePwlSampleV1>()
+            + size_of::<NativeMnaDrivePwlReceiptV1>()
+            + size_of::<PinnedF64V1>()
+            + size_of::<ContextInner>()
+            + NORMAL_PIN_CLEANUP
+            + size_of::<NativeMnaInitialAcceptanceDispositionV1>(),
+    ),
+    DRIVEN_OUTER
+        + TRANSIENT_VALIDATED
+        + size_of::<NativeMnaDriveProgramDescriptorV1>()
+        + size_of::<NativeMnaDrivePwlReceiptV1>()
+        + size_of::<PinnedF64V1>()
+        + size_of::<NativeMnaAcceptedStateDescriptorV1>()
+        + size_of::<NativeMnaInitialAcceptanceDispositionV1>()
+        + size_of::<[u64; 2]>()
+        + max_role(
+            TRANSIENT_METER + TRANSIENT_PUBLISH_MODE_CHECK,
+            TRANSIENT_BIND
+                + size_of::<WorkPrepayReceiptV1>()
+                + max_role(
+                    size_of::<Option<NativeMnaDrivenAcceptanceReceiptV1>>(),
+                    size_of::<NativeMnaDrivenAcceptedStateV1>()
+                        + size_of::<NativeMnaDrivenAcceptanceReceiptV1>(),
+                ),
+        ),
+    max_role(
+        // A failing lower evaluator/controller/audit maps the actual
+        // acceptance error while its earlier evaluation, terminal and
+        // pins may still be releasing. Endpoint/sample authority remains
+        // live through that entire unwind. The old shared error-drop role
+        // already prices the actual lower error and one sequential pin
+        // destructor, so only the new typed deltas are added here.
+        DRIVEN_OUTER
+            + TRANSIENT_VALIDATED
+            + DRIVEN_RETAINED_SAMPLE
+            + TRANSIENT_ERROR_DROP
+            + DRIVEN_PARTS_DELTA
+            + DRIVEN_VIEW_DELTA
+            + DRIVEN_TERMINAL_DELTA,
+        max_role(
+            // The real endpoint and lower evaluation pins are gone
+            // before the sample destructor; afterward only the moved
+            // inline error envelope remains (no second live owner).
+            DRIVEN_OUTER
+                + TRANSIENT_VALIDATED
+                + max_role(
+                    size_of::<NativeMnaInitialAcceptanceErrorV1>()
+                        + size_of::<NativeMnaDrivePwlSampleV1>()
+                        + size_of::<NativeMnaDrivePwlReceiptV1>()
+                        + size_of::<ContextInner>()
+                        + NORMAL_PIN_CLEANUP,
+                    size_of::<NativeMnaDrivenAcceptanceErrorV1>()
+                        + size_of::<PinnedF64V1>()
+                        + size_of::<ContextInner>()
+                        + NORMAL_PIN_CLEANUP,
+                ),
+            size_of::<ResourceContextV1>()
+                + size_of::<NativeMnaDrivenPermitV1>()
+                + size_of::<ResourceContextQuoteV1>(),
+        ),
+    ),
+];
+pub const NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1: u64 = {
+    let m = max_role(
+        SHELL_BYTES as usize,
+        max_roles(NATIVE_MNA_DRIVEN_METADATA_ROLES_V1),
+    );
+    assert!(m as u128 <= u64::MAX as u128);
+    m as u64
 };
 
 #[cfg(test)]
