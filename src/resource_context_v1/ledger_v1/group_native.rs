@@ -982,6 +982,7 @@ enum Lane {
     MnaCorrection(NativeMnaCorrectionRoleV1),
     Defect(NativeCscDefectRoleV1),
     MnaPhysical(NativeMnaPhysicalAuditRoleV1),
+    DrivePwl,
     Rlc(NativeRlcPhaseV1, NativeRlcStageV1, NativeRlcRoleV1),
 }
 #[derive(Clone, Copy)]
@@ -1068,6 +1069,10 @@ impl RoleOp {
     #[cfg(test)]
     fn before_native(self, requested_elements: u64, requested_bytes: u64) {
         match self.lane {
+            Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlBeforeNative {
+                requested_elements,
+                requested_bytes,
+            }),
             Lane::MnaPhysical(role) => checkpoint(TestPoint::MnaPhysicalBeforeNative {
                 role,
                 requested_elements,
@@ -1143,6 +1148,13 @@ impl RoleOp {
         ptr: usize,
     ) {
         match self.lane {
+            Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterNative {
+                requested_elements,
+                requested_bytes,
+                actual_capacity_elements,
+                actual_capacity_bytes,
+                ptr,
+            }),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterNative {
                 role,
@@ -1240,6 +1252,7 @@ impl RoleOp {
     #[cfg(test)]
     fn materialized(self) {
         match self.lane {
+            Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterMaterialization),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterMaterialization { role }),
             Lane::MnaCorrection(_) => {}
@@ -1270,6 +1283,7 @@ impl RoleOp {
     #[cfg(test)]
     fn before_chunk(self, offset: u64, elements: u64, work: u128) {
         match self.lane {
+            Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupBeforeChunk {
                 role: Role::ALL[self.role],
@@ -1305,6 +1319,7 @@ impl RoleOp {
     #[cfg(test)]
     fn before_data(self, offset: u64, elements: u64, work: u128) {
         match self.lane {
+            Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupBeforeData {
                 role: Role::ALL[self.role],
@@ -1340,6 +1355,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_chunk(self, offset: u64, elements: u64, work: u128) {
         match self.lane {
+            Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupAfterChunk {
                 role: Role::ALL[self.role],
@@ -1375,6 +1391,7 @@ impl RoleOp {
     #[cfg(test)]
     fn before_scratch_drop(self) {
         match self.lane {
+            Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeScratchDrop { role }),
             Lane::MnaCorrection(_) => {}
@@ -1399,6 +1416,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_scratch_drop(self) {
         match self.lane {
+            Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterScratchDrop { role }),
             Lane::MnaCorrection(_) => {}
@@ -1423,6 +1441,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_scratch_release(self) {
         match self.lane {
+            Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterScratchRelease { role }),
             Lane::MnaCorrection(role) => {
@@ -1453,6 +1472,7 @@ impl RoleOp {
     #[cfg(test)]
     fn before_shell(self) {
         match self.lane {
+            Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlBeforeOwnerShell),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeOwnerShell { role }),
             Lane::MnaCorrection(role) => {
@@ -1482,6 +1502,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_shell(self) {
         match self.lane {
+            Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterOwnerShell),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterOwnerShell { role }),
             Lane::MnaCorrection(role) => {
@@ -1511,6 +1532,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_drop(self, prepared: bool) {
         match self.lane {
+            Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterDrop { prepared }),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterVecDrop { role, prepared }),
             Lane::MnaCorrection(_) => {}
@@ -1650,6 +1672,7 @@ fn fill_shared<T: NativeElement, const N: usize>(
             | Lane::MnaCorrection(..)
             | Lane::Defect(..)
             | Lane::MnaPhysical(..)
+            | Lane::DrivePwl
             | Lane::Rlc(..) => {
                 unreachable!("numeric uses shared paid initialization")
             }

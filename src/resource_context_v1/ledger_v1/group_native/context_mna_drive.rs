@@ -1,5 +1,5 @@
-//! Immutable authored V/I drive program and exact-knot borrowed row.
-//! No interpolation, solver, accepted-state mutation or numerical copy.
+//! Immutable authored V/I program, exact-knot borrow and explicitly scoped
+//! exact piecewise-linear sampling. No solver or accepted-state mutation.
 #![allow(clippy::result_large_err)] // inline actual partial receipts; no invisible heap
 use super::super::work_prepay::{WorkPrepayReceiptV1, WorkPrepayV1};
 use super::*;
@@ -101,6 +101,7 @@ pub enum NativeMnaDriveStageV1 {
     TimeValidation,
     Lookup,
     Row,
+    Bracket,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaDriveOperandV1 {
@@ -578,16 +579,50 @@ impl JobBudgetV1 {
         NativeMnaDriveSampleV1<'p, 'a, 'j>,
         NativeMnaDriveSampleReceiptV1,
     )> {
+        let lookup = self
+            .drive_sample_lookup(None, program, target_time, cancel)
+            .map_err(|e| match e {
+                NativeMnaDrivePwlErrorV1::Drive(e) => e,
+                _ => unreachable!("ordinary lookup has no PWL permit or interpolation"),
+            })?;
+        match lookup.position {
+            LookupPosition::Hit(index, knot) => finish_drive_exact_row(
+                program,
+                target_time,
+                index,
+                knot,
+                lookup.time_validation,
+                lookup.meter,
+            ),
+            LookupPosition::Miss { .. } => Err(lookup.meter.fail(input(
+                O::TargetTime,
+                Code::NoKnot,
+                None,
+                Some(target_time.to_bits()),
+            ))),
+        }
+    }
+
+    fn drive_sample_lookup<'j, 'c>(
+        &'j self,
+        permit: Option<&NativeMnaDrivePwlPermitV1>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        target_time: f64,
+        cancel: &'c AtomicBool,
+    ) -> Result<DriveLookup<'j, 'c>, NativeMnaDrivePwlErrorV1> {
         let mut completed = NativeMnaDriveCompletedV1::default();
         let entry = |error| completed.fail(S::Entry, Cause::Ledger { error }, None);
         let mut guard = self.ctx.admission(cancel).map_err(entry)?;
         guard.job(self.key).map_err(entry)?;
+        if permit.is_some_and(|p| !Arc::ptr_eq(&self.ctx, &p.context)) {
+            return Err(NativeMnaDrivePwlErrorV1::WrongPermitContext);
+        }
         let wrong = |code| completed.fail(S::Bind, input(O::Program, code, None, None), None);
         if !Arc::ptr_eq(&self.ctx, &program.origin_job.ctx) {
-            return Err(wrong(Code::ForeignContext));
+            return Err(wrong(Code::ForeignContext).into());
         }
         if self.key != program.origin_job.key || !std::ptr::eq(self, program.origin_job) {
-            return Err(wrong(Code::WrongJob));
+            return Err(wrong(Code::WrongJob).into());
         }
         let inputs = DriveInputs {
             structure: program.structure,
@@ -608,19 +643,21 @@ impl JobBudgetV1 {
             || u128::from(d.source_count) * u128::from(d.knot_count) != u128::from(d.value_count)
             || *d != inputs.descriptor(d.source_count, d.knot_count, d.value_count)
         {
-            return Err(wrong(Code::WrongSource));
+            return Err(wrong(Code::WrongSource).into());
         }
         drop(guard);
         after_bind(inputs);
         let mut time = DriveMeter::new(self, cancel, S::TimeValidation, completed, 64);
         time.pay(None, 64)?;
         if !target_time.is_finite() {
-            return Err(time.fail(input(
-                O::TargetTime,
-                Code::NonFinite,
-                None,
-                Some(target_time.to_bits()),
-            )));
+            return Err(time
+                .fail(input(
+                    O::TargetTime,
+                    Code::NonFinite,
+                    None,
+                    Some(target_time.to_bits()),
+                ))
+                .into());
         }
         let time_validation = time.seal()?;
         completed.time_validation = Some(time_validation);
@@ -629,76 +666,110 @@ impl JobBudgetV1 {
         let mut m = DriveMeter::new(self, cancel, S::Lookup, completed, ceiling);
         let mut lo = 0;
         let mut hi = k;
-        let (index, knot) = loop {
+        let mut lower = None;
+        let mut upper = None;
+        let position = loop {
             if lo >= hi {
-                return Err(m.fail(input(
-                    O::TargetTime,
-                    Code::NoKnot,
-                    None,
-                    Some(target_time.to_bits()),
-                )));
+                break LookupPosition::Miss {
+                    insertion: lo,
+                    lower,
+                    upper,
+                };
             }
             let mid = lo + (hi - lo) / 2;
             m.pay(Some(mid), 8)?;
             let value = program.times()[mid as usize];
             if value == target_time {
-                break (mid, value);
+                break LookupPosition::Hit(mid, value);
             }
             if value < target_time {
+                lower = Some((mid, value));
                 lo = mid + 1;
             } else {
+                upper = Some((mid, value));
                 hi = mid;
             }
         };
-        m.stage = S::Row;
-        m.pay(Some(index), 16)?;
-        let row_start = index
-            .checked_mul(d.source_count)
-            .ok_or_else(|| m.fail(Cause::Invariant))?;
-        let row_end = row_start
-            .checked_add(d.source_count)
-            .ok_or_else(|| m.fail(Cause::Invariant))?;
-        let from = usize::try_from(row_start).map_err(|_| m.fail(Cause::Invariant))?;
-        let end = usize::try_from(row_end).map_err(|_| m.fail(Cause::Invariant))?;
-        let row = program
-            .values()
-            .get(from..end)
-            .ok_or_else(|| m.fail(Cause::Invariant))?;
-        let descriptor = NativeMnaDriveSampleDescriptorV1 {
-            program: *d,
-            target_time_bits: target_time.to_bits(),
-            knot_index: index,
-            knot_time_bits: knot.to_bits(),
-            row_start,
-            row_len: d.source_count,
-        };
-        #[cfg(test)]
-        TEST_MNA_DRIVE_SAMPLE_PROBE.with(|probe| {
-            if let Some(callback) = probe.borrow_mut().as_mut() {
-                callback(MnaDriveSampleObservationV1 {
-                    descriptor: &descriptor,
-                    records: program.structure.source_records().as_slice(),
-                    ordinals: program.record_ordinals(),
-                    times: program.times(),
-                    values: program.values(),
-                    row,
-                });
-            }
-        });
-        let lookup_work = m.seal()?;
-        Ok((
-            NativeMnaDriveSampleV1 {
-                program,
-                row,
-                descriptor,
-            },
-            NativeMnaDriveSampleReceiptV1 {
-                descriptor,
-                time_validation,
-                lookup_work,
-            },
-        ))
+        Ok(DriveLookup {
+            position,
+            time_validation,
+            meter: m,
+        })
     }
+}
+enum LookupPosition {
+    Hit(u64, f64),
+    Miss {
+        insertion: u64,
+        lower: Option<(u64, f64)>,
+        upper: Option<(u64, f64)>,
+    },
+}
+struct DriveLookup<'j, 'c> {
+    position: LookupPosition,
+    time_validation: WorkPrepayReceiptV1,
+    meter: DriveMeter<'j, 'c>,
+}
+fn finish_drive_exact_row<'p, 'a, 'j>(
+    program: &'p NativeMnaDriveProgramV1<'a, 'j>,
+    target_time: f64,
+    index: u64,
+    knot: f64,
+    time_validation: WorkPrepayReceiptV1,
+    mut m: DriveMeter<'_, '_>,
+) -> A<(
+    NativeMnaDriveSampleV1<'p, 'a, 'j>,
+    NativeMnaDriveSampleReceiptV1,
+)> {
+    let d = &program.descriptor;
+    m.stage = S::Row;
+    m.pay(Some(index), 16)?;
+    let row_start = index
+        .checked_mul(d.source_count)
+        .ok_or_else(|| m.fail(Cause::Invariant))?;
+    let row_end = row_start
+        .checked_add(d.source_count)
+        .ok_or_else(|| m.fail(Cause::Invariant))?;
+    let from = usize::try_from(row_start).map_err(|_| m.fail(Cause::Invariant))?;
+    let end = usize::try_from(row_end).map_err(|_| m.fail(Cause::Invariant))?;
+    let row = program
+        .values()
+        .get(from..end)
+        .ok_or_else(|| m.fail(Cause::Invariant))?;
+    let descriptor = NativeMnaDriveSampleDescriptorV1 {
+        program: *d,
+        target_time_bits: target_time.to_bits(),
+        knot_index: index,
+        knot_time_bits: knot.to_bits(),
+        row_start,
+        row_len: d.source_count,
+    };
+    #[cfg(test)]
+    TEST_MNA_DRIVE_SAMPLE_PROBE.with(|probe| {
+        if let Some(callback) = probe.borrow_mut().as_mut() {
+            callback(MnaDriveSampleObservationV1 {
+                descriptor: &descriptor,
+                records: program.structure.source_records().as_slice(),
+                ordinals: program.record_ordinals(),
+                times: program.times(),
+                values: program.values(),
+                row,
+            });
+        }
+    });
+    let lookup_work = m.seal()?;
+    Ok((
+        NativeMnaDriveSampleV1 {
+            program,
+            row,
+            descriptor,
+        },
+        NativeMnaDriveSampleReceiptV1 {
+            descriptor,
+            time_validation,
+            lookup_work,
+        },
+    ))
 }
 
 // Measured typed metadata roles, not stack/RSS assertions. All input
@@ -753,11 +824,18 @@ const DRIVE_SAMPLE_OUTER: usize = DRIVE_OUTER
     + size_of::<&NativeMnaDriveProgramV1>()
     + size_of::<&NativeMnaDriveProgramDescriptorV1>()
     + size_of::<f64>();
+// The shared search retains only two actual last-paid endpoints. The
+// returned position moves those scalars; it is not a second clock copy.
 const DRIVE_LOOKUP: usize = size_of::<DriveMeter>()
     + size_of::<WorkPrepayReceiptV1>()
+    + size_of::<Option<&NativeMnaDrivePwlPermitV1>>()
     + size_of::<[u64; 5]>()
     + size_of::<f64>()
-    + size_of::<u128>();
+    + size_of::<u128>()
+    + role_max(
+        size_of::<[Option<(u64, f64)>; 2]>(),
+        size_of::<LookupPosition>(),
+    );
 const DRIVE_ROW: usize = size_of::<NativeMnaDriveSampleDescriptorV1>()
     + size_of::<&[f64]>()
     + size_of::<[usize; 2]>()
@@ -779,7 +857,7 @@ pub const NATIVE_MNA_DRIVE_METADATA_ROLES_V1: [usize; 7] = [
         + DRIVE_LOOKUP
         + role_max(
             DRIVE_ROW + DRIVE_METER_LOCK,
-            size_of::<NativeMnaDriveErrorV1>(),
+            size_of::<NativeMnaDrivePwlErrorV1>(),
         ),
     DRIVE_SAMPLE_OUTER
         + size_of::<NativeMnaDriveSampleV1>()
@@ -791,4 +869,759 @@ const _: () = {
         assert!(NATIVE_MNA_DRIVE_METADATA_ROLES_V1[i] <= SHELL_BYTES as usize);
         i += 1;
     }
+};
+
+// Dedicated stateless PWL scope, privately tied to one genuine context.
+pub struct NativeMnaDrivePwlPermitV1 {
+    context: Arc<ContextInner>,
+}
+impl std::fmt::Debug for NativeMnaDrivePwlPermitV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeMnaDrivePwlPermitV1")
+            .finish_non_exhaustive()
+    }
+}
+pub fn quote_native_mna_drive_pwl_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> Result<ResourceContextQuoteV1, E> {
+    quote_context_with_shell(request, slots, NATIVE_MNA_DRIVE_PWL_METADATA_SHELL_BYTES_V1)
+}
+pub fn create_native_mna_drive_pwl_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<(ResourceContextV1, NativeMnaDrivePwlPermitV1), E> {
+    let context = create_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_DRIVE_PWL_METADATA_SHELL_BYTES_V1,
+    )?;
+    let permit = NativeMnaDrivePwlPermitV1 {
+        context: Arc::clone(&context.inner),
+    };
+    Ok((context, permit))
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaDriveInterpolatedDescriptorV1 {
+    pub program: NativeMnaDriveProgramDescriptorV1,
+    pub target_time_bits: u64,
+    pub lower_knot_index: u64,
+    pub upper_knot_index: u64,
+    pub lower_knot_time_bits: u64,
+    pub upper_knot_time_bits: u64,
+    pub lower_row_start: u64,
+    pub upper_row_start: u64,
+    pub value_count: u64,
+    pub output_owner_id: ResourceOwnerIdV1,
+    pub actual_capacity_bytes: u64,
+}
+pub struct NativeMnaDriveInterpolatedSampleV1<'p, 'a, 'j> {
+    program: &'p NativeMnaDriveProgramV1<'a, 'j>,
+    row: PinnedF64V1<'j>,
+    descriptor: NativeMnaDriveInterpolatedDescriptorV1,
+}
+impl NativeMnaDriveInterpolatedSampleV1<'_, '_, '_> {
+    pub fn descriptor(&self) -> NativeMnaDriveInterpolatedDescriptorV1 {
+        self.descriptor
+    }
+    pub fn record_ordinals(&self) -> &[u64] {
+        self.program.record_ordinals()
+    }
+    pub fn values(&self) -> &[f64] {
+        self.row.as_slice()
+    }
+}
+impl std::fmt::Debug for NativeMnaDriveInterpolatedSampleV1<'_, '_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeMnaDriveInterpolatedSampleV1")
+            .field("descriptor", &self.descriptor)
+            .finish_non_exhaustive()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaDrivePwlDescriptorV1 {
+    Exact(NativeMnaDriveSampleDescriptorV1),
+    Interpolated(NativeMnaDriveInterpolatedDescriptorV1),
+}
+#[derive(Debug)]
+pub enum NativeMnaDrivePwlSampleV1<'p, 'a, 'j> {
+    Exact(NativeMnaDriveSampleV1<'p, 'a, 'j>),
+    Interpolated(NativeMnaDriveInterpolatedSampleV1<'p, 'a, 'j>),
+}
+impl NativeMnaDrivePwlSampleV1<'_, '_, '_> {
+    pub fn descriptor(&self) -> NativeMnaDrivePwlDescriptorV1 {
+        match self {
+            Self::Exact(s) => NativeMnaDrivePwlDescriptorV1::Exact(s.descriptor()),
+            Self::Interpolated(s) => NativeMnaDrivePwlDescriptorV1::Interpolated(s.descriptor()),
+        }
+    }
+    pub fn record_ordinals(&self) -> &[u64] {
+        match self {
+            Self::Exact(s) => s.record_ordinals(),
+            Self::Interpolated(s) => s.record_ordinals(),
+        }
+    }
+    pub fn values(&self) -> &[f64] {
+        match self {
+            Self::Exact(s) => s.values(),
+            Self::Interpolated(s) => s.values(),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaDriveInterpolationReceiptV1 {
+    pub descriptor: NativeMnaDriveInterpolatedDescriptorV1,
+    pub time_validation: WorkPrepayReceiptV1,
+    pub lookup_work: WorkPrepayReceiptV1,
+    pub interpolation_work: WorkPrepayReceiptV1,
+    pub requested_bytes: u64,
+    pub actual_capacity_bytes: u64,
+    pub initialized_values: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaDrivePwlReceiptV1 {
+    Exact(NativeMnaDriveSampleReceiptV1),
+    Interpolated(NativeMnaDriveInterpolationReceiptV1),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaDrivePwlStageV1 {
+    Admission,
+    Native,
+    Actual,
+    Initialize,
+    Seal,
+    PrepareShell,
+    Commit,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaDrivePwlCauseV1 {
+    Ledger {
+        error: ResourceLedgerErrorV1,
+    },
+    Erasure {
+        index: u64,
+        left_bits: u64,
+        right_bits: u64,
+    },
+    AboveRange {
+        index: u64,
+        left_bits: u64,
+        right_bits: u64,
+    },
+    Invariant,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaDriveInterpolationErrorV1 {
+    pub stage: NativeMnaDrivePwlStageV1,
+    pub cause: NativeMnaDrivePwlCauseV1,
+    pub time_validation: WorkPrepayReceiptV1,
+    pub lookup_work: WorkPrepayReceiptV1,
+    pub interpolation_work: WorkPrepayReceiptV1,
+    pub requested_bytes: u128,
+    pub actual_capacity_bytes: Option<u64>,
+    pub initialized_values: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // actual inline partial error, no unseen heap
+pub enum NativeMnaDrivePwlErrorV1 {
+    WrongPermitContext,
+    Drive(NativeMnaDriveErrorV1),
+    Interpolation(NativeMnaDriveInterpolationErrorV1),
+}
+impl From<NativeMnaDriveErrorV1> for NativeMnaDrivePwlErrorV1 {
+    fn from(error: NativeMnaDriveErrorV1) -> Self {
+        Self::Drive(error)
+    }
+}
+impl From<NativeMnaDriveInterpolationErrorV1> for NativeMnaDrivePwlErrorV1 {
+    fn from(error: NativeMnaDriveInterpolationErrorV1) -> Self {
+        Self::Interpolation(error)
+    }
+}
+use NativeMnaDrivePwlCauseV1 as PC;
+use NativeMnaDrivePwlStageV1 as PS;
+type Pwl<T> = Result<T, NativeMnaDrivePwlErrorV1>;
+type IR<T> = Result<T, NativeMnaDriveInterpolationErrorV1>;
+
+#[cfg(test)]
+pub(crate) struct MnaDrivePwlBracketObservationV1<'a> {
+    pub program: &'a NativeMnaDriveProgramDescriptorV1,
+    pub target_time_bits: u64,
+    pub lower_knot_index: u64,
+    pub upper_knot_index: u64,
+    pub lower_knot_time_bits: u64,
+    pub upper_knot_time_bits: u64,
+    pub lower_row_start: u64,
+    pub upper_row_start: u64,
+    pub ordinals: &'a [u64],
+    pub times: &'a [f64],
+    pub values: &'a [f64],
+    pub left: &'a [f64],
+    pub right: &'a [f64],
+}
+#[cfg(test)]
+type DrivePwlBracketProbe = Box<dyn for<'a> FnMut(MnaDrivePwlBracketObservationV1<'a>)>;
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static TEST_MNA_DRIVE_PWL_BRACKET_PROBE:std::cell::RefCell<Option<DrivePwlBracketProbe>>=std::cell::RefCell::new(None);
+}
+
+struct DriveBracket<'a> {
+    lower: (u64, f64),
+    upper: (u64, f64),
+    target: f64,
+    lower_row_start: u64,
+    upper_row_start: u64,
+    left: &'a [f64],
+    right: &'a [f64],
+}
+fn drive_bracket<'p>(
+    program: &'p NativeMnaDriveProgramV1<'_, '_>,
+    target: f64,
+    insertion: u64,
+    lower: Option<(u64, f64)>,
+    upper: Option<(u64, f64)>,
+    mut meter: DriveMeter<'_, '_>,
+) -> A<(DriveBracket<'p>, WorkPrepayReceiptV1)> {
+    let d = &program.descriptor;
+    if insertion == 0 || insertion >= d.knot_count {
+        return Err(meter.fail(input(
+            O::TargetTime,
+            Code::OutOfRange,
+            None,
+            Some(target.to_bits()),
+        )));
+    }
+    // Use the endpoints already actually read and paid at the binary
+    // search visits. No reread, re-search or computed fractional alpha.
+    let (Some(lower), Some(upper)) = (lower, upper) else {
+        return Err(meter.fail(Cause::Invariant));
+    };
+    meter.stage = S::Bracket;
+    meter.pay(Some(lower.0), 16)?;
+    if lower.0.checked_add(1) != Some(insertion)
+        || upper.0 != insertion
+        || !lower.1.is_finite()
+        || !upper.1.is_finite()
+        || !(lower.1 < target && target < upper.1)
+    {
+        return Err(meter.fail(Cause::Invariant));
+    }
+    let row = |idx: u64| -> A<(u64, &[f64])> {
+        let from = idx
+            .checked_mul(d.source_count)
+            .ok_or_else(|| meter.fail(Cause::Invariant))?;
+        let to = from
+            .checked_add(d.source_count)
+            .ok_or_else(|| meter.fail(Cause::Invariant))?;
+        let begin = usize::try_from(from).map_err(|_| meter.fail(Cause::Invariant))?;
+        let end = usize::try_from(to).map_err(|_| meter.fail(Cause::Invariant))?;
+        Ok((
+            from,
+            program
+                .values()
+                .get(begin..end)
+                .ok_or_else(|| meter.fail(Cause::Invariant))?,
+        ))
+    };
+    let (lower_row_start, left) = row(lower.0)?;
+    let (upper_row_start, right) = row(upper.0)?;
+    let bracket = DriveBracket {
+        lower,
+        upper,
+        target,
+        lower_row_start,
+        upper_row_start,
+        left,
+        right,
+    };
+    #[cfg(test)]
+    TEST_MNA_DRIVE_PWL_BRACKET_PROBE.with(|probe| {
+        if let Some(callback) = probe.borrow_mut().as_mut() {
+            callback(MnaDrivePwlBracketObservationV1 {
+                program: d,
+                target_time_bits: bracket.target.to_bits(),
+                lower_knot_index: bracket.lower.0,
+                upper_knot_index: bracket.upper.0,
+                lower_knot_time_bits: bracket.lower.1.to_bits(),
+                upper_knot_time_bits: bracket.upper.1.to_bits(),
+                lower_row_start,
+                upper_row_start,
+                ordinals: program.record_ordinals(),
+                times: program.times(),
+                values: program.values(),
+                left,
+                right,
+            });
+        }
+    });
+    let work = meter.seal()?;
+    Ok((bracket, work))
+}
+const PWL_TABLE: [RoleSpec; 1] = [RoleSpec::new(NativePrimitive::F64, true)];
+const PWL_OP: RoleOp = RoleOp {
+    lane: Lane::DrivePwl,
+    role: 0,
+};
+struct PwlDraft<'j> {
+    res: PhaseReservation<'j, 1>,
+    output: Option<NativeBuffer<f64>>,
+    pending: Option<Arc<OwnerInner<f64>>>,
+}
+impl Drop for PwlDraft<'_> {
+    fn drop(&mut self) {
+        if self.res.active != 0 {
+            drop_shared(PWL_OP, &mut self.output, &mut self.pending);
+            let _ = self.res.release_roles(self.res.active);
+        }
+    }
+}
+#[derive(Clone, Copy)]
+struct PwlProgress {
+    time: WorkPrepayReceiptV1,
+    lookup: WorkPrepayReceiptV1,
+    requested: u128,
+    actual: Option<u64>,
+    initialized: u64,
+}
+impl PwlProgress {
+    fn fail(
+        self,
+        stage: PS,
+        cause: PC,
+        work: WorkPrepayReceiptV1,
+    ) -> NativeMnaDriveInterpolationErrorV1 {
+        NativeMnaDriveInterpolationErrorV1 {
+            stage,
+            cause,
+            time_validation: self.time,
+            lookup_work: self.lookup,
+            interpolation_work: work,
+            requested_bytes: self.requested,
+            actual_capacity_bytes: self.actual,
+            initialized_values: self.initialized,
+        }
+    }
+    fn native(
+        mut self,
+        e: RoleFailure,
+        work: WorkPrepayReceiptV1,
+    ) -> NativeMnaDriveInterpolationErrorV1 {
+        let stage = match e.phase {
+            Phase::Native => PS::Native,
+            Phase::Actual => PS::Actual,
+            Phase::PrepareShell => PS::PrepareShell,
+            _ => PS::Admission,
+        };
+        if e.actual.is_some() {
+            self.actual = e.actual;
+        }
+        self.fail(stage, PC::Ledger { error: e.error }, work)
+    }
+}
+impl JobBudgetV1 {
+    /// Sample an authored knot or interpolate inside an authentic adjacent
+    /// bracket with the existing exact dyadic rational primitive.
+    pub fn sample_native_mna_drive_pwl_v1<'p, 'a, 'j>(
+        &'j self,
+        permit: &NativeMnaDrivePwlPermitV1,
+        program: &'p NativeMnaDriveProgramV1<'a, 'j>,
+        target_time: f64,
+        cancel: &AtomicBool,
+    ) -> Pwl<(
+        NativeMnaDrivePwlSampleV1<'p, 'a, 'j>,
+        NativeMnaDrivePwlReceiptV1,
+    )> {
+        let lookup = self.drive_sample_lookup(Some(permit), program, target_time, cancel)?;
+        match lookup.position {
+            LookupPosition::Hit(index, knot) => {
+                let (sample, receipt) = finish_drive_exact_row(
+                    program,
+                    target_time,
+                    index,
+                    knot,
+                    lookup.time_validation,
+                    lookup.meter,
+                )?;
+                Ok((
+                    NativeMnaDrivePwlSampleV1::Exact(sample),
+                    NativeMnaDrivePwlReceiptV1::Exact(receipt),
+                ))
+            }
+            LookupPosition::Miss {
+                insertion,
+                lower,
+                upper,
+            } => {
+                let (bracket, lookup_work) =
+                    drive_bracket(program, target_time, insertion, lower, upper, lookup.meter)?;
+                let (sample, receipt) = self.interpolate_drive_row(
+                    program,
+                    bracket,
+                    lookup.time_validation,
+                    lookup_work,
+                    cancel,
+                )?;
+                Ok((
+                    NativeMnaDrivePwlSampleV1::Interpolated(sample),
+                    NativeMnaDrivePwlReceiptV1::Interpolated(receipt),
+                ))
+            }
+        }
+    }
+    fn interpolate_drive_row<'p, 'a, 'j>(
+        &'j self,
+        program: &'p NativeMnaDriveProgramV1<'a, 'j>,
+        bracket: DriveBracket<'p>,
+        time: WorkPrepayReceiptV1,
+        lookup: WorkPrepayReceiptV1,
+        cancel: &AtomicBool,
+    ) -> IR<(
+        NativeMnaDriveInterpolatedSampleV1<'p, 'a, 'j>,
+        NativeMnaDriveInterpolationReceiptV1,
+    )> {
+        let d = program.descriptor.source_count;
+        let mut progress = PwlProgress {
+            time,
+            lookup,
+            requested: 8 * u128::from(d),
+            actual: None,
+            initialized: 0,
+        };
+        let ceiling = 512 * u128::from(d);
+        let mut work = WorkPrepayV1::with_ceiling(self, cancel, ceiling);
+        let mut draft = PwlDraft {
+            res: PhaseReservation::new(self, &PWL_TABLE),
+            output: None,
+            pending: None,
+        };
+        let floor = work.additional_needed(ceiling);
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaDrivePwlBeforeAdmit {
+            elements: d,
+            requested_bytes: progress.requested,
+            work_floor: floor,
+        });
+        draft
+            .res
+            .admit_stage::<1, 1>([0], [d], floor, cancel)
+            .map_err(|e| {
+                progress.fail(PS::Admission, PC::Ledger { error: e.error }, work.receipt())
+            })?;
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaDrivePwlAfterAdmit { elements: d });
+        let (_, actual) = allocate_shared(&draft.res, PWL_OP, &mut draft.output, cancel)
+            .map_err(|e| progress.native(e, work.receipt()))?;
+        progress.actual = Some(actual);
+        let buf = draft
+            .output
+            .as_mut()
+            .expect("actual admitted native row")
+            .get_mut();
+        for index in 0..d {
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaDrivePwlBeforeInterpolateAction {
+                index,
+                cost: 512,
+                work: work.receipt(),
+            });
+            work.charge(512).map_err(|error| {
+                progress.fail(PS::Initialize, PC::Ledger { error }, work.receipt())
+            })?;
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaDrivePwlAfterInterpolateAction {
+                index,
+                cost: 512,
+                work: work.receipt(),
+            });
+            check_cancel(cancel).map_err(|error| {
+                progress.fail(PS::Initialize, PC::Ledger { error }, work.receipt())
+            })?;
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaDrivePwlBeforeInterpolateData { index, cost: 512 });
+            let y0 = bracket.left[index as usize];
+            let y1 = bracket.right[index as usize];
+            let y = crate::dyadic::interpolate_linear(
+                bracket.lower.1,
+                bracket.target,
+                bracket.upper.1,
+                y0,
+                y1,
+            )
+            .map_err(|e| {
+                let left_bits = y0.to_bits();
+                let right_bits = y1.to_bits();
+                let cause = match e {
+                    crate::dyadic::RoundingError::BelowRange => PC::Erasure {
+                        index,
+                        left_bits,
+                        right_bits,
+                    },
+                    crate::dyadic::RoundingError::AboveRange => PC::AboveRange {
+                        index,
+                        left_bits,
+                        right_bits,
+                    },
+                };
+                progress.fail(PS::Initialize, cause, work.receipt())
+            })?;
+            // Actual admitted capacity guarantees one native push per scalar.
+            if !y.is_finite() || buf.len() >= buf.capacity() {
+                return Err(progress.fail(PS::Initialize, PC::Invariant, work.receipt()));
+            }
+            buf.push(y);
+            progress.initialized += 1;
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaDrivePwlAfterInterpolateValue {
+                index,
+                left_bits: y0.to_bits(),
+                right_bits: y1.to_bits(),
+                result_bits: y.to_bits(),
+                initialized: progress.initialized,
+            });
+        }
+        let before = work.receipt();
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaDrivePwlBeforeRowSeal);
+        let work = work
+            .seal()
+            .map_err(|error| progress.fail(PS::Seal, PC::Ledger { error }, before))?;
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaDrivePwlAfterRowSeal { work });
+        prepare_shared(
+            &draft.res,
+            PWL_OP,
+            &mut draft.output,
+            &mut draft.pending,
+            progress.actual,
+            cancel,
+        )
+        .map_err(|e| progress.native(e, work))?;
+        let pending = Arc::get_mut(draft.pending.as_mut().expect("actual prepared shell"))
+            .expect("unique prepared owner");
+        let descriptor = NativeMnaDriveInterpolatedDescriptorV1 {
+            program: program.descriptor,
+            target_time_bits: bracket.target.to_bits(),
+            lower_knot_index: bracket.lower.0,
+            upper_knot_index: bracket.upper.0,
+            lower_knot_time_bits: bracket.lower.1.to_bits(),
+            upper_knot_time_bits: bracket.upper.1.to_bits(),
+            lower_row_start: bracket.lower_row_start,
+            upper_row_start: bracket.upper_row_start,
+            value_count: d,
+            output_owner_id: pending.id,
+            actual_capacity_bytes: actual,
+        };
+        let receipt = NativeMnaDriveInterpolationReceiptV1 {
+            descriptor,
+            time_validation: time,
+            lookup_work: lookup,
+            interpolation_work: work,
+            requested_bytes: progress.requested as u64,
+            actual_capacity_bytes: actual,
+            initialized_values: progress.initialized,
+        };
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaDrivePwlBeforeCommit);
+        let [key] = draft
+            .res
+            .commit_set([PendingCommitMember::from_unique(0, pending)], cancel)
+            .map_err(|error| progress.fail(PS::Commit, PC::Ledger { error }, work))?;
+        // No success callback or fallible operation after actual commit.
+        let row = PinnedF64V1 {
+            job: self,
+            key,
+            owner: TrackedF64V1 {
+                inner: draft.pending.take().expect("committed owner"),
+            },
+        };
+        Ok((
+            NativeMnaDriveInterpolatedSampleV1 {
+                program,
+                row,
+                descriptor,
+            },
+            receipt,
+        ))
+    }
+}
+
+// Dedicated PWL logical control roles. All input program/table refs refer
+// to existing ledger ownership. Count the one actual output Draft plus
+// its current nested allocation/lock, or the actual dyadic local frames.
+// No inferred FLOP/stack or numerical payload bytes in this shell.
+const PWL_ENTRY: usize = DRIVE_SAMPLE_OUTER
+    + size_of::<&NativeMnaDrivePwlPermitV1>()
+    + size_of::<NativeMnaDrivePwlPermitV1>();
+const PWL_LOOKUP_ROLE: usize = PWL_ENTRY
+    + role_max(
+        DRIVE_BIND_AUTH + DRIVE_IDENTITY,
+        DRIVE_LOOKUP + role_max(DRIVE_METER_LOCK, size_of::<NativeMnaDrivePwlErrorV1>()),
+    );
+const PWL_BRACKET_ROLE: usize = PWL_ENTRY
+    + size_of::<DriveLookup>()
+    + size_of::<DriveBracket>()
+    + size_of::<[usize; 2]>()
+    + size_of::<[u64; 2]>()
+    + role_max(DRIVE_METER_LOCK, size_of::<NativeMnaDriveErrorV1>());
+const PWL_EXACT_ROLE: usize = PWL_ENTRY
+    + role_max(
+        DRIVE_LOOKUP + DRIVE_ROW + DRIVE_METER_LOCK,
+        size_of::<NativeMnaDrivePwlSampleV1>() + size_of::<NativeMnaDrivePwlReceiptV1>(),
+    );
+const PWL_OUTER: usize = size_of::<ContextInner>()
+    + size_of::<&JobBudgetV1>()
+    + size_of::<&AtomicBool>()
+    + size_of::<&NativeMnaDrivePwlPermitV1>()
+    + size_of::<&NativeMnaDriveProgramV1>()
+    + size_of::<DriveBracket>()
+    + size_of::<PwlProgress>()
+    + size_of::<WorkPrepayV1>()
+    + size_of::<PwlDraft>()
+    + 2 * size_of::<WorkPrepayReceiptV1>()
+    + size_of::<u128>()
+    + size_of::<[u64; 2]>();
+// Native role actual storage moves into its holder; before_native and
+// inspect_actual are locked separately from the allocator itself.
+const PWL_ADMISSION: usize = size_of::<MutexGuard<'static, LedgerState>>()
+    + 2 * size_of::<JobEntry>()
+    + 2 * size_of::<ResolvedResourcePolicyV1>()
+    + size_of::<StageFailure>()
+    + size_of::<ReservationEntry>()
+    + size_of::<[usize; 1]>()
+    + 3 * size_of::<[Key; 1]>()
+    + size_of::<[u64; 1]>()
+    + size_of::<[u128; 6]>();
+const PWL_ALLOCATE_CALL: usize = size_of::<RoleOp>()
+    + size_of::<RoleSpec>()
+    + size_of::<RoleFailure>()
+    + size_of::<&mut Option<NativeBuffer<f64>>>()
+    + size_of::<&mut Vec<f64>>()
+    + size_of::<[u128; 4]>()
+    + size_of::<[usize; 8]>();
+const PWL_ALLOCATE: usize = PWL_ALLOCATE_CALL
+    + role_max(
+        size_of::<NativeBuffer<f64>>() + size_of::<&mut Vec<f64>>(),
+        size_of::<MutexGuard<'static, LedgerState>>()
+            + size_of::<RoleRecord>()
+            + 2 * size_of::<ReservationEntry>()
+            + size_of::<Reservation>()
+            + size_of::<ResolvedResourcePolicyV1>()
+            + size_of::<JobEntry>()
+            + size_of::<&mut JobEntry>()
+            + size_of::<E>()
+            + size_of::<[u128; 8]>()
+            + size_of::<[usize; 12]>(),
+    );
+// Existing compact primitive: actual four signed-product terms and
+// compact sum scalars, then smaller denominator term sum, then exact
+// integer ratio. These are sequential, not simultaneously wide bins.
+const PWL_COMPACT_TERMS: usize = size_of::<[(bool, u128, usize); 4]>()
+    + size_of::<[u128; 4]>()
+    + size_of::<[usize; 4]>()
+    + size_of::<Option<(std::cmp::Ordering, u128, usize)>>();
+const PWL_COMPACT_RATIO: usize = size_of::<[u128; 7]>()
+    + size_of::<[usize; 5]>()
+    + size_of::<std::cmp::Ordering>()
+    + size_of::<Option<Result<f64, crate::dyadic::RoundingError>>>();
+const PWL_DYADIC_COMPACT: usize =
+    size_of::<[f64; 5]>() + role_max(PWL_COMPACT_TERMS, PWL_COMPACT_RATIO);
+// Existing fixed-grid fallback: both source-local signed bins are
+// initialized after denominator construction. Count both actual inline
+// root bins through the nested ratio; mag/den are passed by value and
+// never used again by the caller, so price those magnitude arrays once.
+// The ratio retains num, den, divisor and one shifted array/return at
+// a time; a shifted array moves out of its Result before use.
+type DyadicWords = [u64; 67];
+const PWL_DYADIC_BINS: usize = 2 * size_of::<crate::dyadic::Bins<67>>()
+    + 2 * size_of::<DyadicWords>()
+    + size_of::<[(f64, f64, bool); 4]>()
+    + size_of::<[(bool, u64, usize); 2]>()
+    + size_of::<u128>()
+    + size_of::<(std::cmp::Ordering, &DyadicWords)>();
+const PWL_DYADIC_RATIO: usize = 2 * size_of::<crate::dyadic::Bins<67>>()
+    + 3 * size_of::<DyadicWords>()
+    + role_max(
+        size_of::<DyadicWords>(),
+        size_of::<Result<DyadicWords, crate::dyadic::RoundingError>>(),
+    )
+    + size_of::<[usize; 10]>()
+    + size_of::<[u128; 3]>()
+    + size_of::<[u64; 4]>()
+    + size_of::<&DyadicWords>();
+const PWL_DYADIC_WIDE: usize = size_of::<[f64; 5]>() + role_max(PWL_DYADIC_BINS, PWL_DYADIC_RATIO);
+const PWL_INITIALIZE: usize = size_of::<&mut Vec<f64>>()
+    + size_of::<u64>()
+    + size_of::<[f64; 3]>()
+    + size_of::<Result<f64, crate::dyadic::RoundingError>>()
+    + role_max(
+        role_max(PWL_DYADIC_COMPACT, PWL_DYADIC_WIDE),
+        DRIVE_METER_LOCK,
+    );
+const PWL_RAW_DROP: usize = size_of::<RoleOp>()
+    + size_of::<Option<NativeBuffer<f64>>>()
+    + size_of::<Option<Arc<OwnerInner<f64>>>>()
+    + size_of::<Option<Vec<f64>>>();
+const PWL_RELEASE_ROLES: usize = size_of::<MutexGuard<'static, LedgerState>>()
+    + size_of::<[Option<(Key, Key)>; 1]>()
+    + role_max(
+        size_of::<RoleRecord>()
+            + size_of::<RoleSpec>()
+            + size_of::<ReservationEntry>()
+            + size_of::<&OwnerEntry>()
+            + size_of::<&PinEntry>(),
+        size_of::<JobEntry>() + size_of::<&mut JobEntry>() + size_of::<[u64; 6]>() + size_of::<E>(),
+    );
+const PWL_PREPARE: usize = size_of::<RoleOp>()
+    + size_of::<RoleFailure>()
+    + role_max(
+        size_of::<NativeBuffer<f64>>()
+            + size_of::<Option<Vec<f64>>>()
+            + size_of::<OwnerInner<f64>>(),
+        size_of::<MutexGuard<'static, LedgerState>>()
+            + size_of::<Reservation>()
+            + size_of::<RoleRecord>()
+            + size_of::<ReservationEntry>()
+            + size_of::<ResolvedResourcePolicyV1>()
+            + size_of::<&mut JobEntry>(),
+    );
+const PWL_COMMIT: usize = size_of::<NativeMnaDriveInterpolatedDescriptorV1>()
+    + size_of::<NativeMnaDriveInterpolationReceiptV1>()
+    + size_of::<[PendingCommitMember; 1]>()
+    + size_of::<MutexGuard<'static, LedgerState>>()
+    + size_of::<[CommitKeyRecord; 1]>()
+    + size_of::<RoleRecord>()
+    + size_of::<ReservationEntry>()
+    + size_of::<RoleSpec>()
+    + size_of::<OwnerEntry>()
+    + size_of::<PinEntry>()
+    + size_of::<&mut JobEntry>()
+    + size_of::<[u64; 6]>()
+    + size_of::<[u32; 2]>();
+pub const NATIVE_MNA_DRIVE_PWL_METADATA_ROLES_V1: [usize; 9] = [
+    PWL_LOOKUP_ROLE,
+    PWL_BRACKET_ROLE,
+    PWL_EXACT_ROLE,
+    PWL_OUTER + role_max(PWL_ADMISSION, PWL_ALLOCATE),
+    PWL_OUTER + PWL_INITIALIZE,
+    PWL_OUTER
+        + size_of::<NativeMnaDriveInterpolationErrorV1>()
+        + role_max(PWL_RAW_DROP, PWL_RELEASE_ROLES),
+    PWL_OUTER + role_max(PWL_PREPARE, PWL_COMMIT),
+    PWL_ENTRY + size_of::<NativeMnaDrivePwlSampleV1>() + size_of::<NativeMnaDrivePwlReceiptV1>(),
+    size_of::<ResourceContextV1>()
+        + size_of::<NativeMnaDrivePwlPermitV1>()
+        + size_of::<ResourceContextQuoteV1>(),
+];
+pub const NATIVE_MNA_DRIVE_PWL_METADATA_SHELL_BYTES_V1: u64 = {
+    let mut max = SHELL_BYTES as usize;
+    let mut i = 0;
+    while i < NATIVE_MNA_DRIVE_PWL_METADATA_ROLES_V1.len() {
+        max = role_max(max, NATIVE_MNA_DRIVE_PWL_METADATA_ROLES_V1[i]);
+        i += 1;
+    }
+    assert!(max as u128 <= u64::MAX as u128);
+    max as u64
 };

@@ -2801,6 +2801,72 @@ enum CscScanPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivePwlBeforeAdmit {
+        elements: u64,
+        requested_bytes: u128,
+        work_floor: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivePwlAfterAdmit {
+        elements: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivePwlBeforeNative {
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivePwlAfterNative {
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivePwlAfterMaterialization,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivePwlBeforeInterpolateAction {
+        index: u64,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivePwlAfterInterpolateAction {
+        index: u64,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivePwlBeforeInterpolateData {
+        index: u64,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivePwlAfterInterpolateValue {
+        index: u64,
+        left_bits: u64,
+        right_bits: u64,
+        result_bits: u64,
+        initialized: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivePwlBeforeRowSeal,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivePwlAfterRowSeal {
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivePwlBeforeOwnerShell,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivePwlAfterOwnerShell,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivePwlBeforeCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivePwlAfterDrop {
+        prepared: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaDriveAfterBind {
         drive_owner_ids: [ResourceOwnerIdV1; 3],
         structure_owner_ids: [ResourceOwnerIdV1; 2],
@@ -5094,6 +5160,9 @@ pub use group_native::{
 pub(crate) use group_native::{MnaCorrectionAuditObservationV1, TEST_MNA_CORRECTION_AUDIT_PROBE};
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[allow(unused_imports)]
+pub(crate) use group_native::{MnaDrivePwlBracketObservationV1, TEST_MNA_DRIVE_PWL_BRACKET_PROBE};
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[allow(unused_imports)]
 pub(crate) use group_native::{MnaDriveSampleObservationV1, TEST_MNA_DRIVE_SAMPLE_PROBE};
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[allow(unused_imports)]
@@ -5110,6 +5179,16 @@ pub use group_native::{
     NativeMnaDriveOperandV1, NativeMnaDriveProgramDescriptorV1, NativeMnaDriveProgramV1,
     NativeMnaDriveSampleDescriptorV1, NativeMnaDriveSampleReceiptV1, NativeMnaDriveSampleV1,
     NativeMnaDriveStageV1,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NATIVE_MNA_DRIVE_PWL_METADATA_ROLES_V1, NATIVE_MNA_DRIVE_PWL_METADATA_SHELL_BYTES_V1,
+    NativeMnaDriveInterpolatedDescriptorV1, NativeMnaDriveInterpolatedSampleV1,
+    NativeMnaDriveInterpolationErrorV1, NativeMnaDriveInterpolationReceiptV1,
+    NativeMnaDrivePwlCauseV1, NativeMnaDrivePwlDescriptorV1, NativeMnaDrivePwlErrorV1,
+    NativeMnaDrivePwlPermitV1, NativeMnaDrivePwlReceiptV1, NativeMnaDrivePwlSampleV1,
+    NativeMnaDrivePwlStageV1, create_native_mna_drive_pwl_context_v1,
+    quote_native_mna_drive_pwl_context_v1,
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{

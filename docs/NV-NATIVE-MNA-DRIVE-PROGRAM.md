@@ -1,6 +1,6 @@
 # Authenticated native MNA authored drive program (N2a)
 
-[English](#contract) · [简体中文](#中文说明) · [Accepted-state BDF2](NV-NATIVE-MNA-BDF2-ACCEPTANCE.md)
+[English](#contract) · [简体中文](#中文说明) · [Accepted-state BDF2](NV-NATIVE-MNA-BDF2-ACCEPTANCE.md) · [Piecewise-linear sampling (N2b)](NV-NATIVE-MNA-DRIVE-PWL.md)
 
 ## Contract
 
@@ -86,7 +86,7 @@ run). Strict formatting and three Clippy configurations passed, 49/49
 independent numerical acceptance tasks passed, optimized CLI and offline
 WASM/Node passed (17 FFT vectors, 8,074 bitwise components, zero network).
 The portable Windows source roster includes the new production module.
-Remote CI on the exact new commit is pending.
+Exact N2a [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52788474639) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52788474728) passed.
 
 ## 中文说明
 
@@ -109,4 +109,4 @@ N2a 首先建立统一时变独立电压/电流源的真实数据底座：认证
 此次只完成统一数据采样提供器；下一步用同一提供器实现分段线性采样，
 再将其接入真实时间驱动的同一个求解和物理审计内核，不另造求解器。
 
-Linux完整默认1189项、扩展1227项通过，0失败、31明确忽略（新增10万源独立实跑）；严格格式、三配置Clippy、49/49独立验收、优化CLI及离线WASM/Node（FFT17组、8074个位级分量、零网络）通过。Windows源码清单已补齐，当前提交远端CI待验。
+Linux完整默认1189项、扩展1227项通过，0失败、31明确忽略（新增10万源独立实跑）；严格格式、三配置Clippy、49/49独立验收、优化CLI及离线WASM/Node（FFT17组、8074个位级分量、零网络）通过。Windows源码清单已补齐，N2a [标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52788474639)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52788474728)通过。
