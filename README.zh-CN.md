@@ -33,7 +33,8 @@
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最近完整通过 GitHub 门禁的检查点 | [`81ebb4e`](https://github.com/yuchenmax88-wq/rust-matlab/commit/81ebb4eccf63c4fd645124b71d9354636668b1e6)：N1c2b 原坐标耦合残差精化，[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52757537791) 与 [扩展 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52757537887) 均通过。 |
-| **原生 MNA 统一物理审计（N1d0）** | R/V/I/C/L 共用 KCL、功率、储能及离散能量诊断，Initial/BE/BDF2，不称已接受时间步。独立数值34例/资源10组、旧320行一致、100,000连通RC节点/200,000未知量。默认1183、扩展1221项通过，远端待验。[接口与证据](docs/NV-NATIVE-MNA-PHYSICAL-AUDIT.md#中文说明) |
+| **原生 MNA 真实初始状态接受（N1d1a）** | 统一真实终态、严格物理审计、重用或转移所有权、不可变谱系与零步初始时间。独立数值22例、资源8组、旧55行一致、10万连通RC节点/20万未知量；不称时间推进。默认1184、扩展1222项通过，远端待验。[接口与证据](docs/NV-NATIVE-MNA-ACCEPTED-STATE.md#中文说明) |
+| **原生 MNA 统一物理审计（N1d0）** | R/V/I/C/L 共用 KCL、功率、储能及离散能量诊断，Initial/BE/BDF2，不称已接受时间步。独立数值34例/资源10组、旧320行一致、100,000连通RC节点/200,000未知量。默认1183、扩展1221项通过，[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52765684500)与[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52765684470)通过。[接口与证据](docs/NV-NATIVE-MNA-PHYSICAL-AUDIT.md#中文说明) |
 | **原生 MNA 原坐标耦合残差精化（N1c2b）** | 同一 GMRES、显式原行误差界、累计迭代限内至多一次修正、严格原方程审计。独立数值11例/资源6组、131,072连通节点/393,216非零元；默认1182和扩展1220项通过，远端双门禁通过。[接口与证据](docs/NV-NATIVE-MNA-EXACT-DEFECT.md#中文说明) |
 | **通用稀疏原坐标精确残差（N1c2a）** | 真正矩形 CSC/右端/候选，稳定行计划、精确有符号乘加、超出 binary64 的缩放幅值界。实际十万稀疏行及独立数学/资源 debug/O3，扩展1219项通过；远端双门禁通过。[接口与范围](docs/NV-EXACT-CSC-ROW-DEFECT.md#中文说明) |
 | **原生 MNA 显式原坐标精确单例证明（N1c1）** | 同一 GMRES、显式保留原始负残差、精确证明坐标、变化后真实归一化复查、严格原方程审计。公开十万节点及微小 BE 电感锚点，独立 V4/R6 debug/O3、扩展1217项通过；远端常规及扩展通过。[接口与范围](docs/NV-NATIVE-MNA-EXACT-SINGLETON.md#中文说明) |

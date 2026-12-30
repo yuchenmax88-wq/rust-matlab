@@ -81,7 +81,7 @@ Full Linux gates passed: default 1,183 and expanded 1,221 tests, zero failed,
 27 ignored; strict fmt/Clippy (default, no-default and four-feature union),
 49/49 independent numerical acceptance, actual release CLI and offline
 WASM/Node (17 FFT vectors, 8,074 bitwise components, zero network).
-Remote CI pending.
+[Standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52765684500) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52765684470) passed.
 
 ## 中文说明
 
@@ -114,4 +114,4 @@ BDF2 取256/320/640/512。8192字节元数据壳不变，实际失败阶段、�
 
 Linux 全量门禁：默认1183、扩展1221项通过，0失败、27忽略；严格格式/默认/
 无默认/四特性Clippy、49/49工程验收、实际发布版CLI及离线WASM/Node
-（FFT17、8074位级对照、零网络）通过。远端CI待验。
+（FFT17、8074位级对照、零网络）通过。远端[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52765684500)和[扩展 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52765684470)均通过。

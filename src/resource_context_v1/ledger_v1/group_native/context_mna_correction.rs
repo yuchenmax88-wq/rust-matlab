@@ -1541,6 +1541,29 @@ impl JobBudgetV1 {
     // private trial and its original audit end in this scoped function.
     // The temporary pins, policy, source descriptor copy and partial paid
     // summary do not cross its return into a new evaluator transaction.
+    fn authenticate_mna_input_pins(
+        &self,
+        structure: &NativeMnaStructureV1<'_>,
+        iterate: &PinnedF64V1<'_>,
+        state: &mut LedgerState,
+    ) -> Result<(), (Op, SourceBindingError)> {
+        macro_rules! auth {
+            ($pin:expr,$operand:expr) => {{
+                let pin = $pin;
+                self.bind_source(state, pin.job, pin.key, &pin.owner.inner)
+                    .map_err(|e| ($operand, e))?;
+            }};
+        }
+        auth!(structure.source_records(), Op::Topology);
+        auth!(structure.source_parameters(), Op::Parameters);
+        auth!(structure.col_ptr(), Op::Structure);
+        auth!(structure.row_idx(), Op::Structure);
+        if let Some(pin) = structure.branch_kinds() {
+            auth!(pin, Op::BranchKinds);
+        }
+        auth!(iterate, Op::Iterate);
+        Ok(())
+    }
     pub(super) fn authenticate_mna_evaluation(
         &self,
         evaluation: NativeMnaEvaluationView<'_, '_>,
@@ -1564,14 +1587,8 @@ impl JobBudgetV1 {
                     .map_err(|e| wrap!(St::Bind, bind($operand, e)))?;
             }};
         }
-        authenticate!(structure.source_records(), Op::Topology);
-        authenticate!(structure.source_parameters(), Op::Parameters);
-        authenticate!(structure.col_ptr(), Op::Structure);
-        authenticate!(structure.row_idx(), Op::Structure);
-        if let Some(pin) = structure.branch_kinds() {
-            authenticate!(pin, Op::BranchKinds);
-        }
-        authenticate!(evaluation.iterate(), Op::Iterate);
+        self.authenticate_mna_input_pins(structure, evaluation.iterate(), &mut state)
+            .map_err(|(operand, error)| wrap!(St::Bind, bind(operand, error)))?;
         for (pin, operand) in evaluation
             .mode()
             .history()
@@ -3294,6 +3311,10 @@ impl<'a, 'j> Current<'a, 'j> {
         }
     }
 }
+struct Converged<'a, 'j> {
+    current: Current<'a, 'j>,
+    receipt: NativeMnaNonlinearReceiptV1,
+}
 impl JobBudgetV1 {
     pub fn solve_native_mna_v1<'j>(
         &'j self,
@@ -3303,6 +3324,29 @@ impl JobBudgetV1 {
         policy: NativeMnaNonlinearPolicyV1,
         cancel: &AtomicBool,
     ) -> NA<NativeMnaNonlinearOutcomeV1<'j>> {
+        let terminal = self.solve_mna_terminal(permit, initial.view(), gmres, policy, cancel)?;
+        let Converged { current, receipt } = terminal;
+        Ok(match current {
+            Current::Initial(_) => {
+                NativeMnaNonlinearOutcomeV1::InitialWithinRepresentedTolerance { receipt }
+            }
+            Current::Owned(OwnedCurrent { parts, x }) => {
+                drop(parts);
+                NativeMnaNonlinearOutcomeV1::WithinRepresentedTolerance {
+                    iterate: x,
+                    receipt,
+                }
+            }
+        })
+    }
+    fn solve_mna_terminal<'a, 'j>(
+        &'j self,
+        permit: &mut NativeMnaNonlinearPermitV1,
+        initial: NativeMnaEvaluationView<'a, 'j>,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> NA<Converged<'a, 'j>> {
         let mut p = NonlinearProgress::default();
         let entry = |error| {
             p.fail(
@@ -3320,7 +3364,7 @@ impl JobBudgetV1 {
             return Err(p.fail(NSt::Entry, NCause::WrongPermitContext));
         }
         let desc = self
-            .authenticate_mna_evaluation(initial.view(), state)
+            .authenticate_mna_evaluation(initial, state)
             .map_err(|e| {
                 p.fail(
                     if e.stage == St::Bind {
@@ -3331,19 +3375,17 @@ impl JobBudgetV1 {
                     NCause::Correction(e),
                 )
             })?;
-        let structure = initial.view().structure();
+        let structure = initial.structure();
         let mode = initial.mode();
         nonlinear_policy(self, desc.source.unknowns, policy, gmres, cancel, &mut p)?;
-        let initial_check =
-            nonlinear_initial(self, initial.view(), policy.tolerance, cancel, &mut p)?;
+        let initial_check = nonlinear_initial(self, initial, policy.tolerance, cancel, &mut p)?;
         if initial_check.within_tolerance {
-            return Ok(
-                NativeMnaNonlinearOutcomeV1::InitialWithinRepresentedTolerance {
-                    receipt: p.final_receipt(desc, desc, policy, initial_check, None),
-                },
-            );
+            return Ok(Converged {
+                current: Current::Initial(initial),
+                receipt: p.final_receipt(desc, desc, policy, initial_check, None),
+            });
         }
-        let mut current = Current::Initial(initial.view());
+        let mut current = Current::Initial(initial);
         loop {
             if p.counts.accepted_iterations >= policy.max_accepted_iterations {
                 return Err(p.limit(NSt::DirectionSchedule, NLimit::IterationLimit, None, None));
@@ -3441,9 +3483,11 @@ impl JobBudgetV1 {
                     NDecision::WithinRepresentedTolerance => {
                         drop(delta);
                         drop(current);
-                        drop(parts);
-                        return Ok(NativeMnaNonlinearOutcomeV1::WithinRepresentedTolerance {
-                            iterate: candidate,
+                        return Ok(Converged {
+                            current: Current::Owned(OwnedCurrent {
+                                parts,
+                                x: candidate,
+                            }),
                             receipt: p.final_receipt(
                                 desc,
                                 final_desc,
@@ -3493,6 +3537,498 @@ pub fn create_native_mna_nonlinear_context_v1(
     };
     Ok((context, permit))
 }
+// Dedicated Initial acceptance authority. No other permit issuance and no
+// accepted history/time advancement yet.
+pub struct NativeMnaTransientPermitV1 {
+    nonlinear: NativeMnaNonlinearPermitV1,
+    next_lineage: u64,
+}
+impl std::fmt::Debug for NativeMnaTransientPermitV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeMnaTransientPermitV1")
+            .finish_non_exhaustive()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaAcceptedStateDescriptorV1 {
+    pub lineage_id: u64,
+    pub source: NativeMnaSourceDescriptorV1,
+    pub structure_owner_ids: [ResourceOwnerIdV1; 2],
+    pub branch_kind_owner_id: Option<ResourceOwnerIdV1>,
+    pub method: NativeMnaEvaluationMethodV1,
+    pub step_index: u64,
+    pub time_bits: u64,
+    pub h_bits: Option<u64>,
+    pub predecessor_lineage_id: Option<u64>,
+    pub x_owner_id: ResourceOwnerIdV1,
+    pub capacity_bytes: u64,
+}
+pub struct NativeMnaAcceptedStateV1<'j> {
+    origin_job: &'j JobBudgetV1,
+    x: PinnedF64V1<'j>,
+    descriptor: NativeMnaAcceptedStateDescriptorV1,
+}
+impl NativeMnaAcceptedStateV1<'_> {
+    pub fn descriptor(&self) -> NativeMnaAcceptedStateDescriptorV1 {
+        self.descriptor
+    }
+    pub fn values(&self) -> &PinnedF64V1<'_> {
+        debug_assert!(std::ptr::eq(self.origin_job, self.x.job));
+        &self.x
+    }
+    pub fn as_slice(&self) -> &[f64] {
+        self.values().as_slice()
+    }
+}
+impl std::fmt::Debug for NativeMnaAcceptedStateV1<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeMnaAcceptedStateV1")
+            .field("descriptor", &self.descriptor)
+            .finish_non_exhaustive()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaInitialAcceptanceDispositionV1 {
+    RepinnedAdequate,
+    MovedCorrected,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaInitialAcceptanceStageV1 {
+    Entry,
+    Bind,
+    ValidateTime,
+    Evaluate,
+    Solve,
+    Physical,
+    Repin,
+    Publish,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaInitialAcceptanceOperandV1 {
+    Topology,
+    Parameters,
+    Structure,
+    BranchKinds,
+    Guess,
+    InitialTime,
+    Lineage,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaInitialAcceptanceCodeV1 {
+    ForeignContext,
+    WrongJob,
+    WrongSource,
+    Shape,
+    NonFiniteTime,
+    LineageExhausted,
+}
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // actual typed lower result, no untracked heap
+pub enum NativeMnaInitialAcceptanceCauseV1 {
+    WrongPermitContext,
+    Input {
+        operand: NativeMnaInitialAcceptanceOperandV1,
+        code: NativeMnaInitialAcceptanceCodeV1,
+        raw_bits: Option<u64>,
+    },
+    Ledger {
+        error: E,
+    },
+    Evaluation(NativeMnaModeEvaluationErrorV1),
+    Nonlinear(NativeMnaNonlinearErrorV1),
+    Physical(NativeMnaPhysicalAuditErrorV1),
+    Invariant,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NativeMnaInitialAcceptanceCompletedV1 {
+    pub time_validation: Option<WorkPrepayReceiptV1>,
+    pub initial_evaluation: Option<NativeMnaEvaluationReceiptV1>,
+    pub nonlinear: Option<NativeMnaNonlinearReceiptV1>,
+    pub physical: Option<NativeMnaPhysicalAuditReceiptV1>,
+}
+#[derive(Debug, PartialEq)]
+pub struct NativeMnaInitialAcceptanceErrorV1 {
+    pub stage: NativeMnaInitialAcceptanceStageV1,
+    pub cause: NativeMnaInitialAcceptanceCauseV1,
+    pub completed: NativeMnaInitialAcceptanceCompletedV1,
+    pub active_work: Option<WorkPrepayReceiptV1>,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaInitialAcceptanceReceiptV1 {
+    pub state: NativeMnaAcceptedStateDescriptorV1,
+    pub initial_evaluation: NativeMnaEvaluationReceiptV1,
+    pub nonlinear: NativeMnaNonlinearReceiptV1,
+    pub physical: NativeMnaPhysicalAuditReceiptV1,
+    pub disposition: NativeMnaInitialAcceptanceDispositionV1,
+    pub time_validation: WorkPrepayReceiptV1,
+    pub publication: WorkPrepayReceiptV1,
+}
+use NativeMnaInitialAcceptanceCauseV1 as AC;
+use NativeMnaInitialAcceptanceCodeV1 as ACode;
+use NativeMnaInitialAcceptanceDispositionV1 as AD;
+use NativeMnaInitialAcceptanceOperandV1 as AO;
+use NativeMnaInitialAcceptanceStageV1 as AS;
+type IA<T> = Result<T, NativeMnaInitialAcceptanceErrorV1>;
+impl NativeMnaInitialAcceptanceCompletedV1 {
+    fn fail(
+        &self,
+        stage: AS,
+        cause: AC,
+        active_work: Option<WorkPrepayReceiptV1>,
+    ) -> NativeMnaInitialAcceptanceErrorV1 {
+        NativeMnaInitialAcceptanceErrorV1 {
+            stage,
+            cause,
+            completed: *self,
+            active_work,
+        }
+    }
+}
+fn initial_input(operand: AO, code: ACode, raw_bits: Option<u64>) -> AC {
+    AC::Input {
+        operand,
+        code,
+        raw_bits,
+    }
+}
+fn initial_bind_error(op: Op, error: SourceBindingError) -> AC {
+    let operand = match op {
+        Op::Topology => AO::Topology,
+        Op::Parameters => AO::Parameters,
+        Op::Structure => AO::Structure,
+        Op::BranchKinds => AO::BranchKinds,
+        Op::Iterate => AO::Guess,
+        _ => return AC::Invariant,
+    };
+    match error {
+        SourceBindingError::ForeignContext => initial_input(operand, ACode::ForeignContext, None),
+        SourceBindingError::WrongJob => initial_input(operand, ACode::WrongJob, None),
+        SourceBindingError::Ledger(error) => AC::Ledger { error },
+    }
+}
+// One actual bounded pool per wrapper stage; no speculative Publish debit.
+fn acceptance_paid<'j, 'c>(
+    job: &'j JobBudgetV1,
+    cancel: &'c AtomicBool,
+    stage: AS,
+    completed: &NativeMnaInitialAcceptanceCompletedV1,
+) -> IA<WorkPrepayV1<'j, 'c>> {
+    let mut work = WorkPrepayV1::with_ceiling(job, cancel, 64);
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaInitialAcceptanceBeforeAction { stage, cost: 64 });
+    work.charge(64)
+        .map_err(|error| completed.fail(stage, AC::Ledger { error }, Some(work.receipt())))?;
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaInitialAcceptanceAfterAction {
+        stage,
+        cost: 64,
+        work: work.receipt(),
+    });
+    check_cancel(cancel)
+        .map_err(|error| completed.fail(stage, AC::Ledger { error }, Some(work.receipt())))?;
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaInitialAcceptanceBeforeData { stage, cost: 64 });
+    Ok(work)
+}
+fn acceptance_seal(
+    work: WorkPrepayV1<'_, '_>,
+    stage: AS,
+    completed: &NativeMnaInitialAcceptanceCompletedV1,
+) -> IA<WorkPrepayReceiptV1> {
+    let before = work.receipt();
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaInitialAcceptanceBeforeSeal { stage });
+    let receipt = work
+        .seal()
+        .map_err(|error| completed.fail(stage, AC::Ledger { error }, Some(before)))?;
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaInitialAcceptanceAfterSeal {
+        stage,
+        work: receipt,
+    });
+    Ok(receipt)
+}
+#[cfg(test)]
+pub(crate) struct MnaInitialAcceptanceTerminalObservationV1<'a> {
+    pub disposition: NativeMnaInitialAcceptanceDispositionV1,
+    pub nonlinear: &'a NativeMnaNonlinearReceiptV1,
+    pub descriptor: &'a NativeMnaEvaluationDescriptorV1,
+    pub records: &'a [u64],
+    pub parameters: &'a [f64],
+    pub structural_ptr: &'a [u64],
+    pub structural_rows: &'a [u64],
+    pub branch_kinds: Option<&'a [u64]>,
+    pub x: &'a [f64],
+    pub f: &'a [f64],
+    pub ferr: &'a [f64],
+    pub j: &'a [f64],
+    pub numeric_ptr: &'a [u64],
+    pub numeric_rows: &'a [u64],
+}
+#[cfg(test)]
+type InitialAcceptanceTerminalProbe =
+    Box<dyn for<'a> FnMut(MnaInitialAcceptanceTerminalObservationV1<'a>)>;
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static TEST_MNA_INITIAL_ACCEPTANCE_TERMINAL_PROBE: std::cell::RefCell<Option<InitialAcceptanceTerminalProbe>> = std::cell::RefCell::new(None);
+}
+impl JobBudgetV1 {
+    #[allow(clippy::too_many_arguments)] // explicit actual permit, caller time and policies
+    pub fn accept_native_mna_initial_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaTransientPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        initial_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> IA<(
+        NativeMnaAcceptedStateV1<'j>,
+        NativeMnaInitialAcceptanceReceiptV1,
+    )> {
+        let mut completed = NativeMnaInitialAcceptanceCompletedV1::default();
+        let entry = |error| completed.fail(AS::Entry, AC::Ledger { error }, None);
+        let mut guard = self.ctx.admission(cancel).map_err(entry)?;
+        guard.job(self.key).map_err(entry)?;
+        if !Arc::ptr_eq(&self.ctx, &permit.nonlinear.context) {
+            return Err(completed.fail(AS::Entry, AC::WrongPermitContext, None));
+        }
+        self.authenticate_mna_input_pins(structure, guess, &mut guard)
+            .map_err(|(op, e)| completed.fail(AS::Bind, initial_bind_error(op, e), None))?;
+        let sr = structure.receipt_ref();
+        if sr.source.source_owner_ids
+            != [
+                structure.source_records().owner_id(),
+                structure.source_parameters().owner_id(),
+            ]
+            || sr.owner_ids
+                != [
+                    structure.col_ptr().owner_id(),
+                    structure.row_idx().owner_id(),
+                ]
+            || sr.branch_kind_owner_id != structure.branch_kinds().map(PinnedU64V1::owner_id)
+        {
+            return Err(completed.fail(
+                AS::Bind,
+                initial_input(AO::Structure, ACode::WrongSource, None),
+                None,
+            ));
+        }
+        drop(guard);
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaInitialAcceptanceAfterBind {
+            guess_owner_id: guess.owner_id(),
+            structure_owner_ids: sr.owner_ids,
+            branch_kind_owner_id: sr.branch_kind_owner_id,
+        });
+        let time_work = acceptance_paid(self, cancel, AS::ValidateTime, &completed)?;
+        if !initial_time.is_finite() {
+            return Err(completed.fail(
+                AS::ValidateTime,
+                initial_input(
+                    AO::InitialTime,
+                    ACode::NonFiniteTime,
+                    Some(initial_time.to_bits()),
+                ),
+                Some(time_work.receipt()),
+            ));
+        }
+        if permit.next_lineage.checked_add(1).is_none() {
+            return Err(completed.fail(
+                AS::ValidateTime,
+                initial_input(
+                    AO::Lineage,
+                    ACode::LineageExhausted,
+                    Some(permit.next_lineage),
+                ),
+                Some(time_work.receipt()),
+            ));
+        }
+        completed.time_validation = Some(acceptance_seal(time_work, AS::ValidateTime, &completed)?);
+
+        let mode = NativeMnaEvaluationModeV1::Initial;
+        let initial = self
+            .evaluate_parts_mode(structure, guess, mode, cancel)
+            .map_err(|e| completed.fail(AS::Evaluate, AC::Evaluation(e), None))?;
+        let initial_view = initial.view(structure, guess, mode);
+        completed.initial_evaluation = Some(initial_view.receipt());
+        let terminal = self
+            .solve_mna_terminal(&mut permit.nonlinear, initial_view, gmres, policy, cancel)
+            .map_err(|e| completed.fail(AS::Solve, AC::Nonlinear(e), None))?;
+        completed.nonlinear = Some(terminal.receipt);
+        let disposition = match &terminal.current {
+            Current::Initial(_) => AD::RepinnedAdequate,
+            Current::Owned(_) => AD::MovedCorrected,
+        };
+        let view = terminal.current.view(structure, mode);
+        #[cfg(test)]
+        TEST_MNA_INITIAL_ACCEPTANCE_TERMINAL_PROBE.with(|probe| {
+            if let Some(callback) = probe.borrow_mut().as_mut() {
+                callback(MnaInitialAcceptanceTerminalObservationV1 {
+                    disposition,
+                    nonlinear: &terminal.receipt,
+                    descriptor: view.descriptor_ref(),
+                    records: structure.source_records().as_slice(),
+                    parameters: structure.source_parameters().as_slice(),
+                    structural_ptr: structure.col_ptr().as_slice(),
+                    structural_rows: structure.row_idx().as_slice(),
+                    branch_kinds: structure.branch_kinds().map(PinnedU64V1::as_slice),
+                    x: view.iterate().as_slice(),
+                    f: view.residual().as_slice(),
+                    ferr: view.residual_sum_error().as_slice(),
+                    j: view.jacobian_values().as_slice(),
+                    numeric_ptr: view.col_ptr().as_slice(),
+                    numeric_rows: view.row_idx().as_slice(),
+                });
+            }
+        });
+        completed.physical = Some(
+            self.audit_mna_physical_view(view, cancel)
+                .map_err(|e| completed.fail(AS::Physical, AC::Physical(e), None))?,
+        );
+        let Converged {
+            current,
+            receipt: _,
+        } = terminal;
+        let x = match current {
+            Current::Initial(_) => {
+                drop(initial);
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaInitialAcceptanceBeforeRepin {
+                    owner_id: guess.owner_id(),
+                });
+                let pin = self
+                    .pin_f64(&guess.share(), cancel)
+                    .map_err(|error| completed.fail(AS::Repin, AC::Ledger { error }, None))?;
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaInitialAcceptanceAfterRepin {
+                    owner_id: pin.owner_id(),
+                    capacity_bytes: pin.capacity_bytes(),
+                    ptr: pin.as_slice().as_ptr() as usize,
+                });
+                pin
+            }
+            Current::Owned(OwnedCurrent { parts, x }) => {
+                drop(parts);
+                drop(initial);
+                x
+            }
+        };
+        #[cfg(test)]
+        if disposition == AD::MovedCorrected {
+            checkpoint(TestPoint::MnaInitialAcceptanceAfterMove {
+                owner_id: x.owner_id(),
+                capacity_bytes: x.capacity_bytes(),
+                ptr: x.as_slice().as_ptr() as usize,
+            });
+        }
+        let work = acceptance_paid(self, cancel, AS::Publish, &completed)?;
+        let final_desc = &completed
+            .physical
+            .as_ref()
+            .expect("sealed physical diagnostic")
+            .descriptor;
+        if final_desc
+            != &completed
+                .nonlinear
+                .as_ref()
+                .expect("converged represented tolerance")
+                .final_eval_descriptor
+            || final_desc.x_owner_id != x.owner_id()
+            || final_desc.mode != NativeMnaEvaluationMethodV1::Initial
+        {
+            return Err(completed.fail(AS::Publish, AC::Invariant, Some(work.receipt())));
+        }
+        let lineage_id = permit.next_lineage;
+        let next = lineage_id.checked_add(1).ok_or_else(|| {
+            completed.fail(
+                AS::Publish,
+                initial_input(AO::Lineage, ACode::LineageExhausted, Some(lineage_id)),
+                Some(work.receipt()),
+            )
+        })?;
+        let descriptor = NativeMnaAcceptedStateDescriptorV1 {
+            lineage_id,
+            source: final_desc.source,
+            structure_owner_ids: final_desc.structure_owner_ids,
+            branch_kind_owner_id: final_desc.branch_kind_owner_id,
+            method: NativeMnaEvaluationMethodV1::Initial,
+            step_index: 0,
+            time_bits: initial_time.to_bits(),
+            h_bits: None,
+            predecessor_lineage_id: None,
+            x_owner_id: x.owner_id(),
+            capacity_bytes: x.capacity_bytes(),
+        };
+        let publication = acceptance_seal(work, AS::Publish, &completed)?;
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaInitialAcceptanceBeforeFinalAdmission {
+            lineage_id,
+            owner_id: x.owner_id(),
+        });
+        let fail = |error| completed.fail(AS::Publish, AC::Ledger { error }, Some(publication));
+        let mut guard = self.ctx.admission(cancel).map_err(fail)?;
+        guard.job(self.key).map_err(fail)?;
+        self.bind_source(&mut guard, x.job, x.key, &x.owner.inner)
+            .map_err(|e| {
+                completed.fail(
+                    AS::Publish,
+                    initial_bind_error(Op::Iterate, e),
+                    Some(publication),
+                )
+            })?;
+        // Consume the genuine committed evidence before the linearization point.
+        // All assertions on the completed variants are internal invariants, no
+        // fallible work or callback after mutation.
+        let receipt = NativeMnaInitialAcceptanceReceiptV1 {
+            state: descriptor,
+            initial_evaluation: completed.initial_evaluation.expect("sealed evaluation"),
+            nonlinear: completed.nonlinear.expect("sealed nonlinear tolerance"),
+            physical: completed.physical.expect("sealed physical diagnostic"),
+            disposition,
+            time_validation: completed.time_validation.expect("sealed time validation"),
+            publication,
+        };
+        permit.next_lineage = next;
+        drop(guard);
+        Ok((
+            NativeMnaAcceptedStateV1 {
+                origin_job: self,
+                x,
+                descriptor,
+            },
+            receipt,
+        ))
+    }
+}
+
+pub fn quote_native_mna_transient_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> Result<ResourceContextQuoteV1, E> {
+    quote_context_with_shell(request, slots, NATIVE_MNA_TRANSIENT_METADATA_SHELL_BYTES_V1)
+}
+pub fn create_native_mna_transient_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<(ResourceContextV1, NativeMnaTransientPermitV1), E> {
+    let context = create_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_TRANSIENT_METADATA_SHELL_BYTES_V1,
+    )?;
+    let permit = NativeMnaTransientPermitV1 {
+        nonlinear: NativeMnaNonlinearPermitV1 {
+            context: Arc::clone(&context.inner),
+        },
+        next_lineage: 1,
+    };
+    Ok((context, permit))
+}
+
 // Actual dedicated controller shell. Each phase includes retained state,
 // only its actual simultaneous core role, and real sequential cleanup.
 const NONLINEAR_COMMON: usize = size_of::<NonlinearProgress>()
@@ -3732,6 +4268,152 @@ const fn nonlinear_shell() -> u64 {
     max as u64
 }
 pub const NATIVE_MNA_NONLINEAR_METADATA_SHELL_BYTES_V1: u64 = nonlinear_shell();
+// Keep the existing nonlinear scope exactly as quoted. On successful return
+// the core has already dropped current/delta; the moved Converged owns the
+// actual final parts until the legacy wrapper projects the old receipt and
+// drops those parts. No numerical role or locked ledger from the solve is
+// live then.
+const NONLINEAR_TERMINAL_PROJECTION_BYTES: usize = size_of::<ContextInner>()
+    + size_of::<Converged>()
+    + size_of::<NativeMnaNonlinearOutcomeV1>()
+    + size_of::<&NativeMnaEvaluationV1>()
+    + size_of::<&mut NativeMnaNonlinearPermitV1>()
+    + size_of::<&JobBudgetV1>()
+    + size_of::<&AtomicBool>()
+    + NORMAL_PIN_CLEANUP;
+const _: () = assert!(
+    NONLINEAR_TERMINAL_PROJECTION_BYTES <= NATIVE_MNA_NONLINEAR_METADATA_SHELL_BYTES_V1 as usize
+);
+
+// Genuine Initial wrapper retained roles. The nested core role tables
+// already account for ContextInner; the wrapper retains only its actual
+// references/permit/partial receipts (one ContextInner on nonnested paths).
+const TRANSIENT_OUTER: usize = size_of::<NativeMnaInitialAcceptanceCompletedV1>()
+    + size_of::<NativeMnaTransientPermitV1>()
+    + size_of::<&mut NativeMnaTransientPermitV1>()
+    + size_of::<&JobBudgetV1>()
+    + size_of::<&NativeMnaStructureV1>()
+    + size_of::<&PinnedF64V1>()
+    + size_of::<&AtomicBool>()
+    + size_of::<f64>()
+    + size_of::<GmresPolicyV1>()
+    + size_of::<NativeMnaNonlinearPolicyV1>();
+const TRANSIENT_BIND: usize = size_of::<ContextInner>()
+    + size_of::<MutexGuard<'static, LedgerState>>()
+    + size_of::<&JobEntry>()
+    + size_of::<&OwnerEntry>()
+    + size_of::<&PinEntry>()
+    + size_of::<&OwnerInner<f64>>()
+    + size_of::<&NativeMnaStructureReceiptV1>()
+    + size_of::<(Op, SourceBindingError)>()
+    + size_of::<[Key; 2]>()
+    + size_of::<[u128; 2]>();
+const TRANSIENT_METER: usize = size_of::<ContextInner>()
+    + size_of::<WorkPrepayV1>()
+    + size_of::<MutexGuard<'static, LedgerState>>()
+    + 2 * size_of::<WorkPrepayReceiptV1>()
+    + size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + 2 * size_of::<E>()
+    + size_of::<[u128; 12]>()
+    + size_of::<[usize; 16]>();
+const TRANSIENT_INITIAL_PARTS: usize =
+    size_of::<NativeMnaEvaluationParts>() + size_of::<NativeMnaEvaluationView>();
+const TRANSIENT_EVAL: usize = max_role(
+    max4(MNA_EVALUATION_METADATA_ROLES_V1),
+    size_of::<NativeMnaEvaluationParts>() + size_of::<NativeMnaModeEvaluationErrorV1>(),
+);
+const TRANSIENT_SOLVE: usize = TRANSIENT_INITIAL_PARTS
+    + max_role(
+        NATIVE_MNA_NONLINEAR_METADATA_SHELL_BYTES_V1 as usize,
+        NONLINEAR_TERMINAL_PROJECTION_BYTES,
+    );
+const fn max_roles<const N: usize>(roles: [usize; N]) -> usize {
+    let mut i = 0;
+    let mut m = 0;
+    while i < N {
+        if roles[i] > m {
+            m = roles[i];
+        }
+        i += 1;
+    }
+    m
+}
+const TRANSIENT_PHYSICAL: usize = TRANSIENT_INITIAL_PARTS
+    + size_of::<Converged>()
+    + size_of::<NativeMnaInitialAcceptanceDispositionV1>()
+    + max_roles(NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1);
+// Actual adequate pin_f64 share is an Arc clone of the original owner,
+// not another owner shell. Pin_owner has a real locked refcount update;
+// price defensive alternate ordinary pin ledger branch and moved key/Arc.
+const TRANSIENT_REPIN: usize = size_of::<ContextInner>()
+    + size_of::<TrackedF64V1>()
+    + size_of::<PinnedF64V1>()
+    + size_of::<NativeMnaInitialAcceptanceDispositionV1>()
+    + size_of::<MutexGuard<'static, LedgerState>>()
+    + size_of::<PinEntry>()
+    + size_of::<&mut JobEntry>()
+    + size_of::<&OwnerEntry>()
+    + size_of::<(Key, Arc<OwnerInner<f64>>)>()
+    + size_of::<ResolvedResourcePolicyV1>()
+    + size_of::<E>();
+// On an error, the actual lower error moves into its one typed acceptance
+// envelope before initial/terminal pins release. Account the wrapper and
+// one sequential pin destructor, not a second lower error referent.
+const TRANSIENT_ERROR_DROP: usize = size_of::<ContextInner>()
+    + TRANSIENT_INITIAL_PARTS
+    + size_of::<Converged>()
+    + size_of::<NativeMnaInitialAcceptanceErrorV1>()
+    + NORMAL_PIN_CLEANUP;
+// After real move/repin the initial/final temporary evaluation parts are
+// gone; publication retains only x and actual compact completed evidence.
+const TRANSIENT_PUBLISH: usize = size_of::<PinnedF64V1>()
+    + size_of::<NativeMnaAcceptedStateDescriptorV1>()
+    + size_of::<NativeMnaInitialAcceptanceDispositionV1>()
+    + size_of::<[u64; 2]>()
+    + max_role(
+        TRANSIENT_METER,
+        TRANSIENT_BIND
+            + size_of::<WorkPrepayReceiptV1>()
+            + size_of::<NativeMnaInitialAcceptanceReceiptV1>(),
+    );
+const TRANSIENT_RETURN: usize = size_of::<NativeMnaAcceptedStateV1>()
+    + size_of::<NativeMnaInitialAcceptanceReceiptV1>()
+    + size_of::<NativeMnaAcceptedStateDescriptorV1>()
+    + size_of::<NativeMnaInitialAcceptanceDispositionV1>()
+    + size_of::<WorkPrepayReceiptV1>();
+pub const NATIVE_MNA_TRANSIENT_METADATA_ROLES_V1: [usize; 9] = [
+    TRANSIENT_OUTER + max_role(TRANSIENT_BIND, TRANSIENT_METER),
+    TRANSIENT_OUTER + TRANSIENT_EVAL,
+    TRANSIENT_OUTER + TRANSIENT_SOLVE,
+    TRANSIENT_OUTER + TRANSIENT_PHYSICAL,
+    TRANSIENT_OUTER
+        + max_role(
+            TRANSIENT_REPIN,
+            size_of::<ContextInner>() + NORMAL_PIN_CLEANUP,
+        ),
+    TRANSIENT_OUTER + TRANSIENT_ERROR_DROP,
+    TRANSIENT_OUTER + TRANSIENT_PUBLISH,
+    TRANSIENT_OUTER
+        + max_role(
+            TRANSIENT_RETURN,
+            size_of::<NativeMnaInitialAcceptanceErrorV1>()
+                + size_of::<PinnedF64V1>()
+                + size_of::<ContextInner>()
+                + NORMAL_PIN_CLEANUP,
+        ),
+    size_of::<ResourceContextV1>()
+        + size_of::<NativeMnaTransientPermitV1>()
+        + size_of::<ResourceContextQuoteV1>(),
+];
+pub const NATIVE_MNA_TRANSIENT_METADATA_SHELL_BYTES_V1: u64 = {
+    let max = max_role(
+        SHELL_BYTES as usize,
+        max_roles(NATIVE_MNA_TRANSIENT_METADATA_ROLES_V1),
+    );
+    assert!(max as u128 <= u64::MAX as u128);
+    max as u64
+};
 
 #[cfg(test)]
 mod tests {

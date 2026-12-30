@@ -2801,6 +2801,58 @@ enum CscScanPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaInitialAcceptanceAfterBind {
+        guess_owner_id: ResourceOwnerIdV1,
+        structure_owner_ids: [ResourceOwnerIdV1; 2],
+        branch_kind_owner_id: Option<ResourceOwnerIdV1>,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaInitialAcceptanceBeforeAction {
+        stage: NativeMnaInitialAcceptanceStageV1,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaInitialAcceptanceAfterAction {
+        stage: NativeMnaInitialAcceptanceStageV1,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaInitialAcceptanceBeforeData {
+        stage: NativeMnaInitialAcceptanceStageV1,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaInitialAcceptanceBeforeSeal {
+        stage: NativeMnaInitialAcceptanceStageV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaInitialAcceptanceAfterSeal {
+        stage: NativeMnaInitialAcceptanceStageV1,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaInitialAcceptanceBeforeRepin {
+        owner_id: ResourceOwnerIdV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaInitialAcceptanceAfterRepin {
+        owner_id: ResourceOwnerIdV1,
+        capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaInitialAcceptanceAfterMove {
+        owner_id: ResourceOwnerIdV1,
+        capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaInitialAcceptanceBeforeFinalAdmission {
+        lineage_id: u64,
+        owner_id: ResourceOwnerIdV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaPhysicalBeforeAction {
         stage: NativeMnaPhysicalAuditStageV1,
         index: Option<u64>,
@@ -4983,12 +5035,28 @@ pub use group_native::{
 pub(crate) use group_native::{MnaCorrectionAuditObservationV1, TEST_MNA_CORRECTION_AUDIT_PROBE};
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[allow(unused_imports)]
+pub(crate) use group_native::{
+    MnaInitialAcceptanceTerminalObservationV1, TEST_MNA_INITIAL_ACCEPTANCE_TERMINAL_PROBE,
+};
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[allow(unused_imports)]
 pub(crate) use group_native::{MnaPhysicalBindObservationV1, TEST_MNA_PHYSICAL_BIND_PROBE};
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
     NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1, NativeMnaPhysicalAuditCauseV1,
     NativeMnaPhysicalAuditErrorV1, NativeMnaPhysicalAuditReceiptV1, NativeMnaPhysicalAuditRoleV1,
     NativeMnaPhysicalAuditStageV1, NativeMnaPhysicalReceiptV1,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NATIVE_MNA_TRANSIENT_METADATA_ROLES_V1, NATIVE_MNA_TRANSIENT_METADATA_SHELL_BYTES_V1,
+    NativeMnaAcceptedStateDescriptorV1, NativeMnaAcceptedStateV1,
+    NativeMnaInitialAcceptanceCauseV1, NativeMnaInitialAcceptanceCodeV1,
+    NativeMnaInitialAcceptanceCompletedV1, NativeMnaInitialAcceptanceDispositionV1,
+    NativeMnaInitialAcceptanceErrorV1, NativeMnaInitialAcceptanceOperandV1,
+    NativeMnaInitialAcceptanceReceiptV1, NativeMnaInitialAcceptanceStageV1,
+    NativeMnaTransientPermitV1, create_native_mna_transient_context_v1,
+    quote_native_mna_transient_context_v1,
 };
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
