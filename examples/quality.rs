@@ -20,6 +20,15 @@ fn main() {
     run("cargo", &["fmt", "--check"]);
     run("rustfmt", &["--edition", "2024", "--check", "ui/bridge.rs"]);
     run(
+        "rustfmt",
+        &[
+            "--edition",
+            "2024",
+            "--check",
+            "ui/native_physics_viewer_bridge.rs",
+        ],
+    );
+    run(
         "cargo",
         &[
             "clippy",
@@ -95,6 +104,13 @@ fn main() {
             &["run", "--offline", "--locked", "--example", "offline"],
         );
         run("node", &["validation/offline.mjs"]);
+        run(
+            "node",
+            &[
+                "validation/native-physics-viewer/smoke.mjs",
+                "target/native-physics-viewer.wasm",
+            ],
+        );
         run(
             "node",
             &[

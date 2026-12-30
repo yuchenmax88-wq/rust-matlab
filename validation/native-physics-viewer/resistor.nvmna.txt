@@ -1,0 +1,71 @@
+NVMNATEXT1 1 2 2 1 18 18 1
+[topology]
+R 0 gnd
+I gnd 0
+[parameters]
+0 1 ohm
+1 99 A
+[driven]
+1
+[knots]
+0 s
+1 s
+2 s
+3 s
+4 s
+5 s
+6 s
+7 s
+8 s
+9 s
+10 s
+11 s
+12 s
+13 s
+14 s
+15 s
+16 s
+17 s
+[amplitudes]
+0 A
+2 A
+-1 A
+3 A
+-2 A
+3 A
+-2 A
+1 A
+1 A
+-4 A
+4 A
+-4 A
+4 A
+0 A
+5 A
+-5 A
+2 A
+0 A
+[targets]
+0 s
+1 s
+2 s
+3 s
+4 s
+5 s
+6 s
+7 s
+8 s
+9 s
+10 s
+11 s
+12 s
+13 s
+14 s
+15 s
+16 s
+17 s
+[methods]
+Initial BE BE BE BE BE BE BE BE BE BE BE BE BE BE BE BE BE
+[guess]
+0 V
+[end]

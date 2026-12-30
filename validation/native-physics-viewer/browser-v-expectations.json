@@ -1,0 +1,954 @@
+[
+  {
+    "label": "rc_ramp-binary-all-normal-0-1024",
+    "path": "rc.ndjson",
+    "sha256": "bbee22ed84429726790b482578f64e6203715baaeaf288f1fb0d207ed6539a55",
+    "file_bytes": 12063,
+    "index": 0,
+    "budget": 1024,
+    "status": 1,
+    "error_code": 0,
+    "offset": 0,
+    "committed": 12063,
+    "frames": 20,
+    "complete": 6,
+    "retained": [
+      {
+        "ordinal": 0,
+        "time_bits": "0000000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "0000000000000000"
+      },
+      {
+        "ordinal": 1,
+        "time_bits": "3ff0000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "3ff0000000000000"
+      },
+      {
+        "ordinal": 2,
+        "time_bits": "4000000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4000000000000000"
+      },
+      {
+        "ordinal": 3,
+        "time_bits": "4004000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4004000000000000"
+      },
+      {
+        "ordinal": 4,
+        "time_bits": "4010000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4010000000000000"
+      },
+      {
+        "ordinal": 5,
+        "time_bits": "4016000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4016000000000000"
+      }
+    ],
+    "bins": 0,
+    "mode": 1,
+    "header": [
+      1,
+      2,
+      6,
+      0,
+      2,
+      0,
+      0
+    ]
+  },
+  {
+    "label": "rc_ramp-binary-all-normal-1-1024",
+    "path": "rc.ndjson",
+    "sha256": "bbee22ed84429726790b482578f64e6203715baaeaf288f1fb0d207ed6539a55",
+    "file_bytes": 12063,
+    "index": 1,
+    "budget": 1024,
+    "status": 1,
+    "error_code": 0,
+    "offset": 0,
+    "committed": 12063,
+    "frames": 20,
+    "complete": 6,
+    "retained": [
+      {
+        "ordinal": 0,
+        "time_bits": "0000000000000000",
+        "index": 1,
+        "unit": 1,
+        "value_bits": "3ff0000000000000"
+      },
+      {
+        "ordinal": 1,
+        "time_bits": "3ff0000000000000",
+        "index": 1,
+        "unit": 1,
+        "value_bits": "3ff0000000000001"
+      },
+      {
+        "ordinal": 2,
+        "time_bits": "4000000000000000",
+        "index": 1,
+        "unit": 1,
+        "value_bits": "3ff0000000000000"
+      },
+      {
+        "ordinal": 3,
+        "time_bits": "4004000000000000",
+        "index": 1,
+        "unit": 1,
+        "value_bits": "3ff0000000000000"
+      },
+      {
+        "ordinal": 4,
+        "time_bits": "4010000000000000",
+        "index": 1,
+        "unit": 1,
+        "value_bits": "3ff0000000000000"
+      },
+      {
+        "ordinal": 5,
+        "time_bits": "4016000000000000",
+        "index": 1,
+        "unit": 1,
+        "value_bits": "3ff0000000000002"
+      }
+    ],
+    "bins": 0,
+    "mode": 1,
+    "header": [
+      1,
+      2,
+      6,
+      0,
+      2,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "ladder100000-binary-all-normal-0-1024",
+    "path": "@large",
+    "index": 0,
+    "budget": 1024,
+    "status": 1,
+    "error_code": 0,
+    "offset": 0,
+    "frames": 9386,
+    "complete": 3,
+    "retained": [
+      {
+        "ordinal": 0,
+        "time_bits": "0000000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "3ff0000000000000"
+      },
+      {
+        "ordinal": 1,
+        "time_bits": "3ff0000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "3ff0000000000000"
+      },
+      {
+        "ordinal": 2,
+        "time_bits": "4000000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "3ff0000000000000"
+      }
+    ],
+    "bins": 0,
+    "mode": 1,
+    "header": [
+      100000,
+      100001,
+      3,
+      0,
+      100001,
+      0,
+      0
+    ]
+  },
+  {
+    "label": "ladder100000-binary-all-normal-99999-1024",
+    "path": "@large",
+    "index": 99999,
+    "budget": 1024,
+    "status": 1,
+    "error_code": 0,
+    "offset": 0,
+    "frames": 9386,
+    "complete": 3,
+    "retained": [
+      {
+        "ordinal": 0,
+        "time_bits": "0000000000000000",
+        "index": 99999,
+        "unit": 0,
+        "value_bits": "40f86a0000000000"
+      },
+      {
+        "ordinal": 1,
+        "time_bits": "3ff0000000000000",
+        "index": 99999,
+        "unit": 0,
+        "value_bits": "40f86a0000000000"
+      },
+      {
+        "ordinal": 2,
+        "time_bits": "4000000000000000",
+        "index": 99999,
+        "unit": 0,
+        "value_bits": "40f86a0000000000"
+      }
+    ],
+    "bins": 0,
+    "mode": 1,
+    "header": [
+      100000,
+      100001,
+      3,
+      0,
+      100001,
+      99999,
+      0
+    ]
+  },
+  {
+    "label": "ladder100000-binary-all-normal-100000-1024",
+    "path": "@large",
+    "index": 100000,
+    "budget": 1024,
+    "status": 1,
+    "error_code": 0,
+    "offset": 0,
+    "frames": 9386,
+    "complete": 3,
+    "retained": [
+      {
+        "ordinal": 0,
+        "time_bits": "0000000000000000",
+        "index": 100000,
+        "unit": 1,
+        "value_bits": "0000000000000000"
+      },
+      {
+        "ordinal": 1,
+        "time_bits": "3ff0000000000000",
+        "index": 100000,
+        "unit": 1,
+        "value_bits": "0000000000000000"
+      },
+      {
+        "ordinal": 2,
+        "time_bits": "4000000000000000",
+        "index": 100000,
+        "unit": 1,
+        "value_bits": "0000000000000000"
+      }
+    ],
+    "bins": 0,
+    "mode": 1,
+    "header": [
+      100000,
+      100001,
+      3,
+      0,
+      100001,
+      100000,
+      1
+    ]
+  },
+  {
+    "label": "nonmonotonic_rc-text-all-normal-0-18",
+    "path": "storage-refusal.ndjson",
+    "sha256": "0ba4dbe96cf8147bfaded095747e112eccb6b7420da13d4803d43624190dccd7",
+    "file_bytes": 14585,
+    "index": 0,
+    "budget": 18,
+    "status": 2,
+    "error_code": 8,
+    "offset": 14585,
+    "committed": 14585,
+    "frames": 25,
+    "complete": 8,
+    "retained": [
+      {
+        "ordinal": 0,
+        "time_bits": "0000000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "0000000000000000"
+      },
+      {
+        "ordinal": 1,
+        "time_bits": "3ff0000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "3fffffffffffffff"
+      },
+      {
+        "ordinal": 2,
+        "time_bits": "4000000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "bfeffffffffffffa"
+      },
+      {
+        "ordinal": 3,
+        "time_bits": "4008000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4008000000000000"
+      },
+      {
+        "ordinal": 4,
+        "time_bits": "4010000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c000000000000000"
+      },
+      {
+        "ordinal": 5,
+        "time_bits": "4014000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4008000000000000"
+      },
+      {
+        "ordinal": 6,
+        "time_bits": "4018000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c000000000000000"
+      },
+      {
+        "ordinal": 7,
+        "time_bits": "401c000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "3feffffffffffffc"
+      }
+    ],
+    "bins": 0,
+    "mode": 1,
+    "header": [
+      1,
+      2,
+      18,
+      0,
+      2,
+      0,
+      0
+    ]
+  },
+  {
+    "label": "nonmonotonic_rc-text-all-normal-1-18",
+    "path": "storage-refusal.ndjson",
+    "sha256": "0ba4dbe96cf8147bfaded095747e112eccb6b7420da13d4803d43624190dccd7",
+    "file_bytes": 14585,
+    "index": 1,
+    "budget": 18,
+    "status": 2,
+    "error_code": 8,
+    "offset": 14585,
+    "committed": 14585,
+    "frames": 25,
+    "complete": 8,
+    "retained": [
+      {
+        "ordinal": 0,
+        "time_bits": "0000000000000000",
+        "index": 1,
+        "unit": 1,
+        "value_bits": "0000000000000000"
+      },
+      {
+        "ordinal": 1,
+        "time_bits": "3ff0000000000000",
+        "index": 1,
+        "unit": 1,
+        "value_bits": "4000000000000000"
+      },
+      {
+        "ordinal": 2,
+        "time_bits": "4000000000000000",
+        "index": 1,
+        "unit": 1,
+        "value_bits": "c008000000000000"
+      },
+      {
+        "ordinal": 3,
+        "time_bits": "4008000000000000",
+        "index": 1,
+        "unit": 1,
+        "value_bits": "4010000000000001"
+      },
+      {
+        "ordinal": 4,
+        "time_bits": "4010000000000000",
+        "index": 1,
+        "unit": 1,
+        "value_bits": "c013ffffffffffff"
+      },
+      {
+        "ordinal": 5,
+        "time_bits": "4014000000000000",
+        "index": 1,
+        "unit": 1,
+        "value_bits": "4014000000000001"
+      },
+      {
+        "ordinal": 6,
+        "time_bits": "4018000000000000",
+        "index": 1,
+        "unit": 1,
+        "value_bits": "c013ffffffffffff"
+      },
+      {
+        "ordinal": 7,
+        "time_bits": "401c000000000000",
+        "index": 1,
+        "unit": 1,
+        "value_bits": "4007fffffffffffe"
+      }
+    ],
+    "bins": 0,
+    "mode": 1,
+    "header": [
+      1,
+      2,
+      18,
+      0,
+      2,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "nonmonotonic_resistor-binary-all-normal-0-4",
+    "path": "resistor.ndjson",
+    "sha256": "a8c7041d81c312215c52c342f35b92fcd3c44385b2a5faf26d60dc64e986e276",
+    "file_bytes": 31114,
+    "index": 0,
+    "budget": 4,
+    "status": 1,
+    "error_code": 0,
+    "offset": 0,
+    "committed": 31114,
+    "frames": 56,
+    "complete": 18,
+    "retained": [
+      {
+        "ordinal": 0,
+        "time_bits": "0000000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "0000000000000000"
+      },
+      {
+        "ordinal": 14,
+        "time_bits": "402c000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4014000000000000"
+      },
+      {
+        "ordinal": 15,
+        "time_bits": "402e000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c014000000000000"
+      },
+      {
+        "ordinal": 17,
+        "time_bits": "4031000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "0000000000000000"
+      }
+    ],
+    "bins": 1,
+    "mode": 2,
+    "header": [
+      1,
+      1,
+      18,
+      0,
+      1,
+      0,
+      0
+    ]
+  },
+  {
+    "label": "nonmonotonic_resistor-binary-all-normal-0-8",
+    "path": "resistor.ndjson",
+    "sha256": "a8c7041d81c312215c52c342f35b92fcd3c44385b2a5faf26d60dc64e986e276",
+    "file_bytes": 31114,
+    "index": 0,
+    "budget": 8,
+    "status": 1,
+    "error_code": 0,
+    "offset": 0,
+    "committed": 31114,
+    "frames": 56,
+    "complete": 18,
+    "retained": [
+      {
+        "ordinal": 0,
+        "time_bits": "0000000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "0000000000000000"
+      },
+      {
+        "ordinal": 3,
+        "time_bits": "4008000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4008000000000000"
+      },
+      {
+        "ordinal": 4,
+        "time_bits": "4010000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c000000000000000"
+      },
+      {
+        "ordinal": 8,
+        "time_bits": "4020000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "3ff0000000000000"
+      },
+      {
+        "ordinal": 9,
+        "time_bits": "4022000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c010000000000000"
+      },
+      {
+        "ordinal": 14,
+        "time_bits": "402c000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4014000000000000"
+      },
+      {
+        "ordinal": 15,
+        "time_bits": "402e000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c014000000000000"
+      },
+      {
+        "ordinal": 17,
+        "time_bits": "4031000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "0000000000000000"
+      }
+    ],
+    "bins": 2,
+    "mode": 2,
+    "header": [
+      1,
+      1,
+      18,
+      0,
+      1,
+      0,
+      0
+    ]
+  },
+  {
+    "label": "nonmonotonic_resistor-binary-all-normal-0-12",
+    "path": "resistor.ndjson",
+    "sha256": "a8c7041d81c312215c52c342f35b92fcd3c44385b2a5faf26d60dc64e986e276",
+    "file_bytes": 31114,
+    "index": 0,
+    "budget": 12,
+    "status": 1,
+    "error_code": 0,
+    "offset": 0,
+    "committed": 31114,
+    "frames": 56,
+    "complete": 18,
+    "retained": [
+      {
+        "ordinal": 0,
+        "time_bits": "0000000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "0000000000000000"
+      },
+      {
+        "ordinal": 3,
+        "time_bits": "4008000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4008000000000000"
+      },
+      {
+        "ordinal": 4,
+        "time_bits": "4010000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c000000000000000"
+      },
+      {
+        "ordinal": 5,
+        "time_bits": "4014000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4008000000000000"
+      },
+      {
+        "ordinal": 6,
+        "time_bits": "4018000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c000000000000000"
+      },
+      {
+        "ordinal": 9,
+        "time_bits": "4022000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c010000000000000"
+      },
+      {
+        "ordinal": 10,
+        "time_bits": "4024000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4010000000000000"
+      },
+      {
+        "ordinal": 11,
+        "time_bits": "4026000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c010000000000000"
+      },
+      {
+        "ordinal": 12,
+        "time_bits": "4028000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4010000000000000"
+      },
+      {
+        "ordinal": 14,
+        "time_bits": "402c000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4014000000000000"
+      },
+      {
+        "ordinal": 15,
+        "time_bits": "402e000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c014000000000000"
+      },
+      {
+        "ordinal": 17,
+        "time_bits": "4031000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "0000000000000000"
+      }
+    ],
+    "bins": 3,
+    "mode": 2,
+    "header": [
+      1,
+      1,
+      18,
+      0,
+      1,
+      0,
+      0
+    ]
+  },
+  {
+    "label": "nonmonotonic_resistor-binary-all-normal-0-17",
+    "path": "resistor.ndjson",
+    "sha256": "a8c7041d81c312215c52c342f35b92fcd3c44385b2a5faf26d60dc64e986e276",
+    "file_bytes": 31114,
+    "index": 0,
+    "budget": 17,
+    "status": 1,
+    "error_code": 0,
+    "offset": 0,
+    "committed": 31114,
+    "frames": 56,
+    "complete": 18,
+    "retained": [
+      {
+        "ordinal": 0,
+        "time_bits": "0000000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "0000000000000000"
+      },
+      {
+        "ordinal": 3,
+        "time_bits": "4008000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4008000000000000"
+      },
+      {
+        "ordinal": 4,
+        "time_bits": "4010000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c000000000000000"
+      },
+      {
+        "ordinal": 5,
+        "time_bits": "4014000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4008000000000000"
+      },
+      {
+        "ordinal": 6,
+        "time_bits": "4018000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c000000000000000"
+      },
+      {
+        "ordinal": 8,
+        "time_bits": "4020000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "3ff0000000000000"
+      },
+      {
+        "ordinal": 9,
+        "time_bits": "4022000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c010000000000000"
+      },
+      {
+        "ordinal": 10,
+        "time_bits": "4024000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4010000000000000"
+      },
+      {
+        "ordinal": 13,
+        "time_bits": "402a000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "0000000000000000"
+      },
+      {
+        "ordinal": 14,
+        "time_bits": "402c000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4014000000000000"
+      },
+      {
+        "ordinal": 15,
+        "time_bits": "402e000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c014000000000000"
+      },
+      {
+        "ordinal": 17,
+        "time_bits": "4031000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "0000000000000000"
+      }
+    ],
+    "bins": 4,
+    "mode": 2,
+    "header": [
+      1,
+      1,
+      18,
+      0,
+      1,
+      0,
+      0
+    ]
+  },
+  {
+    "label": "nonmonotonic_resistor-binary-all-normal-0-18",
+    "path": "resistor.ndjson",
+    "sha256": "a8c7041d81c312215c52c342f35b92fcd3c44385b2a5faf26d60dc64e986e276",
+    "file_bytes": 31114,
+    "index": 0,
+    "budget": 18,
+    "status": 1,
+    "error_code": 0,
+    "offset": 0,
+    "committed": 31114,
+    "frames": 56,
+    "complete": 18,
+    "retained": [
+      {
+        "ordinal": 0,
+        "time_bits": "0000000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "0000000000000000"
+      },
+      {
+        "ordinal": 1,
+        "time_bits": "3ff0000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4000000000000000"
+      },
+      {
+        "ordinal": 2,
+        "time_bits": "4000000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "bff0000000000000"
+      },
+      {
+        "ordinal": 3,
+        "time_bits": "4008000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4008000000000000"
+      },
+      {
+        "ordinal": 4,
+        "time_bits": "4010000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c000000000000000"
+      },
+      {
+        "ordinal": 5,
+        "time_bits": "4014000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4008000000000000"
+      },
+      {
+        "ordinal": 6,
+        "time_bits": "4018000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c000000000000000"
+      },
+      {
+        "ordinal": 7,
+        "time_bits": "401c000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "3ff0000000000000"
+      },
+      {
+        "ordinal": 8,
+        "time_bits": "4020000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "3ff0000000000000"
+      },
+      {
+        "ordinal": 9,
+        "time_bits": "4022000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c010000000000000"
+      },
+      {
+        "ordinal": 10,
+        "time_bits": "4024000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4010000000000000"
+      },
+      {
+        "ordinal": 11,
+        "time_bits": "4026000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c010000000000000"
+      },
+      {
+        "ordinal": 12,
+        "time_bits": "4028000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4010000000000000"
+      },
+      {
+        "ordinal": 13,
+        "time_bits": "402a000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "0000000000000000"
+      },
+      {
+        "ordinal": 14,
+        "time_bits": "402c000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4014000000000000"
+      },
+      {
+        "ordinal": 15,
+        "time_bits": "402e000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "c014000000000000"
+      },
+      {
+        "ordinal": 16,
+        "time_bits": "4030000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "4000000000000000"
+      },
+      {
+        "ordinal": 17,
+        "time_bits": "4031000000000000",
+        "index": 0,
+        "unit": 0,
+        "value_bits": "0000000000000000"
+      }
+    ],
+    "bins": 0,
+    "mode": 1,
+    "header": [
+      1,
+      1,
+      18,
+      0,
+      1,
+      0,
+      0
+    ]
+  }
+]

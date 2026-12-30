@@ -133,4 +133,4 @@ failures (37 explicitly ignored in each); strict fmt/default/disabled/
 expanded Clippy, 49/49 numerical acceptance, actual offline WASM/Node
 regression (17 FFT vectors, 8,074 bitwise components, no network),
 public direct-stack and actual clean-release selected-series CLI passed.
-Remote CI for this stage is pending.
+Remote [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52859634784) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52859634756) both passed.

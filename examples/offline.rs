@@ -198,5 +198,45 @@ fn main() -> std::io::Result<()> {
     let doc = doc.replace("%%DISTRIBUTION_LICENSE_TEXT%%", &notice);
     fs::write("target/RUAT.html", doc)?;
     println!("Built target/RUAT.html");
+    let viewer_module = "target/native-physics-viewer.wasm";
+    if !Command::new("rustc")
+        .args([
+            "--edition=2024",
+            "--target",
+            target,
+            "--crate-type",
+            "cdylib",
+            "-C",
+            "panic=abort",
+            "-C",
+            "opt-level=s",
+            "-C",
+            "strip=symbols",
+            "--extern",
+            &format!("ruat={folder}/libruat.rlib"),
+            "ui/native_physics_viewer_bridge.rs",
+            "-o",
+            viewer_module,
+        ])
+        .status()?
+        .success()
+    {
+        return Err(std::io::Error::other(
+            "Native physics viewer Wasm bridge did not build",
+        ));
+    }
+    let template = fs::read_to_string("ui/native_physics_viewer.html")?;
+    if template.matches("%%MODULE%%").count() != 1
+        || template.matches("%%DISTRIBUTION_LICENSE_TEXT%%").count() != 1
+    {
+        return Err(std::io::Error::other(
+            "missing or repeated viewer template marker",
+        ));
+    }
+    let viewer = template
+        .replace("%%MODULE%%", &encode(&fs::read(viewer_module)?))
+        .replace("%%DISTRIBUTION_LICENSE_TEXT%%", &notice);
+    fs::write("target/NativePhysicsViewer.html", viewer)?;
+    println!("Built target/NativePhysicsViewer.html");
     Ok(())
 }

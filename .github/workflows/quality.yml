@@ -12,7 +12,8 @@ jobs:
         include:
           - os: ubuntu-latest
             toolchain: stable-x86_64-unknown-linux-gnu
-            timeout_minutes: 20
+            # Actual browser install, 100k-point producer and independent viewer gates.
+            timeout_minutes: 40
           - os: windows-latest
             toolchain: stable-x86_64-pc-windows-gnu
             # Cold Windows GNU LTO builds can exceed the former 20-minute
@@ -33,6 +34,68 @@ jobs:
           rustc -Vv
           cargo check --locked --offline --no-default-features --bin ruat
           cargo run --locked --offline --example quality -- --full --no-bench
+      - name: Verify actual standalone offline native physics viewer in Chromium
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$PWD/target/viewer-browser-proof"
+          mkdir -p "$out"
+          (
+            # CI-only browser tools; no npm dependency in the shipped offline viewer.
+            pw="$RUNNER_TEMP/nv-viewer-playwright"
+            npm install --ignore-scripts --no-audit --no-fund --save-exact --prefix "$pw" playwright@1.62.1
+            export PLAYWRIGHT_MODULE="$pw/node_modules/playwright/index.mjs"
+            test -f "$PLAYWRIGHT_MODULE"
+            browser=
+            for name in google-chrome-stable google-chrome chromium; do
+              candidate="$(command -v "$name" || true)"
+              if [[ -n "$candidate" && -x "$candidate" ]] && "$candidate" --version; then
+                browser="$candidate"
+                break
+              fi
+            done
+            if [[ -z "$browser" ]]; then
+              export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/nv-viewer-browsers"
+              "$pw/node_modules/.bin/playwright" install chromium --only-shell
+              mapfile -t shells < <(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome-headless-shell -executable)
+              [[ "${#shells[@]}" == 1 ]]
+              browser="${shells[0]}"
+            fi
+            export CHROMIUM_PATH="$browser"
+            "$CHROMIUM_PATH" --version
+
+            # Independent public deck generator; no recorded result is fabricated.
+            python -B validation/native-physics-viewer/generate-scale.py
+            deck="$PWD/validation/native-physics-viewer/scale/ladder100000.nvmna"
+            test "$(stat -c %s "$deck")" = 5600264
+            printf '%s  %s\n' '2d5cb4732618783ebe022e497e3d917cda76eb5990acc017226cc6df3547d9de' "$deck" | sha256sum -c -
+            test -s "$PWD/validation/native-physics-viewer/scale/expected.json"
+            target/release/ruat native-physics "$deck" --observe-all \
+              --resident-bytes 1073741824 --work-credits 100000000000 \
+              --payload-bytes 536870912 --metadata-bytes 1000000 \
+              --owner-slots 96 --pin-slots 128 --reservation-slots 48 \
+              --input-bytes 67108864 --response-bytes 134217728 \
+              > "$out/ladder100000.ndjson"
+            sha256sum "$out/ladder100000.ndjson"
+            viewer="$PWD/target/NativePhysicsViewer.html"
+            test -s "$viewer"
+            failed=0
+            node validation/native-physics-viewer/browser-v.mjs "$viewer" "$out/ladder100000.ndjson" "$out/v" || failed=1
+            node validation/native-physics-viewer/browser-r.mjs "$viewer" "$out/ladder100000.ndjson" "$out/r" || failed=1
+            exit "$failed"
+          ) 2>&1 | tee "$out/browser-ci.log"
+      - name: Upload native physics viewer browser evidence
+        if: ${{ always() && runner.os == 'Linux' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-physics-viewer-browser-evidence
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            target/viewer-browser-proof/browser-ci.log
+            target/viewer-browser-proof/**/*.png
+            target/viewer-browser-proof/**/*.json
       - name: Record canonical native and size-optimized WASM artifacts
         run: python -I -B validation/check_release_profile_artifacts.py
       - name: Verify explicit sparse quarantine and current native calculation

@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'none'">
+<title>Numveris · Native physics waveform viewer</title>
+<style>
+:root{color-scheme:light;--ink:#173146;--muted:#546a79;--accent:#087f83;--line:#dce6e9;--paper:#fff;--back:#f1f6f7}
+*{box-sizing:border-box}body{margin:0;background:var(--back);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+header{background:#163849;color:#fff;padding:26px max(20px,calc((100vw - 1080px)/2))}
+header small{color:#b7dcdf;letter-spacing:.12em;font-weight:700}h1{font-size:clamp(24px,4vw,36px);margin:.3rem 0}
+header p{margin:.4rem 0;color:#dbedef}main{max-width:1120px;margin:auto;padding:20px}
+section,details{background:var(--paper);padding:18px;margin:0 0 16px;border:1px solid var(--line);border-radius:12px}
+h2{font-size:18px;margin:0 0 10px}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px}
+label{display:flex;flex-direction:column;gap:4px;font-weight:600}label span{font-weight:400;color:var(--muted);font-size:13px}
+input,button{font:inherit;padding:8px 10px;border:1px solid #a9bec5;border-radius:6px;min-width:0;background:white;color:var(--ink)}
+input[type=file]{width:100%}button{background:var(--accent);border-color:var(--accent);color:white;font-weight:650;cursor:pointer}
+button.secondary{background:white;color:var(--ink);border-color:#a9bec5}button:disabled{opacity:.5;cursor:default}
+.actions{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}p{margin:.5rem 0}.hint{font-size:13px;color:var(--muted)}
+#status{padding:10px 14px;border-left:4px solid var(--accent);background:#edf7f7;font-weight:650}
+#status[data-status=invalid],#status[data-status=incomplete],#status[data-status=cancelled]{background:#fff5e6;border-color:#b96a0b}
+#progress,#metadata,#sample-detail{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#plot{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:#fff}
+summary{font-weight:650;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.45 monospace}
+</style>
+</head>
+<body>
+<header><small>NUMVERIS / NATIVE PHYSICS</small><h1>Recorded waveform viewer · 波形查看器</h1>
+<p>Offline local file playback · 离线读取本地结果，不调用求解器。</p>
+<p>Recorded data only; structural validity is not an authenticated solver receipt.</p></header>
+<main>
+<section aria-labelledby="input-title"><h2 id="input-title">1 · Open a native schema-2 result</h2>
+<label for="file-input">Raw V2 NDJSON result<input id="file-input" type="file" accept=".ndjson,.jsonl,.txt,application/x-ndjson"></label>
+<p class="hint">Use the raw <code>native-physics --observe-all</code> or range result, not the selected-series projection. Reloading a selected index re-reads this same file.</p>
+<div class="fields">
+<label for="selected-index">Unknown index · 变量编号<input id="selected-index" type="text" inputmode="numeric" value="0"></label>
+<label for="input-cap">Input byte cap<input id="input-cap" type="text" inputmode="numeric" value="134217728"></label>
+<label for="point-budget">Plot point budget (≥4)<input id="point-budget" type="text" inputmode="numeric" value="1024"></label>
+<label for="viewport-cap">Viewport byte cap<input id="viewport-cap" type="text" inputmode="numeric" value="1048576"></label>
+</div>
+<div class="actions"><button id="load-button" disabled>Load / replay selected index</button><button id="cancel-button" class="secondary" disabled>Cancel</button></div>
+<p class="hint">The viewport cap covers retained point allocation, not browser RSS. Large traces show true first/last/min/max samples in ordinal bins; no silent truncation or interpolated extrema.</p>
+</section>
+<section aria-labelledby="result-title"><h2 id="result-title">2 · Recorded result</h2>
+<div id="status" data-status="idle" role="status" aria-live="polite">Loading local viewer…</div>
+<p id="progress"></p><p id="metadata"></p>
+<canvas id="plot" width="1000" height="420" aria-label="Recorded waveform, time in seconds and selected voltage or current"></canvas>
+<p id="plot-note" class="hint">No recorded points yet.</p></section>
+<section><h2>3 · Inspect a retained sample</h2>
+<label for="sample-index">Retained position (zero-based)<input id="sample-index" type="text" inputmode="numeric" value="0"></label>
+<p id="sample-detail">No retained sample.</p></section>
+<details id="license"><summary>Distribution license · 许可证</summary><pre>%%DISTRIBUTION_LICENSE_TEXT%%</pre></details>
+</main>
+<script>
+"use strict";
+const byId=id=>document.getElementById(id);
+const fileInput=byId("file-input"), selectedIndex=byId("selected-index"), inputCap=byId("input-cap"),
+  pointBudget=byId("point-budget"), viewportCap=byId("viewport-cap"), loadButton=byId("load-button"),
+  cancelButton=byId("cancel-button"), statusNode=byId("status"), progressNode=byId("progress"),
+  metadata=byId("metadata"), plot=byId("plot"), note=byId("plot-note"),
+  sampleIndex=byId("sample-index"), detail=byId("sample-detail");
+const ctx=plot.getContext("2d");
+const unsigned=x=>BigInt.asUintN(64,x);
+const max64=18446744073709551615n, max32=4294967295n;
+const statuses=["reading","complete-recorded","incomplete","invalid","cancelled"];
+const labels=["Reading recorded result…","Complete recorded result","Incomplete recorded result","Invalid recorded result","Cancelled recorded playback"];
+const errors=["","InvalidOptions","InputLimit","FrameExtent","FrameSyntax","Protocol","Selection","Value","Incomplete","OutputLimit","OutputIo","Cancelled","ReceiptMismatch","ViewportLimit","Allocation","FileExtent"];
+const counters=["received","processed","committed","frames","complete","retained","capacity","bins","mode"];
+const modes=["unknown","exact","extrema"];
+let engine=null, generation={}, visible=false;
+const bitsView=new DataView(new ArrayBuffer(8));
+const numberFromBits=bits=>{bitsView.setBigUint64(0,bits,true);return bitsView.getFloat64(0,true);};
+const decimal=x=>Object.is(x,-0)?"-0":String(x);
+const hex=x=>x.toString(16).padStart(16,"0");
+const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
+function decimalInput(text,max,min=0n){
+  if(text.length===0||/[^0-9]/.test(text))throw new Error("Expected unsigned decimal");
+  // Remove leading zeros before BigInt conversion: an overlong input is not a numerical resource request.
+  const normalized=text.replace(/^0+(?=[0-9])/,"");
+  if(normalized.length>max.toString().length)throw new Error("Outside unsigned range");
+  const n=BigInt(normalized);if(n<min||n>max)throw new Error("Outside unsigned range");return n;
+}
+function clearAttrs(node,keys){for(const key of keys)delete node.dataset[key];}
+function clearDetail(){clearAttrs(detail,["ordinal","index","unit","timeBits","valueBits"]);detail.textContent="No retained sample.";}
+function clearPlot(){
+  visible=false;ctx.clearRect(0,0,plot.width,plot.height);note.textContent="No recorded points yet.";clearDetail();
+}
+function clearMetadata(){
+  clearAttrs(metadata,["index","unit","targets","observeStart","observeCount"]);metadata.textContent="";
+}
+function zeroProgress(code=0){
+  for(const key of counters)progressNode.dataset[key]="0";
+  progressNode.dataset.errorCode=String(code);progressNode.dataset.errorOffset="0";
+  progressNode.textContent="";
+}
+function showStatus(kind,text){statusNode.dataset.status=kind;statusNode.textContent=text;}
+function invalidOptions(message){
+  engine.nv_view_reset(0n,0,0n,0n,0n);
+  clearPlot();clearMetadata();zeroProgress(1);showStatus("invalid","Invalid options: "+message+" · No file data read.");
+  cancelButton.disabled=true;
+}
+function progress(){
+  const values=counters.map((_,i)=>unsigned(engine.nv_view_progress_field(i)));
+  counters.forEach((key,i)=>progressNode.dataset[key]=values[i].toString());
+  const code=engine.nv_view_error_code(), offset=unsigned(engine.nv_view_error_offset());
+  progressNode.dataset.errorCode=String(code);progressNode.dataset.errorOffset=offset.toString();
+  progressNode.textContent="Read "+values[0]+" B · Processed "+values[1]+" B · Valid frames "+values[3]+
+    " ("+values[2]+" B) · Complete samples "+values[4]+" · Retained "+values[5]+
+    " · Viewport capacity "+values[6]+" B · "+modes[Number(values[8])]+
+    (values[7]?" · "+values[7]+" ordinal bins":"")+
+    (code?" · "+(errors[code]||"Unknown error")+" @ "+offset:"");
+}
+function header(){
+  clearMetadata();
+  if(!engine.nv_view_header_present())return;
+  const h=i=>unsigned(engine.nv_view_header_field(i)), unit=h(6)===0n?"V":"A";
+  const index=h(5),targets=h(2),start=h(3),count=h(4);
+  Object.assign(metadata.dataset,{index:index.toString(),unit,targets:targets.toString(),observeStart:start.toString(),observeCount:count.toString()});
+  metadata.textContent="Selected unknown "+index+" ("+unit+") · Declared targets "+targets+
+    " · Observed range ["+start+", "+(start+count)+") · Recorded data, not authenticated.";
+}
+const field=(slot,id)=>unsigned(engine.nv_view_point_field(slot,id));
+function sample(){
+  clearDetail();if(!visible||!engine)return;
+  let slot;try{slot=Number(decimalInput(sampleIndex.value,max32));}catch{return;}
+  if(slot>=(engine.nv_view_point_count()>>>0))return;
+  const ordinal=field(slot,0),time=field(slot,1),index=field(slot,2),unit=field(slot,3)===0n?"V":"A",value=field(slot,4);
+  Object.assign(detail.dataset,{ordinal:ordinal.toString(),index:index.toString(),unit,timeBits:hex(time),valueBits:hex(value)});
+  detail.textContent="Ordinal "+ordinal+" · Unknown "+index+" · t = "+decimal(numberFromBits(time))+
+    " s · Value = "+decimal(numberFromBits(value))+" "+unit+
+    " · time_bits 0x"+hex(time)+" · value_bits 0x"+hex(value);
+}
+function axis(value,lo,hi){
+  if(lo===hi)return .5;
+  const scale=Math.max(Math.abs(lo),Math.abs(hi));
+  if(scale===0)return .5;
+  const lower=lo/scale,upper=hi/scale;
+  if(lower===upper)return .5;
+  return Math.max(0,Math.min(1,(value/scale-lower)/(upper-lower)));
+}
+async function render(token){
+  clearPlot();
+  const n=engine.nv_view_point_count()>>>0;
+  if(n===0){note.textContent="No complete retained samples.";return;}
+  let tmin=Infinity,tmax=-Infinity,vmin=Infinity,vmax=-Infinity;
+  for(let i=0;i<n;i++){
+    const t=numberFromBits(field(i,1)),v=numberFromBits(field(i,4));
+    tmin=Math.min(tmin,t);tmax=Math.max(tmax,t);vmin=Math.min(vmin,v);vmax=Math.max(vmax,v);
+    if((i+1)%4096===0){await pause();if(generation!==token)return;}
+  }
+  const left=104,right=960,top=28,bottom=352;
+  ctx.font="14px system-ui,sans-serif";ctx.fillStyle="#546a79";ctx.strokeStyle="#dce6e9";ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){const y=top+(bottom-top)*i/4;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();}
+  ctx.strokeStyle="#546a79";ctx.beginPath();ctx.moveTo(left,top);ctx.lineTo(left,bottom);ctx.lineTo(right,bottom);ctx.stroke();
+  ctx.textAlign="right";ctx.fillText(decimal(vmax),left-8,top+4);ctx.fillText(decimal(vmin),left-8,bottom);
+  ctx.textAlign="left";ctx.fillText(decimal(tmin),left,bottom+22);
+  ctx.textAlign="right";ctx.fillText(decimal(tmax),right,bottom+22);
+  ctx.textAlign="center";ctx.fillText("Time (s)",(left+right)/2,403);
+  const unit=unsigned(engine.nv_view_header_field(6))===0n?"V":"A";
+  ctx.save();ctx.translate(17,(top+bottom)/2);ctx.rotate(-Math.PI/2);ctx.fillText("Selected value ("+unit+")",0,0);ctx.restore();
+  const exact=unsigned(engine.nv_view_progress_field(8))===1n;
+  let previous=null;
+  ctx.strokeStyle="#087f83";ctx.fillStyle="#087f83";ctx.lineWidth=1.5;
+  for(let i=0;i<n;i++){
+    const t=numberFromBits(field(i,1)),v=numberFromBits(field(i,4));
+    const x=left+axis(t,tmin,tmax)*(right-left),y=bottom-axis(v,vmin,vmax)*(bottom-top);
+    if(exact&&previous!==null){ctx.beginPath();ctx.moveTo(previous[0],previous[1]);ctx.lineTo(x,y);ctx.stroke();}
+    ctx.beginPath();ctx.arc(x,y,3,0,Math.PI*2);ctx.fill();previous=[x,y];
+    if((i+1)%4096===0){await pause();if(generation!==token)return;}
+  }
+  if(generation!==token)return;
+  note.textContent=(exact?"Exact recorded samples":"Ordinal-bin first / last / sampled min / sampled max")+
+    " · "+n+" retained · "+unit+" · No continuous extrema inferred.";
+  visible=true;sample();
+}
+async function terminal(token,extra=""){
+  if(generation!==token)return;
+  progress();header();
+  const state=engine.nv_view_status();
+  cancelButton.disabled=true;
+  await render(token);
+  if(generation!==token)return;
+  const explanation=extra?" · "+extra:"";
+  showStatus(statuses[state],labels[state]+explanation+" · Recorded data only, not an authenticated solver receipt.");
+}
+async function replay(){
+  const token={};generation=token;clearPlot();clearMetadata();zeroProgress();
+  if(!engine){showStatus("idle","Viewer not ready.");return;}
+  const file=fileInput.files[0];if(!file){engine.nv_view_reset(0n,0,0n,0n,0n);showStatus("idle","Choose a native schema-2 result.");cancelButton.disabled=true;return;}
+  let index,budget,input,viewport;
+  try{
+    index=decimalInput(selectedIndex.value,max64);budget=decimalInput(pointBudget.value,max32,4n);
+    input=decimalInput(inputCap.value,max64,1n);viewport=decimalInput(viewportCap.value,max64,1n);
+    if(!Number.isSafeInteger(file.size)||file.size<0)throw new Error("File extent exceeds exact browser slicing range");
+  }catch(error){invalidOptions(error.message);return;}
+  showStatus("reading",labels[0]);cancelButton.disabled=false;
+  try{
+    let state=engine.nv_view_reset(index,Number(budget),BigInt(file.size),input,viewport);
+    progress();header();
+    if(state!==0){await terminal(token);return;}
+    const capacity=engine.nv_view_chunk_capacity()>>>0;
+    let offset=0;
+    while(offset<file.size){
+      const expected=Math.min(capacity,file.size-offset);
+      const bytes=new Uint8Array(await file.slice(offset,offset+expected).arrayBuffer());
+      if(generation!==token)return;
+      if(bytes.length>expected){engine.nv_view_finish();await terminal(token,"Unexpected local read extent");return;}
+      const ptr=engine.nv_view_input_ptr()>>>0;
+      new Uint8Array(engine.memory.buffer,ptr,bytes.length).set(bytes);
+      state=engine.nv_view_feed(bytes.length);offset+=bytes.length;
+      progress();header();
+      if(state!==0){await terminal(token);return;}
+      if(bytes.length!==expected){engine.nv_view_finish();await terminal(token,"Short local read");return;}
+      await pause();if(generation!==token)return;
+    }
+    engine.nv_view_finish();await terminal(token);
+  }catch(error){
+    if(generation!==token)return;
+    try{if(engine.nv_view_status()===0)engine.nv_view_finish();await terminal(token,"Local transport error: "+String(error.message||error));}
+    catch{clearPlot();cancelButton.disabled=true;showStatus("incomplete","Local transport error; no completed playback claim.");}
+  }
+}
+fileInput.addEventListener("change",replay);
+loadButton.addEventListener("click",replay);
+cancelButton.addEventListener("click",async()=>{
+  if(!engine)return;const token={};generation=token;engine.nv_view_cancel();await terminal(token);
+});
+sampleIndex.addEventListener("input",sample);sampleIndex.addEventListener("change",sample);
+zeroProgress();
+(async()=>{
+  try{
+    const moduleBytes=Uint8Array.from(atob("%%MODULE%%"),c=>c.charCodeAt(0));
+    const module=await WebAssembly.instantiate(moduleBytes,{});
+    engine=module.instance.exports;
+    loadButton.disabled=false;showStatus("idle","Choose a native schema-2 result · Recorded data only.");
+    if(fileInput.files.length)await replay();
+  }catch(error){showStatus("invalid","Local viewer could not start: "+String(error.message||error));}
+})();
+</script>
+</body>
+</html>
