@@ -131,6 +131,11 @@ fn diagnostic(e: &NativePhysicsRunErrorV1) -> String {
         C::Ledger { .. } => "Ledger",
         C::FileIo { .. } => "FileIo",
         C::FileFormat { .. } => "FileFormat",
+        C::TextSyntax { .. } => "TextSyntax",
+        C::TextNumber { .. } => "TextNumber",
+        C::TextUnit { .. } => "TextUnit",
+        C::TextCount { .. } => "TextCount",
+
         C::Nonfinite { .. } => "Nonfinite",
         C::InputLimit { .. } => "InputLimit",
         C::Extent { .. } => "Extent",
@@ -149,7 +154,12 @@ fn diagnostic(e: &NativePhysicsRunErrorV1) -> String {
         e.stage, name, e.accepted_prefix, e.emitted_prefix, e.response_bytes
     );
     match &e.cause {
-        C::FileIo { offset } | C::FileFormat { offset } => {
+        C::FileIo { offset }
+        | C::FileFormat { offset }
+        | C::TextSyntax { offset }
+        | C::TextNumber { offset }
+        | C::TextUnit { offset }
+        | C::TextCount { offset } => {
             let _ = write!(s, " offset={offset}");
         }
         C::Nonfinite {
@@ -209,12 +219,21 @@ fn diagnostic(e: &NativePhysicsRunErrorV1) -> String {
     }
     s
 }
-fn parse(args: &[OsString]) -> Option<NativePhysicsOptionsV1> {
-    if args.len() != 21 {
-        return None;
-    }
+fn parse(args: &[OsString]) -> Option<(NativePhysicsOptionsV1, bool)> {
+    let (start, text) = match args.len() {
+        21 => (1, false),
+        23 if args[1] == "--format" => (
+            3,
+            match args[2].to_str()? {
+                "binary" => false,
+                "text" => true,
+                _ => return None,
+            },
+        ),
+        _ => return None,
+    };
     let mut values = [None; 10];
-    for pair in args[1..].as_chunks::<2>().0 {
+    for pair in args[start..].as_chunks::<2>().0 {
         let i = match pair[0].to_str()? {
             "--observe" => 0,
             "--resident-bytes" => 1,
@@ -239,37 +258,72 @@ fn parse(args: &[OsString]) -> Option<NativePhysicsOptionsV1> {
     }
     let u64v = |i: usize| u64::try_from(values[i]?).ok();
     let u32v = |i: usize| u32::try_from(values[i]?).ok();
-    Some(NativePhysicsOptionsV1 {
-        limits: ResourceLimitsV1 {
-            resident_bytes: u64v(1)?,
-            work_credits: values[2]?,
-            payload_bytes: u64v(3)?,
-            disk_bytes: 0,
-            workers: 1,
+    Some((
+        NativePhysicsOptionsV1 {
+            limits: ResourceLimitsV1 {
+                resident_bytes: u64v(1)?,
+                work_credits: values[2]?,
+                payload_bytes: u64v(3)?,
+                disk_bytes: 0,
+                workers: 1,
+            },
+            slots: LedgerSlotsV1 {
+                jobs: 1,
+                owners: u32v(5)?,
+                reservations: u32v(7)?,
+                pins: u32v(6)?,
+                metadata_bytes: u64v(4)?,
+            },
+            observe: u64v(0)?,
+            input_bytes: u64v(8)?,
+            response_bytes: u64v(9)?,
         },
-        slots: LedgerSlotsV1 {
-            jobs: 1,
-            owners: u32v(5)?,
-            reservations: u32v(7)?,
-            pins: u32v(6)?,
-            metadata_bytes: u64v(4)?,
-        },
-        observe: u64v(0)?,
-        input_bytes: u64v(8)?,
-        response_bytes: u64v(9)?,
-    })
+        text,
+    ))
 }
 pub(crate) fn execute(args: &[OsString]) -> u8 {
-    let Some(options) = parse(args) else {
+    let Some((options, text)) = parse(args) else {
         eprintln!(
             "native-physics stage=Options cause=InvalidOptions accepted_prefix=0 emitted_prefix=0 response_bytes=0"
         );
         return 2;
     };
+    // The shared native acceptance chain has substantial by-value debug
+    // diagnostics. Request a bounded OS host stack for this one synchronous
+    // CLI compute worker, independently of the numerical resource ledger.
+    // Direct library calls still execute on the embedding caller's stack.
+    const CLI_STACK_BYTES: usize = 8 * 1024 * 1024;
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .stack_size(CLI_STACK_BYTES)
+            .spawn_scoped(scope, || execute_native(Path::new(&args[0]), options, text));
+        match worker {
+            Err(_) => {
+                eprintln!(
+                    "native-physics stage=HostWorker cause=WorkerSpawn accepted_prefix=0 emitted_prefix=0 response_bytes=0"
+                );
+                2
+            }
+            Ok(worker) => match worker.join() {
+                Ok(code) => code,
+                Err(_) => {
+                    eprintln!("native-physics stage=HostWorker cause=WorkerPanic");
+                    2
+                }
+            },
+        }
+    })
+}
+fn execute_native(path: &Path, options: NativePhysicsOptionsV1, text: bool) -> u8 {
     let cancel = AtomicBool::new(false);
     let stdout = std::io::stdout();
     let mut writer = stdout.lock();
-    match run_native_physics_v1(Path::new(&args[0]), options, &mut writer, &cancel) {
+    let result = if text {
+        run_native_physics_text_v1(path, options, &mut writer, &cancel)
+    } else {
+        run_native_physics_v1(path, options, &mut writer, &cancel)
+    };
+    match result {
         Ok(_) => 0,
         Err(error) => {
             eprintln!("{}", diagnostic(&error));

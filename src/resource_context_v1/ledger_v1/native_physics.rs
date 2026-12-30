@@ -1,6 +1,7 @@
 //! File/stream adapter for the single authenticated native scheduled engine.
 #![allow(clippy::result_large_err)]
 use super::*;
+mod text;
 use std::{
     fmt::{self, Write as _},
     fs::File,
@@ -54,6 +55,18 @@ pub enum NativePhysicsCauseV1 {
         offset: u64,
     },
     FileFormat {
+        offset: u64,
+    },
+    TextSyntax {
+        offset: u64,
+    },
+    TextNumber {
+        offset: u64,
+    },
+    TextUnit {
+        offset: u64,
+    },
+    TextCount {
         offset: u64,
     },
     Nonfinite {
@@ -277,6 +290,108 @@ fn ingest_u64<'j>(
         .map_err(|e| Progress::default().fail(stage, section_cause(e, section), Some(job)))
 }
 
+trait Carrier: Sized {
+    const FORMAT: &'static str;
+    fn context(
+        options: NativePhysicsOptionsV1,
+        cancel: &AtomicBool,
+    ) -> R<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1)>;
+    fn new(file: File, actual: u64) -> Self;
+    fn header(&mut self, job: &JobBudgetV1, cancel: &AtomicBool) -> Run<DeckHeader>;
+    fn u64s<'j>(
+        &mut self,
+        job: &'j JobBudgetV1,
+        sec: Section,
+        stage: S,
+        nodes: u64,
+        cancel: &AtomicBool,
+    ) -> Run<PinnedU64V1<'j>>;
+    #[allow(clippy::too_many_arguments)]
+    fn f64s<'j>(
+        &mut self,
+        job: &'j JobBudgetV1,
+        sec: Section,
+        stage: S,
+        nodes: u64,
+        records: Option<&PinnedU64V1<'j>>,
+        ordinals: Option<&PinnedU64V1<'j>>,
+        cancel: &AtomicBool,
+    ) -> Run<PinnedF64V1<'j>>;
+}
+struct BinaryCarrier {
+    file: File,
+    actual: u64,
+}
+impl Carrier for BinaryCarrier {
+    const FORMAT: &'static str = "NVMNA001";
+    fn context(
+        options: NativePhysicsOptionsV1,
+        cancel: &AtomicBool,
+    ) -> R<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1)> {
+        group_native::create_native_physics_scheduled_context_v1(
+            ResourceRequestV1::ExplicitV1(options.limits),
+            options.slots,
+            cancel,
+        )
+    }
+    fn new(file: File, actual: u64) -> Self {
+        Self { file, actual }
+    }
+    fn header(&mut self, job: &JobBudgetV1, cancel: &AtomicBool) -> Run<DeckHeader> {
+        let raw = read_header(&mut self.file, job, cancel)?;
+        parse_header(&raw, self.actual).map_err(|cause| {
+            let stage = match cause {
+                Cause::Extent { .. } | Cause::FileFormat { offset: 8..=56 } => S::Extent,
+                _ => S::Header,
+            };
+            Progress::default().fail(stage, cause, Some(job))
+        })
+    }
+    fn u64s<'j>(
+        &mut self,
+        job: &'j JobBudgetV1,
+        sec: Section,
+        stage: S,
+        _nodes: u64,
+        cancel: &AtomicBool,
+    ) -> Run<PinnedU64V1<'j>> {
+        ingest_u64(job, &mut self.file, sec, stage, cancel)
+    }
+    #[allow(clippy::too_many_arguments)] // Same typed carrier boundary as text.
+    fn f64s<'j>(
+        &mut self,
+        job: &'j JobBudgetV1,
+        sec: Section,
+        stage: S,
+        _nodes: u64,
+        _records: Option<&PinnedU64V1<'j>>,
+        _ordinals: Option<&PinnedU64V1<'j>>,
+        cancel: &AtomicBool,
+    ) -> Run<PinnedF64V1<'j>> {
+        ingest_f64(job, &mut self.file, sec, stage, stage == S::Guess, cancel)
+    }
+}
+pub fn quote_native_physics_text_context_v1(
+    options: NativePhysicsOptionsV1,
+) -> R<ResourceContextQuoteV1> {
+    if !valid_options(options) {
+        return Err(error(C::InvalidRequest));
+    }
+    quote_context_with_shell(
+        ResourceRequestV1::ExplicitV1(options.limits),
+        options.slots,
+        NATIVE_PHYSICS_TEXT_METADATA_SHELL_BYTES_V1,
+    )
+}
+pub fn run_native_physics_text_v1(
+    path: &Path,
+    options: NativePhysicsOptionsV1,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+) -> Run<NativePhysicsRunReceiptV1> {
+    run_carrier::<text::TextCursor>(path, options, writer, cancel)
+}
+
 fn policies(unknowns: u64) -> (GmresPolicyV1, NativeMnaNonlinearPolicyV1) {
     (
         GmresPolicyV1 {
@@ -353,7 +468,7 @@ fn pair(line: &mut Line, x: [ResourceOwnerIdV1; 2]) -> fmt::Result {
     )
 }
 #[allow(clippy::too_many_arguments)] // Explicit actual descriptors and chosen policies.
-fn header_line(
+fn header_line<T: Carrier>(
     line: &mut Line,
     src: NativeMnaSourceDescriptorV1,
     structure: &NativeMnaStructureReceiptV1,
@@ -365,8 +480,14 @@ fn header_line(
 ) -> fmt::Result {
     write!(
         line,
-        "{{\"schema\":1,\"kind\":\"header\",\"scope\":\"native-scheduled-discrete-v1\",\"format\":\"NVMNA001\",\"nodes\":{},\"devices\":{},\"unknowns\":{},\"targets\":{},\"observe\":{},\"unit\":\"{}\",\"source_owner_ids\":",
-        src.nodes, src.devices, src.unknowns, plan.count, opts.observe, unit
+        "{{\"schema\":1,\"kind\":\"header\",\"scope\":\"native-scheduled-discrete-v1\",\"format\":\"{}\",\"nodes\":{},\"devices\":{},\"unknowns\":{},\"targets\":{},\"observe\":{},\"unit\":\"{}\",\"source_owner_ids\":",
+        T::FORMAT,
+        src.nodes,
+        src.devices,
+        src.unknowns,
+        plan.count,
+        opts.observe,
+        unit
     )?;
     pair(line, src.source_owner_ids)?;
     line.write_str(",\"structure_owner_ids\":")?;
@@ -670,16 +791,20 @@ pub fn run_native_physics_v1(
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> Run<NativePhysicsRunReceiptV1> {
+    run_carrier::<BinaryCarrier>(path, options, writer, cancel)
+}
+fn run_carrier<T: Carrier>(
+    path: &Path,
+    options: NativePhysicsOptionsV1,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+) -> Run<NativePhysicsRunReceiptV1> {
     let mut p = Progress::default();
     if !valid_options(options) {
         return Err(p.fail(S::Options, Cause::InvalidOptions, None));
     }
-    let (ctx, mut permit) = group_native::create_native_physics_scheduled_context_v1(
-        ResourceRequestV1::ExplicitV1(options.limits),
-        options.slots,
-        cancel,
-    )
-    .map_err(|error| p.fail(S::Context, Cause::Ledger { error }, None))?;
+    let (ctx, mut permit) = T::context(options, cancel)
+        .map_err(|error| p.fail(S::Context, Cause::Ledger { error }, None))?;
     let job = ctx
         .open_job(options.limits, cancel)
         .map_err(|error| p.fail(S::Context, Cause::Ledger { error }, None))?;
@@ -691,7 +816,7 @@ pub fn run_native_physics_v1(
         return Err(p.fail(S::Open, Cause::FileFormat { offset: 0 }, Some(&job)));
     }
     // One regular file handle, exact extent from that handle, no initial magic probe.
-    let mut file =
+    let file =
         File::open(path).map_err(|_| p.fail(S::Open, Cause::FileIo { offset: 0 }, Some(&job)))?;
     let info = file
         .metadata()
@@ -710,36 +835,46 @@ pub fn run_native_physics_v1(
             Some(&job),
         ));
     }
-    let raw = read_header(&mut file, &job, cancel)?;
-    let deck = parse_header(&raw, actual).map_err(|cause| {
-        let stage = match cause {
-            Cause::Extent { .. } | Cause::FileFormat { offset: 8..=56 } => S::Extent,
-            _ => S::Header,
-        };
-        p.fail(stage, cause, Some(&job))
-    })?;
+    let mut carrier = T::new(file, actual);
+    let deck = carrier.header(&job, cancel)?;
     let sec = deck.sections;
-    let records = ingest_u64(&job, &mut file, sec[0], S::Topology, cancel)?;
-    let parameters = ingest_f64(&job, &mut file, sec[1], S::Parameters, false, cancel)?;
+    let records = carrier.u64s(&job, sec[0], S::Topology, deck.nodes, cancel)?;
+    let parameters = carrier.f64s(
+        &job,
+        sec[1],
+        S::Parameters,
+        deck.nodes,
+        Some(&records),
+        None,
+        cancel,
+    )?;
     let source = job
         .bind_native_mna_source_v1(deck.nodes, &records, &parameters, cancel)
         .map_err(|error| p.fail(S::Source, Cause::Source { error }, Some(&job)))?;
     let structure = job
         .compile_native_mna_structure_v1(&source, cancel)
         .map_err(|error| p.fail(S::Structure, Cause::Source { error }, Some(&job)))?;
-    let ordinals = ingest_u64(&job, &mut file, sec[2], S::Ordinals, cancel)?;
-    let knots = ingest_f64(&job, &mut file, sec[3], S::Knots, false, cancel)?;
-    let table = ingest_f64(&job, &mut file, sec[4], S::Table, false, cancel)?;
+    let ordinals = carrier.u64s(&job, sec[2], S::Ordinals, deck.nodes, cancel)?;
+    let knots = carrier.f64s(&job, sec[3], S::Knots, deck.nodes, None, None, cancel)?;
+    let table = carrier.f64s(
+        &job,
+        sec[4],
+        S::Table,
+        deck.nodes,
+        Some(&records),
+        Some(&ordinals),
+        cancel,
+    )?;
     let (program, _) = job
         .bind_native_mna_drive_program_v1(&structure, &ordinals, &knots, &table, cancel)
         .map_err(|error| p.fail(S::Drive, Cause::Drive { error }, Some(&job)))?;
-    let targets = ingest_f64(&job, &mut file, sec[5], S::Targets, false, cancel)?;
-    let methods = ingest_u64(&job, &mut file, sec[6], S::Methods, cancel)?;
+    let targets = carrier.f64s(&job, sec[5], S::Targets, deck.nodes, None, None, cancel)?;
+    let methods = carrier.u64s(&job, sec[6], S::Methods, deck.nodes, cancel)?;
     let (plan, _) = job
         .bind_native_mna_driven_schedule_v1(&permit, &targets, &methods, cancel)
         .map_err(|error| p.fail(S::Schedule, Cause::Schedule { error }, Some(&job)))?;
-    let guess = ingest_f64(&job, &mut file, sec[7], S::Guess, true, cancel)?;
-    drop(file);
+    let guess = carrier.f64s(&job, sec[7], S::Guess, deck.nodes, None, None, cancel)?;
+    drop(carrier);
     let structure_receipt = structure.receipt();
     let src = structure_receipt.source;
     if src.devices != deck.devices {
@@ -764,7 +899,7 @@ pub fn run_native_physics_v1(
     // Header is actual bound model/plan metadata; not a successful state.
     {
         let mut line = begin_frame(&job, p, S::OutputHeader, cancel)?;
-        header_line(
+        header_line::<T>(
             &mut line,
             src,
             &structure_receipt,
@@ -970,6 +1105,46 @@ pub const NATIVE_PHYSICS_METADATA_ROLES_V1: [usize; 8] = [
 ];
 pub const NATIVE_PHYSICS_METADATA_SHELL_BYTES_V1: u64 = {
     let m = host_max(NATIVE_PHYSICS_METADATA_ROLES_V1);
+    assert!(m as u128 <= u64::MAX as u128);
+    m as u64
+};
+
+// The text cursor lives only through typed ingress and binding, not the
+// solver/output. The binary role vector remains the original contract.
+pub const NATIVE_PHYSICS_TEXT_METADATA_ROLES_V1: [usize; 8] = [
+    HOST_ARGS
+        + size_of::<ContextInner>()
+        + size_of::<ResourceContextQuoteV1>()
+        + size_of::<NativeMnaDrivenScheduledPermitV1>()
+        + size_of::<std::fs::Metadata>()
+        + text::TEXT_HEADER_ROLE
+        + size_of::<ResourceJobSnapshotV1>()
+        + size_of::<NativePhysicsRunErrorV1>(),
+    HOST_LOWER
+        + size_of::<NativeMnaDrivenScheduledPermitV1>()
+        + size_of::<NativeMnaDrivenScheduleV1>()
+        + text::TEXT_INGRESS_ROLE
+        + size_of::<NativePhysicsRunErrorV1>(),
+    HOST_LOWER
+        + size_of::<text::TextCursor>()
+        + size_of::<NativeMnaDrivenScheduledPermitV1>()
+        + host_max(MNA_STRUCTURE_METADATA_ROLES_V1)
+        + size_of::<NativePhysicsRunErrorV1>(),
+    HOST_LOWER
+        + size_of::<text::TextCursor>()
+        + host_max([
+            host_max(NATIVE_MNA_DRIVE_METADATA_ROLES_V1)
+                + size_of::<NativeMnaDrivenScheduledPermitV1>(),
+            NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_ROLES_V1[1],
+        ])
+        + size_of::<NativePhysicsRunErrorV1>(),
+    NATIVE_PHYSICS_METADATA_ROLES_V1[4],
+    NATIVE_PHYSICS_METADATA_ROLES_V1[5],
+    NATIVE_PHYSICS_METADATA_ROLES_V1[6],
+    NATIVE_PHYSICS_METADATA_ROLES_V1[7],
+];
+pub const NATIVE_PHYSICS_TEXT_METADATA_SHELL_BYTES_V1: u64 = {
+    let m = host_max(NATIVE_PHYSICS_TEXT_METADATA_ROLES_V1);
     assert!(m as u128 <= u64::MAX as u128);
     m as u64
 };

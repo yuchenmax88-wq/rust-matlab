@@ -6066,6 +6066,18 @@ pub(crate) fn create_native_physics_scheduled_context_v1(
         NATIVE_PHYSICS_METADATA_SHELL_BYTES_V1,
     )
 }
+pub(crate) fn create_native_physics_text_scheduled_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1), E> {
+    create_scheduled_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_PHYSICS_TEXT_METADATA_SHELL_BYTES_V1,
+    )
+}
 fn create_scheduled_context_with_shell(
     request: ResourceRequestV1,
     slots: LedgerSlotsV1,

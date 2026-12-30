@@ -37,6 +37,13 @@ the actual previous accepted state. The source is synthetic (R=1 Ω,
 C=1 F, initial capacitor 0 V, driven current I(t)=1+t A). Explicit time
 targets are 0,1,2,2.5,4,5.5 s with Initial,BE,BDF2,BDF2,BE,BDF2.
 
+The editable text carrier is documented separately in
+[Native physics text input](NV-NATIVE-PHYSICS-TEXT.md). The CLI now requests an
+explicit 8 MiB OS worker stack for one synchronous computing worker after
+argument validation. This reservation is host infrastructure, not numeric
+resident memory or an engineering size ceiling. Direct Rust embedding still
+uses the caller’s stack; deep debug stack optimization remains separate.
+
 ## Typed input: NVMNA001
 
 The file consists of an 8-byte ASCII `NVMNA001` magic and seven little-endian
@@ -119,7 +126,10 @@ checks, strict default/disabled/expanded Clippy, actual offline WASM and
 Node checks. The 10 independent resource tests and two public CLI tests
 locally verified direct ingress roles and committed-output failure behavior.
 Final release and disabled binaries were independently invoked again.
-Windows remote CI is pending; no new desktop or browser usability claim.
+For N2d2a, Linux CI passed; Windows standard and opt-in CI found a native
+RC debug child stack overflow. N2d2b adds an explicit CLI worker stack;
+see the text carrier and later verification. No new desktop or browser
+usability claim.
 
 ## 中文说明
 

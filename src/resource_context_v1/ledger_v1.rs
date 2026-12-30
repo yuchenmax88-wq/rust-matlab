@@ -2941,6 +2941,32 @@ enum TestPoint {
         emitted_prefix: u64,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTextBeforeRefill {
+        stage: NativePhysicsStageV1,
+        offset: u64,
+        bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTextAfterRefillAuthorization {
+        stage: NativePhysicsStageV1,
+        offset: u64,
+        bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTextBeforeEof {
+        offset: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTextAfterEofAuthorization {
+        offset: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTextSectionCommitted {
+        stage: NativePhysicsStageV1,
+        owner: ResourceOwnerIdV1,
+        capacity_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaScheduleBeforePair {
         stage: group_native::NativeMnaDrivenScheduleStageV1,
         ordinal: u64,

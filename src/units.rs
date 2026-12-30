@@ -276,13 +276,13 @@ fn base(name: &str) -> Option<[i16; 7]> {
         _ => return None,
     })
 }
-fn atom(name: &str) -> Result<(Dimension, f64, AtomKind)> {
+fn try_atom(name: &str) -> Option<(Dimension, f64, AtomKind)> {
     let factor = |s: &str| if matches!(s, "g" | "L") { 1e-3 } else { 1. };
     if let Some(d) = base(name) {
-        return Ok((Dimension(d), factor(name), AtomKind::of_base(name)));
+        return Some((Dimension(d), factor(name), AtomKind::of_base(name)));
     }
     if name == "deg" {
-        return Ok((ONE, std::f64::consts::PI / 180., AtomKind::Angle));
+        return Some((ONE, std::f64::consts::PI / 180., AtomKind::Angle));
     }
     for (prefix, scale) in [
         ("T", 1e12),
@@ -305,10 +305,25 @@ fn atom(name: &str) -> Result<(Dimension, f64, AtomKind)> {
             && !matches!(s, "kg" | "1")
             && let Some(d) = base(s)
         {
-            return Ok((Dimension(d), scale * factor(s), AtomKind::of_base(s)));
+            return Some((Dimension(d), scale * factor(s), AtomKind::of_base(s)));
         }
     }
-    Err(format!("unknown unit {name}"))
+    None
+}
+fn atom(name: &str) -> Result<(Dimension, f64, AtomKind)> {
+    try_atom(name).ok_or_else(|| format!("unknown unit {name}"))
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) fn ordinary_atom_scale(symbol: &str, expected: &str) -> Option<f64> {
+    let (dimension, scale, kind) = try_atom(symbol)?;
+    let (want, coherent, expected_kind) = try_atom(expected)?;
+    (dimension == want
+        && coherent == 1.
+        && matches!(
+            (kind, expected_kind),
+            (AtomKind::Other, AtomKind::Other) | (AtomKind::Time, AtomKind::Time)
+        ))
+    .then_some(scale)
 }
 
 impl Unit {
