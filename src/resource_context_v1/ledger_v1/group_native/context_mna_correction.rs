@@ -121,6 +121,7 @@ pub enum NativeMnaCorrectionCodeV1 {
     WrongSource,
     Shape,
     InvalidTolerance,
+    UnsupportedMode,
     InvalidDamping,
     InvalidMeritScale,
     MeritNotDecreased,
@@ -1179,6 +1180,82 @@ fn verify_merit(
     }
 }
 
+fn mode_matches(
+    evaluation: NativeMnaEvaluationView<'_, '_>,
+    desc: &NativeMnaEvaluationDescriptorV1,
+) -> bool {
+    let mode = evaluation.mode();
+    if desc.mode != mode.method()
+        || desc.history_owner_ids != mode.history().map(|p| p.map(PinnedF64V1::owner_id))
+        || desc.branch_kind_owner_id
+            != evaluation
+                .structure()
+                .branch_kinds()
+                .map(PinnedU64V1::owner_id)
+    {
+        return false;
+    }
+    match (mode.steps(), desc.discretization) {
+        (None, None) => true,
+        (Some((h, prior)), Some(d)) => {
+            d.h_bits == h.to_bits() && d.previous_h_bits == prior.map(f64::to_bits)
+        }
+        _ => false,
+    }
+}
+fn view_matches(
+    evaluation: NativeMnaEvaluationView<'_, '_>,
+    input_desc: &NativeMnaEvaluationDescriptorV1,
+) -> bool {
+    let structure = evaluation.structure();
+    let sr = structure.receipt();
+    let n = input_desc.source.unknowns;
+    !(!mode_matches(evaluation, input_desc)
+        || input_desc.branch_kind_owner_id != sr.branch_kind_owner_id
+        || input_desc.source != sr.source
+        || input_desc.structure_owner_ids != sr.owner_ids
+        || input_desc.structural_nnz != sr.structural_nnz
+        || input_desc.x_owner_id != evaluation.iterate().owner_id()
+        || input_desc.output_owner_ids
+            != [
+                evaluation.residual().owner_id(),
+                evaluation.residual_sum_error().owner_id(),
+                evaluation.jacobian_values().owner_id(),
+            ]
+        || input_desc.numeric_coordinate_owner_ids
+            != [
+                evaluation.col_ptr().owner_id(),
+                evaluation.row_idx().owner_id(),
+            ]
+        || input_desc.source.source_owner_ids
+            != [
+                structure.source_records().owner_id(),
+                structure.source_parameters().owner_id(),
+            ]
+        || input_desc.numeric_nnz > input_desc.structural_nnz
+        || (input_desc.coordinate_storage == NativeMnaCoordinateStorageV1::BorrowedStructure)
+            != (input_desc.numeric_coordinate_owner_ids == input_desc.structure_owner_ids)
+        || input_desc.numeric_nnz != evaluation.jacobian_values().len()
+        || evaluation.row_idx().len() != input_desc.numeric_nnz
+        || evaluation.iterate().len() != n
+        || evaluation.residual().len() != n
+        || evaluation.residual_sum_error().len() != n
+        || n.checked_add(1) != Some(evaluation.col_ptr().len())
+        || input_desc.source.branch_unknowns
+            != structure.branch_kinds().map_or(0, PinnedU64V1::len)
+        || evaluation
+            .mode()
+            .history()
+            .into_iter()
+            .flatten()
+            .any(|p| p.len() != n))
+}
+fn static_mode(desc: &NativeMnaEvaluationDescriptorV1) -> bool {
+    desc.mode == NativeMnaEvaluationMethodV1::Static
+        && desc.source.family == NativeMnaStructureFamilyV1::Static
+        && desc.history_owner_ids == [None, None]
+        && desc.discretization.is_none()
+}
 struct SolvedReceiptPrefix<'j> {
     origin_job: &'j JobBudgetV1,
     origin_x_owner_id: ResourceOwnerIdV1,
@@ -1268,7 +1345,14 @@ impl JobBudgetV1 {
         authenticate!(structure.source_parameters(), Op::Parameters);
         authenticate!(structure.col_ptr(), Op::Structure);
         authenticate!(structure.row_idx(), Op::Structure);
+        if let Some(pin) = structure.branch_kinds() {
+            authenticate!(pin, Op::Structure);
+        }
         authenticate!(evaluation.iterate(), Op::Iterate);
+        for pin in evaluation.mode().history().into_iter().flatten() {
+            authenticate!(pin, Op::Iterate);
+        }
+
         authenticate!(evaluation.residual(), Op::Residual);
         authenticate!(evaluation.residual_sum_error(), Op::ResidualSumError);
         authenticate!(evaluation.jacobian_values(), Op::JacobianValue);
@@ -1280,41 +1364,16 @@ impl JobBudgetV1 {
         }
         drop(state);
         let input_desc = evaluation.receipt().descriptor;
-        let sr = structure.receipt();
-        let n = input_desc.source.unknowns;
-        if input_desc.source != sr.source
-            || input_desc.structure_owner_ids != sr.owner_ids
-            || input_desc.structural_nnz != sr.structural_nnz
-            || input_desc.x_owner_id != evaluation.iterate().owner_id()
-            || input_desc.output_owner_ids
-                != [
-                    evaluation.residual().owner_id(),
-                    evaluation.residual_sum_error().owner_id(),
-                    evaluation.jacobian_values().owner_id(),
-                ]
-            || input_desc.numeric_coordinate_owner_ids
-                != [
-                    evaluation.col_ptr().owner_id(),
-                    evaluation.row_idx().owner_id(),
-                ]
-            || input_desc.source.source_owner_ids
-                != [
-                    structure.source_records().owner_id(),
-                    structure.source_parameters().owner_id(),
-                ]
-            || input_desc.numeric_nnz > input_desc.structural_nnz
-            || (input_desc.coordinate_storage == NativeMnaCoordinateStorageV1::BorrowedStructure)
-                != (input_desc.numeric_coordinate_owner_ids == input_desc.structure_owner_ids)
-            || input_desc.numeric_nnz != evaluation.jacobian_values().len()
-            || evaluation.row_idx().len() != input_desc.numeric_nnz
-            || evaluation.iterate().len() != n
-            || evaluation.residual().len() != n
-            || evaluation.residual_sum_error().len() != n
-            || n.checked_add(1) != Some(evaluation.col_ptr().len())
-        {
+        if !view_matches(evaluation, &input_desc) {
             return Err(wrap!(
                 St::Validate,
                 input(Op::Evaluation, Code::WrongSource, None, None, None)
+            ));
+        }
+        if !static_mode(&input_desc) {
+            return Err(wrap!(
+                St::Validate,
+                input(Op::Evaluation, Code::UnsupportedMode, None, None, None)
             ));
         }
         Ok(input_desc)
@@ -1522,6 +1581,19 @@ impl JobBudgetV1 {
                 || !local!(evaluation.structure().source_parameters())
                 || !local!(evaluation.structure().col_ptr())
                 || !local!(evaluation.structure().row_idx())
+                || evaluation
+                    .structure()
+                    .branch_kinds()
+                    .is_some_and(|p| !local!(p))
+                || evaluation
+                    .mode()
+                    .history()
+                    .into_iter()
+                    .flatten()
+                    .any(|p| !local!(p))
+                || !view_matches(evaluation, &desc)
+                || desc.branch_kind_owner_id
+                    != evaluation.structure().receipt().branch_kind_owner_id
                 || !local!(evaluation.col_ptr())
                 || !local!(evaluation.row_idx())
                 || delta.pin().owner_id() != prefix.solver.owner
@@ -1535,6 +1607,13 @@ impl JobBudgetV1 {
                     stage: St::Validate,
                     completed: prefix.paid(),
                     cause: input(Op::Evaluation, Code::WrongSource, None, None, None),
+                });
+            }
+            if !static_mode(&desc) {
+                return Err(NativeMnaCorrectionErrorV1 {
+                    stage: St::Validate,
+                    completed: prefix.paid(),
+                    cause: input(Op::Evaluation, Code::UnsupportedMode, None, None, None),
                 });
             }
         }
@@ -1653,7 +1732,11 @@ impl JobBudgetV1 {
                         });
                     }
                 };
-            let new_view = evaluated.view(evaluation.view().structure(), &candidate);
+            let new_view = evaluated.view(
+                evaluation.view().structure(),
+                &candidate,
+                NativeMnaEvaluationModeV1::Static,
+            );
             let re = new_view.receipt();
             let completed = NativeMnaCorrectionPaidV1 {
                 reevaluation: Some(re.work.prepaid),
@@ -2699,7 +2782,11 @@ impl<'a, 'j> Current<'a, 'j> {
     ) -> NativeMnaEvaluationView<'b, 'j> {
         match self {
             Self::Initial(view) => *view,
-            Self::Owned(current) => current.parts.view(structure, &current.x),
+            Self::Owned(current) => {
+                current
+                    .parts
+                    .view(structure, &current.x, NativeMnaEvaluationModeV1::Static)
+            }
         }
     }
 }
@@ -2817,7 +2904,7 @@ impl JobBudgetV1 {
                 let parts = self
                     .evaluate_parts(structure, &candidate, cancel)
                     .map_err(|e| p.fail(NSt::Reevaluate, NCause::Evaluation(e)))?;
-                let new = parts.view(structure, &candidate);
+                let new = parts.view(structure, &candidate, NativeMnaEvaluationModeV1::Static);
                 let final_desc = new.receipt().descriptor;
                 p.work.reevaluation = p.add(
                     NSt::Reevaluate,
@@ -3687,7 +3774,7 @@ mod retained_scale_v {
             assert_eq!(ev.receipt(), er);
             // Genuine explicit evaluation, separate from shared apply helper.
             let re = j.evaluate_parts(&a, &candidate, &NO).unwrap();
-            let view = re.view(&a, &candidate);
+            let view = re.view(&a, &candidate, NativeMnaEvaluationModeV1::Static);
             let receipt = view.receipt();
             assert_eq!(receipt.descriptor.x_owner_id, candidate.owner_id());
             assert_eq!(

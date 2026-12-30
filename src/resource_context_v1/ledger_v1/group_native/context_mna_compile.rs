@@ -5,7 +5,7 @@
 use super::super::work_prepay::{WorkPrepayReceiptV1, WorkPrepayV1};
 use super::*;
 use crate::physics::{
-    JacobianEntries, LinearStampFaultKind, NativeMnaDevice, NativeStaticDeviceKind,
+    JacobianEntries, LinearStampFaultKind, NativeMnaDevice, NativeMnaDeviceKind,
     ResidualEvaluation, Stamp, check_jacobian_stamp, native_mna_stamp, stamp_sum,
 };
 
@@ -549,8 +549,8 @@ pub(super) fn traverse<M: CompileMeter>(
         m.pay(Some(k as u64), src.tariff())?;
         let r = &src.records[5 * k..5 * k + 5];
         let kind = r[0];
-        let column = if NativeStaticDeviceKind::from_tag(kind)
-            .is_some_and(NativeStaticDeviceKind::has_branch)
+        let column = if NativeMnaDeviceKind::from_tag(kind)
+            .is_some_and(NativeMnaDeviceKind::has_branch)
             || matches!(kind, 4 | 5)
         {
             let col = next;
@@ -559,13 +559,12 @@ pub(super) fn traverse<M: CompileMeter>(
         } else {
             None
         };
-        let sense = if NativeStaticDeviceKind::from_tag(kind)
-            .is_some_and(NativeStaticDeviceKind::has_sense)
-        {
-            [r[3] as usize, r[4] as usize]
-        } else {
-            [nodes, nodes]
-        };
+        let sense =
+            if NativeMnaDeviceKind::from_tag(kind).is_some_and(NativeMnaDeviceKind::has_sense) {
+                [r[3] as usize, r[4] as usize]
+            } else {
+                [nodes, nodes]
+            };
         let initial = if matches!(kind, 4 | 5) {
             src.initials.map(|v| v[k])
         } else {
@@ -776,7 +775,7 @@ pub(super) fn static_topology(
     nodes: u64,
     r: &[u64],
     linear_only: bool,
-) -> Result<NativeStaticDeviceKind, StaticSourceIssue> {
+) -> Result<NativeMnaDeviceKind, StaticSourceIssue> {
     let issue = |operand, code, field, word, need, cap| StaticSourceIssue {
         operand,
         code,
@@ -786,8 +785,8 @@ pub(super) fn static_topology(
         cap,
     };
     let rec = |code, field, word, need, cap| issue(Op::Record, code, Some(field), word, need, cap);
-    let kind = NativeStaticDeviceKind::from_tag(r[0])
-        .filter(|k| !linear_only || *k != NativeStaticDeviceKind::Diode)
+    let kind = NativeMnaDeviceKind::from_tag(r[0])
+        .filter(|k| !linear_only || (!k.is_storage() && *k != NativeMnaDeviceKind::Diode))
         .ok_or_else(|| rec(Code::Kind, 0, r[0], None, None))?;
     for field in [1u8, 2] {
         let port = r[field as usize];
@@ -834,9 +833,9 @@ pub(super) fn static_record(
     nodes: u64,
     r: &[u64],
     parameter: f64,
-) -> Result<NativeStaticDeviceKind, StaticSourceIssue> {
+) -> Result<NativeMnaDeviceKind, StaticSourceIssue> {
     let kind = static_topology(nodes, r, true)?;
-    if kind == NativeStaticDeviceKind::Resistor && parameter <= 0. {
+    if kind == NativeMnaDeviceKind::Resistor && parameter <= 0. {
         return Err(StaticSourceIssue {
             operand: Op::Parameters,
             code: Code::NonPositiveResistance,

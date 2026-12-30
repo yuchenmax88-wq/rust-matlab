@@ -4025,65 +4025,24 @@ fn prepare_coefficients<'j, 'c>(
         h_bits: h.to_bits(),
         previous_h_bits,
     });
-    let ratio = match method {
-        NativeRlcMethodV1::BackwardEuler => None,
-        NativeRlcMethodV1::Bdf2 if unequal => {
-            let prior = f64::from_bits(
-                previous_h_bits.expect("authenticated accepted predecessor interval"),
-            );
-            let r = h / prior;
-            if !r.is_finite() || !(0.5..=1.5).contains(&r) {
-                return Err(m.input(
-                    O::StepSize,
-                    I::StepRatioOutOfRange,
-                    None,
-                    None,
-                    Some(r.to_bits()),
-                    None,
-                    None,
-                ));
-            }
-            Some(r)
-        }
-        NativeRlcMethodV1::Bdf2 => Some(1.),
-    };
-    let inv_h = h.recip();
-    if !inv_h.is_finite() || inv_h <= 0. {
-        return Err(m.input(
-            O::StepSize,
-            I::Reciprocal,
-            None,
-            None,
-            Some(h.to_bits()),
-            None,
-            None,
-        ));
-    }
-    let coefficients = ImplicitDiscretization::new(inv_h, ratio).map_err(|_| {
-        // Only called on failure, for the exact represented diagnostic.
-        let a0 = ratio.map_or(inv_h, |r| inv_h * ((1. + 2. * r) / (1. + r)));
-        let code = if a0.is_finite() {
-            I::CoefficientErasure
-        } else {
-            I::CoefficientOverflow
-        };
-        m.input(
-            O::StepSize,
-            code,
-            None,
-            None,
-            Some(a0.to_bits()),
-            None,
-            None,
-        )
-    })?;
+    let coefficients =
+        crate::physics::native_implicit_coefficients(h, previous_h_bits).map_err(|e| {
+            use crate::physics::NativeImplicitCoefficientFault as F;
+            let (code, word) = match e {
+                F::Ratio(w) => (I::StepRatioOutOfRange, w),
+                F::Reciprocal(w) => (I::Reciprocal, w),
+                F::Overflow(w) => (I::CoefficientOverflow, w),
+                F::Erasure(w) => (I::CoefficientErasure, w),
+            };
+            m.input(O::StepSize, code, None, None, Some(word), None, None)
+        })?;
     let d = NativeRlcDiscretizationV1 {
         method,
         h_bits: h.to_bits(),
         previous_h_bits,
         inv_h_bits: coefficients.inv_h.to_bits(),
         a0_bits: coefficients.a0.to_bits(),
-        ratio_bits: ratio.map(f64::to_bits),
+        ratio_bits: coefficients.ratio.map(f64::to_bits),
         an_bits: coefficients.an.to_bits(),
         ap_bits: coefficients.ap.to_bits(),
     };

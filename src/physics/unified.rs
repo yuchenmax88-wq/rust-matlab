@@ -195,6 +195,46 @@ impl ImplicitDiscretization {
     }
 }
 
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Copy)]
+pub(crate) enum NativeImplicitCoefficientFault {
+    Ratio(u64),
+    Reciprocal(u64),
+    Overflow(u64),
+    Erasure(u64),
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) fn native_implicit_coefficients(
+    h: f64,
+    previous_h_bits: Option<u64>,
+) -> std::result::Result<ImplicitDiscretization, NativeImplicitCoefficientFault> {
+    use NativeImplicitCoefficientFault as E;
+    let ratio = if let Some(prior) = previous_h_bits {
+        let r = if prior == h.to_bits() {
+            1.
+        } else {
+            h / f64::from_bits(prior)
+        };
+        if !r.is_finite() || !(0.5..=1.5).contains(&r) {
+            return Err(E::Ratio(r.to_bits()));
+        }
+        Some(r)
+    } else {
+        None
+    };
+    let inv_h = h.recip();
+    if !inv_h.is_finite() || inv_h <= 0. {
+        return Err(E::Reciprocal(h.to_bits()));
+    }
+    ImplicitDiscretization::new(inv_h, ratio).map_err(|_| {
+        let a0 = ratio.map_or(inv_h, |r| inv_h * ((1. + 2. * r) / (1. + r)));
+        if a0.is_finite() {
+            E::Erasure(a0.to_bits())
+        } else {
+            E::Overflow(a0.to_bits())
+        }
+    })
+}
 #[derive(Clone, Copy)]
 pub(crate) struct ResidualEvaluation<'a> {
     pub(crate) time: f64,
@@ -1809,30 +1849,41 @@ fn cross_contacts<E>(
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NativeStaticDeviceKind {
+pub(crate) enum NativeMnaDeviceKind {
     Resistor,
     Voltage,
     Current,
     Vccs,
+    Capacitor,
+    Inductor,
     Diode,
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
-impl NativeStaticDeviceKind {
+impl NativeMnaDeviceKind {
     pub(crate) fn from_tag(tag: u64) -> Option<Self> {
         Some(match tag {
             0 => Self::Resistor,
             1 => Self::Voltage,
             2 => Self::Current,
             3 => Self::Vccs,
+            4 => Self::Capacitor,
+            5 => Self::Inductor,
             6 => Self::Diode,
             _ => return None,
         })
     }
     pub(crate) fn parameter_arity(self) -> usize {
-        if self == Self::Diode { 2 } else { 1 }
+        if self == Self::Diode || self.is_storage() {
+            2
+        } else {
+            1
+        }
     }
     pub(crate) fn has_branch(self) -> bool {
-        self == Self::Voltage
+        self == Self::Voltage || self.is_storage()
+    }
+    pub(crate) fn is_storage(self) -> bool {
+        matches!(self, Self::Capacitor | Self::Inductor)
     }
     pub(crate) fn has_sense(self) -> bool {
         self == Self::Vccs
@@ -1850,9 +1901,13 @@ impl NativeStaticDeviceKind {
                 cross_contacts(terminals, terminals, ground, |row, col, _| visit(row, col))
             }
             Self::Current => Ok(()),
-            Self::Voltage => {
+            Self::Voltage | Self::Capacitor | Self::Inductor => {
                 terminal_contacts(terminals, ground, |terminal, _| visit(terminal, branch))?;
-                terminal_contacts(terminals, ground, |terminal, _| visit(branch, terminal))
+                terminal_contacts(terminals, ground, |terminal, _| visit(branch, terminal))?;
+                if self.is_storage() {
+                    visit(branch, branch)?;
+                }
+                Ok(())
             }
             Self::Vccs => cross_contacts(terminals, sense, ground, |row, col, _| visit(row, col)),
         }
@@ -2089,19 +2144,19 @@ fn native_linear_slot(
     initial: Option<f64>,
     column: Option<usize>,
 ) -> Result<Slot<'static>> {
-    let device = match (NativeStaticDeviceKind::from_tag(kind), kind, initial) {
-        (Some(NativeStaticDeviceKind::Resistor), _, None) => Device::Resistor(parameter),
-        (Some(NativeStaticDeviceKind::Voltage), _, None) => Device::Voltage(parameter),
-        (Some(NativeStaticDeviceKind::Current), _, None) => Device::Current(parameter),
-        (Some(NativeStaticDeviceKind::Vccs), _, None) => Device::Vccs {
+    let device = match (NativeMnaDeviceKind::from_tag(kind), kind, initial) {
+        (Some(NativeMnaDeviceKind::Resistor), _, None) => Device::Resistor(parameter),
+        (Some(NativeMnaDeviceKind::Voltage), _, None) => Device::Voltage(parameter),
+        (Some(NativeMnaDeviceKind::Current), _, None) => Device::Current(parameter),
+        (Some(NativeMnaDeviceKind::Vccs), _, None) => Device::Vccs {
             sense,
             gain: parameter,
         },
-        (None, 4, Some(initial)) => Device::Capacitor {
+        (Some(NativeMnaDeviceKind::Capacitor), _, Some(initial)) => Device::Capacitor {
             value: parameter,
             initial,
         },
-        (None, 5, Some(initial)) => Device::Inductor {
+        (Some(NativeMnaDeviceKind::Inductor), _, Some(initial)) => Device::Inductor {
             value: parameter,
             initial,
         },

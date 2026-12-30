@@ -3344,6 +3344,42 @@ enum TestPoint {
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaEvaluationAfterRollback,
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaStructureBranchKindPush {
+        record: u64,
+        branch_index: u64,
+        tag: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaEvaluationBeforeCoefficient {
+        method: NativeMnaEvaluationMethodV1,
+        h_bits: u64,
+        previous_h_bits: Option<u64>,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaEvaluationAfterCoefficient {
+        discretization: NativeMnaDiscretizationV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaEvaluationAfterCoefficientSeal {
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaEvaluationStorageBeforeStamp {
+        record: u64,
+        branch: u64,
+        method: NativeMnaEvaluationMethodV1,
+        previous_owner_id: Option<ResourceOwnerIdV1>,
+        older_owner_id: Option<ResourceOwnerIdV1>,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaEvaluationStorageStampInputs {
+        record: u64,
+        branch: u64,
+        method: NativeMnaEvaluationMethodV1,
+        previous_owner_id: Option<ResourceOwnerIdV1>,
+        older_owner_id: Option<ResourceOwnerIdV1>,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaStructureBeforeAction {
         phase: NativeMnaPhaseV1,
         stage: NativeMnaStageV1,
@@ -4701,19 +4737,21 @@ pub use group_native::{
     NativeMnaCorrectionErrorV1, NativeMnaCorrectionOperandV1, NativeMnaCorrectionPaidV1,
     NativeMnaCorrectionPolicyV1, NativeMnaCorrectionReceiptV1, NativeMnaCorrectionRoleV1,
     NativeMnaCorrectionSolverPrefixV1, NativeMnaCorrectionStageV1, NativeMnaCorrectionToleranceV1,
-    NativeMnaCorrectionVerifyReceiptV1, NativeMnaDampingReceiptV1, NativeMnaErrorV1,
-    NativeMnaEvaluationDescriptorV1, NativeMnaEvaluationPhysicsCodeV1,
-    NativeMnaEvaluationReceiptV1, NativeMnaEvaluationRoleV1, NativeMnaEvaluationV1,
-    NativeMnaInitialCheckReceiptV1, NativeMnaInputCodeV1, NativeMnaInvariantCodeV1,
-    NativeMnaMeritBoundsV1, NativeMnaMeritReceiptV1, NativeMnaMeritScaleV1, NativeMnaMeritSideV1,
-    NativeMnaNonlinearCauseV1, NativeMnaNonlinearCountsV1, NativeMnaNonlinearDecisionOutcomeV1,
-    NativeMnaNonlinearDecisionReceiptV1, NativeMnaNonlinearErrorV1,
-    NativeMnaNonlinearInputOperandV1, NativeMnaNonlinearLimitCodeV1, NativeMnaNonlinearOutcomeV1,
-    NativeMnaNonlinearPermitV1, NativeMnaNonlinearPolicyV1, NativeMnaNonlinearReceiptV1,
-    NativeMnaNonlinearStageV1, NativeMnaNonlinearWorkV1, NativeMnaNormalizationReceiptV1,
-    NativeMnaOperandV1, NativeMnaPhaseV1, NativeMnaSourceDescriptorV1, NativeMnaSourceReceiptV1,
-    NativeMnaSourceV1, NativeMnaStageV1, NativeMnaStructureFamilyV1, NativeMnaStructureReceiptV1,
-    NativeMnaStructureRoleV1, NativeMnaStructureV1, NativeMnaTrialAcceptanceReceiptV1,
+    NativeMnaCorrectionVerifyReceiptV1, NativeMnaDampingReceiptV1, NativeMnaDiscretizationV1,
+    NativeMnaErrorV1, NativeMnaEvaluationDescriptorV1, NativeMnaEvaluationMethodV1,
+    NativeMnaEvaluationModeV1, NativeMnaEvaluationPhysicsCodeV1, NativeMnaEvaluationReceiptV1,
+    NativeMnaEvaluationRoleV1, NativeMnaEvaluationV1, NativeMnaInitialCheckReceiptV1,
+    NativeMnaInputCodeV1, NativeMnaInvariantCodeV1, NativeMnaMeritBoundsV1,
+    NativeMnaMeritReceiptV1, NativeMnaMeritScaleV1, NativeMnaMeritSideV1,
+    NativeMnaModeEvaluationErrorV1, NativeMnaNonlinearCauseV1, NativeMnaNonlinearCountsV1,
+    NativeMnaNonlinearDecisionOutcomeV1, NativeMnaNonlinearDecisionReceiptV1,
+    NativeMnaNonlinearErrorV1, NativeMnaNonlinearInputOperandV1, NativeMnaNonlinearLimitCodeV1,
+    NativeMnaNonlinearOutcomeV1, NativeMnaNonlinearPermitV1, NativeMnaNonlinearPolicyV1,
+    NativeMnaNonlinearReceiptV1, NativeMnaNonlinearStageV1, NativeMnaNonlinearWorkV1,
+    NativeMnaNormalizationReceiptV1, NativeMnaOperandV1, NativeMnaPhaseV1, NativeMnaResidualUnitV1,
+    NativeMnaSourceDescriptorV1, NativeMnaSourceReceiptV1, NativeMnaSourceV1, NativeMnaStageV1,
+    NativeMnaStructureFamilyV1, NativeMnaStructureReceiptV1, NativeMnaStructureRoleV1,
+    NativeMnaStructureV1, NativeMnaTrialAcceptanceReceiptV1,
     create_native_mna_nonlinear_context_v1, quote_native_mna_nonlinear_context_v1,
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]

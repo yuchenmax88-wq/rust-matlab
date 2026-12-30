@@ -52,8 +52,80 @@ pub enum NativeMnaEvaluationPhysicsCodeV1 {
     DiodeDerivativeArithmetic,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaEvaluationMethodV1 {
+    Static,
+    Initial,
+    BackwardEuler,
+    Bdf2,
+}
+#[derive(Clone, Copy)]
+pub enum NativeMnaEvaluationModeV1<'j> {
+    Static,
+    Initial,
+    BackwardEuler {
+        h: f64,
+        previous: &'j PinnedF64V1<'j>,
+    },
+    Bdf2 {
+        h: f64,
+        previous_h: f64,
+        previous: &'j PinnedF64V1<'j>,
+        older: &'j PinnedF64V1<'j>,
+    },
+}
+impl<'j> NativeMnaEvaluationModeV1<'j> {
+    pub(crate) fn method(self) -> NativeMnaEvaluationMethodV1 {
+        match self {
+            Self::Static => NativeMnaEvaluationMethodV1::Static,
+            Self::Initial => NativeMnaEvaluationMethodV1::Initial,
+            Self::BackwardEuler { .. } => NativeMnaEvaluationMethodV1::BackwardEuler,
+            Self::Bdf2 { .. } => NativeMnaEvaluationMethodV1::Bdf2,
+        }
+    }
+    pub(crate) fn history(self) -> [Option<&'j PinnedF64V1<'j>>; 2] {
+        match self {
+            Self::Static | Self::Initial => [None, None],
+            Self::BackwardEuler { previous, .. } => [Some(previous), None],
+            Self::Bdf2 {
+                previous, older, ..
+            } => [Some(previous), Some(older)],
+        }
+    }
+    pub(crate) fn steps(self) -> Option<(f64, Option<f64>)> {
+        match self {
+            Self::BackwardEuler { h, .. } => Some((h, None)),
+            Self::Bdf2 { h, previous_h, .. } => Some((h, Some(previous_h))),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaDiscretizationV1 {
+    pub h_bits: u64,
+    pub previous_h_bits: Option<u64>,
+    pub ratio_bits: Option<u64>,
+    pub inv_h_bits: u64,
+    pub a0_bits: u64,
+    pub an_bits: u64,
+    pub ap_bits: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaResidualUnitV1 {
+    Ampere,
+    Volt,
+}
+#[derive(Debug, PartialEq)]
+pub struct NativeMnaModeEvaluationErrorV1 {
+    pub error: NativeMnaErrorV1,
+    pub coefficient_work: Option<WorkPrepayReceiptV1>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeMnaEvaluationDescriptorV1 {
     pub source: NativeMnaSourceDescriptorV1,
+    pub mode: NativeMnaEvaluationMethodV1,
+    pub discretization: Option<NativeMnaDiscretizationV1>,
+    pub history_owner_ids: [Option<ResourceOwnerIdV1>; 2],
+    pub branch_kind_owner_id: Option<ResourceOwnerIdV1>,
     pub structure_owner_ids: [ResourceOwnerIdV1; 2],
     pub x_owner_id: ResourceOwnerIdV1,
     pub structural_nnz: u64,
@@ -69,6 +141,7 @@ pub struct NativeMnaEvaluationReceiptV1 {
     pub requested_bytes: [u128; 7],
     pub actual_capacity_bytes: [Option<u64>; 7],
     pub distinct_input_bytes: u128,
+    pub coefficient_work: Option<WorkPrepayReceiptV1>,
     pub work: WorkPrepayReceiptV1,
 }
 enum Coordinates<'j> {
@@ -93,21 +166,27 @@ pub(in super::super) struct NativeMnaEvaluationView<'a, 'j> {
     structure: &'a NativeMnaStructureV1<'j>,
     x: &'a PinnedF64V1<'j>,
     parts: &'a NativeMnaEvaluationParts<'j>,
+    mode: NativeMnaEvaluationModeV1<'a>,
 }
 impl<'j> NativeMnaEvaluationParts<'j> {
     pub(in super::super) fn view<'a>(
         &'a self,
         structure: &'a NativeMnaStructureV1<'j>,
         x: &'a PinnedF64V1<'j>,
+        mode: NativeMnaEvaluationModeV1<'a>,
     ) -> NativeMnaEvaluationView<'a, 'j> {
         NativeMnaEvaluationView {
             structure,
             x,
             parts: self,
+            mode,
         }
     }
 }
 impl<'a, 'j> NativeMnaEvaluationView<'a, 'j> {
+    pub(in super::super) fn mode(self) -> NativeMnaEvaluationModeV1<'a> {
+        self.mode
+    }
     pub(in super::super) fn receipt(self) -> NativeMnaEvaluationReceiptV1 {
         self.parts.receipt
     }
@@ -156,10 +235,41 @@ pub struct NativeMnaEvaluationV1<'j> {
     structure: &'j NativeMnaStructureV1<'j>,
     x: &'j PinnedF64V1<'j>,
     parts: NativeMnaEvaluationParts<'j>,
+    mode: NativeMnaEvaluationModeV1<'j>,
 }
 impl<'j> NativeMnaEvaluationV1<'j> {
     pub(in super::super) fn view(&self) -> NativeMnaEvaluationView<'_, 'j> {
-        self.parts.view(self.structure, self.x)
+        self.parts.view(self.structure, self.x, self.mode)
+    }
+    pub fn mode(&self) -> NativeMnaEvaluationModeV1<'_> {
+        self.mode
+    }
+    pub fn row_unit(&self, row: u64) -> Option<NativeMnaResidualUnitV1> {
+        let desc = self.parts.receipt.descriptor.source;
+        if row >= desc.unknowns {
+            return None;
+        }
+        use NativeMnaResidualUnitV1 as U;
+        if row < desc.nodes {
+            return Some(U::Ampere);
+        }
+        let kind = *self
+            .structure
+            .branch_kinds()?
+            .as_slice()
+            .get((row - desc.nodes) as usize)?;
+        match (kind, self.mode.method()) {
+            (1, _) => Some(U::Volt),
+            (4, NativeMnaEvaluationMethodV1::Initial) => Some(U::Volt),
+            (5, NativeMnaEvaluationMethodV1::Initial) => Some(U::Ampere),
+            (4, NativeMnaEvaluationMethodV1::BackwardEuler | NativeMnaEvaluationMethodV1::Bdf2) => {
+                Some(U::Ampere)
+            }
+            (5, NativeMnaEvaluationMethodV1::BackwardEuler | NativeMnaEvaluationMethodV1::Bdf2) => {
+                Some(U::Volt)
+            }
+            _ => None,
+        }
     }
     pub fn receipt(&self) -> NativeMnaEvaluationReceiptV1 {
         self.view().receipt()
@@ -367,7 +477,26 @@ struct Geometry<'a> {
     ptr: &'a [u64],
     rows: &'a [u64],
     x: &'a [f64],
+    branches: &'a [u64],
+    evaluation: ResidualEvaluation<'a>,
+    #[cfg(test)]
+    method: NativeMnaEvaluationMethodV1,
+    #[cfg(test)]
+    history_owner_ids: [Option<ResourceOwnerIdV1>; 2],
 }
+#[cfg(test)]
+pub(crate) struct MnaStorageStampObservationV1<'a> {
+    pub record: u64,
+    pub branch: u64,
+    pub method: NativeMnaEvaluationMethodV1,
+    pub iterate: &'a [f64],
+    pub previous: Option<&'a [f64]>,
+    pub older: Option<&'a [f64]>,
+}
+#[cfg(test)]
+type StorageObserver = Option<Box<dyn for<'a> FnMut(MnaStorageStampObservationV1<'a>)>>;
+#[cfg(test)]
+thread_local! {pub(crate) static TEST_MNA_STORAGE_STAMP_PROBE:std::cell::RefCell<StorageObserver>=const{std::cell::RefCell::new(None)};}
 fn stamp_devices(
     m: &mut Meter<'_, '_>,
     src: Geometry<'_>,
@@ -393,13 +522,13 @@ fn stamp_devices(
         m.pay(Some(index), tariff)?;
         let i = index as usize * 5;
         let r = &src.records[i..i + 5];
-        let kind = NativeStaticDeviceKind::from_tag(r[0])
+        let kind = NativeMnaDeviceKind::from_tag(r[0])
             .ok_or_else(|| m.inv(Inv::AddressInvariant, Some(index)))?;
         let end = offset
             .checked_add(kind.parameter_arity())
             .filter(|&v| v <= src.parameters.len())
             .ok_or_else(|| m.inv(Inv::CountInvariant, Some(index)))?;
-        if kind == NativeStaticDeviceKind::Diode {
+        if kind == NativeMnaDeviceKind::Diode {
             m.pay(Some(index), 512)?;
             check_cancel(cancel).map_err(|e| m.ledger(Some(index), e))?;
             #[cfg(test)]
@@ -464,11 +593,26 @@ fn stamp_devices(
             offset = end;
             continue;
         }
+        if kind.is_storage() {
+            m.pay(Some(index), 192)?;
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaEvaluationStorageBeforeStamp {
+                record: index,
+                branch: next as u64,
+                method: src.method,
+                previous_owner_id: src.history_owner_ids[0],
+                older_owner_id: src.history_owner_ids[1],
+            });
+            check_cancel(cancel).map_err(|e| m.ledger(Some(index), e))?;
+        }
         let column = if kind.has_branch() {
             if next >= n {
                 return Err(m.inv(Inv::AddressInvariant, Some(index)));
             }
             let col = next;
+            if src.branches.get(col - ground) != Some(&r[0]) {
+                return Err(m.inv(Inv::AddressInvariant, Some(index)));
+            }
             next += 1;
             Some(col)
         } else {
@@ -479,18 +623,45 @@ fn stamp_devices(
         } else {
             [ground, ground]
         };
-        let evaluation = ResidualEvaluation::native_static();
+        if kind.is_storage() {
+            #[cfg(test)]
+            {
+                checkpoint(TestPoint::MnaEvaluationStorageStampInputs {
+                    record: index,
+                    branch: column.unwrap() as u64,
+                    method: src.method,
+                    previous_owner_id: src.history_owner_ids[0],
+                    older_owner_id: src.history_owner_ids[1],
+                });
+                TEST_MNA_STORAGE_STAMP_PROBE.with(|p| {
+                    if let Some(probe) = p.borrow_mut().as_mut() {
+                        probe(MnaStorageStampObservationV1 {
+                            record: index,
+                            branch: column.unwrap() as u64,
+                            method: src.method,
+                            iterate: src.x,
+                            previous: src.evaluation.old,
+                            older: src.evaluation.older,
+                        });
+                    }
+                });
+            }
+        }
         let device = NativeMnaDevice {
             kind: r[0],
             from: r[1] as usize,
             to: r[2] as usize,
             sense,
             parameter: src.parameters[offset],
-            initial: None,
+            initial: if kind.is_storage() {
+                Some(src.parameters[offset + 1])
+            } else {
+                None
+            },
             column,
         };
         if let Err(error) =
-            native_mna_stamp(device, &evaluation, src.x, residual, &mut sink, ground)
+            native_mna_stamp(device, &src.evaluation, src.x, residual, &mut sink, ground)
         {
             if sink.fault {
                 return Err(m.inv(Inv::AddressInvariant, Some(index)));
@@ -633,11 +804,22 @@ impl JobBudgetV1 {
         x: &'j PinnedF64V1<'j>,
         cancel: &AtomicBool,
     ) -> A<NativeMnaEvaluationV1<'j>> {
-        let parts = self.evaluate_parts(structure, x, cancel)?;
+        self.evaluate_native_mna_mode_v1(structure, x, NativeMnaEvaluationModeV1::Static, cancel)
+            .map_err(|e| e.error)
+    }
+    pub fn evaluate_native_mna_mode_v1<'j>(
+        &'j self,
+        structure: &'j NativeMnaStructureV1<'j>,
+        x: &'j PinnedF64V1<'j>,
+        mode: NativeMnaEvaluationModeV1<'j>,
+        cancel: &AtomicBool,
+    ) -> Result<NativeMnaEvaluationV1<'j>, NativeMnaModeEvaluationErrorV1> {
+        let parts = self.evaluate_parts_mode(structure, x, mode, cancel)?;
         Ok(NativeMnaEvaluationV1 {
             structure,
             x,
             parts,
+            mode,
         })
     }
     pub(in super::super) fn evaluate_parts<'j>(
@@ -646,316 +828,499 @@ impl JobBudgetV1 {
         x: &PinnedF64V1<'j>,
         cancel: &AtomicBool,
     ) -> A<NativeMnaEvaluationParts<'j>> {
-        let mut m = Meter {
-            phase: P::Evaluate,
-            stage: S::Entry,
-            work: None,
-            sealed: None,
-        };
-        let mut state = self.ctx.admission(cancel).map_err(|e| m.ledger(None, e))?;
-        state.job(self.key).map_err(|e| m.ledger(None, e))?;
-        m.stage = S::Bind;
-        let records = structure.records;
-        let parameters = structure.parameters;
-        let ptr = &structure.ptr;
-        let rows = &structure.rows;
-        let rec = self
-            .bind_source(&mut state, records.job, records.key, &records.owner.inner)
-            .map_err(|e| m.bind(Operand::Topology, e))?;
-        let par = self
-            .bind_source(
-                &mut state,
-                parameters.job,
-                parameters.key,
-                &parameters.owner.inner,
-            )
-            .map_err(|e| m.bind(Operand::Parameters, e))?;
-        let col_ptr = self
-            .bind_source(&mut state, ptr.job, ptr.key, &ptr.owner.inner)
-            .map_err(|e| m.bind(Operand::Structure, e))?;
-        let row_idx = self
-            .bind_source(&mut state, rows.job, rows.key, &rows.owner.inner)
-            .map_err(|e| m.bind(Operand::Structure, e))?;
-        let iterate = self
-            .bind_source(&mut state, x.job, x.key, &x.owner.inner)
-            .map_err(|e| m.bind(Operand::Iterate, e))?;
-        drop(state);
-        m.stage = S::Validate;
-        let sr = &structure.receipt;
-        let desc = sr.source;
-        let n = desc.unknowns;
-        let s = sr.structural_nnz;
-        let ptr_len = pointer_length(n).ok_or_else(|| representation(&m))?;
-        if !std::ptr::eq(self, structure.job)
-            || desc.source_owner_ids != [records.owner_id(), parameters.owner_id()]
-            || sr.owner_ids != [ptr.owner_id(), rows.owner_id()]
-            || desc.nodes.checked_add(desc.voltage_sources) != Some(n)
-            || desc.family != NativeMnaStructureFamilyV1::Static
-            || u128::from(desc.devices) * 5 != rec.len() as u128
-            || !(u128::from(desc.devices)..=2 * u128::from(desc.devices))
-                .contains(&(par.len() as u128))
-            || ptr_len as u128 != col_ptr.len() as u128
-            || s as u128 != row_idx.len() as u128
-            || sr.max_col_len > s
-            || sr.max_col_len > n
-            || sr.terms < s
-        {
-            return Err(m.input(
-                Operand::Structure,
-                Code::WrongSource,
-                None,
-                None,
-                None,
-                None,
-                None,
-            ));
-        }
-        if iterate.len() as u128 != n as u128 {
-            return Err(m.input(
-                Operand::Iterate,
-                Code::Shape,
-                None,
-                None,
-                None,
-                Some(n as u128),
-                Some(iterate.len() as u128),
-            ));
-        }
-        let mut distinct_input_bytes = u128::from(records.capacity_bytes())
-            + u128::from(parameters.capacity_bytes())
-            + u128::from(ptr.capacity_bytes())
-            + u128::from(rows.capacity_bytes());
-        if x.owner_id() != parameters.owner_id() {
-            distinct_input_bytes += u128::from(x.capacity_bytes());
-        }
-        let src = Geometry {
-            desc: sr,
-            records: rec,
-            parameters: par,
-            ptr: col_ptr,
-            rows: row_idx,
-            x: iterate,
-        };
-        m.stage = S::Initialize;
-        m.work = Some(WorkPrepayV1::new(self, cancel));
-        let init_floor = u128::from(n) + u128::from(s);
-        m.barrier(init_floor)?;
-        let mut d = EvalDraft {
-            res: PhaseReservation::new(self, &EVAL_TABLE),
-            lengths: [0; 7],
-            requested: [0; 7],
-            actual: [None; 7],
-            f_stamp: None,
-            j_stamp: None,
-            f: None,
-            f_error: None,
-            j_values: None,
-            ptr: None,
-            rows: None,
-            fp: None,
-            ep: None,
-            jp: None,
-            pp: None,
-            rp: None,
-        };
-        macro_rules! alloc {
-            ($r:literal,$f:ident) => {{
-                let (_, cap) = allocate_shared(&d.res, EvalDraft::op($r), &mut d.$f, cancel)
-                    .map_err(|e| d.error(&m, Some($r), e.phase, e.error, e.actual))?;
-                d.actual[$r] = Some(cap);
-            }};
-        }
-        if s > 0 {
-            d.admit::<2, 0>(&m, [0, 1], [n, s], init_floor, cancel)?;
-        } else {
-            d.admit::<1, 0>(&m, [0], [n], init_floor, cancel)?;
-        }
-        alloc!(0, f_stamp);
-        if s > 0 {
-            alloc!(1, j_stamp);
-        }
-        let f = d.f_stamp.as_mut().unwrap().get_mut();
-        init_stamp(&mut m, f, n as usize, Stamp::native_residual(false))?;
-        let j: &mut [Stamp] = if let Some(j) = d.j_stamp.as_mut() {
-            init_stamp(&mut m, j.get_mut(), s as usize, Stamp::default())?;
-            j.get_mut().as_mut_slice()
-        } else {
-            &mut []
-        };
-        m.stage = S::Stamp;
-        stamp_devices(&mut m, src, f, j, cancel)?;
-        let k = check_stamps(&mut m, src, f, j)?;
-        let compact = k < s;
-        m.stage = S::Publish;
-        let publish_floor =
-            2 * u128::from(n) + 3 * u128::from(s) + if compact { u128::from(ptr_len) } else { 0 };
-        if compact {
-            d.admit::<5, 5>(
-                &m,
-                [2, 3, 4, 5, 6],
-                [n, n, k, ptr_len, k],
-                publish_floor,
-                cancel,
-            )?;
-        } else {
-            d.admit::<3, 3>(&m, [2, 3, 4], [n, n, k], publish_floor, cancel)?;
-        }
-        alloc!(2, f);
-        alloc!(3, f_error);
-        alloc!(4, j_values);
-        if compact {
-            alloc!(5, ptr);
-            alloc!(6, rows);
-        }
-        publish(&mut m, &mut d, src, k, compact)?;
-        let work = m.seal()?;
-        macro_rules! release {
-            ($r:literal,$f:ident) => {
-                release_scratch_shared(
-                    &mut d.res,
-                    EvalDraft::op($r),
-                    &mut d.$f,
-                    d.actual[$r],
-                    cancel,
-                )
-                .map_err(|e| d.error(&m, Some($r), e.phase, e.error, e.actual))?
+        self.evaluate_parts_mode(structure, x, NativeMnaEvaluationModeV1::Static, cancel)
+            .map_err(|e| e.error)
+    }
+    pub(in super::super) fn evaluate_parts_mode<'j>(
+        &'j self,
+        structure: &NativeMnaStructureV1<'j>,
+        x: &PinnedF64V1<'j>,
+        mode: NativeMnaEvaluationModeV1<'_>,
+        cancel: &AtomicBool,
+    ) -> Result<NativeMnaEvaluationParts<'j>, NativeMnaModeEvaluationErrorV1> {
+        let mut coefficient_work = None;
+        let result = (|| -> A<NativeMnaEvaluationParts<'j>> {
+            let mut m = Meter {
+                phase: P::Evaluate,
+                stage: S::Entry,
+                work: None,
+                sealed: None,
             };
-        }
-        release!(0, f_stamp);
-        if s > 0 {
-            release!(1, j_stamp);
-        }
-        macro_rules! prepare {
-            ($r:literal,$f:ident,$p:ident) => {
-                prepare_shared(
-                    &d.res,
-                    EvalDraft::op($r),
-                    &mut d.$f,
-                    &mut d.$p,
-                    d.actual[$r],
-                    cancel,
+            let mut state = self.ctx.admission(cancel).map_err(|e| m.ledger(None, e))?;
+            state.job(self.key).map_err(|e| m.ledger(None, e))?;
+            m.stage = S::Bind;
+            let records = structure.records;
+            let parameters = structure.parameters;
+            let ptr = &structure.ptr;
+            let rows = &structure.rows;
+            let rec = self
+                .bind_source(&mut state, records.job, records.key, &records.owner.inner)
+                .map_err(|e| m.bind(Operand::Topology, e))?;
+            let par = self
+                .bind_source(
+                    &mut state,
+                    parameters.job,
+                    parameters.key,
+                    &parameters.owner.inner,
                 )
-                .map_err(|e| d.error(&m, Some($r), e.phase, e.error, e.actual))?
+                .map_err(|e| m.bind(Operand::Parameters, e))?;
+            let col_ptr = self
+                .bind_source(&mut state, ptr.job, ptr.key, &ptr.owner.inner)
+                .map_err(|e| m.bind(Operand::Structure, e))?;
+            let row_idx = self
+                .bind_source(&mut state, rows.job, rows.key, &rows.owner.inner)
+                .map_err(|e| m.bind(Operand::Structure, e))?;
+            let branches = if let Some(b) = &structure.branch_kinds {
+                self.bind_source(&mut state, b.job, b.key, &b.owner.inner)
+                    .map_err(|e| m.bind(Operand::BranchKinds, e))?
+            } else {
+                &[]
             };
-        }
-        prepare!(2, f, fp);
-        prepare!(3, f_error, ep);
-        prepare!(4, j_values, jp);
-        if compact {
-            prepare!(5, ptr, pp);
-            prepare!(6, rows, rp);
-        }
-        let fp = Arc::get_mut(d.fp.as_mut().unwrap()).unwrap();
-        let ep = Arc::get_mut(d.ep.as_mut().unwrap()).unwrap();
-        let jp = Arc::get_mut(d.jp.as_mut().unwrap()).unwrap();
-        let output_owner_ids = [fp.id, ep.id, jp.id];
-        let (keys, coordinates, coordinate_storage, numeric_coordinate_owner_ids) = if compact {
-            let pp = Arc::get_mut(d.pp.as_mut().unwrap()).unwrap();
-            let rp = Arc::get_mut(d.rp.as_mut().unwrap()).unwrap();
-            let ids = [pp.id, rp.id];
-            #[cfg(test)]
-            checkpoint(TestPoint::MnaEvaluationBeforeCommit);
-            let keys = d
-                .res
-                .commit_set(
-                    [
-                        PendingCommitMember::from_unique(2, fp),
-                        PendingCommitMember::from_unique(3, ep),
-                        PendingCommitMember::from_unique(4, jp),
-                        PendingCommitMember::from_unique(5, pp),
-                        PendingCommitMember::from_unique(6, rp),
-                    ],
-                    cancel,
+            let iterate = self
+                .bind_source(&mut state, x.job, x.key, &x.owner.inner)
+                .map_err(|e| m.bind(Operand::Iterate, e))?;
+            let history = mode.history();
+            let previous = history[0]
+                .map(|pin| {
+                    self.bind_source(&mut state, pin.job, pin.key, &pin.owner.inner)
+                        .map_err(|e| m.bind(Operand::Previous, e))
+                })
+                .transpose()?;
+            let older = history[1]
+                .map(|pin| {
+                    self.bind_source(&mut state, pin.job, pin.key, &pin.owner.inner)
+                        .map_err(|e| m.bind(Operand::Older, e))
+                })
+                .transpose()?;
+            let history_owner_ids = history.map(|p| p.map(PinnedF64V1::owner_id));
+            drop(state);
+            m.stage = S::Validate;
+            let sr = &structure.receipt;
+            let desc = sr.source;
+            let n = desc.unknowns;
+            let s = sr.structural_nnz;
+            let ptr_len = pointer_length(n).ok_or_else(|| representation(&m))?;
+            if !std::ptr::eq(self, structure.job)
+                || desc.source_owner_ids != [records.owner_id(), parameters.owner_id()]
+                || sr.owner_ids != [ptr.owner_id(), rows.owner_id()]
+                || desc.nodes.checked_add(desc.branch_unknowns) != Some(n)
+                || desc.storage_devices > desc.devices
+                || desc.branch_unknowns > desc.devices
+                || desc.voltage_sources.checked_add(desc.storage_devices)
+                    != Some(desc.branch_unknowns)
+                || (desc.family == NativeMnaStructureFamilyV1::Static)
+                    != (desc.storage_devices == 0)
+                || sr.branch_kind_owner_id
+                    != structure.branch_kinds.as_ref().map(PinnedU64V1::owner_id)
+                || branches.len() as u64 != desc.branch_unknowns
+                || u128::from(desc.devices) * 5 != rec.len() as u128
+                || !(u128::from(desc.devices)..=2 * u128::from(desc.devices))
+                    .contains(&(par.len() as u128))
+                || ptr_len as u128 != col_ptr.len() as u128
+                || s as u128 != row_idx.len() as u128
+                || sr.max_col_len > s
+                || sr.max_col_len > n
+                || sr.terms < s
+            {
+                return Err(m.input(
+                    Operand::Structure,
+                    Code::WrongSource,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ));
+            }
+            if iterate.len() as u128 != n as u128 {
+                return Err(m.input(
+                    Operand::Iterate,
+                    Code::Shape,
+                    None,
+                    None,
+                    None,
+                    Some(n as u128),
+                    Some(iterate.len() as u128),
+                ));
+            }
+            for (words, operand) in [(previous, Operand::Previous), (older, Operand::Older)] {
+                if let Some(words) = words
+                    && words.len() as u64 != n
+                {
+                    return Err(m.input(
+                        operand,
+                        Code::Shape,
+                        None,
+                        None,
+                        None,
+                        Some(n as u128),
+                        Some(words.len() as u128),
+                    ));
+                }
+            }
+            if mode.method() == NativeMnaEvaluationMethodV1::Static
+                && desc.family != NativeMnaStructureFamilyV1::Static
+            {
+                return Err(m.input(
+                    Operand::Mode,
+                    Code::UnsupportedMode,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ));
+            }
+            if let Some((h, prior)) = mode.steps() {
+                m.stage = S::Coefficient;
+                for (v, operand) in [
+                    (Some(h), Operand::StepSize),
+                    (prior, Operand::PreviousStepSize),
+                ] {
+                    if let Some(v) = v
+                        && (!v.is_finite() || v <= 0.)
+                    {
+                        return Err(m.input(
+                            operand,
+                            Code::InvalidStepSize,
+                            None,
+                            None,
+                            Some(v.to_bits()),
+                            None,
+                            None,
+                        ));
+                    }
+                }
+            }
+            let mut distinct_input_bytes = u128::from(records.capacity_bytes())
+                + u128::from(ptr.capacity_bytes())
+                + u128::from(rows.capacity_bytes())
+                + structure
+                    .branch_kinds
+                    .as_ref()
+                    .map_or(0, |p| u128::from(p.capacity_bytes()));
+            let f64pins = [Some(parameters), Some(x), history[0], history[1]];
+            for (i, pin) in f64pins.iter().enumerate() {
+                if let Some(pin) = pin
+                    && !f64pins[..i]
+                        .iter()
+                        .flatten()
+                        .any(|prior| prior.owner_id() == pin.owner_id())
+                {
+                    distinct_input_bytes += u128::from(pin.capacity_bytes());
+                }
+            }
+            let (evaluation, discretization) = if let Some((h, prior)) = mode.steps() {
+                m.stage = S::Coefficient;
+                let bits = prior.map(f64::to_bits);
+                let tariff = if bits.is_none() {
+                    8
+                } else if bits == Some(h.to_bits()) {
+                    16
+                } else {
+                    24
+                };
+                m.work = Some(WorkPrepayV1::with_ceiling(self, cancel, tariff));
+                m.barrier(tariff)?;
+                m.pay(None, tariff as u64)?;
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaEvaluationBeforeCoefficient {
+                    method: mode.method(),
+                    h_bits: h.to_bits(),
+                    previous_h_bits: bits,
+                });
+                check_cancel(cancel).map_err(|e| m.ledger(None, e))?;
+                let c = crate::physics::native_implicit_coefficients(h, bits).map_err(|e| {
+                    use crate::physics::NativeImplicitCoefficientFault as F;
+                    let (code, word) = match e {
+                        F::Ratio(w) => (Code::StepRatioOutOfRange, w),
+                        F::Reciprocal(w) => (Code::Reciprocal, w),
+                        F::Overflow(w) => (Code::CoefficientOverflow, w),
+                        F::Erasure(w) => (Code::CoefficientErasure, w),
+                    };
+                    m.input(Operand::StepSize, code, None, None, Some(word), None, None)
+                })?;
+                let d = NativeMnaDiscretizationV1 {
+                    h_bits: h.to_bits(),
+                    previous_h_bits: bits,
+                    ratio_bits: c.ratio.map(f64::to_bits),
+                    inv_h_bits: c.inv_h.to_bits(),
+                    a0_bits: c.a0.to_bits(),
+                    an_bits: c.an.to_bits(),
+                    ap_bits: c.ap.to_bits(),
+                };
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaEvaluationAfterCoefficient { discretization: d });
+                let work = m.seal()?;
+                coefficient_work = Some(work);
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaEvaluationAfterCoefficientSeal { work });
+                m.sealed = None;
+                m.stage = S::Initialize;
+                check_cancel(cancel).map_err(|e| m.ledger(None, e))?;
+                (
+                    ResidualEvaluation::native_implicit(
+                        c,
+                        previous.expect("actual bound history"),
+                        older,
+                    ),
+                    Some(d),
                 )
-                .map_err(|e| d.error(&m, None, Phase::Commit, e, None))?;
-            #[cfg(test)]
-            checkpoint(TestPoint::MnaEvaluationAfterCommit);
-            let coordinates = Coordinates::Compacted {
-                ptr: PinnedU64V1 {
-                    job: self,
-                    key: keys[3],
-                    owner: TrackedU64V1 {
-                        inner: d.pp.take().unwrap(),
+            } else {
+                (
+                    if mode.method() == NativeMnaEvaluationMethodV1::Static {
+                        ResidualEvaluation::native_static()
+                    } else {
+                        ResidualEvaluation::native_initial()
                     },
-                },
-                rows: PinnedU64V1 {
-                    job: self,
-                    key: keys[4],
-                    owner: TrackedU64V1 {
-                        inner: d.rp.take().unwrap(),
-                    },
-                },
+                    None,
+                )
             };
-            (
-                [keys[0], keys[1], keys[2]],
+            let src = Geometry {
+                desc: sr,
+                records: rec,
+                parameters: par,
+                ptr: col_ptr,
+                rows: row_idx,
+                x: iterate,
+                branches,
+                evaluation,
+                #[cfg(test)]
+                method: mode.method(),
+                #[cfg(test)]
+                history_owner_ids,
+            };
+            m.stage = S::Initialize;
+            m.work = Some(WorkPrepayV1::new(self, cancel));
+            let init_floor = u128::from(n) + u128::from(s);
+            m.barrier(init_floor)?;
+            let mut d = EvalDraft {
+                res: PhaseReservation::new(self, &EVAL_TABLE),
+                lengths: [0; 7],
+                requested: [0; 7],
+                actual: [None; 7],
+                f_stamp: None,
+                j_stamp: None,
+                f: None,
+                f_error: None,
+                j_values: None,
+                ptr: None,
+                rows: None,
+                fp: None,
+                ep: None,
+                jp: None,
+                pp: None,
+                rp: None,
+            };
+            macro_rules! alloc {
+                ($r:literal,$f:ident) => {{
+                    let (_, cap) = allocate_shared(&d.res, EvalDraft::op($r), &mut d.$f, cancel)
+                        .map_err(|e| d.error(&m, Some($r), e.phase, e.error, e.actual))?;
+                    d.actual[$r] = Some(cap);
+                }};
+            }
+            if s > 0 {
+                d.admit::<2, 0>(&m, [0, 1], [n, s], init_floor, cancel)?;
+            } else {
+                d.admit::<1, 0>(&m, [0], [n], init_floor, cancel)?;
+            }
+            alloc!(0, f_stamp);
+            if s > 0 {
+                alloc!(1, j_stamp);
+            }
+            let f = d.f_stamp.as_mut().unwrap().get_mut();
+            init_stamp(&mut m, f, n as usize, Stamp::native_residual(false))?;
+            let j: &mut [Stamp] = if let Some(j) = d.j_stamp.as_mut() {
+                init_stamp(&mut m, j.get_mut(), s as usize, Stamp::default())?;
+                j.get_mut().as_mut_slice()
+            } else {
+                &mut []
+            };
+            m.stage = S::Stamp;
+            stamp_devices(&mut m, src, f, j, cancel)?;
+            let k = check_stamps(&mut m, src, f, j)?;
+            let compact = k < s;
+            m.stage = S::Publish;
+            let publish_floor = 2 * u128::from(n)
+                + 3 * u128::from(s)
+                + if compact { u128::from(ptr_len) } else { 0 };
+            if compact {
+                d.admit::<5, 5>(
+                    &m,
+                    [2, 3, 4, 5, 6],
+                    [n, n, k, ptr_len, k],
+                    publish_floor,
+                    cancel,
+                )?;
+            } else {
+                d.admit::<3, 3>(&m, [2, 3, 4], [n, n, k], publish_floor, cancel)?;
+            }
+            alloc!(2, f);
+            alloc!(3, f_error);
+            alloc!(4, j_values);
+            if compact {
+                alloc!(5, ptr);
+                alloc!(6, rows);
+            }
+            publish(&mut m, &mut d, src, k, compact)?;
+            let work = m.seal()?;
+            macro_rules! release {
+                ($r:literal,$f:ident) => {
+                    release_scratch_shared(
+                        &mut d.res,
+                        EvalDraft::op($r),
+                        &mut d.$f,
+                        d.actual[$r],
+                        cancel,
+                    )
+                    .map_err(|e| d.error(&m, Some($r), e.phase, e.error, e.actual))?
+                };
+            }
+            release!(0, f_stamp);
+            if s > 0 {
+                release!(1, j_stamp);
+            }
+            macro_rules! prepare {
+                ($r:literal,$f:ident,$p:ident) => {
+                    prepare_shared(
+                        &d.res,
+                        EvalDraft::op($r),
+                        &mut d.$f,
+                        &mut d.$p,
+                        d.actual[$r],
+                        cancel,
+                    )
+                    .map_err(|e| d.error(&m, Some($r), e.phase, e.error, e.actual))?
+                };
+            }
+            prepare!(2, f, fp);
+            prepare!(3, f_error, ep);
+            prepare!(4, j_values, jp);
+            if compact {
+                prepare!(5, ptr, pp);
+                prepare!(6, rows, rp);
+            }
+            let fp = Arc::get_mut(d.fp.as_mut().unwrap()).unwrap();
+            let ep = Arc::get_mut(d.ep.as_mut().unwrap()).unwrap();
+            let jp = Arc::get_mut(d.jp.as_mut().unwrap()).unwrap();
+            let output_owner_ids = [fp.id, ep.id, jp.id];
+            let (keys, coordinates, coordinate_storage, numeric_coordinate_owner_ids) = if compact {
+                let pp = Arc::get_mut(d.pp.as_mut().unwrap()).unwrap();
+                let rp = Arc::get_mut(d.rp.as_mut().unwrap()).unwrap();
+                let ids = [pp.id, rp.id];
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaEvaluationBeforeCommit);
+                let keys = d
+                    .res
+                    .commit_set(
+                        [
+                            PendingCommitMember::from_unique(2, fp),
+                            PendingCommitMember::from_unique(3, ep),
+                            PendingCommitMember::from_unique(4, jp),
+                            PendingCommitMember::from_unique(5, pp),
+                            PendingCommitMember::from_unique(6, rp),
+                        ],
+                        cancel,
+                    )
+                    .map_err(|e| d.error(&m, None, Phase::Commit, e, None))?;
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaEvaluationAfterCommit);
+                let coordinates = Coordinates::Compacted {
+                    ptr: PinnedU64V1 {
+                        job: self,
+                        key: keys[3],
+                        owner: TrackedU64V1 {
+                            inner: d.pp.take().unwrap(),
+                        },
+                    },
+                    rows: PinnedU64V1 {
+                        job: self,
+                        key: keys[4],
+                        owner: TrackedU64V1 {
+                            inner: d.rp.take().unwrap(),
+                        },
+                    },
+                };
+                (
+                    [keys[0], keys[1], keys[2]],
+                    coordinates,
+                    Storage::Compacted,
+                    ids,
+                )
+            } else {
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaEvaluationBeforeCommit);
+                let keys = d
+                    .res
+                    .commit_set(
+                        [
+                            PendingCommitMember::from_unique(2, fp),
+                            PendingCommitMember::from_unique(3, ep),
+                            PendingCommitMember::from_unique(4, jp),
+                        ],
+                        cancel,
+                    )
+                    .map_err(|e| d.error(&m, None, Phase::Commit, e, None))?;
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaEvaluationAfterCommit);
+                (
+                    keys,
+                    Coordinates::Borrowed,
+                    Storage::BorrowedStructure,
+                    sr.owner_ids,
+                )
+            };
+            let descriptor = NativeMnaEvaluationDescriptorV1 {
+                source: desc,
+                mode: mode.method(),
+                discretization,
+                history_owner_ids,
+                branch_kind_owner_id: sr.branch_kind_owner_id,
+                structure_owner_ids: sr.owner_ids,
+                x_owner_id: x.owner_id(),
+                structural_nnz: s,
+                numeric_nnz: k,
+                coordinate_storage,
+                output_owner_ids,
+                numeric_coordinate_owner_ids,
+            };
+            Ok(NativeMnaEvaluationParts {
                 coordinates,
-                Storage::Compacted,
-                ids,
-            )
-        } else {
-            #[cfg(test)]
-            checkpoint(TestPoint::MnaEvaluationBeforeCommit);
-            let keys = d
-                .res
-                .commit_set(
-                    [
-                        PendingCommitMember::from_unique(2, fp),
-                        PendingCommitMember::from_unique(3, ep),
-                        PendingCommitMember::from_unique(4, jp),
-                    ],
-                    cancel,
-                )
-                .map_err(|e| d.error(&m, None, Phase::Commit, e, None))?;
-            #[cfg(test)]
-            checkpoint(TestPoint::MnaEvaluationAfterCommit);
-            (
-                keys,
-                Coordinates::Borrowed,
-                Storage::BorrowedStructure,
-                sr.owner_ids,
-            )
-        };
-        let descriptor = NativeMnaEvaluationDescriptorV1 {
-            source: desc,
-            structure_owner_ids: sr.owner_ids,
-            x_owner_id: x.owner_id(),
-            structural_nnz: s,
-            numeric_nnz: k,
-            coordinate_storage,
-            output_owner_ids,
-            numeric_coordinate_owner_ids,
-        };
-        Ok(NativeMnaEvaluationParts {
-            coordinates,
-            receipt: NativeMnaEvaluationReceiptV1 {
-                descriptor,
-                lengths: d.lengths,
-                requested_bytes: d.requested,
-                actual_capacity_bytes: d.actual,
-                distinct_input_bytes,
-                work,
-            },
-            f: PinnedF64V1 {
-                job: self,
-                key: keys[0],
-                owner: TrackedF64V1 {
-                    inner: d.fp.take().unwrap(),
+                receipt: NativeMnaEvaluationReceiptV1 {
+                    descriptor,
+                    lengths: d.lengths,
+                    requested_bytes: d.requested,
+                    actual_capacity_bytes: d.actual,
+                    distinct_input_bytes,
+                    coefficient_work,
+                    work,
                 },
-            },
-            f_error: PinnedF64V1 {
-                job: self,
-                key: keys[1],
-                owner: TrackedF64V1 {
-                    inner: d.ep.take().unwrap(),
+                f: PinnedF64V1 {
+                    job: self,
+                    key: keys[0],
+                    owner: TrackedF64V1 {
+                        inner: d.fp.take().unwrap(),
+                    },
                 },
-            },
-            j_values: PinnedF64V1 {
-                job: self,
-                key: keys[2],
-                owner: TrackedF64V1 {
-                    inner: d.jp.take().unwrap(),
+                f_error: PinnedF64V1 {
+                    job: self,
+                    key: keys[1],
+                    owner: TrackedF64V1 {
+                        inner: d.ep.take().unwrap(),
+                    },
                 },
-            },
+                j_values: PinnedF64V1 {
+                    job: self,
+                    key: keys[2],
+                    owner: TrackedF64V1 {
+                        inner: d.jp.take().unwrap(),
+                    },
+                },
+            })
+        })();
+        result.map_err(|error| NativeMnaModeEvaluationErrorV1 {
+            error,
+            coefficient_work,
         })
     }
 }
@@ -966,25 +1331,60 @@ const EVAL_COMMON: usize = size_of::<ContextInner>()
     + size_of::<Meter>()
     + size_of::<NativeMnaErrorV1>()
     + size_of::<Geometry>()
+    + size_of::<NativeMnaEvaluationModeV1>()
+    + size_of::<Option<NativeMnaDiscretizationV1>>()
+    + size_of::<Option<WorkPrepayReceiptV1>>()
     + size_of::<NativeMnaStructureV1>()
     + size_of::<&PinnedF64V1>()
     + size_of::<JobBudgetV1>()
     + size_of::<WorkPrepayReceiptV1>()
     + size_of::<[usize; 24]>();
 pub const MNA_EVALUATION_METADATA_ROLES_V1: [usize; 4] = [
-    size_of::<ContextInner>()
-        + size_of::<Meter>()
-        + size_of::<NativeMnaErrorV1>()
-        + size_of::<NativeMnaStructureV1>()
-        + size_of::<Geometry>()
-        + size_of::<SourceBindingError>()
-        + size_of::<MutexGuard<'static, LedgerState>>()
-        + size_of::<JobBudgetV1>()
-        + size_of::<ResolvedResourcePolicyV1>()
-        + size_of::<JobEntry>()
-        + 5 * size_of::<PinEntry>()
-        + 5 * size_of::<OwnerEntry>()
-        + size_of::<[usize; 32]>(),
+    {
+        // Binding sees actual input pin refs/slices, one ledger record
+        // per bind call, not eight copied owner records. Eight actual
+        // sources remain independently authenticated.
+        let bound = size_of::<ContextInner>()
+            + size_of::<Meter>()
+            + size_of::<NativeMnaErrorV1>()
+            + size_of::<&NativeMnaStructureV1>()
+            + size_of::<NativeMnaStructureReceiptV1>()
+            + size_of::<NativeMnaSourceDescriptorV1>()
+            + size_of::<NativeMnaEvaluationModeV1>()
+            + size_of::<MutexGuard<'static, LedgerState>>()
+            + size_of::<ResolvedResourcePolicyV1>()
+            + size_of::<JobEntry>()
+            + size_of::<SourceBindingError>()
+            + size_of::<&OwnerEntry>()
+            + size_of::<&PinEntry>()
+            + size_of::<[&[u64]; 4]>()
+            + size_of::<[Option<&[f64]>; 4]>()
+            + size_of::<[usize; 32]>();
+        // Actual coefficient prepay uses the same nested WorkPrepay
+        // charge/refill/seal role, retaining bound immutable input refs
+        // and exact coefficient result/receipt (no EvalDraft yet).
+        let coefficient = size_of::<ContextInner>()
+            + size_of::<Meter>()
+            + size_of::<MutexGuard<'static, LedgerState>>()
+            + 2 * size_of::<JobEntry>()
+            + 2 * size_of::<WorkPrepayReceiptV1>()
+            + 2 * size_of::<E>()
+            + size_of::<ResolvedResourcePolicyV1>()
+            + size_of::<[u128; 12]>()
+            + size_of::<[usize; 16]>()
+            + size_of::<NativeMnaStructureReceiptV1>()
+            + size_of::<NativeMnaEvaluationModeV1>()
+            + size_of::<crate::physics::ImplicitDiscretization>()
+            + size_of::<NativeMnaDiscretizationV1>()
+            + size_of::<[Option<&[f64]>; 4]>()
+            + size_of::<[&[u64]; 4]>()
+            + size_of::<[usize; 24]>();
+        if bound > coefficient {
+            bound
+        } else {
+            coefficient
+        }
+    },
     EVAL_COMMON
         + size_of::<RoleFailure>()
         + size_of::<StageFailure>()
@@ -1090,9 +1490,23 @@ pub const MNA_EVALUATION_METADATA_ROLES_V1: [usize; 4] = [
             + size_of::<&PinnedF64V1>()
             + size_of::<&JobBudgetV1>()
             + size_of::<&AtomicBool>();
+        // The outer mode error is constructed after the inner evaluator
+        // closure has cleaned up its draft and meter. Account the moved
+        // error and sealed coefficient receipt as the actual wrapper,
+        // alongside the remaining borrowed arguments and context.
+        let mode_error = size_of::<ContextInner>()
+            + size_of::<NativeMnaModeEvaluationErrorV1>()
+            + size_of::<Option<WorkPrepayReceiptV1>>()
+            + size_of::<NativeMnaEvaluationModeV1>()
+            + size_of::<&NativeMnaStructureV1>()
+            + size_of::<&PinnedF64V1>()
+            + size_of::<&JobBudgetV1>()
+            + size_of::<&AtomicBool>()
+            + size_of::<[usize; 8]>();
         let m = if commit > returned { commit } else { returned };
         let m = if m > rollback { m } else { rollback };
-        if m > facade { m } else { facade }
+        let m = if m > facade { m } else { facade };
+        if m > mode_error { m } else { mode_error }
     },
 ];
 const _: () = {
@@ -1108,6 +1522,85 @@ const _: () = {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn public_mna_storage_modes_smoke() {
+        let cancel = AtomicBool::new(false);
+        let limits = ResourceLimitsV1 {
+            resident_bytes: 1_000_000,
+            work_credits: 1_000_000,
+            payload_bytes: 1_000_000,
+            disk_bytes: 0,
+            workers: 1,
+        };
+        let ctx = create_resource_context_v1(
+            ResourceRequestV1::ExplicitV1(limits),
+            LedgerSlotsV1 {
+                jobs: 2,
+                owners: 48,
+                reservations: 24,
+                pins: 48,
+                metadata_bytes: 1_000_000,
+            },
+            &cancel,
+        )
+        .unwrap();
+        let job = ctx.open_job(limits, &cancel).unwrap();
+        let na = u64::MAX;
+        let (records, _) = job.import_u64(&[4, 0, 1, na, na], &cancel).unwrap();
+        let (parameters, _) = job.import_f64(&[2., 1.], &cancel).unwrap();
+        let source = job
+            .bind_native_mna_source_v1(1, &records, &parameters, &cancel)
+            .unwrap();
+        let structure = job
+            .compile_native_mna_structure_v1(&source, &cancel)
+            .unwrap();
+        assert_eq!(structure.receipt().source.branch_unknowns, 1);
+        assert_eq!(structure.branch_kinds().unwrap().as_slice(), &[4]);
+        let (x, _) = job.import_f64(&[3., 8.], &cancel).unwrap();
+        let (previous, _) = job.import_f64(&[1., 0.], &cancel).unwrap();
+        let initial = job
+            .evaluate_native_mna_mode_v1(
+                &structure,
+                &x,
+                NativeMnaEvaluationModeV1::Initial,
+                &cancel,
+            )
+            .unwrap();
+        assert_eq!(initial.residual().as_slice(), &[8., 2.]);
+        assert_eq!(initial.row_unit(1), Some(NativeMnaResidualUnitV1::Volt));
+        assert_eq!(initial.receipt().coefficient_work, None);
+        drop(initial);
+        TEST_MNA_STORAGE_STAMP_PROBE.with(|p| {
+            *p.borrow_mut() = Some(Box::new(|o| {
+                assert_eq!(o.record, 0);
+                assert_eq!(o.branch, 1);
+                assert_eq!(o.method, NativeMnaEvaluationMethodV1::BackwardEuler);
+                assert_eq!(o.iterate, &[3., 8.]);
+                assert_eq!(o.previous, Some(&[1., 0.][..]));
+                assert!(o.older.is_none());
+            }))
+        });
+        let evaluated = job
+            .evaluate_native_mna_mode_v1(
+                &structure,
+                &x,
+                NativeMnaEvaluationModeV1::BackwardEuler {
+                    h: 0.5,
+                    previous: &previous,
+                },
+                &cancel,
+            )
+            .unwrap();
+        TEST_MNA_STORAGE_STAMP_PROBE.with(|p| *p.borrow_mut() = None);
+        assert_eq!(evaluated.residual().as_slice(), &[8., 0.]);
+        assert_eq!(evaluated.row_unit(1), Some(NativeMnaResidualUnitV1::Ampere));
+        assert_eq!(evaluated.receipt().coefficient_work.unwrap().prepaid, 8);
+        assert_eq!(
+            evaluated.receipt().descriptor.history_owner_ids,
+            [Some(previous.owner_id()), None]
+        );
+    }
+
     #[test]
     fn native_mna_evaluation_public_smoke() {
         let cancel = AtomicBool::new(false);
@@ -1166,7 +1659,7 @@ mod tests {
         let parts = job.evaluate_parts(&structure, &short_x, &cancel).unwrap();
         // The input pin moves while the actual independently owned parts live.
         let moved_x = short_x;
-        let view = parts.view(&structure, &moved_x);
+        let view = parts.view(&structure, &moved_x, NativeMnaEvaluationModeV1::Static);
         assert_eq!(view.receipt().descriptor.x_owner_id, moved_x.owner_id());
         assert_eq!(view.residual().as_slice(), &[3.]);
         assert_eq!(view.jacobian_values().as_slice(), &[0.5]);

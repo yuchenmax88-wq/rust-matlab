@@ -4,11 +4,12 @@
 use super::super::work_prepay::{WorkPrepayReceiptV1, WorkPrepayV1};
 use super::context_mna_compile::{StaticSourceIssue, sort_paid, static_topology};
 use super::*;
-use crate::physics::NativeStaticDeviceKind;
+use crate::physics::NativeMnaDeviceKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaStructureFamilyV1 {
     Static,
+    Storage,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaPhaseV1 {
@@ -21,6 +22,7 @@ pub enum NativeMnaStageV1 {
     Entry,
     Bind,
     Validate,
+    Coefficient,
     Count,
     Emit,
     Sort,
@@ -42,6 +44,12 @@ pub enum NativeMnaOperandV1 {
     Source,
     Structure,
     Iterate,
+    BranchKinds,
+    Previous,
+    Older,
+    StepSize,
+    PreviousStepSize,
+    Mode,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaInputCodeV1 {
@@ -57,6 +65,13 @@ pub enum NativeMnaInputCodeV1 {
     DiodeNonPositiveSaturation,
     DiodeNonPositiveThermalScale,
     WrongSource,
+    NonPositiveStorage,
+    UnsupportedMode,
+    InvalidStepSize,
+    StepRatioOutOfRange,
+    Reciprocal,
+    CoefficientOverflow,
+    CoefficientErasure,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaInvariantCodeV1 {
@@ -70,9 +85,15 @@ pub enum NativeMnaStructureRoleV1 {
     Coordinates,
     Pointer,
     Rows,
+    BranchKinds,
 }
 impl NativeMnaStructureRoleV1 {
-    const ALL: [Self; 3] = [Self::Coordinates, Self::Pointer, Self::Rows];
+    const ALL: [Self; 4] = [
+        Self::Coordinates,
+        Self::Pointer,
+        Self::Rows,
+        Self::BranchKinds,
+    ];
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeMnaSourceDescriptorV1 {
@@ -80,6 +101,8 @@ pub struct NativeMnaSourceDescriptorV1 {
     pub devices: u64,
     pub unknowns: u64,
     pub voltage_sources: u64,
+    pub branch_unknowns: u64,
+    pub storage_devices: u64,
     pub source_owner_ids: [ResourceOwnerIdV1; 2],
     pub family: NativeMnaStructureFamilyV1,
 }
@@ -97,9 +120,10 @@ pub struct NativeMnaStructureReceiptV1 {
     pub structural_nnz: u64,
     pub max_col_len: u64,
     pub owner_ids: [ResourceOwnerIdV1; 2],
-    pub lengths: [u64; 3],
-    pub requested_bytes: [u128; 3],
-    pub actual_capacity_bytes: [Option<u64>; 3],
+    pub branch_kind_owner_id: Option<ResourceOwnerIdV1>,
+    pub lengths: [u64; 4],
+    pub requested_bytes: [u128; 4],
+    pub actual_capacity_bytes: [Option<u64>; 4],
     pub work: WorkPrepayReceiptV1,
 }
 #[derive(Debug, PartialEq)]
@@ -130,9 +154,9 @@ pub enum NativeMnaErrorV1 {
         role: Option<NativeMnaStructureRoleV1>,
         native_phase: Phase,
         error: E,
-        lengths: [u64; 3],
-        requested_bytes: [u128; 3],
-        actual_capacity_bytes: [Option<u64>; 3],
+        lengths: [u64; 4],
+        requested_bytes: [u128; 4],
+        actual_capacity_bytes: [Option<u64>; 4],
         work: WorkPrepayReceiptV1,
     },
     EvaluationNative {
@@ -187,6 +211,7 @@ pub struct NativeMnaStructureV1<'j> {
     parameters: &'j PinnedF64V1<'j>,
     ptr: PinnedU64V1<'j>,
     rows: PinnedU64V1<'j>,
+    branch_kinds: Option<PinnedU64V1<'j>>,
     receipt: NativeMnaStructureReceiptV1,
 }
 impl NativeMnaStructureV1<'_> {
@@ -198,6 +223,9 @@ impl NativeMnaStructureV1<'_> {
     }
     pub fn row_idx(&self) -> &PinnedU64V1<'_> {
         &self.rows
+    }
+    pub fn branch_kinds(&self) -> Option<&PinnedU64V1<'_>> {
+        self.branch_kinds.as_ref()
     }
     pub fn source_records(&self) -> &PinnedU64V1<'_> {
         self.records
@@ -467,6 +495,8 @@ impl JobBudgetV1 {
         m.work = Some(WorkPrepayV1::with_ceiling(self, cancel, floor));
         m.barrier(floor)?;
         let mut voltage_sources = 0u64;
+        let mut branch_unknowns = 0u64;
+        let mut storage_devices = 0u64;
         let mut offset = 0usize;
         for index in 0..devices {
             m.pay(Some(index), 16)?;
@@ -498,9 +528,11 @@ impl JobBudgetV1 {
                 });
                 let code = if !word.is_finite() {
                     Some(Code::NonFiniteParameter)
-                } else if kind == NativeStaticDeviceKind::Resistor && word <= 0. {
+                } else if kind == NativeMnaDeviceKind::Resistor && word <= 0. {
                     Some(Code::NonPositiveResistance)
-                } else if kind == NativeStaticDeviceKind::Diode && word <= 0. {
+                } else if kind.is_storage() && ordinal == 0 && word <= 0. {
+                    Some(Code::NonPositiveStorage)
+                } else if kind == NativeMnaDeviceKind::Diode && word <= 0. {
                     Some(if ordinal == 0 {
                         Code::DiodeNonPositiveSaturation
                     } else {
@@ -510,7 +542,8 @@ impl JobBudgetV1 {
                     None
                 };
                 if let Some(code) = code {
-                    let field = (kind == NativeStaticDeviceKind::Diode).then_some(ordinal as u8);
+                    let field = (kind == NativeMnaDeviceKind::Diode || kind.is_storage())
+                        .then_some(ordinal as u8);
                     return Err(m.input(
                         Operand::Parameters,
                         code,
@@ -524,7 +557,13 @@ impl JobBudgetV1 {
             }
             offset = end;
             if kind.has_branch() {
+                branch_unknowns += 1;
+            }
+            if kind == NativeMnaDeviceKind::Voltage {
                 voltage_sources += 1;
+            }
+            if kind.is_storage() {
+                storage_devices += 1;
             }
         }
         if offset != par.len() {
@@ -539,7 +578,7 @@ impl JobBudgetV1 {
             ));
         }
         let unknowns = nodes
-            .checked_add(voltage_sources)
+            .checked_add(branch_unknowns)
             .ok_or_else(|| representation(&m))?;
         pointer_length(unknowns).ok_or_else(|| representation(&m))?;
         let descriptor = NativeMnaSourceDescriptorV1 {
@@ -547,8 +586,14 @@ impl JobBudgetV1 {
             devices,
             unknowns,
             voltage_sources,
+            branch_unknowns,
+            storage_devices,
             source_owner_ids: [records.owner_id(), parameters.owner_id()],
-            family: NativeMnaStructureFamilyV1::Static,
+            family: if storage_devices == 0 {
+                NativeMnaStructureFamilyV1::Static
+            } else {
+                NativeMnaStructureFamilyV1::Storage
+            },
         };
         let caps = [records.capacity_bytes(), parameters.capacity_bytes()];
         let work = m.seal()?;
@@ -566,22 +611,25 @@ impl JobBudgetV1 {
     }
 }
 
-const TABLE: [RoleSpec; 3] = [
+const TABLE: [RoleSpec; 4] = [
     RoleSpec::new(NativePrimitive::MnaCoordinate, false),
+    RoleSpec::new(NativePrimitive::U64, true),
     RoleSpec::new(NativePrimitive::U64, true),
     RoleSpec::new(NativePrimitive::U64, true),
 ];
 struct Draft<'j> {
-    res: PhaseReservation<'j, 3>,
+    res: PhaseReservation<'j, 4>,
     stage: S,
-    lengths: [u64; 3],
-    requested: [u128; 3],
-    actual: [Option<u64>; 3],
+    lengths: [u64; 4],
+    requested: [u128; 4],
+    actual: [Option<u64>; 4],
     coords: Option<NativeBuffer<MnaCoordinate>>,
     ptr: Option<NativeBuffer<u64>>,
     rows: Option<NativeBuffer<u64>>,
     pp: Option<Arc<OwnerInner<u64>>>,
     rr: Option<Arc<OwnerInner<u64>>>,
+    kinds: Option<NativeBuffer<u64>>,
+    kk: Option<Arc<OwnerInner<u64>>>,
 }
 impl Drop for Draft<'_> {
     fn drop(&mut self) {
@@ -591,6 +639,7 @@ impl Drop for Draft<'_> {
         drop_shared(self.op(0), &mut self.coords, &mut None);
         drop_shared(self.op(1), &mut self.ptr, &mut self.pp);
         drop_shared(self.op(2), &mut self.rows, &mut self.rr);
+        drop_shared(self.op(3), &mut self.kinds, &mut self.kk);
         if self.res.release_roles(self.res.active).is_ok() {
             #[cfg(test)]
             checkpoint(TestPoint::MnaStructureAfterRollback);
@@ -660,20 +709,36 @@ fn traverse(
     records: &[u64],
     limit: Option<u64>,
     mut output: Option<&mut Vec<MnaCoordinate>>,
+    mut kinds: Option<&mut Vec<u64>>,
 ) -> A<u64> {
     let mut next = desc.nodes as usize;
     let ground = desc.nodes as usize;
     let n = desc.unknowns as usize;
-    let cost = if m.stage == S::Count { 16 } else { 32 };
+    let cost = if m.stage == S::Count { 16 } else { 40 };
     let mut terms = 0u64;
     for index in 0..desc.devices {
         m.pay(Some(index), cost)?;
         let i = index as usize * 5;
         let r = &records[i..i + 5];
-        let kind = NativeStaticDeviceKind::from_tag(r[0])
+        let kind = NativeMnaDeviceKind::from_tag(r[0])
             .ok_or_else(|| m.inv(Inv::AddressInvariant, Some(index)))?;
         let branch = next;
         if kind.has_branch() {
+            if let Some(out) = kinds.as_deref_mut() {
+                if out.len() as u64 >= desc.branch_unknowns {
+                    return Err(m.inv(Inv::CountInvariant, Some(index)));
+                }
+                let branch_index = out.len() as u64;
+                out.push(r[0]);
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaStructureBranchKindPush {
+                    record: index,
+                    branch_index,
+                    tag: r[0],
+                });
+                #[cfg(not(test))]
+                let _ = branch_index;
+            }
             next = next
                 .checked_add(1)
                 .ok_or_else(|| m.inv(Inv::LengthOverflow, Some(index)))?;
@@ -721,7 +786,10 @@ fn traverse(
             },
         )?;
     }
-    if next != n || limit.is_some_and(|x| x != terms) {
+    if next != n
+        || limit.is_some_and(|x| x != terms)
+        || kinds.is_some_and(|v| v.len() as u64 != desc.branch_unknowns)
+    {
         return Err(m.inv(Inv::CountInvariant, None));
     }
     Ok(terms)
@@ -790,8 +858,11 @@ impl JobBudgetV1 {
             || u128::from(desc.devices) * 5 != rec.len() as u128
             || !(u128::from(desc.devices)..=2 * u128::from(desc.devices))
                 .contains(&(par.len() as u128))
-            || desc.nodes.checked_add(desc.voltage_sources) != Some(desc.unknowns)
-            || desc.family != NativeMnaStructureFamilyV1::Static
+            || desc.nodes.checked_add(desc.branch_unknowns) != Some(desc.unknowns)
+            || desc.storage_devices > desc.devices
+            || desc.branch_unknowns > desc.devices
+            || desc.voltage_sources.checked_add(desc.storage_devices) != Some(desc.branch_unknowns)
+            || (desc.family == NativeMnaStructureFamilyV1::Static) != (desc.storage_devices == 0)
         {
             return Err(m.input(
                 Operand::Source,
@@ -807,18 +878,20 @@ impl JobBudgetV1 {
         m.stage = S::Count;
         m.work = Some(WorkPrepayV1::new(self, cancel));
         m.barrier(16 * u128::from(desc.devices))?;
-        let terms = traverse(&mut m, desc, rec, None, None)?;
+        let terms = traverse(&mut m, desc, rec, None, None, None)?;
         let mut d = Draft {
             res: PhaseReservation::new(self, &TABLE),
             stage: S::Emit,
-            lengths: [0; 3],
-            requested: [0; 3],
-            actual: [None; 3],
+            lengths: [0; 4],
+            requested: [0; 4],
+            actual: [None; 4],
             coords: None,
             ptr: None,
             rows: None,
             pp: None,
             rr: None,
+            kinds: None,
+            kk: None,
         };
         macro_rules! alloc {
             ($r:literal,$f:ident) => {{
@@ -828,9 +901,23 @@ impl JobBudgetV1 {
             }};
         }
         m.stage = S::Emit;
-        if terms > 0 {
-            d.admit::<1, 0>(&m, [0], [terms], 32 * u128::from(desc.devices), cancel)?;
-            alloc!(0, coords);
+        let emit_floor = 40 * u128::from(desc.devices);
+        let b = desc.branch_unknowns;
+        match (terms > 0, b > 0) {
+            (true, true) => {
+                d.admit::<2, 1>(&m, [0, 3], [terms, b], emit_floor, cancel)?;
+                alloc!(0, coords);
+                alloc!(3, kinds);
+            }
+            (true, false) => {
+                d.admit::<1, 0>(&m, [0], [terms], emit_floor, cancel)?;
+                alloc!(0, coords);
+            }
+            (false, true) => {
+                d.admit::<1, 1>(&m, [3], [b], emit_floor, cancel)?;
+                alloc!(3, kinds);
+            }
+            (false, false) => {}
         }
         traverse(
             &mut m,
@@ -838,6 +925,7 @@ impl JobBudgetV1 {
             rec,
             Some(terms),
             d.coords.as_mut().map(NativeBuffer::get_mut),
+            d.kinds.as_mut().map(NativeBuffer::get_mut),
         )?;
         m.stage = S::Sort;
         d.stage = S::Sort;
@@ -918,23 +1006,58 @@ impl JobBudgetV1 {
         }
         prepare!(1, ptr, pp);
         prepare!(2, rows, rr);
+        if b > 0 {
+            prepare!(3, kinds, kk);
+        }
         let pp = Arc::get_mut(d.pp.as_mut().unwrap()).unwrap();
         let rr = Arc::get_mut(d.rr.as_mut().unwrap()).unwrap();
         let ids = [pp.id, rr.id];
-        #[cfg(test)]
-        checkpoint(TestPoint::MnaStructureBeforeCommit);
-        let keys = d
-            .res
-            .commit_set(
-                [
-                    PendingCommitMember::from_unique(1, pp),
-                    PendingCommitMember::from_unique(2, rr),
-                ],
-                cancel,
+        let (keys, branch_kinds, branch_kind_owner_id) = if b > 0 {
+            let kk = Arc::get_mut(d.kk.as_mut().unwrap()).unwrap();
+            let id = kk.id;
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaStructureBeforeCommit);
+            let keys = d
+                .res
+                .commit_set(
+                    [
+                        PendingCommitMember::from_unique(1, pp),
+                        PendingCommitMember::from_unique(2, rr),
+                        PendingCommitMember::from_unique(3, kk),
+                    ],
+                    cancel,
+                )
+                .map_err(|e| d.error(&m, None, Phase::Commit, e, None))?;
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaStructureAfterCommit);
+            (
+                [keys[0], keys[1]],
+                Some(PinnedU64V1 {
+                    job: self,
+                    key: keys[2],
+                    owner: TrackedU64V1 {
+                        inner: d.kk.take().unwrap(),
+                    },
+                }),
+                Some(id),
             )
-            .map_err(|e| d.error(&m, None, Phase::Commit, e, None))?;
-        #[cfg(test)]
-        checkpoint(TestPoint::MnaStructureAfterCommit);
+        } else {
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaStructureBeforeCommit);
+            let keys = d
+                .res
+                .commit_set(
+                    [
+                        PendingCommitMember::from_unique(1, pp),
+                        PendingCommitMember::from_unique(2, rr),
+                    ],
+                    cancel,
+                )
+                .map_err(|e| d.error(&m, None, Phase::Commit, e, None))?;
+            #[cfg(test)]
+            checkpoint(TestPoint::MnaStructureAfterCommit);
+            (keys, None, None)
+        };
         Ok(NativeMnaStructureV1 {
             job: self,
             records,
@@ -945,6 +1068,7 @@ impl JobBudgetV1 {
                 structural_nnz: nnz,
                 max_col_len,
                 owner_ids: ids,
+                branch_kind_owner_id,
                 lengths: d.lengths,
                 requested_bytes: d.requested,
                 actual_capacity_bytes: d.actual,
@@ -964,6 +1088,7 @@ impl JobBudgetV1 {
                     inner: d.rr.take().unwrap(),
                 },
             },
+            branch_kinds,
         })
     }
 }
@@ -1003,25 +1128,52 @@ pub const MNA_STRUCTURE_METADATA_ROLES_V1: [usize; 3] = [
         + size_of::<StageFailure>()
         + 2 * size_of::<ResolvedResourcePolicyV1>()
         + 2 * size_of::<JobEntry>()
-        + 3 * size_of::<ReservationEntry>()
-        + 2 * size_of::<OwnerEntry>()
-        + 2 * size_of::<PinEntry>()
+        + 4 * size_of::<ReservationEntry>()
+        + 3 * size_of::<OwnerEntry>()
+        + 3 * size_of::<PinEntry>()
         + size_of::<OwnerInner<u64>>()
         + size_of::<NativeBuffer<MnaCoordinate>>()
         + size_of::<[MnaCoordinate; 4]>()
         + size_of::<[usize; 32]>(),
-    COMMON
-        + 2 * size_of::<PendingCommitMember>()
-        + 2 * size_of::<CommitKeyRecord>()
-        + 2 * size_of::<RoleRecord>()
-        + size_of::<ResolvedResourcePolicyV1>()
-        + 2 * size_of::<JobEntry>()
-        + 2 * size_of::<ReservationEntry>()
-        + 2 * size_of::<OwnerEntry>()
-        + 2 * size_of::<PinEntry>()
-        + size_of::<NativeMnaStructureV1>()
-        + size_of::<NativeMnaStructureReceiptV1>()
-        + size_of::<[usize; 32]>(),
+    {
+        let commit = COMMON
+            + 3 * size_of::<PendingCommitMember>()
+            + 3 * size_of::<CommitKeyRecord>()
+            + 3 * size_of::<RoleRecord>()
+            + size_of::<ResolvedResourcePolicyV1>()
+            + 2 * size_of::<JobEntry>()
+            + 3 * size_of::<ReservationEntry>()
+            + 3 * size_of::<OwnerEntry>()
+            + 3 * size_of::<PinEntry>()
+            + size_of::<[usize; 32]>()
+            + size_of::<[&mut OwnerInner<u64>; 3]>()
+            + size_of::<[ResourceOwnerIdV1; 3]>();
+        let returned = COMMON
+            + size_of::<NativeMnaStructureV1>()
+            + size_of::<[Key; 3]>()
+            + size_of::<[ResourceOwnerIdV1; 3]>();
+        let raw_drop = size_of::<RoleOp>()
+            + size_of::<Option<NativeBuffer<MnaCoordinate>>>()
+            + size_of::<Option<Arc<OwnerInner<u64>>>>()
+            + size_of::<[usize; 8]>();
+        let release = size_of::<MutexGuard<'static, LedgerState>>()
+            + size_of::<[Option<(Key, Key)>; 4]>()
+            + size_of::<RoleRecord>()
+            + size_of::<ReservationEntry>()
+            + size_of::<RoleSpec>()
+            + size_of::<&OwnerEntry>()
+            + size_of::<&PinEntry>()
+            + size_of::<JobEntry>()
+            + size_of::<[usize; 16]>();
+        let rollback = COMMON
+            + if raw_drop > release {
+                raw_drop
+            } else {
+                release
+            };
+        let m = if commit > returned { commit } else { returned };
+        if m > rollback { m } else { rollback }
+    },
 ];
 const _: () = {
     let r = MNA_STRUCTURE_METADATA_ROLES_V1;
@@ -1187,14 +1339,24 @@ mod tests {
             let rec = a.receipt();
             assert_eq!(rec.source, desc);
             assert_eq!((rec.terms, rec.structural_nnz, rec.max_col_len), (N, N, 1));
-            assert_eq!(rec.lengths, [N, N + 1, N]);
+            assert_eq!(rec.lengths, [N, N + 1, N, 0]);
+            assert_eq!(rec.branch_kind_owner_id, None);
+            assert_eq!(rec.actual_capacity_bytes[3], None);
             assert_eq!(
                 rec.requested_bytes,
-                [16 * u128::from(N), 8 * u128::from(N + 1), 8 * u128::from(N)]
+                [
+                    16 * u128::from(N),
+                    8 * u128::from(N + 1),
+                    8 * u128::from(N),
+                    0
+                ]
             );
-            let caps = rec
-                .actual_capacity_bytes
-                .map(|x| x.expect("actual allocation capacity"));
+            let caps = [
+                rec.actual_capacity_bytes[0],
+                rec.actual_capacity_bytes[1],
+                rec.actual_capacity_bytes[2],
+            ]
+            .map(|x| x.expect("actual allocation capacity"));
             for (actual, requested) in caps.into_iter().zip(rec.requested_bytes) {
                 assert!(u128::from(actual) >= requested);
             }
@@ -1221,7 +1383,7 @@ mod tests {
             assert!(a.col_ptr().as_slice().iter().copied().eq(0..=N));
             assert!(a.row_idx().as_slice().iter().copied().eq(0..N));
             // Structural work has a checked minimum plus actual paid sorting.
-            assert!(rec.work.authorized > 51 * u128::from(N));
+            assert!(rec.work.authorized > 59 * u128::from(N));
             assert_eq!(
                 rec.work.prepaid,
                 rec.work.authorized + u128::from(rec.work.unused)
