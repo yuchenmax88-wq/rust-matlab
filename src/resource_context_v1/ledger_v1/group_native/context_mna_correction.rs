@@ -4766,8 +4766,113 @@ impl JobBudgetV1 {
                 true
             },
         )?;
+        self.finish_driven_acceptance(
+            permit, structure, guess, program, time, completed, gmres, policy, cancel,
+        )
+    }
+
+    /// One explicit backward Euler step from a genuine driven parent.
+    /// The same program is sampled once at the sealed target. Reported
+    /// source work is discrete endpoint work, not continuous PWL energy.
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_native_mna_driven_be_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        target_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaDrivenAcceptedStateV1<'j>,
+            NativeMnaDrivenAcceptanceReceiptV1,
+        ),
+        NativeMnaDrivenAcceptanceErrorV1,
+    > {
+        use NativeMnaDrivenAcceptanceErrorV1 as DE;
+        // The private base token is genuinely authenticated by the same
+        // existing request. Only a short descriptor borrow is retained
+        // for the additional source-program identity check.
+        let previous_program = &previous.program;
+        let (time, completed) = self.bind_mna_acceptance::<DE, _, _>(
+            &permit.transient,
+            structure,
+            guess,
+            AcceptanceRequest::BackwardEuler {
+                previous: &previous.state,
+                target_time,
+            },
+            cancel,
+            move |guard| {
+                self.authenticate_driven_program(structure, program, guard)
+                    .map_err(|error| DE::Program { error })?;
+                if previous_program != program.descriptor_ref() {
+                    return Err(DE::Acceptance {
+                        error: NativeMnaInitialAcceptanceErrorV1 {
+                            stage: AS::Bind,
+                            cause: initial_input(AO::PreviousState, ACode::WrongSource, None),
+                            // The common bind has not performed any paid
+                            // time, evaluation, nonlinear or physical work.
+                            completed: NativeMnaInitialAcceptanceCompletedV1::default(),
+                            active_work: None,
+                        },
+                        sample: None,
+                    });
+                }
+                Ok(())
+            },
+            |_sr| {
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaDrivenBeAcceptanceAfterBind {
+                    program_owner_ids: program.descriptor().drive_owner_ids,
+                    structure_owner_ids: _sr.owner_ids,
+                    branch_kind_owner_id: _sr.branch_kind_owner_id,
+                    guess_owner_id: guess.owner_id(),
+                    previous_lineage_id: previous.state.descriptor.lineage_id,
+                    previous_owner_id: previous.state.x.owner_id(),
+                });
+                true
+            },
+        )?;
+        self.finish_driven_acceptance(
+            permit, structure, guess, program, time, completed, gmres, policy, cancel,
+        )
+    }
+
+    // The common validated transaction retains only the authentic contained
+    // history pin in AcceptanceTime, never an extra accepted wrapper or
+    // old sample. Both driven entry points execute this one body.
+    #[allow(clippy::too_many_arguments)]
+    fn finish_driven_acceptance<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        time: AcceptanceTime<'_>,
+        completed: NativeMnaInitialAcceptanceCompletedV1,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaDrivenAcceptedStateV1<'j>,
+            NativeMnaDrivenAcceptanceReceiptV1,
+        ),
+        NativeMnaDrivenAcceptanceErrorV1,
+    > {
+        use NativeMnaDrivenAcceptanceErrorV1 as DE;
         let (sample, sample_receipt) = self
-            .sample_native_mna_drive_pwl_v1(&permit.pwl, program, initial_time, cancel)
+            .sample_native_mna_drive_pwl_v1(
+                &permit.pwl,
+                program,
+                f64::from_bits(time.time_bits),
+                cancel,
+            )
             .map_err(|error| DE::Sample {
                 time_validation: completed.time_validation.expect("sealed acceptance time"),
                 error,
@@ -4804,7 +4909,14 @@ impl JobBudgetV1 {
             completed,
             cancel,
             |acceptance, prev, older| {
-                if prev.is_some() || older.is_some() {
+                if older.is_some()
+                    || acceptance.state.predecessor_lineage_id != prev
+                    || match acceptance.state.method {
+                        NativeMnaEvaluationMethodV1::Initial => prev.is_some(),
+                        NativeMnaEvaluationMethodV1::BackwardEuler => prev.is_none(),
+                        _ => true,
+                    }
+                {
                     return None;
                 }
                 Some(NativeMnaDrivenAcceptanceReceiptV1 {
@@ -5478,6 +5590,39 @@ pub const NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1: u64 = {
     assert!(m as u128 <= u64::MAX as u128);
     m as u64
 };
+
+// The BE bind callback adds precisely the borrowed previous program
+// descriptor. Its second descriptor reference lives only during the
+// comparison; mapped Bind errors form sequentially, not while both
+// successful carrier/previous-auth workspaces are active. All subsequent
+// roles use the same validated AcceptanceTime and shared driven finish.
+const DRIVEN_BE_PROGRAM_COMPARE: usize = max_role(
+    size_of::<&NativeMnaDriveProgramDescriptorV1>(),
+    max_role(
+        size_of::<NativeMnaInitialAcceptanceErrorV1>(),
+        size_of::<NativeMnaDrivenAcceptanceErrorV1>(),
+    ),
+);
+const DRIVEN_BE_BIND: usize = DRIVEN_OUTER
+    + TRANSIENT_REQUEST
+    + size_of::<&NativeMnaDriveProgramDescriptorV1>()
+    + max_role(
+        TRANSIENT_BIND
+            + max_role(
+                TRANSIENT_HISTORY_BIND,
+                max_role(DRIVEN_AUTH, DRIVEN_BE_PROGRAM_COMPARE),
+            ),
+        TRANSIENT_METER + TRANSIENT_TIME_VALIDATE + TRANSIENT_VALIDATED,
+    );
+pub const NATIVE_MNA_DRIVEN_BE_METADATA_ROLES_V1: [usize; 8] = {
+    let mut roles = NATIVE_MNA_DRIVEN_METADATA_ROLES_V1;
+    roles[0] = DRIVEN_BE_BIND;
+    roles
+};
+const _: () = assert!(
+    max_roles(NATIVE_MNA_DRIVEN_BE_METADATA_ROLES_V1)
+        <= NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1 as usize
+);
 
 #[cfg(test)]
 mod tests {

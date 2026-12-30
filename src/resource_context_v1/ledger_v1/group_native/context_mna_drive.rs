@@ -29,6 +29,9 @@ impl NativeMnaDriveProgramV1<'_, '_> {
     pub fn descriptor(&self) -> NativeMnaDriveProgramDescriptorV1 {
         self.descriptor
     }
+    pub(super) fn descriptor_ref(&self) -> &NativeMnaDriveProgramDescriptorV1 {
+        &self.descriptor
+    }
     pub fn record_ordinals(&self) -> &[u64] {
         self.ordinals.as_slice()
     }

@@ -101,7 +101,7 @@ build. The final test-only Clippy adjustment names the same
 six-reference observer tuple and uses the same public pair
 assertion with explicit remainder validation; independent
 optimized arithmetic and role evidence precedes this mechanical
-test-only change. Remote CI for the exact new commit is pending.
+test-only change. Exact N2c1 [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52801828854) passed; opt-in pending.
 
 ## 中文说明
 
@@ -127,4 +127,4 @@ N2c1 将真实时变独立V/I驱动表接入同一原生MNA初始方程、
 此阶段只完成带真实时变源的初始状态接受，下一阶段同一路径接入
 真实前序状态的BE推进，尚不称已经完成时变全过程、自适应或事件。
 
-Linux全量默认1191、扩展1229项通过，0失败、33明确忽略（新增10万节点单独实跑）；全量保留上版1260个测试名称并新增2项公开驱动Initial测试。严格格式、三配置Clippy、49/49独立验收、优化CLI、离线WASM/Node（FFT17、8074位级分量、零网络）通过。CLI/HTML/WASM前后字节一致。最后Clippy调整仅给测试观察器相同六引用元组命名并显式检查公开测试元组余数，优化数值和角色证明来自该机械测试修改前，产品计算路径不变。新提交远端CI待验。
+Linux全量默认1191、扩展1229项通过，0失败、33明确忽略（新增10万节点单独实跑）；全量保留上版1260个测试名称并新增2项公开驱动Initial测试。严格格式、三配置Clippy、49/49独立验收、优化CLI、离线WASM/Node（FFT17、8074位级分量、零网络）通过。CLI/HTML/WASM前后字节一致。最后Clippy调整仅给测试观察器相同六引用元组命名并显式检查公开测试元组余数，优化数值和角色证明来自该机械测试修改前，产品计算路径不变。N2c1 [标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52801828854)通过，扩展待验。
