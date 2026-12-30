@@ -33,6 +33,7 @@
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最近完整通过 GitHub 门禁的检查点 | [`e8aa527`](https://github.com/yuchenmax88-wq/rust-matlab/commit/e8aa52774c4fe7b20fe805c19efd537111751784)：原生动态标量读取，扩展1195项通过；[标准 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52583873770) 与 [扩展 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52583874132) Linux/Windows GNU 全通过。 |
+| **原生 MNA 统一模式修正（N1b）** | 同一真实认证模式/历史复用共同审计 GMRES 与有界迭代；实际 A/V 行单位、系数/评价费用分离、原方程审计类型化拒绝。Linux 独立 V5/R5、262,144未知量一次 BE 方向、完整默认1177和四项扩展1215项通过；保留严格混合审计拒绝，远端待验。非时间积分。[接口与范围](docs/NV-NATIVE-MNA-MODE-CORRECTION.md#中文说明) |
 | **原生 MNA 统一模式评价（N1a）** | R/V/I/VCCS/C/L/二极管共用认证目录与结构并集；Static/Initial/BE/BDF2 表示 F/J、不可变历史、模式相关行单位和独立系数费用。Linux 独立 V18/70 行、23 域控制和 R10 组、十万节点/二十万未知量、完整默认1176和四项扩展1214项通过，远端待验。仅方程评价，非瞬态求解器。[接口与范围](docs/NV-NATIVE-MNA-MODE-EVALUATION.md#中文说明) |
 | **原生 MNA 有界迭代控制器（D3c）** | 显式专用上下文/permit与策略；初始表示容差或同一审计方向试步，严格有界下降与阻尼回退、类型化限制和实际资源收据。Linux 独立数学、资源及十万节点优化验收通过。[接口与范围](docs/NV-NATIVE-MNA-CONTROLLER.md#中文说明) |
 | **原生 MNA 保留方向底座（D3b）** | 同一候选缩放/加法，单次拥有方向行为不变，真实已审计方向短借用用于多次显式应用，固定规模真实身份认证。D3b 本身是 D3c 复用的内部底座。[架构与证据](docs/NV-NATIVE-MNA-DIRECTION-LEASE.md#中文说明) |

@@ -8,6 +8,8 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N1b：同一原生 MNA 审计修正及有界迭代接入 Initial/BE/BDF2 真实模式与不可变历史；物理 A/V 行容差、独立系数费用及失败收据，无时间推进。[说明](docs/NV-NATIVE-MNA-MODE-CORRECTION.md)。
+
 - N1a：统一 R/V/I/VCCS/C/L/二极管认证目录与结构并集，真实分支类型所有者，Static/Initial/BE/BDF2 共用 F/J 方程评价、历史认证和模式相关单位；系数单独计费，静态求解拒绝非静态结果。[说明](docs/NV-NATIVE-MNA-MODE-EVALUATION.md)。
 
 - D3c：专用资源上下文及 permit 的有界原生 MNA 迭代，初始容差检查、同一审计方向多次阻尼试步、最终表示容差优先或严格下降继续、类型化限制及实际计费；失败不返回中间候选。[说明](docs/NV-NATIVE-MNA-CONTROLLER.md)。

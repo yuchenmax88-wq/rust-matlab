@@ -184,11 +184,29 @@ impl<'j> NativeMnaEvaluationParts<'j> {
     }
 }
 impl<'a, 'j> NativeMnaEvaluationView<'a, 'j> {
+    pub(in super::super) fn row_units(self) -> RowUnits<'a> {
+        let source = self.parts.receipt.descriptor.source;
+        RowUnits {
+            nodes: source.nodes,
+            unknowns: source.unknowns,
+            branch_kinds: self.structure.branch_kinds().map_or(&[], |p| p.as_slice()),
+            method: self.mode.method(),
+        }
+    }
     pub(in super::super) fn mode(self) -> NativeMnaEvaluationModeV1<'a> {
         self.mode
     }
     pub(in super::super) fn receipt(self) -> NativeMnaEvaluationReceiptV1 {
         self.parts.receipt
+    }
+    pub(in super::super) fn descriptor(self) -> NativeMnaEvaluationDescriptorV1 {
+        self.parts.receipt.descriptor
+    }
+    pub(in super::super) fn descriptor_ref(self) -> &'a NativeMnaEvaluationDescriptorV1 {
+        &self.parts.receipt.descriptor
+    }
+    pub(in super::super) fn coefficient_work_ref(self) -> &'a Option<WorkPrepayReceiptV1> {
+        &self.parts.receipt.coefficient_work
     }
     pub(in super::super) fn residual(self) -> &'a PinnedF64V1<'j> {
         &self.parts.f
@@ -231,6 +249,37 @@ impl<'a, 'j> NativeMnaEvaluationView<'a, 'j> {
         )
     }
 }
+#[derive(Clone, Copy)]
+pub(in super::super) struct RowUnits<'a> {
+    nodes: u64,
+    unknowns: u64,
+    branch_kinds: &'a [u64],
+    method: NativeMnaEvaluationMethodV1,
+}
+impl RowUnits<'_> {
+    pub(in super::super) fn row_unit(self, row: u64) -> Option<NativeMnaResidualUnitV1> {
+        if row >= self.unknowns {
+            return None;
+        }
+        use NativeMnaResidualUnitV1 as U;
+        if row < self.nodes {
+            return Some(U::Ampere);
+        }
+        let kind = *self.branch_kinds.get((row - self.nodes) as usize)?;
+        match (kind, self.method) {
+            (1, _) => Some(U::Volt),
+            (4, NativeMnaEvaluationMethodV1::Initial) => Some(U::Volt),
+            (5, NativeMnaEvaluationMethodV1::Initial) => Some(U::Ampere),
+            (4, NativeMnaEvaluationMethodV1::BackwardEuler | NativeMnaEvaluationMethodV1::Bdf2) => {
+                Some(U::Ampere)
+            }
+            (5, NativeMnaEvaluationMethodV1::BackwardEuler | NativeMnaEvaluationMethodV1::Bdf2) => {
+                Some(U::Volt)
+            }
+            _ => None,
+        }
+    }
+}
 pub struct NativeMnaEvaluationV1<'j> {
     structure: &'j NativeMnaStructureV1<'j>,
     x: &'j PinnedF64V1<'j>,
@@ -245,31 +294,7 @@ impl<'j> NativeMnaEvaluationV1<'j> {
         self.mode
     }
     pub fn row_unit(&self, row: u64) -> Option<NativeMnaResidualUnitV1> {
-        let desc = self.parts.receipt.descriptor.source;
-        if row >= desc.unknowns {
-            return None;
-        }
-        use NativeMnaResidualUnitV1 as U;
-        if row < desc.nodes {
-            return Some(U::Ampere);
-        }
-        let kind = *self
-            .structure
-            .branch_kinds()?
-            .as_slice()
-            .get((row - desc.nodes) as usize)?;
-        match (kind, self.mode.method()) {
-            (1, _) => Some(U::Volt),
-            (4, NativeMnaEvaluationMethodV1::Initial) => Some(U::Volt),
-            (5, NativeMnaEvaluationMethodV1::Initial) => Some(U::Ampere),
-            (4, NativeMnaEvaluationMethodV1::BackwardEuler | NativeMnaEvaluationMethodV1::Bdf2) => {
-                Some(U::Ampere)
-            }
-            (5, NativeMnaEvaluationMethodV1::BackwardEuler | NativeMnaEvaluationMethodV1::Bdf2) => {
-                Some(U::Volt)
-            }
-            _ => None,
-        }
+        self.view().row_units().row_unit(row)
     }
     pub fn receipt(&self) -> NativeMnaEvaluationReceiptV1 {
         self.view().receipt()
@@ -822,6 +847,7 @@ impl JobBudgetV1 {
             mode,
         })
     }
+    #[cfg(test)]
     pub(in super::super) fn evaluate_parts<'j>(
         &'j self,
         structure: &NativeMnaStructureV1<'j>,

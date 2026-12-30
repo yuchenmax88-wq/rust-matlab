@@ -218,6 +218,9 @@ impl NativeMnaStructureV1<'_> {
     pub fn receipt(&self) -> NativeMnaStructureReceiptV1 {
         self.receipt
     }
+    pub(super) fn receipt_ref(&self) -> &NativeMnaStructureReceiptV1 {
+        &self.receipt
+    }
     pub fn col_ptr(&self) -> &PinnedU64V1<'_> {
         &self.ptr
     }
@@ -1187,7 +1190,7 @@ const _: () = {
 #[path = "context_mna_evaluation.rs"]
 mod evaluation;
 pub use evaluation::*;
-pub(super) use evaluation::{NativeMnaEvaluationParts, NativeMnaEvaluationView};
+pub(super) use evaluation::{NativeMnaEvaluationParts, NativeMnaEvaluationView, RowUnits};
 #[cfg(test)]
 mod tests {
     use super::*;

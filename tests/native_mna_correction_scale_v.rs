@@ -99,8 +99,8 @@ fn independent_n0c_100k_diagonal_correction_v() {
     // norm512 with every normalized basis component exact dyadic, Arnoldi and
     // one-step reconstruction exact, no synthetic zero or arbitrary tolerance.
     let tol = NativeMnaCorrectionToleranceV1 {
-        kcl_absolute_a: 0.,
-        branch_absolute_v: 0.,
+        absolute_a: 0.,
+        absolute_v: 0.,
     };
     let (candidate, r) = j
         .correct_native_mna_once_v1(
@@ -127,8 +127,8 @@ fn independent_n0c_100k_diagonal_correction_v() {
         panic!("wrong acceptance")
     };
     assert_eq!(verification.checked_rows, N);
-    assert_eq!(verification.max_kcl_upper_bits, 0);
-    assert_eq!(verification.max_branch_upper_bits, 0);
+    assert_eq!(verification.max_ampere_upper_bits, 0);
+    assert_eq!(verification.max_volt_upper_bits, 0);
     for i in 0..N {
         assert_eq!(
             candidate.as_slice()[i as usize].to_bits(),

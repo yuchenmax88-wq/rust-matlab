@@ -1,5 +1,9 @@
 # Native MNA shared mode evaluation (N1a)
 
+**Current extension N1b:** Mode-qualified correction and the controller now use actual N1a evaluations via the same solver/iteration path. A/V physical row policy fields replace KCL/branch fields. See [current N1b scope](NV-NATIVE-MNA-MODE-CORRECTION.md); the historical N1a static-controller boundary and evidence below remain dated to that milestone.
+
+**当前 N1b 扩展：**同一求解器/迭代器现接入真实 N1a 模式评价，A/V 物理行策略字段替换旧 KCL/支路字段，详见[当前 N1b 范围](NV-NATIVE-MNA-MODE-CORRECTION.md#中文说明)；以下 N1a 静态控制器边界及证据为历史验收。
+
 [English](#scope) · [简体中文](#中文说明) · [Static controller boundary (D3c)](NV-NATIVE-MNA-CONTROLLER.md)
 
 ## Scope

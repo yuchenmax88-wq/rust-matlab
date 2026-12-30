@@ -33,6 +33,7 @@ fn paid_total(w: NativeMnaNonlinearWorkV1) -> u128 {
         w.trial_schedule,
         w.candidate_scale,
         w.candidate_add,
+        w.reevaluation_coefficient,
         w.reevaluation,
         w.decision,
     ]
@@ -118,12 +119,12 @@ fn public_nonlinear_controller_100k_one_direction_two_trials() {
     assert_eq!(before.payload_spent, PAYLOAD);
     let policy = NativeMnaNonlinearPolicyV1 {
         tolerance: NativeMnaCorrectionToleranceV1 {
-            kcl_absolute_a: 0.,
-            branch_absolute_v: 0.,
+            absolute_a: 0.,
+            absolute_v: 0.,
         },
         scales: NativeMnaMeritScaleV1 {
-            kcl_a: 1.,
-            branch_v: 1.,
+            scale_a: 1.,
+            scale_v: 1.,
         },
         initial_damping: 1.,
         minimum_damping: 0.5,
@@ -160,7 +161,7 @@ fn public_nonlinear_controller_100k_one_direction_two_trials() {
     let initial = error.initial_check.unwrap();
     assert!(!initial.within_tolerance);
     assert_eq!(initial.checked_rows, N);
-    assert_eq!(initial.max_kcl_upper_bits, 10f64.to_bits());
+    assert_eq!(initial.max_ampere_upper_bits, 10f64.to_bits());
     let final_trial = error.last_completed_decision.unwrap();
     assert_eq!(
         final_trial.outcome,
@@ -176,14 +177,14 @@ fn public_nonlinear_controller_100k_one_direction_two_trials() {
     assert_eq!(final_trial.bounds.new_upper_bits[1], 0);
     let w = error.work;
     assert_eq!(w.validate, 128);
-    assert_eq!(w.initial_check, 16 * u128::from(N));
+    assert_eq!(w.initial_check, 20 * u128::from(N));
     assert_eq!(w.direction_schedule, 64);
     assert_eq!(w.trial_schedule, 256);
     assert_eq!(w.candidate_scale, 4 * u128::from(N));
     assert_eq!(w.candidate_add, 14 * u128::from(N));
-    assert_eq!(w.original_audit, 292 * u128::from(N));
-    assert_eq!(w.decision, 2 * (40 * u128::from(N) + 128));
-    assert_eq!(final_trial.work.prepaid, 40 * u128::from(N) + 128);
+    assert_eq!(w.original_audit, 296 * u128::from(N));
+    assert_eq!(w.decision, 2 * (44 * u128::from(N) + 128));
+    assert_eq!(final_trial.work.prepaid, 44 * u128::from(N) + 128);
     assert!(w.solver > 0 && w.reevaluation > 0);
     let after = ctx.snapshot().unwrap();
     // Exclusive test: all actual helper calls completed; this cheap limit
@@ -279,12 +280,12 @@ fn public_nonlinear_controller_coupled_tolerance_and_initial_root() {
     assert_eq!(ev.jacobian_values().as_slice(), &[3., -1., -1., 3.]);
     let policy = NativeMnaNonlinearPolicyV1 {
         tolerance: NativeMnaCorrectionToleranceV1 {
-            kcl_absolute_a: 0.15,
-            branch_absolute_v: 0.,
+            absolute_a: 0.15,
+            absolute_v: 0.,
         },
         scales: NativeMnaMeritScaleV1 {
-            kcl_a: 1.,
-            branch_v: 1.,
+            scale_a: 1.,
+            scale_v: 1.,
         },
         initial_damping: 1.,
         minimum_damping: 0.5,
@@ -327,7 +328,7 @@ fn public_nonlinear_controller_coupled_tolerance_and_initial_root() {
     };
     assert_eq!(receipt.counts, NativeMnaNonlinearCountsV1::default());
     assert_eq!(receipt.final_x_owner_id, iterate.owner_id());
-    assert_eq!(receipt.work.initial_check, 32);
+    assert_eq!(receipt.work.initial_check, 40);
     assert_eq!(
         ctx.snapshot().unwrap().work_spent - before_initial.work_spent,
         paid_total(receipt.work)

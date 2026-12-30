@@ -3202,12 +3202,25 @@ enum TestPoint {
         direction_owner_id: ResourceOwnerIdV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaCorrectionVerifyRow {
+        row: u64,
+        center_bits: u64,
+        error_bits: u64,
+        unit: NativeMnaResidualUnitV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaCorrectionAuditUnitRow {
+        row: u64,
+        unit: NativeMnaResidualUnitV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaCorrectionMeritRow {
         row: u64,
         old_center_bits: u64,
         old_error_bits: u64,
         new_center_bits: u64,
         new_error_bits: u64,
+        unit: NativeMnaResidualUnitV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaNonlinearBeforeAction {
@@ -3230,6 +3243,7 @@ enum TestPoint {
         row: u64,
         center_bits: u64,
         error_bits: u64,
+        unit: NativeMnaResidualUnitV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaNonlinearDecisionRow {
@@ -3238,6 +3252,7 @@ enum TestPoint {
         old_error_bits: u64,
         new_center_bits: u64,
         new_error_bits: u64,
+        unit: NativeMnaResidualUnitV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaNonlinearInitialBeforeSeal,

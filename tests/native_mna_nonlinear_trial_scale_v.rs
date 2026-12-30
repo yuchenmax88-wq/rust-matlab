@@ -115,8 +115,8 @@ fn independent_d2_100k_nonlinear_continuation_v() {
         damping: 0.5,
         acceptance: NativeMnaCorrectionAcceptanceV1::StrictRepresentedDescent(
             NativeMnaMeritScaleV1 {
-                kcl_a: 1.,
-                branch_v: 1.,
+                scale_a: 1.,
+                scale_v: 1.,
             },
         ),
     };
@@ -138,7 +138,7 @@ fn independent_d2_100k_nonlinear_continuation_v() {
         panic!("descent only; not convergence")
     };
     assert_eq!(merit.checked_rows, N);
-    assert_eq!(merit.work.prepaid, 32 * u128::from(N) + 128);
+    assert_eq!(merit.work.prepaid, 36 * u128::from(N) + 128);
     assert_eq!(merit.bounds.old_lower_bits, [10f64.to_bits(), 0]);
     assert_eq!(merit.bounds.old_upper_bits, [10f64.to_bits(), 0]);
     let ml = f64::from_bits(merit.bounds.new_lower_bits[0]);
