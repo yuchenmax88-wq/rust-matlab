@@ -5362,6 +5362,716 @@ pub fn create_native_mna_driven_trajectory_context_v1(
     Ok((context, NativeMnaDrivenTrajectoryPermitV1 { driven }))
 }
 
+/// Dedicated schedule authority, with exactly the genuine rolling permit.
+pub struct NativeMnaDrivenScheduledPermitV1 {
+    trajectory: NativeMnaDrivenTrajectoryPermitV1,
+}
+impl std::fmt::Debug for NativeMnaDrivenScheduledPermitV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeMnaDrivenScheduledPermitV1")
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaDrivenScheduleDescriptorV1 {
+    pub schema_version: u64,
+    pub owner_ids: [ResourceOwnerIdV1; 2],
+    pub capacity_bytes: [u64; 2],
+    pub count: u64,
+    pub first_time_bits: u64,
+    pub last_time_bits: u64,
+}
+
+/// Immutable structural plan; no model or numerical validity claim.
+pub struct NativeMnaDrivenScheduleV1<'a, 'j> {
+    origin_job: &'j JobBudgetV1,
+    times: &'a PinnedF64V1<'j>,
+    methods: &'a PinnedU64V1<'j>,
+    descriptor: NativeMnaDrivenScheduleDescriptorV1,
+}
+impl NativeMnaDrivenScheduleV1<'_, '_> {
+    pub fn descriptor(&self) -> NativeMnaDrivenScheduleDescriptorV1 {
+        self.descriptor
+    }
+    pub fn times(&self) -> &[f64] {
+        self.times.as_slice()
+    }
+    pub fn methods(&self) -> &[u64] {
+        self.methods.as_slice()
+    }
+}
+impl std::fmt::Debug for NativeMnaDrivenScheduleV1<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeMnaDrivenScheduleV1")
+            .field("descriptor", &self.descriptor)
+            .finish_non_exhaustive()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaDrivenScheduleBindReceiptV1 {
+    pub descriptor: NativeMnaDrivenScheduleDescriptorV1,
+    pub metadata_work: WorkPrepayReceiptV1,
+    pub scan_work: WorkPrepayReceiptV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaDrivenScheduleStageV1 {
+    Entry,
+    Bind,
+    Metadata,
+    Scan,
+    Select,
+    Seal,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaDrivenScheduleOperandV1 {
+    Times,
+    Methods,
+    Schedule,
+    Current,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaDrivenScheduleCodeV1 {
+    ForeignContext,
+    WrongJob,
+    Empty,
+    LengthMismatch,
+    NonFinite,
+    NotIncreasing,
+    InvalidMethodTag,
+    InvalidMethodPhase,
+}
+#[derive(Debug, PartialEq)]
+pub enum NativeMnaDrivenScheduleCauseV1 {
+    Ledger {
+        error: E,
+    },
+    WrongPermitContext,
+    Input {
+        operand: NativeMnaDrivenScheduleOperandV1,
+        code: NativeMnaDrivenScheduleCodeV1,
+    },
+    Invariant,
+}
+#[derive(Debug, PartialEq)]
+pub struct NativeMnaDrivenScheduleErrorV1 {
+    pub stage: NativeMnaDrivenScheduleStageV1,
+    pub cause: NativeMnaDrivenScheduleCauseV1,
+    pub ordinal: Option<u64>,
+    pub target_time_bits: Option<u64>,
+    pub method_tag: Option<u64>,
+    pub metadata_work: Option<WorkPrepayReceiptV1>,
+    pub active_work: Option<WorkPrepayReceiptV1>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaDrivenScheduleSelectionReceiptV1 {
+    pub owner_ids: [ResourceOwnerIdV1; 2],
+    pub ordinal: u64,
+    pub target_time_bits: u64,
+    pub method_tag: u64,
+    pub work: WorkPrepayReceiptV1,
+}
+#[derive(Debug)]
+pub struct NativeMnaDrivenScheduledTrajectoryV1<'p, 'a, 'j> {
+    schedule: &'p NativeMnaDrivenScheduleV1<'a, 'j>,
+    trajectory: NativeMnaDrivenTrajectoryV1<'j>,
+}
+impl<'j> NativeMnaDrivenScheduledTrajectoryV1<'_, '_, 'j> {
+    pub fn current_descriptor(&self) -> NativeMnaDrivenAcceptedStateDescriptorV1 {
+        self.trajectory.current_descriptor()
+    }
+    pub fn older_descriptor(&self) -> Option<NativeMnaDrivenAcceptedStateDescriptorV1> {
+        self.trajectory.older_descriptor()
+    }
+    pub fn current_values(&self) -> &PinnedF64V1<'j> {
+        self.trajectory.current_values()
+    }
+    pub fn older_values(&self) -> Option<&PinnedF64V1<'j>> {
+        self.trajectory.older_values()
+    }
+    pub fn current_as_slice(&self) -> &[f64] {
+        self.trajectory.current_as_slice()
+    }
+    pub fn older_as_slice(&self) -> Option<&[f64]> {
+        self.trajectory.older_as_slice()
+    }
+    pub fn schedule_descriptor(&self) -> NativeMnaDrivenScheduleDescriptorV1 {
+        self.schedule.descriptor()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaDrivenScheduledInitialReceiptV1 {
+    pub selection: NativeMnaDrivenScheduleSelectionReceiptV1,
+    pub acceptance: NativeMnaDrivenAcceptanceReceiptV1,
+}
+#[derive(Debug)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeMnaDrivenScheduledPullV1<'j> {
+    Advanced {
+        selection: NativeMnaDrivenScheduleSelectionReceiptV1,
+        advance: NativeMnaDrivenTrajectoryAdvanceV1<'j>,
+    },
+    Finished {
+        last_step_index: u64,
+    },
+}
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeMnaDrivenScheduledTrajectoryErrorV1 {
+    Schedule {
+        error: NativeMnaDrivenScheduleErrorV1,
+    },
+    Initial {
+        selection: NativeMnaDrivenScheduleSelectionReceiptV1,
+        error: NativeMnaDrivenAcceptanceErrorV1,
+    },
+    Advance {
+        selection: NativeMnaDrivenScheduleSelectionReceiptV1,
+        error: NativeMnaDrivenTrajectoryErrorV1,
+    },
+}
+impl From<NativeMnaDrivenScheduleErrorV1> for NativeMnaDrivenScheduledTrajectoryErrorV1 {
+    fn from(error: NativeMnaDrivenScheduleErrorV1) -> Self {
+        Self::Schedule { error }
+    }
+}
+
+use NativeMnaDrivenScheduleCauseV1 as SC;
+use NativeMnaDrivenScheduleCodeV1 as SCode;
+use NativeMnaDrivenScheduleOperandV1 as SO;
+use NativeMnaDrivenScheduleStageV1 as SS;
+type SR<T> = Result<T, NativeMnaDrivenScheduleErrorV1>;
+
+#[derive(Clone, Copy, Default)]
+struct ScheduleProgress {
+    ordinal: Option<u64>,
+    target_time_bits: Option<u64>,
+    method_tag: Option<u64>,
+    metadata_work: Option<WorkPrepayReceiptV1>,
+}
+impl ScheduleProgress {
+    fn fail(
+        self,
+        stage: SS,
+        cause: SC,
+        active_work: Option<WorkPrepayReceiptV1>,
+    ) -> NativeMnaDrivenScheduleErrorV1 {
+        NativeMnaDrivenScheduleErrorV1 {
+            stage,
+            cause,
+            ordinal: self.ordinal,
+            target_time_bits: self.target_time_bits,
+            method_tag: self.method_tag,
+            metadata_work: self.metadata_work,
+            active_work,
+        }
+    }
+}
+fn schedule_binding_error(operand: SO, error: SourceBindingError) -> SC {
+    match error {
+        SourceBindingError::ForeignContext => SC::Input {
+            operand,
+            code: SCode::ForeignContext,
+        },
+        SourceBindingError::WrongJob => SC::Input {
+            operand,
+            code: SCode::WrongJob,
+        },
+        SourceBindingError::Ledger(error) => SC::Ledger { error },
+    }
+}
+fn schedule_validate_pair(
+    progress: ScheduleProgress,
+    prior: Option<f64>,
+    stage: SS,
+    work: WorkPrepayReceiptV1,
+) -> SR<()> {
+    let bad = |operand, code| progress.fail(stage, SC::Input { operand, code }, Some(work));
+    let target = f64::from_bits(
+        progress
+            .target_time_bits
+            .ok_or_else(|| progress.fail(stage, SC::Invariant, Some(work)))?,
+    );
+    if !target.is_finite() {
+        return Err(bad(SO::Times, SCode::NonFinite));
+    }
+    if prior.is_some_and(|p| target <= p) {
+        return Err(bad(SO::Times, SCode::NotIncreasing));
+    }
+    let tag = progress
+        .method_tag
+        .ok_or_else(|| progress.fail(stage, SC::Invariant, Some(work)))?;
+    let index = progress
+        .ordinal
+        .ok_or_else(|| progress.fail(stage, SC::Invariant, Some(work)))?;
+    if !matches!(tag, 0..=2) {
+        return Err(bad(SO::Methods, SCode::InvalidMethodTag));
+    }
+    if (index == 0 && tag != 0) || (index == 1 && tag != 1) || (index > 1 && tag == 0) {
+        return Err(bad(SO::Methods, SCode::InvalidMethodPhase));
+    }
+    Ok(())
+}
+
+// One actual bounded pair action. Cancellation after authorization
+// permits that actual paired read only, then returns the spent raw prefix.
+fn schedule_read_pair(
+    times: &PinnedF64V1<'_>,
+    methods: &PinnedU64V1<'_>,
+    ordinal: u64,
+    stage: SS,
+    metadata_work: Option<WorkPrepayReceiptV1>,
+    meter: &mut WorkPrepayV1<'_, '_>,
+    cancel: &AtomicBool,
+) -> SR<ScheduleProgress> {
+    let mut p = ScheduleProgress {
+        ordinal: Some(ordinal),
+        metadata_work,
+        ..ScheduleProgress::default()
+    };
+    let index = usize::try_from(ordinal)
+        .map_err(|_| p.fail(stage, SC::Invariant, Some(meter.receipt())))?;
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaScheduleBeforePair {
+        stage,
+        ordinal,
+        work: meter.receipt(),
+    });
+    meter
+        .charge(16)
+        .map_err(|error| p.fail(stage, SC::Ledger { error }, Some(meter.receipt())))?;
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaScheduleAfterAuthorization {
+        stage,
+        ordinal,
+        work: meter.receipt(),
+    });
+    let target = *times
+        .as_slice()
+        .get(index)
+        .ok_or_else(|| p.fail(stage, SC::Invariant, Some(meter.receipt())))?;
+    p.target_time_bits = Some(target.to_bits());
+    let tag = *methods
+        .as_slice()
+        .get(index)
+        .ok_or_else(|| p.fail(stage, SC::Invariant, Some(meter.receipt())))?;
+    p.method_tag = Some(tag);
+    check_cancel(cancel)
+        .map_err(|error| p.fail(stage, SC::Ledger { error }, Some(meter.receipt())))?;
+    Ok(p)
+}
+fn schedule_seal(
+    stage: SS,
+    progress: ScheduleProgress,
+    meter: WorkPrepayV1<'_, '_>,
+) -> SR<WorkPrepayReceiptV1> {
+    let work = meter.receipt();
+    #[cfg(test)]
+    checkpoint(TestPoint::MnaScheduleBeforeSeal { stage });
+    let _ = stage;
+    meter
+        .seal()
+        .map_err(|error| progress.fail(SS::Seal, SC::Ledger { error }, Some(work)))
+}
+
+impl JobBudgetV1 {
+    fn schedule_entry<'s>(
+        &'s self,
+        permit: &NativeMnaDrivenScheduledPermitV1,
+        cancel: &AtomicBool,
+    ) -> SR<MutexGuard<'s, LedgerState>> {
+        let p = ScheduleProgress::default();
+        let entry = |error| p.fail(SS::Entry, SC::Ledger { error }, None);
+        let guard = self.ctx.admission(cancel).map_err(entry)?;
+        guard.job(self.key).map_err(entry)?;
+        if !Arc::ptr_eq(
+            &self.ctx,
+            &permit.trajectory.driven.transient.nonlinear.context,
+        ) {
+            return Err(p.fail(SS::Entry, SC::WrongPermitContext, None));
+        }
+        Ok(guard)
+    }
+    fn schedule_origin(&self, job: &JobBudgetV1, operand: SO) -> SR<()> {
+        let bad =
+            |code| ScheduleProgress::default().fail(SS::Bind, SC::Input { operand, code }, None);
+        if !Arc::ptr_eq(&self.ctx, &job.ctx) {
+            return Err(bad(SCode::ForeignContext));
+        }
+        if self.key != job.key || !std::ptr::eq(self, job) {
+            return Err(bad(SCode::WrongJob));
+        }
+        Ok(())
+    }
+    fn schedule_bind_pins(
+        &self,
+        times: &PinnedF64V1<'_>,
+        methods: &PinnedU64V1<'_>,
+        guard: &mut LedgerState,
+    ) -> SR<(usize, usize)> {
+        let p = ScheduleProgress::default();
+        let t = self
+            .bind_source(guard, times.job, times.key, &times.owner.inner)
+            .map_err(|e| p.fail(SS::Bind, schedule_binding_error(SO::Times, e), None))?;
+        let m = self
+            .bind_source(guard, methods.job, methods.key, &methods.owner.inner)
+            .map_err(|e| p.fail(SS::Bind, schedule_binding_error(SO::Methods, e), None))?;
+        Ok((t.len(), m.len()))
+    }
+    pub fn bind_native_mna_driven_schedule_v1<'a, 'j>(
+        &'j self,
+        permit: &NativeMnaDrivenScheduledPermitV1,
+        times: &'a PinnedF64V1<'j>,
+        methods: &'a PinnedU64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> SR<(
+        NativeMnaDrivenScheduleV1<'a, 'j>,
+        NativeMnaDrivenScheduleBindReceiptV1,
+    )> {
+        let mut guard = self.schedule_entry(permit, cancel)?;
+        let (nt, nm) = self.schedule_bind_pins(times, methods, &mut guard)?;
+        drop(guard);
+        let p = ScheduleProgress::default();
+        let bad = |operand, code| p.fail(SS::Metadata, SC::Input { operand, code }, None);
+        if nt == 0 {
+            return Err(bad(SO::Times, SCode::Empty));
+        }
+        if nt != nm {
+            return Err(bad(SO::Methods, SCode::LengthMismatch));
+        }
+        let count = u64::try_from(nt).map_err(|_| p.fail(SS::Metadata, SC::Invariant, None))?;
+        let mut metadata = WorkPrepayV1::with_ceiling(self, cancel, 64);
+        metadata.charge(64).map_err(|error| {
+            p.fail(SS::Metadata, SC::Ledger { error }, Some(metadata.receipt()))
+        })?;
+        let owner_ids = [times.owner_id(), methods.owner_id()];
+        let capacity_bytes = [times.capacity_bytes(), methods.capacity_bytes()];
+        let work = metadata.receipt();
+        let metadata_work = metadata
+            .seal()
+            .map_err(|error| p.fail(SS::Seal, SC::Ledger { error }, Some(work)))?;
+        let mut scan = WorkPrepayV1::with_ceiling(self, cancel, 16 * u128::from(count));
+        let mut prior = None;
+        let mut first_time_bits = None;
+        let mut last = ScheduleProgress {
+            metadata_work: Some(metadata_work),
+            ..p
+        };
+        for ordinal in 0..count {
+            last = schedule_read_pair(
+                times,
+                methods,
+                ordinal,
+                SS::Scan,
+                Some(metadata_work),
+                &mut scan,
+                cancel,
+            )?;
+            schedule_validate_pair(last, prior, SS::Scan, scan.receipt())?;
+            if ordinal == 0 {
+                first_time_bits = last.target_time_bits;
+            }
+            prior = last.target_time_bits.map(f64::from_bits);
+        }
+        let first_time_bits = first_time_bits
+            .ok_or_else(|| last.fail(SS::Scan, SC::Invariant, Some(scan.receipt())))?;
+        let last_time_bits = last
+            .target_time_bits
+            .ok_or_else(|| last.fail(SS::Scan, SC::Invariant, Some(scan.receipt())))?;
+        let scan_work = schedule_seal(SS::Scan, last, scan)?;
+        let descriptor = NativeMnaDrivenScheduleDescriptorV1 {
+            schema_version: 1,
+            owner_ids,
+            capacity_bytes,
+            count,
+            first_time_bits,
+            last_time_bits,
+        };
+        Ok((
+            NativeMnaDrivenScheduleV1 {
+                origin_job: self,
+                times,
+                methods,
+                descriptor,
+            },
+            NativeMnaDrivenScheduleBindReceiptV1 {
+                descriptor,
+                metadata_work,
+                scan_work,
+            },
+        ))
+    }
+    fn authenticate_schedule(
+        &self,
+        schedule: &NativeMnaDrivenScheduleV1<'_, '_>,
+        guard: &mut LedgerState,
+    ) -> SR<()> {
+        self.schedule_origin(schedule.origin_job, SO::Schedule)?;
+        let (nt, nm) = self.schedule_bind_pins(schedule.times, schedule.methods, guard)?;
+        let d = &schedule.descriptor;
+        if d.schema_version != 1
+            || d.count == 0
+            || nt as u128 != u128::from(d.count)
+            || nt != nm
+            || d.owner_ids != [schedule.times.owner_id(), schedule.methods.owner_id()]
+            || d.capacity_bytes
+                != [
+                    schedule.times.capacity_bytes(),
+                    schedule.methods.capacity_bytes(),
+                ]
+        {
+            return Err(ScheduleProgress::default().fail(SS::Bind, SC::Invariant, None));
+        }
+        Ok(())
+    }
+    fn schedule_select(
+        &self,
+        schedule: &NativeMnaDrivenScheduleV1<'_, '_>,
+        ordinal: u64,
+        cancel: &AtomicBool,
+    ) -> SR<NativeMnaDrivenScheduleSelectionReceiptV1> {
+        let mut meter = WorkPrepayV1::with_ceiling(self, cancel, 16);
+        let p = schedule_read_pair(
+            schedule.times,
+            schedule.methods,
+            ordinal,
+            SS::Select,
+            None,
+            &mut meter,
+            cancel,
+        )?;
+        schedule_validate_pair(p, None, SS::Select, meter.receipt())?;
+        let target_time_bits = p
+            .target_time_bits
+            .ok_or_else(|| p.fail(SS::Select, SC::Invariant, Some(meter.receipt())))?;
+        let method_tag = p
+            .method_tag
+            .ok_or_else(|| p.fail(SS::Select, SC::Invariant, Some(meter.receipt())))?;
+        if (ordinal == 0 && target_time_bits != schedule.descriptor.first_time_bits)
+            || (ordinal == schedule.descriptor.count - 1
+                && target_time_bits != schedule.descriptor.last_time_bits)
+        {
+            return Err(p.fail(SS::Select, SC::Invariant, Some(meter.receipt())));
+        }
+        let work = schedule_seal(SS::Select, p, meter)?;
+        Ok(NativeMnaDrivenScheduleSelectionReceiptV1 {
+            owner_ids: schedule.descriptor.owner_ids,
+            ordinal,
+            target_time_bits,
+            method_tag,
+            work,
+        })
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_native_mna_driven_scheduled_trajectory_v1<'p, 'a, 'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenScheduledPermitV1,
+        schedule: &'p NativeMnaDrivenScheduleV1<'a, 'j>,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaDrivenScheduledTrajectoryV1<'p, 'a, 'j>,
+            NativeMnaDrivenScheduledInitialReceiptV1,
+        ),
+        NativeMnaDrivenScheduledTrajectoryErrorV1,
+    > {
+        let mut guard = self.schedule_entry(permit, cancel)?;
+        self.authenticate_schedule(schedule, &mut guard)?;
+        drop(guard);
+        let selection = self.schedule_select(schedule, 0, cancel)?;
+        let (trajectory, acceptance) = self
+            .start_native_mna_driven_trajectory_v1(
+                &mut permit.trajectory,
+                structure,
+                guess,
+                program,
+                f64::from_bits(selection.target_time_bits),
+                gmres,
+                policy,
+                cancel,
+            )
+            .map_err(|error| NativeMnaDrivenScheduledTrajectoryErrorV1::Initial {
+                selection,
+                error,
+            })?;
+        Ok((
+            NativeMnaDrivenScheduledTrajectoryV1 {
+                schedule,
+                trajectory,
+            },
+            NativeMnaDrivenScheduledInitialReceiptV1 {
+                selection,
+                acceptance,
+            },
+        ))
+    }
+
+    // The actual accepted descriptor is the only mutable position; no time
+    // or ordinal cache exists in the schedule-run wrapper. A Done operation
+    // genuinely authenticates the live current pin without reading numbers.
+    fn scheduled_next(
+        &self,
+        permit: &NativeMnaDrivenScheduledPermitV1,
+        cursor: &NativeMnaDrivenScheduledTrajectoryV1<'_, '_, '_>,
+        cancel: &AtomicBool,
+    ) -> SR<Option<u64>> {
+        let mut guard = self.schedule_entry(permit, cancel)?;
+        self.authenticate_schedule(cursor.schedule, &mut guard)?;
+        let token = &cursor.trajectory.current.state;
+        self.schedule_origin(token.origin_job, SO::Current)?;
+        let d = &token.descriptor;
+        let x = &token.x;
+        let p = ScheduleProgress::default();
+        let invariant = || p.fail(SS::Bind, SC::Invariant, None);
+        if !std::ptr::eq(x.job, token.origin_job)
+            || d.lineage_id == 0
+            || d.lineage_id >= permit.trajectory.driven.transient.next_lineage
+            || d.step_index >= cursor.schedule.descriptor.count
+            || !f64::from_bits(d.time_bits).is_finite()
+            || d.x_owner_id != x.owner_id()
+            || d.capacity_bytes != x.capacity_bytes()
+        {
+            return Err(invariant());
+        }
+        let phase_ok = match cursor.trajectory.older.as_ref() {
+            None => {
+                d.method == NativeMnaEvaluationMethodV1::Initial
+                    && d.step_index == 0
+                    && d.h_bits.is_none()
+                    && d.predecessor_lineage_id.is_none()
+            }
+            Some(older) => {
+                let old = &older.state.descriptor;
+                let method_ok = match d.method {
+                    NativeMnaEvaluationMethodV1::BackwardEuler => d.step_index >= 1,
+                    NativeMnaEvaluationMethodV1::Bdf2 => d.step_index >= 2,
+                    _ => false,
+                };
+                method_ok
+                    && d.h_bits.is_some_and(|bits| {
+                        f64::from_bits(bits).is_finite() && f64::from_bits(bits) > 0.
+                    })
+                    && old.step_index.checked_add(1) == Some(d.step_index)
+                    && d.predecessor_lineage_id == Some(old.lineage_id)
+                    && old.lineage_id < d.lineage_id
+            }
+        };
+        if !phase_ok {
+            return Err(invariant());
+        }
+        let next = d.step_index.checked_add(1).ok_or_else(invariant)?;
+        if next == cursor.schedule.descriptor.count {
+            let values = self
+                .bind_source(&mut guard, x.job, x.key, &x.owner.inner)
+                .map_err(|e| p.fail(SS::Bind, schedule_binding_error(SO::Current, e), None))?;
+            if values.len() as u128 != u128::from(d.source.unknowns)
+                || d.time_bits != cursor.schedule.descriptor.last_time_bits
+            {
+                return Err(invariant());
+            }
+            return Ok(None);
+        }
+        Ok(Some(next))
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn pull_native_mna_driven_scheduled_trajectory_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenScheduledPermitV1,
+        cursor: &mut NativeMnaDrivenScheduledTrajectoryV1<'_, '_, 'j>,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        guess: Option<&PinnedF64V1<'j>>,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<NativeMnaDrivenScheduledPullV1<'j>, NativeMnaDrivenScheduledTrajectoryErrorV1> {
+        let Some(ordinal) = self.scheduled_next(permit, cursor, cancel)? else {
+            return Ok(NativeMnaDrivenScheduledPullV1::Finished {
+                last_step_index: cursor.trajectory.current.state.descriptor.step_index,
+            });
+        };
+        let selection = self.schedule_select(cursor.schedule, ordinal, cancel)?;
+        let method = match selection.method_tag {
+            1 => NativeMnaDrivenTrajectoryMethodV1::BackwardEuler,
+            2 => NativeMnaDrivenTrajectoryMethodV1::Bdf2,
+            _ => {
+                return Err(ScheduleProgress {
+                    ordinal: Some(ordinal),
+                    target_time_bits: Some(selection.target_time_bits),
+                    method_tag: Some(selection.method_tag),
+                    metadata_work: None,
+                }
+                .fail(SS::Select, SC::Invariant, Some(selection.work))
+                .into());
+            }
+        };
+        let advance = self
+            .advance_native_mna_driven_trajectory_v1(
+                &mut permit.trajectory,
+                &mut cursor.trajectory,
+                structure,
+                program,
+                guess,
+                method,
+                f64::from_bits(selection.target_time_bits),
+                gmres,
+                policy,
+                cancel,
+            )
+            .map_err(|error| NativeMnaDrivenScheduledTrajectoryErrorV1::Advance {
+                selection,
+                error,
+            })?;
+        // The actual lower commit is complete; move the genuine retired
+        // owner and receipt directly to the caller without any further work.
+        Ok(NativeMnaDrivenScheduledPullV1::Advanced { selection, advance })
+    }
+}
+pub fn quote_native_mna_driven_scheduled_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> Result<ResourceContextQuoteV1, E> {
+    quote_context_with_shell(
+        request,
+        slots,
+        NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_SHELL_BYTES_V1,
+    )
+}
+pub fn create_native_mna_driven_scheduled_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1), E> {
+    let context = create_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_SHELL_BYTES_V1,
+    )?;
+    let driven = NativeMnaDrivenPermitV1 {
+        transient: NativeMnaTransientPermitV1 {
+            nonlinear: NativeMnaNonlinearPermitV1 {
+                context: Arc::clone(&context.inner),
+            },
+            next_lineage: 1,
+        },
+        pwl: NativeMnaDrivePwlPermitV1 {
+            context: Arc::clone(&context.inner),
+        },
+    };
+    Ok((
+        context,
+        NativeMnaDrivenScheduledPermitV1 {
+            trajectory: NativeMnaDrivenTrajectoryPermitV1 { driven },
+        },
+    ))
+}
+
 pub fn quote_native_mna_driven_context_v1(
     request: ResourceRequestV1,
     slots: LedgerSlotsV1,
@@ -6186,6 +6896,125 @@ pub const NATIVE_MNA_DRIVEN_TRAJECTORY_METADATA_SHELL_BYTES_V1: u64 = {
     let m = max_role(
         SHELL_BYTES as usize,
         max_roles(NATIVE_MNA_DRIVEN_TRAJECTORY_METADATA_ROLES_V1),
+    );
+    assert!(m as u128 <= u64::MAX as u128);
+    m as u64
+};
+
+// Actual schedule-plan authentication/scan roles. Pin numeric owners are
+// already tracked by the ledger; only short pin/owner refs, scalar progress
+// and the genuine operation-local work pool live here.
+const SCHEDULED_PLAN_ARGS: usize = size_of::<NativeMnaDrivenScheduledPermitV1>()
+    + size_of::<&NativeMnaDrivenScheduledPermitV1>()
+    + size_of::<&JobBudgetV1>()
+    + size_of::<&PinnedF64V1>()
+    + size_of::<&PinnedU64V1>()
+    + size_of::<&AtomicBool>();
+const SCHEDULED_PIN_BIND: usize = size_of::<ContextInner>()
+    + size_of::<MutexGuard<'static, LedgerState>>()
+    + size_of::<&JobEntry>()
+    + size_of::<&OwnerEntry>()
+    + size_of::<&PinEntry>()
+    + max_role(size_of::<&OwnerInner<f64>>(), size_of::<&OwnerInner<u64>>())
+    + size_of::<[Key; 2]>()
+    + size_of::<[u128; 2]>()
+    + size_of::<&[f64]>()
+    + size_of::<&[u64]>()
+    + size_of::<SourceBindingError>()
+    + size_of::<(usize, usize)>();
+const SCHEDULED_PLAN_SCAN: usize = SCHEDULED_PLAN_ARGS
+    + max_role(
+        TRANSIENT_METER
+            + size_of::<ScheduleProgress>()
+            + size_of::<[ResourceOwnerIdV1; 2]>()
+            + size_of::<[u64; 2]>()
+            + size_of::<Option<f64>>()
+            + size_of::<Option<u64>>()
+            + size_of::<u64>() * 4
+            + size_of::<usize>()
+            + size_of::<NativeMnaDrivenScheduleErrorV1>(),
+        size_of::<ContextInner>()
+            + size_of::<NativeMnaDrivenScheduleV1>()
+            + size_of::<NativeMnaDrivenScheduleBindReceiptV1>(),
+    );
+
+// Lower trajectory roles already hold the genuine rolling cursor, inner
+// permit/context, normal lower arguments and accepted numerical owner
+// references. The scheduled wrapper adds only its plan/selection metadata.
+const SCHEDULED_PLAN_RETAINED: usize =
+    size_of::<NativeMnaDrivenScheduleV1>() + size_of::<&NativeMnaDrivenScheduleV1>();
+const SCHEDULED_CURSOR_DELTA: usize =
+    size_of::<NativeMnaDrivenScheduledTrajectoryV1>() - size_of::<NativeMnaDrivenTrajectoryV1>();
+const SCHEDULED_PULL_EXTRA: usize = SCHEDULED_PLAN_RETAINED
+    + SCHEDULED_CURSOR_DELTA
+    + size_of::<&mut NativeMnaDrivenScheduledTrajectoryV1>()
+    + size_of::<&mut NativeMnaDrivenScheduledPermitV1>()
+    + size_of::<NativeMnaDrivenScheduleSelectionReceiptV1>();
+const SCHEDULED_START_EXTRA: usize = SCHEDULED_PLAN_RETAINED
+    + size_of::<&mut NativeMnaDrivenScheduledPermitV1>()
+    + size_of::<NativeMnaDrivenScheduleSelectionReceiptV1>();
+
+// Before selecting, no lower invocation is live. Account for the real
+// scheduled caller roles and one sequential auth or work pool, not both
+// contexts. Done uniquely binds the live current pin with no selector.
+const SCHEDULED_CALLER: usize = size_of::<NativeMnaDrivenScheduledTrajectoryV1>()
+    + size_of::<&mut NativeMnaDrivenScheduledTrajectoryV1>()
+    + size_of::<NativeMnaDrivenScheduledPermitV1>()
+    + size_of::<&mut NativeMnaDrivenScheduledPermitV1>()
+    + SCHEDULED_PLAN_RETAINED
+    + size_of::<&JobBudgetV1>()
+    + size_of::<&NativeMnaStructureV1>()
+    + size_of::<&NativeMnaDriveProgramV1>()
+    + size_of::<Option<&PinnedF64V1>>()
+    + size_of::<&AtomicBool>()
+    + size_of::<GmresPolicyV1>()
+    + size_of::<NativeMnaNonlinearPolicyV1>();
+const SCHEDULED_CURRENT_AUTH: usize = size_of::<&NativeMnaAcceptedStateV1>()
+    + size_of::<&NativeMnaAcceptedStateDescriptorV1>() * 2
+    + size_of::<&PinnedF64V1>()
+    + size_of::<Option<&NativeMnaDrivenAcceptedStateV1>>()
+    + size_of::<u64>()
+    + size_of::<Option<u64>>();
+const SCHEDULED_SELECTOR: usize = SCHEDULED_CALLER
+    + max_role(
+        SCHEDULED_PIN_BIND + SCHEDULED_CURRENT_AUTH + size_of::<NativeMnaDrivenScheduleErrorV1>(),
+        TRANSIENT_METER
+            + size_of::<ScheduleProgress>()
+            + size_of::<u64>() * 3
+            + size_of::<usize>()
+            + max_role(
+                size_of::<NativeMnaDrivenScheduleErrorV1>(),
+                size_of::<NativeMnaDrivenScheduleSelectionReceiptV1>(),
+            ),
+    );
+const SCHEDULED_DONE_AUTH: usize = SCHEDULED_CALLER
+    + SCHEDULED_PIN_BIND
+    + SCHEDULED_CURRENT_AUTH
+    + size_of::<NativeMnaDrivenScheduleErrorV1>();
+const SCHEDULED_RESULT: usize = SCHEDULED_CALLER
+    + size_of::<ContextInner>()
+    + max_roles([
+        size_of::<NativeMnaDrivenScheduledPullV1>(),
+        size_of::<NativeMnaDrivenScheduledInitialReceiptV1>(),
+        size_of::<NativeMnaDrivenScheduledTrajectoryErrorV1>(),
+    ]);
+pub const NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_ROLES_V1: [usize; 9] = [
+    SCHEDULED_PLAN_ARGS + SCHEDULED_PIN_BIND + size_of::<NativeMnaDrivenScheduleErrorV1>(),
+    SCHEDULED_PLAN_SCAN,
+    SCHEDULED_SELECTOR,
+    SCHEDULED_DONE_AUTH,
+    NATIVE_MNA_DRIVEN_TRAJECTORY_METADATA_ROLES_V1[0] + SCHEDULED_START_EXTRA,
+    NATIVE_MNA_DRIVEN_TRAJECTORY_METADATA_ROLES_V1[2] + SCHEDULED_PULL_EXTRA,
+    NATIVE_MNA_DRIVEN_TRAJECTORY_METADATA_ROLES_V1[3] + SCHEDULED_PULL_EXTRA,
+    SCHEDULED_RESULT,
+    size_of::<ResourceContextV1>()
+        + size_of::<NativeMnaDrivenScheduledPermitV1>()
+        + size_of::<ResourceContextQuoteV1>(),
+];
+pub const NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_SHELL_BYTES_V1: u64 = {
+    let m = max_role(
+        SHELL_BYTES as usize,
+        max_roles(NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_ROLES_V1),
     );
     assert!(m as u128 <= u64::MAX as u128);
     m as u64

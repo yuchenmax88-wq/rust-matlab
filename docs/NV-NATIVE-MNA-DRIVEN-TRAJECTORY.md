@@ -76,7 +76,7 @@ previous expanded test names remain; exactly two new public trajectory
 tests. Strict format, three strict Clippy configurations, 49/49 independent
 example acceptance, optimized CLI, offline WASM/Node (17 FFT vectors,
 8,074 bitwise components, zero network), CLI calc/project/run/verify all
-passed. CLI/HTML/WASM bytes equal the prior build. Remote CI pending.
+passed. CLI/HTML/WASM bytes equal the prior build. [Standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52817643682) passed; opt-in pending.
 
 Public reproduction:
 ```sh
@@ -98,5 +98,5 @@ N2d1a 提供真实滚动仿真入口：以统一原生初始状态开始，调�
 调用者自己保留的旧输出仍真实计入资源。无固定步数上限，不代表无限内存。
 非测试构建专用元数据额度19745、测试构建19801；旧专用和通用额度不变。
 实际独立数值4组，调试及优化13行原始证据逐字节一致；调试和优化资源5组及角色证据一致，真实连通10万节点、399999条记录、20万未知量及四步滚动公开测试通过。
-Linux默认1194、扩展1232项通过，0失败、36明确忽略（新增10万节点单独实跑）；原1266个扩展名称全部保留，仅新增2项。严格格式、三配置Clippy、49/49独立验收、优化CLI、离线WASM/Node（FFT17组、8074位级分量、零网络）及CLI冒烟通过，产物与前版逐字节一致，远端CI待验。
+Linux默认1194、扩展1232项通过，0失败、36明确忽略（新增10万节点单独实跑）；原1266个扩展名称全部保留，仅新增2项。严格格式、三配置Clippy、49/49独立验收、优化CLI、离线WASM/Node（FFT17组、8074位级分量、零网络）及CLI冒烟通过，产物与前版逐字节一致，[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52817643682)通过，扩展待验。
 本轮只提供显式逐步推进，不宣称自动误差控制、自适应、连续功积分或事件定位。

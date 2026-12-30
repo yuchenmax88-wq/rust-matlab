@@ -92,7 +92,7 @@ public BDF2 tests. Formatting, three strict Clippy configurations,
 49/49 independent example acceptance, optimized CLI, offline WASM/Node
 (17 FFT vectors, 8,074 bitwise components, zero network), and CLI
 calc/project/run/verify passed. Optimized CLI, HTML and WASM artifacts
-are byte-identical to the previous build. N2c3 [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52812197314) passed; opt-in pending.
+are byte-identical to the previous build. N2c3 [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52812197314) passed; [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52812196849) passed.
 
 Public reproduction:
 ```sh
@@ -121,5 +121,5 @@ G能量证明，不等步长只提供有符号离散能量缺陷；拒绝不代�
 BDF2。v=0→1→2，iC=1，固定G对应源功600000J、电阻耗能400000J、
 储能变化150000J、有符号离散缺陷50000J、G变化200000J、耗散0。
 调试/优化253行原始数值逐字节一致；真实历史和采样指针观察、旧原始数值和资源记录完全一致。
-Linux默认1193、扩展1231项通过，0失败、35明确忽略（新增10万节点单独实跑）；原1264个扩展测试名称全部保留，仅新增2项公开测试。严格格式、三配置Clippy、49/49独立验收、优化CLI与离线WASM/Node（FFT17组、8074位级分量、零网络）通过；CLI/HTML/WASM与前版逐字节一致，N2c3 [标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52812197314)通过，扩展待验。
+Linux默认1193、扩展1231项通过，0失败、35明确忽略（新增10万节点单独实跑）；原1264个扩展测试名称全部保留，仅新增2项公开测试。严格格式、三配置Clippy、49/49独立验收、优化CLI与离线WASM/Node（FFT17组、8074位级分量、零网络）通过；CLI/HTML/WASM与前版逐字节一致，N2c3 [标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52812197314)通过，[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52812196849)通过。
 本轮仅固定/变步长真实接受状态，不称已自动控制误差、自适应或事件。
