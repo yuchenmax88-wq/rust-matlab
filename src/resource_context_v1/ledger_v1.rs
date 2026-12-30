@@ -2815,6 +2815,16 @@ enum TestPoint {
         previous_owner_id: ResourceOwnerIdV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaBdf2AcceptanceAfterBind {
+        guess_owner_id: ResourceOwnerIdV1,
+        structure_owner_ids: [ResourceOwnerIdV1; 2],
+        branch_kind_owner_id: Option<ResourceOwnerIdV1>,
+        previous_lineage_id: u64,
+        previous_owner_id: ResourceOwnerIdV1,
+        older_lineage_id: u64,
+        older_owner_id: ResourceOwnerIdV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaInitialAcceptanceBeforeAction {
         stage: NativeMnaInitialAcceptanceStageV1,
         cost: u64,
@@ -5058,7 +5068,7 @@ pub use group_native::{
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
     NATIVE_MNA_TRANSIENT_METADATA_ROLES_V1, NATIVE_MNA_TRANSIENT_METADATA_SHELL_BYTES_V1,
-    NativeMnaAcceptedStateDescriptorV1, NativeMnaAcceptedStateV1,
+    NativeMnaAcceptedStateDescriptorV1, NativeMnaAcceptedStateV1, NativeMnaBdf2AcceptanceReceiptV1,
     NativeMnaInitialAcceptanceCauseV1, NativeMnaInitialAcceptanceCodeV1,
     NativeMnaInitialAcceptanceCompletedV1, NativeMnaInitialAcceptanceDispositionV1,
     NativeMnaInitialAcceptanceErrorV1, NativeMnaInitialAcceptanceOperandV1,
