@@ -1,0 +1,1227 @@
+//! Canonical, bounded selected-series consumption of the native schema-2 stream.
+//! A pure decoded stream is recorded data, not an authenticated solver receipt.
+//! The live adapter obtains authority only from the actual V2 host return.
+use crate::native_physics::*;
+use std::{
+    fmt::{self, Write as _},
+    io::{self, Write},
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+pub const NATIVE_PHYSICS_SERIES_FRAME_BYTES_V1: usize = 4096;
+pub const NATIVE_PHYSICS_SERIES_PROJECTION_BYTES_V1: usize = 1024;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativePhysicsSeriesUnitV1 {
+    Volt,
+    Ampere,
+}
+use NativePhysicsSeriesUnitV1 as Unit;
+impl Unit {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Volt => "V",
+            Self::Ampere => "A",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativePhysicsSeriesHeaderV1 {
+    pub nodes: u64,
+    pub unknowns: u64,
+    pub targets: u64,
+    pub observe_start: u64,
+    pub observe_count: u64,
+    pub index: u64,
+    pub unit: NativePhysicsSeriesUnitV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativePhysicsSeriesPointV1 {
+    pub ordinal: u64,
+    pub time_bits: u64,
+    pub index: u64,
+    pub unit: NativePhysicsSeriesUnitV1,
+    pub value_bits: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativePhysicsSeriesEndV1 {
+    pub accepted_prefix: u64,
+    pub emitted_prefix: u64,
+    pub response_before_end: u64,
+    pub work_spent: u128,
+    pub payload_before_end: u64,
+    pub peak_resident_bytes: u64,
+    pub resident_bytes: u64,
+    pub work_credits: u128,
+    pub payload_bytes: u64,
+    pub metadata_bytes: u64,
+    pub response_bytes: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativePhysicsSeriesEventV1 {
+    Header(NativePhysicsSeriesHeaderV1),
+    Point(NativePhysicsSeriesPointV1),
+    End(NativePhysicsSeriesEndV1),
+}
+use NativePhysicsSeriesEventV1 as Event;
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct NativePhysicsSeriesDecodeProgressV1 {
+    pub frame_bytes: u64,
+    pub frames: u64,
+    pub complete_prefix: u64,
+    pub active_ordinal: Option<u64>,
+    pub observations_in_active: u64,
+    pub ended: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativePhysicsSeriesErrorCodeV1 {
+    InvalidOptions,
+    InputLimit,
+    FrameExtent,
+    FrameSyntax,
+    Protocol,
+    Selection,
+    Value,
+    Incomplete,
+    OutputLimit,
+    OutputIo,
+    Cancelled,
+    ReceiptMismatch,
+}
+use NativePhysicsSeriesErrorCodeV1 as Code;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativePhysicsSeriesErrorV1 {
+    pub code: NativePhysicsSeriesErrorCodeV1,
+    pub offset: u64,
+}
+type Parsed<T> = Result<T, Code>;
+type SeriesResult<T> = Result<T, NativePhysicsSeriesErrorV1>;
+
+// One canonical non-recursive cursor over a bounded actual producer frame.
+struct Parser<'a> {
+    raw: &'a [u8],
+    at: usize,
+}
+impl<'a> Parser<'a> {
+    fn new(raw: &'a [u8]) -> Self {
+        Self { raw, at: 0 }
+    }
+    fn lit(&mut self, needle: &[u8]) -> Parsed<()> {
+        if self
+            .raw
+            .get(self.at..)
+            .is_some_and(|rest| rest.starts_with(needle))
+        {
+            self.at += needle.len();
+            Ok(())
+        } else {
+            Err(Code::FrameSyntax)
+        }
+    }
+    fn peek(&self) -> Option<u8> {
+        self.raw.get(self.at).copied()
+    }
+    fn digit(&self) -> bool {
+        self.peek().is_some_and(|b| b.is_ascii_digit())
+    }
+    fn uint(&mut self) -> Parsed<u128> {
+        let start = self.at;
+        match self.peek() {
+            Some(b'0') => {
+                self.at += 1;
+                if self.digit() {
+                    return Err(Code::FrameSyntax);
+                }
+            }
+            Some(b'1'..=b'9') => {
+                while self.digit() {
+                    self.at += 1;
+                }
+            }
+            _ => return Err(Code::FrameSyntax),
+        }
+        let mut n = 0u128;
+        for &b in &self.raw[start..self.at] {
+            n = n
+                .checked_mul(10)
+                .and_then(|x| x.checked_add(u128::from(b - b'0')))
+                .ok_or(Code::FrameSyntax)?;
+        }
+        Ok(n)
+    }
+    fn u64(&mut self) -> Parsed<u64> {
+        u64::try_from(self.uint()?).map_err(|_| Code::FrameSyntax)
+    }
+    fn u32(&mut self) -> Parsed<u32> {
+        u32::try_from(self.uint()?).map_err(|_| Code::FrameSyntax)
+    }
+    fn option_u64(&mut self) -> Parsed<Option<u64>> {
+        if self.peek() == Some(b'n') {
+            self.lit(b"null")?;
+            Ok(None)
+        } else {
+            Ok(Some(self.u64()?))
+        }
+    }
+    fn string(&mut self) -> Parsed<&'a [u8]> {
+        self.lit(b"\"")?;
+        let start = self.at;
+        loop {
+            match self.peek() {
+                Some(b'"') => {
+                    let s = &self.raw[start..self.at];
+                    self.at += 1;
+                    return Ok(s);
+                }
+                Some(b'\\' | 0..=31) => return Err(Code::FrameSyntax),
+                Some(_) => self.at += 1,
+                None => return Err(Code::FrameSyntax),
+            }
+        }
+    }
+    fn label(&mut self, want: &[u8]) -> Parsed<()> {
+        if self.string()? == want {
+            Ok(())
+        } else {
+            Err(Code::Protocol)
+        }
+    }
+    fn bits(&mut self) -> Parsed<u64> {
+        let raw = self.string()?;
+        if raw.len() != 16 {
+            return Err(Code::FrameSyntax);
+        }
+        let mut bits = 0u64;
+        for &b in raw {
+            let d = match b {
+                b'0'..=b'9' => b - b'0',
+                b'a'..=b'f' => b - b'a' + 10,
+                _ => return Err(Code::FrameSyntax),
+            };
+            bits = (bits << 4) | u64::from(d);
+        }
+        Ok(bits)
+    }
+    fn float(&mut self) -> Parsed<f64> {
+        let start = self.at;
+        if self.peek() == Some(b'-') {
+            self.at += 1;
+        }
+        match self.peek() {
+            Some(b'0') => {
+                self.at += 1;
+                if self.digit() {
+                    return Err(Code::FrameSyntax);
+                }
+            }
+            Some(b'1'..=b'9') => {
+                while self.digit() {
+                    self.at += 1;
+                }
+            }
+            _ => return Err(Code::FrameSyntax),
+        }
+        if self.peek() == Some(b'.') {
+            self.at += 1;
+            let a = self.at;
+            while self.digit() {
+                self.at += 1;
+            }
+            if self.at == a {
+                return Err(Code::FrameSyntax);
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.at += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.at += 1;
+            }
+            let a = self.at;
+            while self.digit() {
+                self.at += 1;
+            }
+            if self.at == a {
+                return Err(Code::FrameSyntax);
+            }
+        }
+        let value = std::str::from_utf8(&self.raw[start..self.at])
+            .map_err(|_| Code::FrameSyntax)?
+            .parse::<f64>()
+            .map_err(|_| Code::Value)?;
+        if !value.is_finite() {
+            return Err(Code::Value);
+        }
+        Ok(value)
+    }
+    fn finite_bits(&mut self, bits: u64) -> Parsed<()> {
+        let value = self.float()?;
+        if value.to_bits() != bits {
+            return Err(Code::Value);
+        }
+        Ok(())
+    }
+    fn owner_pair(&mut self) -> Parsed<()> {
+        self.lit(b"[[")?;
+        self.u32()?;
+        self.lit(b",")?;
+        self.u64()?;
+        self.lit(b"],[")?;
+        self.u32()?;
+        self.lit(b",")?;
+        self.u64()?;
+        self.lit(b"]]")
+    }
+    fn floats(&mut self, keys: &[&[u8]]) -> Parsed<()> {
+        for &k in keys {
+            self.lit(k)?;
+            self.float()?;
+        }
+        Ok(())
+    }
+    fn done(&self) -> Parsed<()> {
+        if self.at == self.raw.len() {
+            Ok(())
+        } else {
+            Err(Code::FrameSyntax)
+        }
+    }
+}
+fn protocol(ok: bool) -> Parsed<()> {
+    if ok { Ok(()) } else { Err(Code::Protocol) }
+}
+fn actual_unit(index: u64, nodes: u64) -> Unit {
+    if index < nodes {
+        Unit::Volt
+    } else {
+        Unit::Ampere
+    }
+}
+fn unit(p: &mut Parser<'_>) -> Parsed<Unit> {
+    match p.string()? {
+        b"V" => Ok(Unit::Volt),
+        b"A" => Ok(Unit::Ampere),
+        _ => Err(Code::Protocol),
+    }
+}
+fn policy(p: &mut Parser<'_>) -> Parsed<()> {
+    p.lit(b",\"policy\":{\"direction_profile\":")?;
+    p.label(b"exact-original-defect-refinement")?;
+    p.lit(b",\"restart\":")?;
+    p.u64()?;
+    p.lit(b",\"max_iterations\":")?;
+    p.u64()?;
+    p.floats(&[
+        b",\"relative_tolerance\":",
+        b",\"absolute_tolerance\":",
+        b",\"orthogonality_tolerance\":",
+        b",\"breakdown_tolerance\":",
+        b",\"pivot_tolerance\":",
+        b",\"absolute_a\":",
+        b",\"absolute_v\":",
+        b",\"scale_a\":",
+        b",\"scale_v\":",
+        b",\"initial_damping\":",
+        b",\"minimum_damping\":",
+    ])?;
+    p.lit(b",\"max_accepted_iterations\":")?;
+    p.u64()?;
+    p.lit(b",\"max_backtracks_per_direction\":")?;
+    p.u64()?;
+    p.lit(b"}")
+}
+fn nonlinear(p: &mut Parser<'_>) -> Parsed<()> {
+    p.lit(b",\"nonlinear\":{\"directions_issued\":")?;
+    p.u64()?;
+    for k in [
+        b",\"directions_completed\":".as_slice(),
+        b",\"trials_issued\":",
+        b",\"trials_completed\":",
+        b",\"accepted_iterations\":",
+        b",\"rejected_trials\":",
+    ] {
+        p.lit(k)?;
+        p.u64()?;
+    }
+    p.lit(b"},\"selection\":{\"prepaid\":")?;
+    p.uint()?;
+    p.lit(b",\"authorized\":")?;
+    p.uint()?;
+    p.lit(b",\"unused\":")?;
+    p.u64()?;
+    p.lit(b",\"actions\":")?;
+    p.uint()?;
+    p.lit(b",\"refills\":")?;
+    p.uint()?;
+    p.lit(b",\"barriers\":")?;
+    p.uint()?;
+    p.lit(b"}")
+}
+fn physical(p: &mut Parser<'_>, method: &[u8]) -> Parsed<()> {
+    p.floats(&[
+        b",\"physical\":{\"max_kcl_a\":",
+        b",\"max_kcl_relative\":",
+        b",\"max_voltage_source_relative\":",
+        b",\"max_storage_relative\":",
+        b",\"source_delivered_w\":",
+        b",\"resistor_absorbed_w\":",
+        b",\"capacitor_absorbed_w\":",
+        b",\"inductor_absorbed_w\":",
+        b",\"power_balance_w\":",
+        b",\"capacitor_stored_j\":",
+        b",\"inductor_stored_j\":",
+    ])?;
+    p.lit(b",\"energy\":")?;
+    if p.peek() == Some(b'n') {
+        p.lit(b"null")?;
+        protocol(method == b"initial")?;
+    } else {
+        p.lit(b"{\"kind\":")?;
+        let kind = p.string()?;
+        protocol(kind == method)?;
+        p.floats(&[
+            b",\"source_work_j\":",
+            b",\"resistor_work_j\":",
+            b",\"capacitor_change_j\":",
+            b",\"inductor_change_j\":",
+        ])?;
+        match kind {
+            b"be" => p.floats(&[
+                b",\"capacitor_be_damping_j\":",
+                b",\"inductor_be_damping_j\":",
+            ])?,
+            b"bdf2-fixed" => p.floats(&[
+                b",\"capacitor_discrete_defect_j\":",
+                b",\"inductor_discrete_defect_j\":",
+                b",\"capacitor_g_change_j\":",
+                b",\"inductor_g_change_j\":",
+                b",\"capacitor_g_dissipation_j\":",
+                b",\"inductor_g_dissipation_j\":",
+            ])?,
+            b"bdf2-variable" => p.floats(&[
+                b",\"capacitor_discrete_defect_j\":",
+                b",\"inductor_discrete_defect_j\":",
+            ])?,
+            _ => return Err(Code::Protocol),
+        }
+        p.floats(&[
+            b",\"energy_balance_j\":",
+            b",\"reciprocal_mismatch_bound\":",
+            b",\"max_storage_energy_defect_j\":",
+        ])?;
+        if kind == b"bdf2-fixed" {
+            p.floats(&[b",\"max_g_identity_defect_j\":"])?;
+        }
+        p.floats(&[b",\"energy_allowance_j\":"])?;
+        p.lit(b"}")?;
+    }
+    p.lit(b"}")
+}
+#[derive(Clone, Copy)]
+struct Active {
+    time_bits: u64,
+    selected: Option<u64>,
+}
+#[derive(Clone, Copy)]
+pub struct NativePhysicsSeriesDecoderV1 {
+    index: u64,
+    header: Option<NativePhysicsSeriesHeaderV1>,
+    progress: NativePhysicsSeriesDecodeProgressV1,
+    active: Option<Active>,
+    last_time: Option<u64>,
+}
+impl NativePhysicsSeriesDecoderV1 {
+    pub fn new(index: u64) -> Self {
+        Self {
+            index,
+            header: None,
+            progress: NativePhysicsSeriesDecodeProgressV1::default(),
+            active: None,
+            last_time: None,
+        }
+    }
+    pub fn progress(&self) -> NativePhysicsSeriesDecodeProgressV1 {
+        self.progress
+    }
+    fn error(&self, code: Code) -> NativePhysicsSeriesErrorV1 {
+        NativePhysicsSeriesErrorV1 {
+            code,
+            offset: self.progress.frame_bytes,
+        }
+    }
+    pub fn finish(&self) -> SeriesResult<()> {
+        if self.progress.ended && self.active.is_none() {
+            Ok(())
+        } else {
+            Err(self.error(Code::Incomplete))
+        }
+    }
+    pub fn consume_frame(&mut self, line: &[u8]) -> SeriesResult<Option<Event>> {
+        if line.is_empty()
+            || line.len() > NATIVE_PHYSICS_SERIES_FRAME_BYTES_V1
+            || line.last() != Some(&b'\n')
+            || line[..line.len() - 1].contains(&b'\n')
+        {
+            return Err(self.error(Code::FrameExtent));
+        }
+        if self.progress.ended {
+            return Err(self.error(Code::Protocol));
+        }
+        let body = &line[..line.len() - 1];
+        std::str::from_utf8(body).map_err(|_| self.error(Code::FrameSyntax))?;
+        let mut candidate = *self;
+        let event = candidate
+            .decode(body, line.len() as u64)
+            .map_err(|c| self.error(c))?;
+        candidate.progress.frame_bytes = candidate
+            .progress
+            .frame_bytes
+            .checked_add(line.len() as u64)
+            .ok_or_else(|| self.error(Code::Protocol))?;
+        candidate.progress.frames = candidate
+            .progress
+            .frames
+            .checked_add(1)
+            .ok_or_else(|| self.error(Code::Protocol))?;
+        *self = candidate;
+        Ok(event)
+    }
+    fn decode(&mut self, body: &[u8], length: u64) -> Parsed<Option<Event>> {
+        let mut p = Parser::new(body);
+        p.lit(b"{\"schema\":")?;
+        protocol(p.u64()? == 2)?;
+        p.lit(b",\"kind\":")?;
+        let kind = p.string()?;
+        let event = match kind {
+            b"header" => Some(Event::Header(self.decode_header(&mut p)?)),
+            b"state_begin" => {
+                self.decode_begin(&mut p)?;
+                None
+            }
+            b"observations" => {
+                self.decode_observations(&mut p)?;
+                None
+            }
+            b"state_end" => Some(Event::Point(self.decode_state_end(&mut p)?)),
+            b"end" => Some(Event::End(self.decode_end(&mut p, length)?)),
+            _ => return Err(Code::Protocol),
+        };
+        p.lit(b"}")?;
+        p.done()?;
+        Ok(event)
+    }
+    fn decode_header(&mut self, p: &mut Parser<'_>) -> Parsed<NativePhysicsSeriesHeaderV1> {
+        protocol(self.header.is_none())?;
+        p.lit(b",\"scope\":")?;
+        p.label(b"native-scheduled-discrete-observations-v2")?;
+        p.lit(b",\"format\":")?;
+        protocol(matches!(p.string()?, b"NVMNA001" | b"NVMNATEXT1"))?;
+        p.lit(b",\"nodes\":")?;
+        let nodes = p.u64()?;
+        p.lit(b",\"devices\":")?;
+        let devices = p.u64()?;
+        p.lit(b",\"unknowns\":")?;
+        let unknowns = p.u64()?;
+        p.lit(b",\"targets\":")?;
+        let targets = p.u64()?;
+        p.lit(b",\"observe_start\":")?;
+        let observe_start = p.u64()?;
+        p.lit(b",\"observe_count\":")?;
+        let observe_count = p.u64()?;
+        let end = observe_start
+            .checked_add(observe_count)
+            .ok_or(Code::Protocol)?;
+        protocol(
+            nodes > 0
+                && devices > 0
+                && unknowns >= nodes
+                && targets > 0
+                && observe_count > 0
+                && end <= unknowns,
+        )?;
+        p.lit(b",\"selection\":")?;
+        match p.string()? {
+            b"all" => protocol(observe_start == 0 && observe_count == unknowns)?,
+            b"range" => {}
+            _ => return Err(Code::Protocol),
+        }
+        for key in [
+            b",\"source_owner_ids\":".as_slice(),
+            b",\"structure_owner_ids\":",
+            b",\"plan_owner_ids\":",
+        ] {
+            p.lit(key)?;
+            p.owner_pair()?;
+        }
+        policy(p)?;
+        if self.index < observe_start || self.index >= end {
+            return Err(Code::Selection);
+        }
+        let h = NativePhysicsSeriesHeaderV1 {
+            nodes,
+            unknowns,
+            targets,
+            observe_start,
+            observe_count,
+            index: self.index,
+            unit: actual_unit(self.index, nodes),
+        };
+        self.header = Some(h);
+        Ok(h)
+    }
+    fn decode_begin(&mut self, p: &mut Parser<'_>) -> Parsed<()> {
+        let h = self.header.ok_or(Code::Protocol)?;
+        protocol(self.active.is_none())?;
+        p.lit(b",\"ordinal\":")?;
+        let ordinal = p.u64()?;
+        protocol(ordinal == self.progress.complete_prefix && ordinal < h.targets)?;
+        p.lit(b",\"time_bits\":")?;
+        let time_bits = p.bits()?;
+        p.lit(b",\"time\":")?;
+        p.finite_bits(time_bits)?;
+        if let Some(last) = self.last_time {
+            protocol(f64::from_bits(time_bits) > f64::from_bits(last))?;
+        }
+        p.lit(b",\"method_tag\":")?;
+        let tag = p.u64()?;
+        p.lit(b",\"method\":")?;
+        let method = p.string()?;
+        protocol(match (ordinal, tag, method) {
+            (0, 0, b"initial") => true,
+            (1, 1, b"be") => true,
+            (n, 1, b"be") if n >= 2 => true,
+            (n, 2, b"bdf2-fixed" | b"bdf2-variable") if n >= 2 => true,
+            _ => false,
+        })?;
+        p.lit(b",\"lineage\":")?;
+        protocol(p.u64()? == ordinal + 1)?;
+        p.lit(b",\"predecessor\":")?;
+        protocol(p.option_u64()? == if ordinal == 0 { None } else { Some(ordinal) })?;
+        p.lit(b",\"older\":")?;
+        protocol(p.option_u64()? == if tag == 2 { Some(ordinal - 1) } else { None })?;
+        p.lit(b",\"observe_start\":")?;
+        protocol(p.u64()? == h.observe_start)?;
+        p.lit(b",\"observe_count\":")?;
+        protocol(p.u64()? == h.observe_count)?;
+        p.lit(b",\"sample\":")?;
+        protocol(matches!(p.string()?, b"exact" | b"interpolated"))?;
+        p.lit(b",\"disposition\":")?;
+        protocol(matches!(
+            p.string()?,
+            b"repinned-adequate" | b"moved-corrected"
+        ))?;
+        nonlinear(p)?;
+        physical(p, method)?;
+        self.active = Some(Active {
+            time_bits,
+            selected: None,
+        });
+        self.progress.active_ordinal = Some(ordinal);
+        self.progress.observations_in_active = 0;
+        Ok(())
+    }
+    fn decode_observations(&mut self, p: &mut Parser<'_>) -> Parsed<()> {
+        let h = self.header.ok_or(Code::Protocol)?;
+        let active = self.active.as_mut().ok_or(Code::Protocol)?;
+        p.lit(b",\"ordinal\":")?;
+        protocol(Some(p.u64()?) == self.progress.active_ordinal)?;
+        p.lit(b",\"first_index\":")?;
+        let first = p.u64()?;
+        protocol(first == h.observe_start + self.progress.observations_in_active)?;
+        p.lit(b",\"count\":")?;
+        let count = p.u64()?;
+        protocol(
+            count > 0 && count == (h.observe_count - self.progress.observations_in_active).min(32),
+        )?;
+        p.lit(b",\"values\":[")?;
+        for i in 0..count {
+            if p.peek() == Some(b']') {
+                return Err(Code::Protocol);
+            }
+            if i > 0 {
+                p.lit(b",")?;
+            }
+            p.lit(b"{\"index\":")?;
+            let index = p.u64()?;
+            protocol(index == first + i)?;
+            p.lit(b",\"unit\":")?;
+            protocol(unit(p)? == actual_unit(index, h.nodes))?;
+            p.lit(b",\"bits\":")?;
+            let bits = p.bits()?;
+            p.lit(b",\"value\":")?;
+            p.finite_bits(bits)?;
+            p.lit(b"}")?;
+            if index == self.index {
+                protocol(active.selected.is_none())?;
+                active.selected = Some(bits);
+            }
+        }
+        if p.peek() == Some(b',') {
+            return Err(if p.raw.get(p.at + 1) == Some(&b']') {
+                Code::FrameSyntax
+            } else {
+                Code::Protocol
+            });
+        }
+        p.lit(b"]")?;
+        self.progress.observations_in_active += count;
+        Ok(())
+    }
+    fn decode_state_end(&mut self, p: &mut Parser<'_>) -> Parsed<NativePhysicsSeriesPointV1> {
+        let h = self.header.ok_or(Code::Protocol)?;
+        let active = self.active.ok_or(Code::Protocol)?;
+        p.lit(b",\"ordinal\":")?;
+        let ordinal = p.u64()?;
+        protocol(Some(ordinal) == self.progress.active_ordinal)?;
+        p.lit(b",\"observe_count\":")?;
+        protocol(
+            p.u64()? == h.observe_count && self.progress.observations_in_active == h.observe_count,
+        )?;
+        let point = NativePhysicsSeriesPointV1 {
+            ordinal,
+            time_bits: active.time_bits,
+            index: self.index,
+            unit: h.unit,
+            value_bits: active.selected.ok_or(Code::Protocol)?,
+        };
+        self.progress.complete_prefix += 1;
+        self.progress.active_ordinal = None;
+        self.progress.observations_in_active = 0;
+        self.active = None;
+        self.last_time = Some(active.time_bits);
+        Ok(point)
+    }
+    fn decode_end(&mut self, p: &mut Parser<'_>, length: u64) -> Parsed<NativePhysicsSeriesEndV1> {
+        let h = self.header.ok_or(Code::Protocol)?;
+        protocol(self.active.is_none() && self.progress.complete_prefix == h.targets)?;
+        p.lit(b",\"scope\":")?;
+        p.label(b"native-scheduled-discrete-observations-v2")?;
+        p.lit(b",\"accepted_prefix\":")?;
+        let accepted_prefix = p.u64()?;
+        p.lit(b",\"emitted_prefix\":")?;
+        let emitted_prefix = p.u64()?;
+        p.lit(b",\"response_before_end\":")?;
+        let response_before_end = p.u64()?;
+        p.lit(b",\"work_spent\":")?;
+        let work_spent = p.uint()?;
+        p.lit(b",\"payload_before_end\":")?;
+        let payload_before_end = p.u64()?;
+        p.lit(b",\"peak_resident_bytes\":")?;
+        let peak_resident_bytes = p.u64()?;
+        p.lit(b",\"limits\":{\"resident_bytes\":")?;
+        let resident_bytes = p.u64()?;
+        p.lit(b",\"work_credits\":")?;
+        let work_credits = p.uint()?;
+        p.lit(b",\"payload_bytes\":")?;
+        let payload_bytes = p.u64()?;
+        p.lit(b",\"metadata_bytes\":")?;
+        let metadata_bytes = p.u64()?;
+        p.lit(b",\"response_bytes\":")?;
+        let response_bytes = p.u64()?;
+        p.lit(b"}")?;
+        p.lit(b",\"verified_external\":")?;
+        protocol(!parse_bool(p)?)?;
+        p.lit(b",\"lte\":")?;
+        protocol(!parse_bool(p)?)?;
+        p.lit(b",\"active_ordinal\":")?;
+        protocol(p.option_u64()?.is_none())?;
+        p.lit(b",\"state_begin_emitted\":")?;
+        protocol(!parse_bool(p)?)?;
+        p.lit(b",\"observations_emitted\":")?;
+        protocol(p.u64()? == 0)?;
+        protocol(
+            accepted_prefix == h.targets
+                && emitted_prefix == h.targets
+                && response_before_end == self.progress.frame_bytes
+                && payload_before_end >= response_before_end
+                && response_before_end
+                    .checked_add(length)
+                    .is_some_and(|n| n <= response_bytes)
+                && payload_before_end
+                    .checked_add(length)
+                    .is_some_and(|n| n <= payload_bytes)
+                && work_spent <= work_credits
+                && peak_resident_bytes <= resident_bytes,
+        )?;
+        self.progress.ended = true;
+        Ok(NativePhysicsSeriesEndV1 {
+            accepted_prefix,
+            emitted_prefix,
+            response_before_end,
+            work_spent,
+            payload_before_end,
+            peak_resident_bytes,
+            resident_bytes,
+            work_credits,
+            payload_bytes,
+            metadata_bytes,
+            response_bytes,
+        })
+    }
+}
+fn parse_bool(p: &mut Parser<'_>) -> Parsed<bool> {
+    match p.peek() {
+        Some(b't') => {
+            p.lit(b"true")?;
+            Ok(true)
+        }
+        Some(b'f') => {
+            p.lit(b"false")?;
+            Ok(false)
+        }
+        _ => Err(Code::FrameSyntax),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativePhysicsSeriesOptionsV1 {
+    pub index: u64,
+    pub input_bytes: u64,
+    pub output_bytes: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativePhysicsSeriesReceiptV1 {
+    pub decoded: NativePhysicsSeriesDecodeProgressV1,
+    pub received_bytes: u64,
+    pub projected_bytes: u64,
+    pub projected_complete_prefix: u64,
+    pub header_emitted: bool,
+    pub end_emitted: bool,
+}
+#[derive(Debug, PartialEq)]
+pub struct NativePhysicsSeriesRunV1 {
+    pub native:
+        Option<Result<NativePhysicsObservationRunReceiptV2, NativePhysicsObservationRunErrorV2>>,
+    pub receipt: NativePhysicsSeriesReceiptV1,
+    pub error: Option<NativePhysicsSeriesErrorV1>,
+}
+struct SeriesProjectionLineV1 {
+    raw: [u8; NATIVE_PHYSICS_SERIES_PROJECTION_BYTES_V1],
+    len: usize,
+}
+impl SeriesProjectionLineV1 {
+    fn new() -> Self {
+        Self {
+            raw: [0; NATIVE_PHYSICS_SERIES_PROJECTION_BYTES_V1],
+            len: 0,
+        }
+    }
+    fn bytes(&self) -> &[u8] {
+        &self.raw[..self.len]
+    }
+}
+impl fmt::Write for SeriesProjectionLineV1 {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let end = self
+            .len
+            .checked_add(text.len())
+            .filter(|n| *n <= self.raw.len())
+            .ok_or(fmt::Error)?;
+        self.raw[self.len..end].copy_from_slice(text.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SeriesProjectionKindV1 {
+    Header,
+    Point,
+    End,
+}
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SeriesTestPointV1 {
+    BeforeRawCopy {
+        len: u64,
+        received_bytes: u64,
+        committed_bytes: u64,
+    },
+    BeforeProjectionAuthorization {
+        kind: SeriesProjectionKindV1,
+        bytes: u64,
+        projected_bytes: u64,
+        complete_prefix: u64,
+    },
+}
+#[cfg(test)]
+type SeriesHook = Box<dyn FnMut(SeriesTestPointV1)>;
+#[cfg(test)]
+thread_local! {static SERIES_HOOK:std::cell::RefCell<Option<SeriesHook>>=std::cell::RefCell::new(None);}
+#[cfg(test)]
+fn with_series_test_hook<T>(
+    hook: impl FnMut(SeriesTestPointV1) + 'static,
+    run: impl FnOnce() -> T,
+) -> T {
+    struct Restore(Option<SeriesHook>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SERIES_HOOK.with(|slot| {
+                slot.replace(self.0.take());
+            });
+        }
+    }
+    let _restore = Restore(SERIES_HOOK.with(|slot| slot.replace(Some(Box::new(hook)))));
+    run()
+}
+#[cfg(test)]
+fn series_checkpoint(point: SeriesTestPointV1) {
+    SERIES_HOOK.with(|slot| {
+        if let Some(hook) = slot.borrow_mut().as_mut() {
+            hook(point);
+        }
+    });
+}
+struct SeriesSinkV1<'a> {
+    series: NativePhysicsSeriesOptionsV1,
+    writer: &'a mut dyn Write,
+    cancel: &'a AtomicBool,
+    decoder: NativePhysicsSeriesDecoderV1,
+    line: [u8; NATIVE_PHYSICS_SERIES_FRAME_BYTES_V1],
+    len: usize,
+    received_bytes: u64,
+    projected_bytes: u64,
+    projected_complete_prefix: u64,
+    header_emitted: bool,
+    end_emitted: bool,
+    recorded_end: Option<NativePhysicsSeriesEndV1>,
+    error: Option<NativePhysicsSeriesErrorV1>,
+}
+pub const NATIVE_PHYSICS_SERIES_DECODER_INLINE_BYTES_V1: usize =
+    size_of::<NativePhysicsSeriesDecoderV1>();
+pub const NATIVE_PHYSICS_SERIES_SINK_INLINE_BYTES_V1: usize = size_of::<SeriesSinkV1<'static>>();
+pub const NATIVE_PHYSICS_SERIES_RUN_INLINE_BYTES_V1: usize = size_of::<NativePhysicsSeriesRunV1>();
+pub const NATIVE_PHYSICS_SERIES_PROJECTION_INLINE_BYTES_V1: usize =
+    size_of::<SeriesProjectionLineV1>();
+enum Projection<'a> {
+    Header(NativePhysicsSeriesHeaderV1),
+    Point(NativePhysicsSeriesPointV1),
+    End(&'a NativePhysicsObservationRunReceiptV2),
+}
+impl<'a> SeriesSinkV1<'a> {
+    fn new(
+        series: NativePhysicsSeriesOptionsV1,
+        writer: &'a mut dyn Write,
+        cancel: &'a AtomicBool,
+    ) -> Self {
+        Self {
+            series,
+            writer,
+            cancel,
+            decoder: NativePhysicsSeriesDecoderV1::new(series.index),
+            line: [0; NATIVE_PHYSICS_SERIES_FRAME_BYTES_V1],
+            len: 0,
+            received_bytes: 0,
+            projected_bytes: 0,
+            projected_complete_prefix: 0,
+            header_emitted: false,
+            end_emitted: false,
+            recorded_end: None,
+            error: None,
+        }
+    }
+    fn receipt(&self) -> NativePhysicsSeriesReceiptV1 {
+        NativePhysicsSeriesReceiptV1 {
+            decoded: self.decoder.progress(),
+            received_bytes: self.received_bytes,
+            projected_bytes: self.projected_bytes,
+            projected_complete_prefix: self.projected_complete_prefix,
+            header_emitted: self.header_emitted,
+            end_emitted: self.end_emitted,
+        }
+    }
+    fn first_error(&self) -> Option<NativePhysicsSeriesErrorV1> {
+        self.error
+    }
+    fn refuse(&mut self, code: Code) -> io::Error {
+        self.error.get_or_insert(NativePhysicsSeriesErrorV1 {
+            code,
+            offset: self.decoder.progress.frame_bytes,
+        });
+        io::Error::from(io::ErrorKind::Other)
+    }
+    fn cancelled(&mut self) -> io::Result<()> {
+        if self.cancel.load(Ordering::Acquire) {
+            Err(self.refuse(Code::Cancelled))
+        } else {
+            Ok(())
+        }
+    }
+    fn project(&mut self, event: Projection<'_>) -> io::Result<()> {
+        let mut line = SeriesProjectionLineV1::new();
+        let formatted = match &event {
+            Projection::Header(h) => writeln!(
+                &mut line,
+                "{{\"schema\":1,\"kind\":\"series_header\",\"scope\":\"native-workbench-selected-series-v1\",\"index\":{},\"unit\":\"{}\",\"targets\":{},\"observe_start\":{},\"observe_count\":{}}}",
+                h.index,
+                h.unit.label(),
+                h.targets,
+                h.observe_start,
+                h.observe_count
+            ),
+            Projection::Point(p) => writeln!(
+                &mut line,
+                "{{\"schema\":1,\"kind\":\"point\",\"ordinal\":{},\"time_bits\":\"{:016x}\",\"time\":{:.17e},\"index\":{},\"unit\":\"{}\",\"value_bits\":\"{:016x}\",\"value\":{:.17e}}}",
+                p.ordinal,
+                p.time_bits,
+                f64::from_bits(p.time_bits),
+                p.index,
+                p.unit.label(),
+                p.value_bits,
+                f64::from_bits(p.value_bits)
+            ),
+            Projection::End(native) => writeln!(
+                &mut line,
+                "{{\"schema\":1,\"kind\":\"series_end\",\"scope\":\"native-workbench-selected-series-v1\",\"complete_prefix\":{},\"accepted_prefix\":{},\"producer_emitted_prefix\":{},\"producer_response_bytes\":{},\"consumer_received_bytes\":{},\"consumer_committed_bytes\":{},\"projected_before_end\":{}}}",
+                self.decoder.progress.complete_prefix,
+                native.progress.accepted_prefix,
+                native.progress.emitted_prefix,
+                native.progress.response_bytes,
+                self.received_bytes,
+                self.decoder.progress.frame_bytes,
+                self.projected_bytes
+            ),
+        };
+        formatted.map_err(|_| self.refuse(Code::OutputLimit))?;
+        let bytes = line.len as u64;
+        #[cfg(test)]
+        series_checkpoint(SeriesTestPointV1::BeforeProjectionAuthorization {
+            kind: match &event {
+                Projection::Header(_) => SeriesProjectionKindV1::Header,
+                Projection::Point(_) => SeriesProjectionKindV1::Point,
+                Projection::End(_) => SeriesProjectionKindV1::End,
+            },
+            bytes,
+            projected_bytes: self.projected_bytes,
+            complete_prefix: self.projected_complete_prefix,
+        });
+        self.cancelled()?;
+        let next = self
+            .projected_bytes
+            .checked_add(bytes)
+            .filter(|n| *n <= self.series.output_bytes)
+            .ok_or_else(|| self.refuse(Code::OutputLimit))?;
+        self.projected_bytes = next;
+        self.writer
+            .write_all(line.bytes())
+            .and_then(|()| self.writer.flush())
+            .map_err(|_| self.refuse(Code::OutputIo))?;
+        // No fallible action follows actual successful downstream flush.
+        match event {
+            Projection::Header(_) => self.header_emitted = true,
+            Projection::Point(_) => self.projected_complete_prefix += 1,
+            Projection::End(_) => self.end_emitted = true,
+        }
+        Ok(())
+    }
+    fn match_native(
+        &self,
+        native: &NativePhysicsObservationRunReceiptV2,
+        options: NativePhysicsObservationOptionsV2,
+    ) -> bool {
+        let Some(end) = self.recorded_end else {
+            return false;
+        };
+        let Some(h) = self.decoder.header else {
+            return false;
+        };
+        let decoded = self.decoder.progress;
+        let p = native.progress;
+        let j = native.job;
+        self.decoder.finish().is_ok()
+            && self.header_emitted
+            && self.len == 0
+            && !self.end_emitted
+            && decoded.complete_prefix == h.targets
+            && p.accepted_prefix == h.targets
+            && p.emitted_prefix == h.targets
+            && self.projected_complete_prefix == h.targets
+            && self.received_bytes == decoded.frame_bytes
+            && p.response_bytes == decoded.frame_bytes
+            && p.active_ordinal.is_none()
+            && !p.state_begin_emitted
+            && p.observations_emitted == 0
+            && end.accepted_prefix == p.accepted_prefix
+            && end.emitted_prefix == p.emitted_prefix
+            && end.work_spent == j.work_spent
+            && end.peak_resident_bytes == j.peak_resident_bytes
+            && decoded
+                .frame_bytes
+                .checked_sub(end.response_before_end)
+                .and_then(|n| end.payload_before_end.checked_add(n))
+                == Some(j.payload_spent)
+            && end.resident_bytes == options.limits.resident_bytes
+            && end.work_credits == options.limits.work_credits
+            && end.payload_bytes == options.limits.payload_bytes
+            && end.metadata_bytes == options.slots.metadata_bytes
+            && end.response_bytes == options.response_bytes
+    }
+}
+impl Write for SeriesSinkV1<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.is_empty() {
+            return Ok(0);
+        }
+        if self.error.is_some() {
+            return Err(io::Error::from(io::ErrorKind::Other));
+        }
+        #[cfg(test)]
+        series_checkpoint(SeriesTestPointV1::BeforeRawCopy {
+            len: bytes.len() as u64,
+            received_bytes: self.received_bytes,
+            committed_bytes: self.decoder.progress.frame_bytes,
+        });
+        self.cancelled()?;
+        let count = u64::try_from(bytes.len()).map_err(|_| self.refuse(Code::InputLimit))?;
+        let next = self
+            .received_bytes
+            .checked_add(count)
+            .filter(|n| *n <= self.series.input_bytes)
+            .ok_or_else(|| self.refuse(Code::InputLimit))?;
+        let end = self
+            .len
+            .checked_add(bytes.len())
+            .filter(|n| *n <= self.line.len())
+            .ok_or_else(|| self.refuse(Code::FrameExtent))?;
+        if (self.len > 0 && self.line[self.len - 1] == b'\n')
+            || bytes[..bytes.len() - 1].contains(&b'\n')
+        {
+            return Err(self.refuse(Code::FrameExtent));
+        }
+        self.line[self.len..end].copy_from_slice(bytes);
+        self.len = end;
+        self.received_bytes = next;
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        if self.error.is_some() {
+            return Err(io::Error::from(io::ErrorKind::Other));
+        }
+        self.cancelled()?;
+        if self.len == 0 || self.line[self.len - 1] != b'\n' {
+            return Err(self.refuse(Code::FrameExtent));
+        }
+        let mut candidate = self.decoder;
+        let event = match candidate.consume_frame(&self.line[..self.len]) {
+            Ok(v) => v,
+            Err(e) => {
+                self.error = Some(e);
+                return Err(io::Error::from(io::ErrorKind::Other));
+            }
+        };
+        match event {
+            Some(Event::Header(h)) => self.project(Projection::Header(h))?,
+            Some(Event::Point(p)) => self.project(Projection::Point(p))?,
+            Some(Event::End(end)) => self.recorded_end = Some(end),
+            None => {}
+        }
+        self.decoder = candidate;
+        self.len = 0;
+        Ok(())
+    }
+}
+fn run_series(
+    path: &Path,
+    native: NativePhysicsObservationOptionsV2,
+    series: NativePhysicsSeriesOptionsV1,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+    text: bool,
+) -> NativePhysicsSeriesRunV1 {
+    let mut sink = SeriesSinkV1::new(series, writer, cancel);
+    if series.input_bytes == 0 || series.output_bytes == 0 {
+        let _ = sink.refuse(Code::InvalidOptions);
+        return NativePhysicsSeriesRunV1 {
+            native: None,
+            receipt: sink.receipt(),
+            error: sink.first_error(),
+        };
+    }
+    // The sole source of numerical authority is the actual native host call.
+    let actual = if text {
+        run_native_physics_text_observation_v2(path, native, &mut sink, cancel)
+    } else {
+        run_native_physics_observation_v2(path, native, &mut sink, cancel)
+    };
+    if let Ok(receipt) = &actual
+        && sink.error.is_none()
+    {
+        if sink.match_native(receipt, native) {
+            let _ = sink.project(Projection::End(receipt));
+        } else {
+            let _ = sink.refuse(Code::ReceiptMismatch);
+        }
+    }
+    NativePhysicsSeriesRunV1 {
+        native: Some(actual),
+        receipt: sink.receipt(),
+        error: sink.first_error(),
+    }
+}
+pub fn run_native_physics_series_v1(
+    path: &Path,
+    native: NativePhysicsObservationOptionsV2,
+    series: NativePhysicsSeriesOptionsV1,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+) -> NativePhysicsSeriesRunV1 {
+    run_series(path, native, series, writer, cancel, false)
+}
+pub fn run_native_physics_text_series_v1(
+    path: &Path,
+    native: NativePhysicsObservationOptionsV2,
+    series: NativePhysicsSeriesOptionsV1,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+) -> NativePhysicsSeriesRunV1 {
+    run_series(path, native, series, writer, cancel, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn cancellation_at_actual_raw_copy_keeps_consumer_unchanged() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let trigger = Arc::clone(&cancel);
+        let mut output = Vec::new();
+        let mut sink = SeriesSinkV1::new(
+            NativePhysicsSeriesOptionsV1 {
+                index: 0,
+                input_bytes: 4096,
+                output_bytes: 1024,
+            },
+            &mut output,
+            &cancel,
+        );
+        let before = sink.receipt();
+        with_series_test_hook(
+            move |point| {
+                assert_eq!(
+                    point,
+                    SeriesTestPointV1::BeforeRawCopy {
+                        len: 1,
+                        received_bytes: 0,
+                        committed_bytes: 0,
+                    }
+                );
+                trigger.store(true, Ordering::Release);
+            },
+            || {
+                assert!(sink.write(b"{").is_err());
+            },
+        );
+        assert_eq!(
+            sink.first_error(),
+            Some(NativePhysicsSeriesErrorV1 {
+                code: Code::Cancelled,
+                offset: 0,
+            })
+        );
+        assert_eq!(sink.receipt(), before);
+        assert_eq!(sink.len, 0);
+        assert_eq!(sink.line[0], 0);
+        assert!(output.is_empty());
+    }
+}

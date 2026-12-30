@@ -116,4 +116,4 @@ Clean Linux default 1,203 and expanded 1,241 tests passed with zero
 failures (37 explicitly ignored in each); strict fmt/default/disabled/
 expanded Clippy, 49/49 numerical acceptance, actual offline WASM/Node
 with 17 FFT vectors and 8,074 bitwise components, and public direct-stack
-smoke all passed. Windows remote qualification is pending for this stage.
+smoke all passed. Remote [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52853003791) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52853003846) both passed.

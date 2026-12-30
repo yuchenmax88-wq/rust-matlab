@@ -90,6 +90,7 @@ src/model.rs
 src/model_exchange_cli.rs
 src/native_physics.rs
 src/native_physics_cli.rs
+src/native_physics_series.rs
 src/numeric.rs
 src/ode.rs
 src/physics.rs

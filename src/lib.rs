@@ -87,5 +87,7 @@ pub mod runtime_experimental;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub mod native_physics;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub mod native_physics_series;
 #[cfg(feature = "runtime-resource-context-experimental")]
 pub mod resource_context_v1;

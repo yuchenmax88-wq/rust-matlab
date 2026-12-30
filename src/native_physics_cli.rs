@@ -1,4 +1,5 @@
 //! Thin explicit command adapter; no legacy physical dispatch.
+use ruat::native_physics_series::*;
 use ruat::{
     native_physics::*,
     resource_context_v1::{ResourceLimitsV1, ledger_v1::*},
@@ -292,8 +293,12 @@ fn observation_diagnostic(e: &NativePhysicsObservationRunErrorV2) -> String {
 enum ParsedOptions {
     Single(NativePhysicsOptionsV1),
     Observation(NativePhysicsObservationOptionsV2),
+    Series(
+        NativePhysicsObservationOptionsV2,
+        NativePhysicsSeriesOptionsV1,
+    ),
 }
-fn parse(args: &[OsString]) -> Option<(ParsedOptions, bool)> {
+fn parse(args: &[OsString], series_mode: bool) -> Option<(ParsedOptions, bool)> {
     if args.is_empty() {
         return None;
     }
@@ -316,18 +321,41 @@ fn parse(args: &[OsString]) -> Option<(ParsedOptions, bool)> {
         v.parse().ok()
     };
     let mut values = [None; 9];
+    let mut series_values = [None; 3];
     let mut selection = None;
     let mut single = None;
     let mut i = start;
     while i < args.len() {
         let flag = args[i].to_str()?;
         i += 1;
+        if matches!(
+            flag,
+            "--series-index" | "--series-input-bytes" | "--series-output-bytes"
+        ) {
+            if !series_mode {
+                return None;
+            }
+            let k = match flag {
+                "--series-index" => 0,
+                "--series-input-bytes" => 1,
+                _ => 2,
+            };
+            if series_values[k].is_some() {
+                return None;
+            }
+            series_values[k] = Some(u64::try_from(numeric(args.get(i)?.to_str()?)?).ok()?);
+            i += 1;
+            continue;
+        }
         if matches!(flag, "--observe" | "--observe-range" | "--observe-all") {
             if single.is_some() || selection.is_some() {
                 return None;
             }
             match flag {
                 "--observe" => {
+                    if series_mode {
+                        return None;
+                    }
                     single = Some(u64::try_from(numeric(args.get(i)?.to_str()?)?).ok()?);
                     i += 1;
                 }
@@ -390,18 +418,43 @@ fn parse(args: &[OsString]) -> Option<(ParsedOptions, bool)> {
             observe,
         })
     } else {
-        ParsedOptions::Observation(NativePhysicsObservationOptionsV2 {
+        let native = NativePhysicsObservationOptionsV2 {
             limits,
             slots,
             input_bytes,
             response_bytes,
             selection: selection?,
-        })
+        };
+        if series_mode {
+            let series = NativePhysicsSeriesOptionsV1 {
+                index: series_values[0]?,
+                input_bytes: series_values[1]?,
+                output_bytes: series_values[2]?,
+            };
+            if series.input_bytes == 0 || series.output_bytes == 0 {
+                return None;
+            }
+            ParsedOptions::Series(native, series)
+        } else {
+            ParsedOptions::Observation(native)
+        }
     };
     Some((options, text))
 }
 pub(crate) fn execute(args: &[OsString]) -> u8 {
-    let Some((options, text)) = parse(args) else {
+    execute_mode(args, false)
+}
+pub(crate) fn execute_series(args: &[OsString]) -> u8 {
+    execute_mode(args, true)
+}
+fn execute_mode(args: &[OsString], series_mode: bool) -> u8 {
+    let Some((options, text)) = parse(args, series_mode) else {
+        if series_mode {
+            eprintln!(
+                "native-physics-series cause=InvalidOptions offset=0 received_bytes=0 committed_bytes=0 complete_prefix=0 projected_bytes=0 producer=none"
+            );
+            return 2;
+        }
         eprintln!(
             "native-physics stage=Options cause=InvalidOptions accepted_prefix=0 emitted_prefix=0 response_bytes=0"
         );
@@ -418,15 +471,25 @@ pub(crate) fn execute(args: &[OsString]) -> u8 {
             .spawn_scoped(scope, || execute_native(Path::new(&args[0]), options, text));
         match worker {
             Err(_) => {
-                eprintln!(
-                    "native-physics stage=HostWorker cause=WorkerSpawn accepted_prefix=0 emitted_prefix=0 response_bytes=0"
-                );
+                if series_mode {
+                    eprintln!(
+                        "native-physics-series stage=HostWorker cause=WorkerSpawn accepted_prefix=0 emitted_prefix=0 response_bytes=0"
+                    );
+                } else {
+                    eprintln!(
+                        "native-physics stage=HostWorker cause=WorkerSpawn accepted_prefix=0 emitted_prefix=0 response_bytes=0"
+                    );
+                }
                 2
             }
             Ok(worker) => match worker.join() {
                 Ok(code) => code,
                 Err(_) => {
-                    eprintln!("native-physics stage=HostWorker cause=WorkerPanic");
+                    if series_mode {
+                        eprintln!("native-physics-series stage=HostWorker cause=WorkerPanic");
+                    } else {
+                        eprintln!("native-physics stage=HostWorker cause=WorkerPanic");
+                    }
                     2
                 }
             },
@@ -464,6 +527,42 @@ fn execute_native(path: &Path, options: ParsedOptions, text: bool) -> u8 {
                     eprintln!("{}", observation_diagnostic(&error));
                     2
                 }
+            }
+        }
+        ParsedOptions::Series(native, series) => {
+            let result = if text {
+                run_native_physics_text_series_v1(path, native, series, &mut writer, &cancel)
+            } else {
+                run_native_physics_series_v1(path, native, series, &mut writer, &cancel)
+            };
+            if let Some(Err(error)) = &result.native {
+                eprintln!("{}", observation_diagnostic(error));
+            }
+            if let Some(error) = result.error {
+                let r = result.receipt;
+                let producer = match result.native.as_ref() {
+                    None => "none",
+                    Some(Ok(_)) => "ok",
+                    Some(Err(_)) => "error",
+                };
+                eprintln!(
+                    "native-physics-series cause={:?} offset={} received_bytes={} committed_bytes={} complete_prefix={} projected_bytes={} producer={}",
+                    error.code,
+                    error.offset,
+                    r.received_bytes,
+                    r.decoded.frame_bytes,
+                    r.projected_complete_prefix,
+                    r.projected_bytes,
+                    producer
+                );
+            }
+            if matches!(result.native, Some(Ok(_)))
+                && result.error.is_none()
+                && result.receipt.end_emitted
+            {
+                0
+            } else {
+                2
             }
         }
     }
