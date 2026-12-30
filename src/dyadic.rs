@@ -33,27 +33,46 @@ pub(crate) fn parts(value: f64) -> (bool, u64, usize) {
         exponent.saturating_sub(1),
     )
 }
-fn add<const N: usize>(words: &mut [u64; N], mut index: usize, mut word: u64) -> usize {
+fn add_checked<const N: usize>(
+    words: &mut [u64; N],
+    mut index: usize,
+    mut word: u64,
+) -> Option<usize> {
     if word == 0 {
-        return 0;
+        return Some(0);
     }
     while word != 0 {
-        let (next, carry) = words[index].overflowing_add(word);
-        words[index] = next;
+        let slot = words.get_mut(index)?;
+        let (next, carry) = slot.overflowing_add(word);
+        *slot = next;
         word = u64::from(carry);
         index += 1;
     }
-    index - 1
+    Some(index - 1)
+}
+fn add<const N: usize>(words: &mut [u64; N], index: usize, word: u64) -> usize {
+    add_checked(words, index, word).expect("proved dyadic capacity")
 }
 
 pub(crate) fn add_product<const N: usize>(target: &mut [u64; N], shift: usize, v: u128) -> usize {
+    checked_add_product(target, shift, v).expect("proved dyadic product capacity")
+}
+/// Same fixed-grid addition with an explicit impossible-capacity refusal.
+pub(crate) fn checked_add_product<const N: usize>(
+    target: &mut [u64; N],
+    shift: usize,
+    v: u128,
+) -> Option<usize> {
     let (word, bit) = (shift / 64, shift % 64);
-    let mut last =
-        add(target, word, (v as u64) << bit).max(add(target, word + 1, (v >> (64 - bit)) as u64));
+    let mut last = add_checked(target, word, (v as u64) << bit)?.max(add_checked(
+        target,
+        word + 1,
+        (v >> (64 - bit)) as u64,
+    )?);
     if bit != 0 {
-        last = last.max(add(target, word + 2, (v >> (128 - bit)) as u64));
+        last = last.max(add_checked(target, word + 2, (v >> (128 - bit)) as u64)?);
     }
-    last
+    Some(last)
 }
 
 impl<const N: usize> Bins<N> {
@@ -177,6 +196,59 @@ impl<const N: usize> Bins<N> {
             return Err(RoundingError::BelowRange);
         }
         Ok(f64::from_bits(sign_bit | raw))
+    }
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+fn scaled_grid_bounds<const N: usize>(words: &[u64; N], grid: i32) -> Option<[u64; 4]> {
+    let Some(i) = words.iter().rposition(|&v| v != 0) else {
+        return Some([0; 4]);
+    };
+    let high = i * 64 + 63 - words[i].leading_zeros() as usize;
+    let shift = high.saturating_sub(52);
+    let word = shift / 64;
+    let bit = shift % 64;
+    let mut m = words[word] >> bit;
+    if bit != 0 && word + 1 < N {
+        m |= words[word + 1] << (64 - bit);
+    }
+    let sticky = words[..word].iter().any(|&v| v != 0) || words[word] & ((1_u64 << bit) - 1) != 0;
+    let low_shift = 52usize.saturating_sub(high);
+    m <<= low_shift;
+    let e = grid
+        .checked_add(i32::try_from(shift).ok()?)?
+        .checked_sub(i32::try_from(low_shift).ok()?)?;
+    if !((1_u64 << 52)..(1_u64 << 53)).contains(&m) {
+        return None;
+    }
+    let mut upper = m + u64::from(sticky);
+    let mut upper_e = e;
+    if upper == 1_u64 << 53 {
+        upper >>= 1;
+        upper_e = upper_e.checked_add(1)?;
+    }
+    Some([m, e as i64 as u64, upper, upper_e as i64 as u64])
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl Bins<67> {
+    /// Exact outward 53-bit normalized endpoints on the product grid.
+    /// Difference and denominator arrays are sequential, never coexist.
+    pub(crate) fn defect_bounds(&self) -> Option<[u64; 4]> {
+        let (_, magnitude) = self.sign_magnitude();
+        scaled_grid_bounds(&magnitude, -2148)
+    }
+    pub(crate) fn denominator_bounds(&self) -> Option<[u64; 4]> {
+        let mut magnitude = [0; 67];
+        let mut carry = false;
+        for (i, target) in magnitude.iter_mut().enumerate() {
+            let (s, a) = self.positive[i].overflowing_add(self.negative[i]);
+            let (v, b) = s.overflowing_add(u64::from(carry));
+            *target = v;
+            carry = a || b;
+        }
+        if carry {
+            return None;
+        }
+        scaled_grid_bounds(&magnitude, -2148)
     }
 }
 impl Bins<67> {

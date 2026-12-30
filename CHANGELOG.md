@@ -8,6 +8,8 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N1c2a：原坐标稀疏精确行残差通用提供者，实际认证 CSC/右端/候选、稳定行计划、dyadic 单行累加与缩放幅值界、真实资源收据及类型化拒绝；不加入第二求解器。[说明](docs/NV-EXACT-CSC-ROW-DEFECT.md)。
+
 - N1c1：显式原坐标精确单例证明策略，真实负残差保留、单一共享 GMRES、必要复查、严格原方程审计与实际证明收据；无隐式回退。[说明](docs/NV-NATIVE-MNA-EXACT-SINGLETON.md)。
 
 - N1b：同一原生 MNA 审计修正及有界迭代接入 Initial/BE/BDF2 真实模式与不可变历史；物理 A/V 行容差、独立系数费用及失败收据，无时间推进。[说明](docs/NV-NATIVE-MNA-MODE-CORRECTION.md)。

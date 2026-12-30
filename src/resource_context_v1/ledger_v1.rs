@@ -2801,6 +2801,81 @@ enum CscScanPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectBeforeAction {
+        stage: NativeCscDefectStageV1,
+        site: NativeCscDefectSiteV1,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectAfterAction {
+        stage: NativeCscDefectStageV1,
+        site: NativeCscDefectSiteV1,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectBeforeData {
+        stage: NativeCscDefectStageV1,
+        site: NativeCscDefectSiteV1,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectAfterInitialBarrier {
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectAfterReservation,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectBeforeCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectAfterCommit,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectAfterRollback,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectBeforeNative {
+        role: NativeCscDefectRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectAfterNative {
+        role: NativeCscDefectRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectAfterMaterialization {
+        role: NativeCscDefectRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectBeforeScratchDrop {
+        role: NativeCscDefectRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectAfterScratchDrop {
+        role: NativeCscDefectRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectAfterScratchRelease {
+        role: NativeCscDefectRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectBeforeOwnerShell {
+        role: NativeCscDefectRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectAfterOwnerShell {
+        role: NativeCscDefectRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    CscDefectAfterVecDrop {
+        role: NativeCscDefectRoleV1,
+        prepared: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     RlcAdaptiveBeforeAction {
         phase: NativeRlcAdaptivePhaseV1,
         stage: NativeRlcAdaptiveStageV1,
@@ -4845,4 +4920,18 @@ pub(crate) use group_native::{
 #[allow(unused_imports)]
 pub(crate) use group_native::{
     GmresPriorObservationPhaseV1, GmresPriorObservationV1, TEST_GMRES_PRIOR_PROBE,
+};
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[allow(unused_imports)]
+pub(crate) use group_native::{
+    CscDefectPlanObservationV1, CscDefectRowObservationPhaseV1, CscDefectRowObservationV1,
+    TEST_CSC_DEFECT_PLAN_PROBE, TEST_CSC_DEFECT_ROW_PROBE,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NATIVE_CSC_DEFECT_METADATA_ROLES_V1, NATIVE_CSC_DEFECT_ROW_STRIDE_V1, NativeCscDefectCauseV1,
+    NativeCscDefectErrorV1, NativeCscDefectInputCodeV1, NativeCscDefectNumericCodeV1,
+    NativeCscDefectOperandV1, NativeCscDefectReceiptV1, NativeCscDefectRoleV1,
+    NativeCscDefectSiteV1, NativeCscDefectStageV1,
 };

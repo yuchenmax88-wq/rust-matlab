@@ -980,6 +980,7 @@ enum Lane {
     MnaStructure(NativeMnaStageV1, NativeMnaStructureRoleV1),
     MnaEvaluation(NativeMnaEvaluationRoleV1),
     MnaCorrection(NativeMnaCorrectionRoleV1),
+    Defect(NativeCscDefectRoleV1),
     Rlc(NativeRlcPhaseV1, NativeRlcStageV1, NativeRlcRoleV1),
 }
 #[derive(Clone, Copy)]
@@ -1015,6 +1016,12 @@ impl RoleOp {
     fn mna(role: usize) -> Self {
         Self {
             lane: Lane::Mna,
+            role,
+        }
+    }
+    fn defect(public_role: NativeCscDefectRoleV1, role: usize) -> Self {
+        Self {
+            lane: Lane::Defect(public_role),
             role,
         }
     }
@@ -1060,6 +1067,11 @@ impl RoleOp {
     #[cfg(test)]
     fn before_native(self, requested_elements: u64, requested_bytes: u64) {
         match self.lane {
+            Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeNative {
+                role,
+                requested_elements,
+                requested_bytes,
+            }),
             Lane::MnaCorrection(role) => checkpoint(TestPoint::MnaCorrectionBeforeNative {
                 role,
                 requested_elements,
@@ -1125,6 +1137,14 @@ impl RoleOp {
         ptr: usize,
     ) {
         match self.lane {
+            Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterNative {
+                role,
+                requested_elements,
+                requested_bytes,
+                actual_capacity_elements,
+                actual_capacity_bytes,
+                ptr,
+            }),
             Lane::MnaCorrection(role) => checkpoint(TestPoint::MnaCorrectionAfterNative {
                 role,
                 requested_elements,
@@ -1213,6 +1233,7 @@ impl RoleOp {
     #[cfg(test)]
     fn materialized(self) {
         match self.lane {
+            Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterMaterialization { role }),
             Lane::MnaCorrection(_) => {}
             Lane::MnaEvaluation(_) => {}
             Lane::MnaStructure(stage, role) => {
@@ -1260,6 +1281,7 @@ impl RoleOp {
             | Lane::MnaStructure(..)
             | Lane::MnaEvaluation(..)
             | Lane::MnaCorrection(..)
+            | Lane::Defect(..)
             | Lane::Rlc(..) => {
                 unreachable!("GMRES/MNA have own paid scratch initialization")
             }
@@ -1293,6 +1315,7 @@ impl RoleOp {
             | Lane::MnaStructure(..)
             | Lane::MnaEvaluation(..)
             | Lane::MnaCorrection(..)
+            | Lane::Defect(..)
             | Lane::Rlc(..) => {
                 unreachable!("GMRES/MNA have own paid scratch initialization")
             }
@@ -1326,6 +1349,7 @@ impl RoleOp {
             | Lane::MnaStructure(..)
             | Lane::MnaEvaluation(..)
             | Lane::MnaCorrection(..)
+            | Lane::Defect(..)
             | Lane::Rlc(..) => {
                 unreachable!("GMRES/MNA have own paid scratch initialization")
             }
@@ -1340,6 +1364,7 @@ impl RoleOp {
     #[cfg(test)]
     fn before_scratch_drop(self) {
         match self.lane {
+            Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeScratchDrop { role }),
             Lane::MnaCorrection(_) => {}
             Lane::MnaEvaluation(_) => {}
             Lane::MnaStructure(stage, role) => {
@@ -1362,6 +1387,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_scratch_drop(self) {
         match self.lane {
+            Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterScratchDrop { role }),
             Lane::MnaCorrection(_) => {}
             Lane::MnaEvaluation(_) => {}
             Lane::MnaStructure(stage, role) => {
@@ -1384,6 +1410,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_scratch_release(self) {
         match self.lane {
+            Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterScratchRelease { role }),
             Lane::MnaCorrection(role) => {
                 checkpoint(TestPoint::MnaCorrectionAfterScratchRelease { role })
             }
@@ -1412,6 +1439,7 @@ impl RoleOp {
     #[cfg(test)]
     fn before_shell(self) {
         match self.lane {
+            Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeOwnerShell { role }),
             Lane::MnaCorrection(role) => {
                 checkpoint(TestPoint::MnaCorrectionBeforeOwnerShell { role })
             }
@@ -1439,6 +1467,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_shell(self) {
         match self.lane {
+            Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterOwnerShell { role }),
             Lane::MnaCorrection(role) => {
                 checkpoint(TestPoint::MnaCorrectionAfterOwnerShell { role })
             }
@@ -1466,6 +1495,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_drop(self, prepared: bool) {
         match self.lane {
+            Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterVecDrop { role, prepared }),
             Lane::MnaCorrection(_) => {}
             Lane::MnaEvaluation(_) => {}
             Lane::MnaStructure(stage, role) => checkpoint(TestPoint::MnaStructureAfterVecDrop {
@@ -1601,6 +1631,7 @@ fn fill_shared<T: NativeElement, const N: usize>(
             | Lane::MnaStructure(..)
             | Lane::MnaEvaluation(..)
             | Lane::MnaCorrection(..)
+            | Lane::Defect(..)
             | Lane::Rlc(..) => {
                 unreachable!("numeric uses shared paid initialization")
             }
@@ -2389,3 +2420,6 @@ mod dc2_resource_r;
 
 mod context_rlc;
 pub use context_rlc::*;
+
+mod context_csc_defect;
+pub use context_csc_defect::*;
