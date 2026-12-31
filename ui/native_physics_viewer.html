@@ -20,7 +20,7 @@ button.secondary{background:white;color:var(--ink);border-color:#a9bec5}button:d
 .actions{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}p{margin:.5rem 0}.hint{font-size:13px;color:var(--muted)}
 #status{padding:10px 14px;border-left:4px solid var(--accent);background:#edf7f7;font-weight:650}
 #status[data-status=invalid],#status[data-status=incomplete],#status[data-status=cancelled]{background:#fff5e6;border-color:#b96a0b}
-#progress,#metadata,#sample-detail{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#progress,#metadata,#repair-summary,#sample-detail{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #plot{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:#fff}
 summary{font-weight:650;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.45 monospace}
 </style>
@@ -30,8 +30,8 @@ summary{font-weight:650;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:an
 <p>Offline local file playback · 离线读取本地结果，不调用求解器。</p>
 <p>Recorded data only; structural validity is not an authenticated solver receipt.</p></header>
 <main>
-<section aria-labelledby="input-title"><h2 id="input-title">1 · Open a native schema-2 result</h2>
-<label for="file-input">Raw V2 NDJSON result<input id="file-input" type="file" accept=".ndjson,.jsonl,.txt,application/x-ndjson"></label>
+<section aria-labelledby="input-title"><h2 id="input-title">1 · Open a native schema-2/3 result</h2>
+<label for="file-input">Raw schema-2/3 NDJSON result<input id="file-input" type="file" accept=".ndjson,.jsonl,.txt,application/x-ndjson"></label>
 <p class="hint">Use the raw <code>native-physics --observe-all</code> or range result, not the selected-series projection. Reloading a selected index re-reads this same file.</p>
 <div class="fields">
 <label for="selected-index">Unknown index · 变量编号<input id="selected-index" type="text" inputmode="numeric" value="0"></label>
@@ -45,6 +45,7 @@ summary{font-weight:650;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:an
 <section aria-labelledby="result-title"><h2 id="result-title">2 · Recorded result</h2>
 <div id="status" data-status="idle" role="status" aria-live="polite">Loading local viewer…</div>
 <p id="progress"></p><p id="metadata"></p>
+<p id="repair-summary" aria-label="Recorded physical refinement summary / 记录的物理修正摘要"></p>
 <canvas id="plot" width="1000" height="420" aria-label="Recorded waveform, time in seconds and selected voltage or current"></canvas>
 <p id="plot-note" class="hint">No recorded points yet.</p></section>
 <section><h2>3 · Inspect a retained sample</h2>
@@ -58,7 +59,7 @@ const byId=id=>document.getElementById(id);
 const fileInput=byId("file-input"), selectedIndex=byId("selected-index"), inputCap=byId("input-cap"),
   pointBudget=byId("point-budget"), viewportCap=byId("viewport-cap"), loadButton=byId("load-button"),
   cancelButton=byId("cancel-button"), statusNode=byId("status"), progressNode=byId("progress"),
-  metadata=byId("metadata"), plot=byId("plot"), note=byId("plot-note"),
+  metadata=byId("metadata"), repairNode=byId("repair-summary"), plot=byId("plot"), note=byId("plot-note"),
   sampleIndex=byId("sample-index"), detail=byId("sample-detail");
 const ctx=plot.getContext("2d");
 const unsigned=x=>BigInt.asUintN(64,x);
@@ -72,6 +73,7 @@ let engine=null, generation={}, visible=false;
 const bitsView=new DataView(new ArrayBuffer(8));
 const numberFromBits=bits=>{bitsView.setBigUint64(0,bits,true);return bitsView.getFloat64(0,true);};
 const decimal=x=>Object.is(x,-0)?"-0":String(x);
+const axisLabel=x=>decimal(x).length>11?x.toExponential(5):decimal(x);
 const hex=x=>x.toString(16).padStart(16,"0");
 const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
 function decimalInput(text,max,min=0n){
@@ -86,8 +88,36 @@ function clearDetail(){clearAttrs(detail,["ordinal","index","unit","timeBits","v
 function clearPlot(){
   visible=false;ctx.clearRect(0,0,plot.width,plot.height);note.textContent="No recorded points yet.";clearDetail();
 }
+const repairKeys=["schema","completedRepairs","lastPresent","ordinal","timeBits","record","branchRow",
+  "signedLowerBits","signedUpperBits","defectUpperBits","localScaleBits","thresholdBits",
+  "firstOwnerSlot","firstOwnerGeneration","finalOwnerSlot","finalOwnerGeneration","eligibilityAuthorized"];
+function clearRepair(){clearAttrs(repairNode,repairKeys);repairNode.textContent="";}
 function clearMetadata(){
   clearAttrs(metadata,["index","unit","targets","observeStart","observeCount"]);metadata.textContent="";
+  clearRepair();
+}
+function repairSummary(){
+  const field=i=>unsigned(engine.nv_view_repair_field(i)), schema=field(0);
+  if(!schema)return;
+  const count=field(1),last=field(2);
+  Object.assign(repairNode.dataset,{schema:schema.toString(),completedRepairs:count.toString(),lastPresent:last.toString()});
+  if(schema===2n){
+    repairNode.textContent="Schema 2 · strict recording / 严格记录 · No refinement declaration · Recorded data only.";
+    return;
+  }
+  let text="Schema 3 · Completed recorded repairs / 已完成的记录修正: "+count+" · Recorded evidence only, not authenticated.";
+  if(last===1n){
+    const v=repairKeys.slice(3).map((_,i)=>field(i+3));
+    for(let i=0;i<v.length;i++){
+      const key=repairKeys[i+3];
+      repairNode.dataset[key]=key.endsWith("Bits")?hex(v[i]):v[i].toString();
+    }
+    text+=" · Latest / 最近: ordinal "+v[0]+" · t = "+decimal(numberFromBits(v[1]))+" s · Record "+v[2]+" · Branch row "+v[3]+
+      " · Signed bounds ["+decimal(numberFromBits(v[4]))+", "+decimal(numberFromBits(v[5]))+"]"+
+      " · Defect "+decimal(numberFromBits(v[6]))+" · Scale "+decimal(numberFromBits(v[7]))+" · Threshold "+decimal(numberFromBits(v[8]))+
+      " · Raw bits ["+v.slice(4,9).map(hex).join(", ")+"] · Owner ["+v[9]+","+v[10]+"] → ["+v[11]+","+v[12]+"] · Eligibility authorized "+v[13];
+  }
+  repairNode.textContent=text;
 }
 function zeroProgress(code=0){
   for(const key of counters)progressNode.dataset[key]="0";
@@ -119,6 +149,7 @@ function header(){
   Object.assign(metadata.dataset,{index:index.toString(),unit,targets:targets.toString(),observeStart:start.toString(),observeCount:count.toString()});
   metadata.textContent="Selected unknown "+index+" ("+unit+") · Declared targets "+targets+
     " · Observed range ["+start+", "+(start+count)+") · Recorded data, not authenticated.";
+  repairSummary();
 }
 const field=(slot,id)=>unsigned(engine.nv_view_point_field(slot,id));
 function sample(){
@@ -153,9 +184,9 @@ async function render(token){
   ctx.font="14px system-ui,sans-serif";ctx.fillStyle="#546a79";ctx.strokeStyle="#dce6e9";ctx.lineWidth=1;
   for(let i=0;i<=4;i++){const y=top+(bottom-top)*i/4;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();}
   ctx.strokeStyle="#546a79";ctx.beginPath();ctx.moveTo(left,top);ctx.lineTo(left,bottom);ctx.lineTo(right,bottom);ctx.stroke();
-  ctx.textAlign="right";ctx.fillText(decimal(vmax),left-8,top+4);ctx.fillText(decimal(vmin),left-8,bottom);
-  ctx.textAlign="left";ctx.fillText(decimal(tmin),left,bottom+22);
-  ctx.textAlign="right";ctx.fillText(decimal(tmax),right,bottom+22);
+  ctx.textAlign="right";ctx.fillText(axisLabel(vmax),left-8,top+4,left-16);ctx.fillText(axisLabel(vmin),left-8,bottom,left-16);
+  ctx.textAlign="left";ctx.fillText(axisLabel(tmin),left,bottom+22,(right-left)/2-8);
+  ctx.textAlign="right";ctx.fillText(axisLabel(tmax),right,bottom+22,(right-left)/2-8);
   ctx.textAlign="center";ctx.fillText("Time (s)",(left+right)/2,403);
   const unit=unsigned(engine.nv_view_header_field(6))===0n?"V":"A";
   ctx.save();ctx.translate(17,(top+bottom)/2);ctx.rotate(-Math.PI/2);ctx.fillText("Selected value ("+unit+")",0,0);ctx.restore();
@@ -187,7 +218,7 @@ async function terminal(token,extra=""){
 async function replay(){
   const token={};generation=token;clearPlot();clearMetadata();zeroProgress();
   if(!engine){showStatus("idle","Viewer not ready.");return;}
-  const file=fileInput.files[0];if(!file){engine.nv_view_reset(0n,0,0n,0n,0n);showStatus("idle","Choose a native schema-2 result.");cancelButton.disabled=true;return;}
+  const file=fileInput.files[0];if(!file){engine.nv_view_reset(0n,0,0n,0n,0n);showStatus("idle","Choose a native schema-2/3 result.");cancelButton.disabled=true;return;}
   let index,budget,input,viewport;
   try{
     index=decimalInput(selectedIndex.value,max64);budget=decimalInput(pointBudget.value,max32,4n);
@@ -233,7 +264,7 @@ zeroProgress();
     const moduleBytes=Uint8Array.from(atob("%%MODULE%%"),c=>c.charCodeAt(0));
     const module=await WebAssembly.instantiate(moduleBytes,{});
     engine=module.instance.exports;
-    loadButton.disabled=false;showStatus("idle","Choose a native schema-2 result · Recorded data only.");
+    loadButton.disabled=false;showStatus("idle","Choose a native schema-2/3 result · Recorded data only.");
     if(fileInput.files.length)await replay();
   }catch(error){showStatus("invalid","Local viewer could not start: "+String(error.message||error));}
 })();

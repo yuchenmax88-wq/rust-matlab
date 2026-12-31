@@ -1,8 +1,10 @@
-//! Bounded playback of recorded native schema-2 results. Structural validity
+//! Bounded playback of recorded native schema-2/3 results. Structural validity
 //! is not solver authentication. The series decoder is the only schema parser.
 use crate::native_physics_series::{
-    NativePhysicsSeriesDecoderV1, NativePhysicsSeriesErrorCodeV1, NativePhysicsSeriesEventV1,
-    NativePhysicsSeriesHeaderV1, NativePhysicsSeriesPointV1,
+    NativePhysicsRecordedRefinementSummaryV1, NativePhysicsRecordedSchemaV2,
+    NativePhysicsSeriesDecodeProgressV1, NativePhysicsSeriesDecoderV1,
+    NativePhysicsSeriesDecoderV2, NativePhysicsSeriesErrorCodeV1, NativePhysicsSeriesErrorV1,
+    NativePhysicsSeriesEventV1, NativePhysicsSeriesHeaderV1, NativePhysicsSeriesPointV1,
 };
 
 pub const NATIVE_PHYSICS_PREVIEW_CHUNK_BYTES_V1: usize = 65536;
@@ -129,9 +131,45 @@ impl Bucket {
     }
 }
 
-pub struct NativePhysicsPreviewV1 {
+// Both public wrappers own exactly one core and one actual point Vec.
+// The strict decoder keeps its original layout; only recorded V2 has
+// the fixed additional inline replay metadata.
+trait PreviewDecoder: Copy {
+    fn new(index: u64) -> Self;
+    fn progress(&self) -> NativePhysicsSeriesDecodeProgressV1;
+    fn finish(&self) -> Result<(), NativePhysicsSeriesErrorV1>;
+    fn consume_prepared(
+        &mut self,
+        line: &[u8],
+    ) -> Result<Option<NativePhysicsSeriesEventV1>, NativePhysicsSeriesErrorV1>;
+}
+macro_rules! preview_decoder {
+    ($decoder:ty) => {
+        impl PreviewDecoder for $decoder {
+            fn new(index: u64) -> Self {
+                <$decoder>::new(index)
+            }
+            fn progress(&self) -> NativePhysicsSeriesDecodeProgressV1 {
+                <$decoder>::progress(self)
+            }
+            fn finish(&self) -> Result<(), NativePhysicsSeriesErrorV1> {
+                <$decoder>::finish(self)
+            }
+            fn consume_prepared(
+                &mut self,
+                line: &[u8],
+            ) -> Result<Option<NativePhysicsSeriesEventV1>, NativePhysicsSeriesErrorV1> {
+                <$decoder>::consume_prepared(self, line)
+            }
+        }
+    };
+}
+preview_decoder!(NativePhysicsSeriesDecoderV1);
+preview_decoder!(NativePhysicsSeriesDecoderV2);
+
+struct PreviewCore<D> {
     options: NativePhysicsPreviewOptionsV1,
-    decoder: NativePhysicsSeriesDecoderV1,
+    decoder: D,
     header: Option<NativePhysicsSeriesHeaderV1>,
     frame: [u8; NATIVE_PHYSICS_PREVIEW_FRAME_BYTES_V1],
     len: usize,
@@ -146,11 +184,11 @@ pub struct NativePhysicsPreviewV1 {
     mode: Mode,
     current: Option<Bucket>,
 }
-impl NativePhysicsPreviewV1 {
+impl<D: PreviewDecoder> PreviewCore<D> {
     pub fn new(options: NativePhysicsPreviewOptionsV1) -> Self {
         let mut preview = Self {
             options,
-            decoder: NativePhysicsSeriesDecoderV1::new(options.index),
+            decoder: D::new(options.index),
             header: None,
             frame: [0; NATIVE_PHYSICS_PREVIEW_FRAME_BYTES_V1],
             len: 0,
@@ -291,7 +329,7 @@ impl NativePhysicsPreviewV1 {
     fn consume_line(&mut self) -> Result<(), Code> {
         let mut candidate = self.decoder;
         let event = candidate
-            .consume_frame(&self.frame[..self.len])
+            .consume_prepared(&self.frame[..self.len])
             .map_err(|error| Code::from(error.code))?;
         match event {
             Some(NativePhysicsSeriesEventV1::Header(header)) => self.admit_header(header)?,
@@ -390,5 +428,61 @@ impl NativePhysicsPreviewV1 {
             self.fail(Status::Cancelled, Code::Cancelled);
         }
         self.status
+    }
+}
+
+// Preserve the strict public wrapper's original storage and semantics.
+#[repr(transparent)]
+pub struct NativePhysicsPreviewV1(PreviewCore<NativePhysicsSeriesDecoderV1>);
+/// Recorded playback accepts a validated schema2 or schema3 header. No
+/// receipt token, numerical engine, or external verification is exposed.
+#[repr(transparent)]
+pub struct NativePhysicsRecordedPreviewV2(PreviewCore<NativePhysicsSeriesDecoderV2>);
+pub const NATIVE_PHYSICS_RECORDED_PREVIEW_INLINE_BYTES_V2: usize =
+    size_of::<NativePhysicsRecordedPreviewV2>();
+macro_rules! preview_api {
+    ($preview:ty) => {
+        impl $preview {
+            pub fn new(options: NativePhysicsPreviewOptionsV1) -> Self {
+                Self(PreviewCore::new(options))
+            }
+            pub fn status(&self) -> NativePhysicsPreviewStatusV1 {
+                self.0.status()
+            }
+            pub fn error(&self) -> Option<NativePhysicsPreviewErrorV1> {
+                self.0.error()
+            }
+            pub fn progress(&self) -> NativePhysicsPreviewProgressV1 {
+                self.0.progress()
+            }
+            pub fn header(&self) -> Option<NativePhysicsSeriesHeaderV1> {
+                self.0.header()
+            }
+            pub fn point(&self, index: u32) -> Option<NativePhysicsSeriesPointV1> {
+                self.0.point(index)
+            }
+            pub fn refuse_oversized_chunk(&mut self, len: u32) -> NativePhysicsPreviewStatusV1 {
+                self.0.refuse_oversized_chunk(len)
+            }
+            pub fn feed(&mut self, chunk: &[u8]) -> NativePhysicsPreviewStatusV1 {
+                self.0.feed(chunk)
+            }
+            pub fn finish(&mut self) -> NativePhysicsPreviewStatusV1 {
+                self.0.finish()
+            }
+            pub fn cancel(&mut self) -> NativePhysicsPreviewStatusV1 {
+                self.0.cancel()
+            }
+        }
+    };
+}
+preview_api!(NativePhysicsPreviewV1);
+preview_api!(NativePhysicsRecordedPreviewV2);
+impl NativePhysicsRecordedPreviewV2 {
+    pub fn schema(&self) -> Option<NativePhysicsRecordedSchemaV2> {
+        self.0.decoder.schema()
+    }
+    pub fn refinement_summary(&self) -> NativePhysicsRecordedRefinementSummaryV1 {
+        self.0.decoder.refinement_summary()
     }
 }

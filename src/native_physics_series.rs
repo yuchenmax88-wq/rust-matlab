@@ -1,4 +1,4 @@
-//! Canonical, bounded selected-series consumption of the native schema-2 stream.
+//! Canonical, bounded recorded schema-2/3 consumption and strict V2 live projection.
 //! A pure decoded stream is recorded data, not an authenticated solver receipt.
 //! The live adapter obtains authority only from the actual V2 host return.
 use crate::native_physics::*;
@@ -96,6 +96,67 @@ pub struct NativePhysicsSeriesErrorV1 {
 }
 type Parsed<T> = Result<T, Code>;
 type SeriesResult<T> = Result<T, NativePhysicsSeriesErrorV1>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum NativePhysicsRecordedSchemaV2 {
+    StrictV2 = 2,
+    RefinedV3 = 3,
+}
+/// Recorded numeric identifiers, not authenticated native owner tokens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativePhysicsRecordedOwnerV1 {
+    pub slot: u32,
+    pub generation: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativePhysicsRecordedRepairV1 {
+    pub ordinal: u64,
+    pub time_bits: u64,
+    pub record: u64,
+    pub branch_row: u64,
+    pub signed_lower_bits: u64,
+    pub signed_upper_bits: u64,
+    pub defect_upper_bits: u64,
+    pub local_scale_bits: u64,
+    pub threshold_bits: u64,
+    pub first_x_owner: NativePhysicsRecordedOwnerV1,
+    pub final_x_owner: NativePhysicsRecordedOwnerV1,
+    pub eligibility_authorized: u64,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NativePhysicsRecordedRefinementSummaryV1 {
+    pub completed_repairs: u64,
+    pub last: Option<NativePhysicsRecordedRepairV1>,
+}
+use NativePhysicsRecordedSchemaV2 as Schema;
+
+#[derive(Clone, Copy, Default)]
+struct RecordedExtension {
+    schema: Option<Schema>,
+    devices: u64,
+    expected: bool,
+    pending: Option<NativePhysicsRecordedRepairV1>,
+    summary: NativePhysicsRecordedRefinementSummaryV1,
+}
+trait DecodeExtension {
+    const RECORDED: bool;
+    fn state(&mut self) -> &mut RecordedExtension;
+}
+struct StrictSchema;
+impl DecodeExtension for StrictSchema {
+    const RECORDED: bool = false;
+    fn state(&mut self) -> &mut RecordedExtension {
+        unreachable!("strict decoder has no recorded extension")
+    }
+}
+impl DecodeExtension for &mut RecordedExtension {
+    const RECORDED: bool = true;
+    fn state(&mut self) -> &mut RecordedExtension {
+        self
+    }
+}
+const _: () = assert!(size_of::<StrictSchema>() == 0);
 
 // One canonical non-recursive cursor over a bounded actual producer frame.
 struct Parser<'a> {
@@ -455,7 +516,7 @@ impl NativePhysicsSeriesDecoderV1 {
             Err(self.error(Code::Incomplete))
         }
     }
-    pub fn consume_frame(&mut self, line: &[u8]) -> SeriesResult<Option<Event>> {
+    fn validated_body<'a>(&self, line: &'a [u8]) -> SeriesResult<&'a [u8]> {
         if line.is_empty()
             || line.len() > NATIVE_PHYSICS_SERIES_FRAME_BYTES_V1
             || line.last() != Some(&b'\n')
@@ -468,51 +529,101 @@ impl NativePhysicsSeriesDecoderV1 {
         }
         let body = &line[..line.len() - 1];
         std::str::from_utf8(body).map_err(|_| self.error(Code::FrameSyntax))?;
-        let mut candidate = *self;
-        let event = candidate
-            .decode(body, line.len() as u64)
-            .map_err(|c| self.error(c))?;
-        candidate.progress.frame_bytes = candidate
-            .progress
-            .frame_bytes
-            .checked_add(line.len() as u64)
-            .ok_or_else(|| self.error(Code::Protocol))?;
-        candidate.progress.frames = candidate
+        Ok(body)
+    }
+    fn decode_validated<E: DecodeExtension>(
+        &mut self,
+        body: &[u8],
+        length: u64,
+        extension: E,
+    ) -> SeriesResult<Option<Event>> {
+        // Used only on an unpublished candidate. Capture the genuine
+        // rejected-frame offset before mutating that candidate.
+        let offset = self.progress.frame_bytes;
+        let failure = |code| NativePhysicsSeriesErrorV1 { code, offset };
+        let event = self.decode(body, length, extension).map_err(failure)?;
+        self.progress.frame_bytes = offset
+            .checked_add(length)
+            .ok_or_else(|| failure(Code::Protocol))?;
+        self.progress.frames = self
             .progress
             .frames
             .checked_add(1)
-            .ok_or_else(|| self.error(Code::Protocol))?;
+            .ok_or_else(|| failure(Code::Protocol))?;
+        Ok(event)
+    }
+    pub fn consume_frame(&mut self, line: &[u8]) -> SeriesResult<Option<Event>> {
+        let body = self.validated_body(line)?;
+        let mut candidate = *self;
+        let event = candidate.decode_validated(body, line.len() as u64, StrictSchema)?;
         *self = candidate;
         Ok(event)
     }
-    fn decode(&mut self, body: &[u8], length: u64) -> Parsed<Option<Event>> {
+    // The preview already holds its own candidate for actual point/header
+    // admission; do not create a second decoder copy inside that candidate.
+    pub(crate) fn consume_prepared(&mut self, line: &[u8]) -> SeriesResult<Option<Event>> {
+        let body = self.validated_body(line)?;
+        self.decode_validated(body, line.len() as u64, StrictSchema)
+    }
+    fn decode<E: DecodeExtension>(
+        &mut self,
+        body: &[u8],
+        length: u64,
+        mut extension: E,
+    ) -> Parsed<Option<Event>> {
         let mut p = Parser::new(body);
         p.lit(b"{\"schema\":")?;
-        protocol(p.u64()? == 2)?;
+        if E::RECORDED {
+            let schema = match p.u64()? {
+                2 => Schema::StrictV2,
+                3 => Schema::RefinedV3,
+                _ => return Err(Code::Protocol),
+            };
+            let state = extension.state();
+            if let Some(prior) = state.schema {
+                protocol(prior == schema)?;
+            } else {
+                state.schema = Some(schema);
+            }
+        } else {
+            protocol(p.u64()? == 2)?;
+        }
         p.lit(b",\"kind\":")?;
         let kind = p.string()?;
         let event = match kind {
-            b"header" => Some(Event::Header(self.decode_header(&mut p)?)),
+            b"header" => Some(Event::Header(self.decode_header(&mut p, extension)?)),
             b"state_begin" => {
-                self.decode_begin(&mut p)?;
+                self.decode_begin(&mut p, extension)?;
+                None
+            }
+            b"physical_refinement" if E::RECORDED => {
+                self.decode_refinement(&mut p, extension.state())?;
                 None
             }
             b"observations" => {
-                self.decode_observations(&mut p)?;
+                self.decode_observations(&mut p, extension)?;
                 None
             }
-            b"state_end" => Some(Event::Point(self.decode_state_end(&mut p)?)),
-            b"end" => Some(Event::End(self.decode_end(&mut p, length)?)),
+            b"state_end" => Some(Event::Point(self.decode_state_end(&mut p, extension)?)),
+            b"end" => Some(Event::End(self.decode_end(&mut p, length, extension)?)),
             _ => return Err(Code::Protocol),
         };
         p.lit(b"}")?;
         p.done()?;
         Ok(event)
     }
-    fn decode_header(&mut self, p: &mut Parser<'_>) -> Parsed<NativePhysicsSeriesHeaderV1> {
+    fn decode_header<E: DecodeExtension>(
+        &mut self,
+        p: &mut Parser<'_>,
+        mut extension: E,
+    ) -> Parsed<NativePhysicsSeriesHeaderV1> {
         protocol(self.header.is_none())?;
         p.lit(b",\"scope\":")?;
-        p.label(b"native-scheduled-discrete-observations-v2")?;
+        if E::RECORDED && extension.state().schema == Some(Schema::RefinedV3) {
+            p.label(b"native-scheduled-discrete-refined-observations-v3")?;
+        } else {
+            p.label(b"native-scheduled-discrete-observations-v2")?;
+        }
         p.lit(b",\"format\":")?;
         protocol(matches!(p.string()?, b"NVMNA001" | b"NVMNATEXT1"))?;
         p.lit(b",\"nodes\":")?;
@@ -544,6 +655,11 @@ impl NativePhysicsSeriesDecoderV1 {
             b"range" => {}
             _ => return Err(Code::Protocol),
         }
+        if E::RECORDED && extension.state().schema == Some(Schema::RefinedV3) {
+            p.lit(b",\"physical_refinement\":")?;
+            p.label(b"one-full-strict-descent")?;
+            extension.state().devices = devices;
+        }
         for key in [
             b",\"source_owner_ids\":".as_slice(),
             b",\"structure_owner_ids\":",
@@ -568,7 +684,11 @@ impl NativePhysicsSeriesDecoderV1 {
         self.header = Some(h);
         Ok(h)
     }
-    fn decode_begin(&mut self, p: &mut Parser<'_>) -> Parsed<()> {
+    fn decode_begin<E: DecodeExtension>(
+        &mut self,
+        p: &mut Parser<'_>,
+        mut extension: E,
+    ) -> Parsed<()> {
         let h = self.header.ok_or(Code::Protocol)?;
         protocol(self.active.is_none())?;
         p.lit(b",\"ordinal\":")?;
@@ -605,10 +725,19 @@ impl NativePhysicsSeriesDecoderV1 {
         p.lit(b",\"sample\":")?;
         protocol(matches!(p.string()?, b"exact" | b"interpolated"))?;
         p.lit(b",\"disposition\":")?;
+        let disposition = p.string()?;
         protocol(matches!(
-            p.string()?,
+            disposition,
             b"repinned-adequate" | b"moved-corrected"
         ))?;
+        if E::RECORDED && extension.state().schema == Some(Schema::RefinedV3) {
+            p.lit(b",\"repair_expected\":")?;
+            let expected = parse_bool(p)?;
+            protocol(!expected || (ordinal > 0 && disposition == b"moved-corrected"))?;
+            let ext = extension.state();
+            protocol(!ext.expected && ext.pending.is_none())?;
+            ext.expected = expected;
+        }
         nonlinear(p)?;
         physical(p, method)?;
         self.active = Some(Active {
@@ -619,9 +748,17 @@ impl NativePhysicsSeriesDecoderV1 {
         self.progress.observations_in_active = 0;
         Ok(())
     }
-    fn decode_observations(&mut self, p: &mut Parser<'_>) -> Parsed<()> {
+    fn decode_observations<E: DecodeExtension>(
+        &mut self,
+        p: &mut Parser<'_>,
+        mut extension: E,
+    ) -> Parsed<()> {
         let h = self.header.ok_or(Code::Protocol)?;
         let active = self.active.as_mut().ok_or(Code::Protocol)?;
+        if E::RECORDED && extension.state().schema == Some(Schema::RefinedV3) {
+            let ext = extension.state();
+            protocol(ext.expected == ext.pending.is_some())?;
+        }
         p.lit(b",\"ordinal\":")?;
         protocol(Some(p.u64()?) == self.progress.active_ordinal)?;
         p.lit(b",\"first_index\":")?;
@@ -666,7 +803,11 @@ impl NativePhysicsSeriesDecoderV1 {
         self.progress.observations_in_active += count;
         Ok(())
     }
-    fn decode_state_end(&mut self, p: &mut Parser<'_>) -> Parsed<NativePhysicsSeriesPointV1> {
+    fn decode_state_end<E: DecodeExtension>(
+        &mut self,
+        p: &mut Parser<'_>,
+        mut extension: E,
+    ) -> Parsed<NativePhysicsSeriesPointV1> {
         let h = self.header.ok_or(Code::Protocol)?;
         let active = self.active.ok_or(Code::Protocol)?;
         p.lit(b",\"ordinal\":")?;
@@ -683,6 +824,19 @@ impl NativePhysicsSeriesDecoderV1 {
             unit: h.unit,
             value_bits: active.selected.ok_or(Code::Protocol)?,
         };
+        if E::RECORDED && extension.state().schema == Some(Schema::RefinedV3) {
+            let ext = extension.state();
+            protocol(ext.expected == ext.pending.is_some())?;
+            if let Some(repair) = ext.pending.take() {
+                ext.summary.completed_repairs = ext
+                    .summary
+                    .completed_repairs
+                    .checked_add(1)
+                    .ok_or(Code::Protocol)?;
+                ext.summary.last = Some(repair);
+            }
+            ext.expected = false;
+        }
         self.progress.complete_prefix += 1;
         self.progress.active_ordinal = None;
         self.progress.observations_in_active = 0;
@@ -690,11 +844,20 @@ impl NativePhysicsSeriesDecoderV1 {
         self.last_time = Some(active.time_bits);
         Ok(point)
     }
-    fn decode_end(&mut self, p: &mut Parser<'_>, length: u64) -> Parsed<NativePhysicsSeriesEndV1> {
+    fn decode_end<E: DecodeExtension>(
+        &mut self,
+        p: &mut Parser<'_>,
+        length: u64,
+        mut extension: E,
+    ) -> Parsed<NativePhysicsSeriesEndV1> {
         let h = self.header.ok_or(Code::Protocol)?;
         protocol(self.active.is_none() && self.progress.complete_prefix == h.targets)?;
         p.lit(b",\"scope\":")?;
-        p.label(b"native-scheduled-discrete-observations-v2")?;
+        if E::RECORDED && extension.state().schema == Some(Schema::RefinedV3) {
+            p.label(b"native-scheduled-discrete-refined-observations-v3")?;
+        } else {
+            p.label(b"native-scheduled-discrete-observations-v2")?;
+        }
         p.lit(b",\"accepted_prefix\":")?;
         let accepted_prefix = p.u64()?;
         p.lit(b",\"emitted_prefix\":")?;
@@ -728,6 +891,14 @@ impl NativePhysicsSeriesDecoderV1 {
         protocol(!parse_bool(p)?)?;
         p.lit(b",\"observations_emitted\":")?;
         protocol(p.u64()? == 0)?;
+        if E::RECORDED && extension.state().schema == Some(Schema::RefinedV3) {
+            p.lit(b",\"repair_expected\":")?;
+            protocol(!parse_bool(p)?)?;
+            p.lit(b",\"repair_emitted\":")?;
+            protocol(!parse_bool(p)?)?;
+            let ext = extension.state();
+            protocol(!ext.expected && ext.pending.is_none())?;
+        }
         protocol(
             accepted_prefix == h.targets
                 && emitted_prefix == h.targets
@@ -758,6 +929,252 @@ impl NativePhysicsSeriesDecoderV1 {
         })
     }
 }
+
+/// Bounded recorded decoder: common strict state and one fixed O(1)
+/// extension. All successful frames use the same parser and event shape.
+#[derive(Clone, Copy)]
+pub struct NativePhysicsSeriesDecoderV2 {
+    common: NativePhysicsSeriesDecoderV1,
+    extension: RecordedExtension,
+}
+pub const NATIVE_PHYSICS_SERIES_DECODER_INLINE_BYTES_V2: usize =
+    size_of::<NativePhysicsSeriesDecoderV2>();
+impl NativePhysicsSeriesDecoderV2 {
+    pub fn new(index: u64) -> Self {
+        Self {
+            common: NativePhysicsSeriesDecoderV1::new(index),
+            extension: RecordedExtension::default(),
+        }
+    }
+    pub fn progress(&self) -> NativePhysicsSeriesDecodeProgressV1 {
+        self.common.progress()
+    }
+    pub fn finish(&self) -> SeriesResult<()> {
+        self.common.finish()
+    }
+    pub fn schema(&self) -> Option<NativePhysicsRecordedSchemaV2> {
+        self.extension.schema
+    }
+    pub fn refinement_summary(&self) -> NativePhysicsRecordedRefinementSummaryV1 {
+        self.extension.summary
+    }
+    pub fn consume_frame(&mut self, line: &[u8]) -> SeriesResult<Option<Event>> {
+        let body = self.common.validated_body(line)?;
+        let mut candidate = *self;
+        let event =
+            candidate
+                .common
+                .decode_validated(body, line.len() as u64, &mut candidate.extension)?;
+        *self = candidate;
+        Ok(event)
+    }
+    pub(crate) fn consume_prepared(&mut self, line: &[u8]) -> SeriesResult<Option<Event>> {
+        let body = self.common.validated_body(line)?;
+        self.common
+            .decode_validated(body, line.len() as u64, &mut self.extension)
+    }
+}
+
+fn recorded_owner(p: &mut Parser<'_>) -> Parsed<NativePhysicsRecordedOwnerV1> {
+    p.lit(b"[")?;
+    let slot = p.u32()?;
+    p.lit(b",")?;
+    let generation = p.u64()?;
+    p.lit(b"]")?;
+    protocol(generation > 0)?;
+    Ok(NativePhysicsRecordedOwnerV1 { slot, generation })
+}
+#[derive(Clone, Copy)]
+struct RecordedWork {
+    prepaid: u128,
+    authorized: u128,
+    unused: u64,
+    actions: u128,
+    refills: u128,
+    barriers: u128,
+}
+fn recorded_work(p: &mut Parser<'_>) -> Parsed<RecordedWork> {
+    p.lit(b"{\"prepaid\":")?;
+    let prepaid = p.uint()?;
+    p.lit(b",\"authorized\":")?;
+    let authorized = p.uint()?;
+    p.lit(b",\"unused\":")?;
+    let unused = p.u64()?;
+    p.lit(b",\"actions\":")?;
+    let actions = p.uint()?;
+    p.lit(b",\"refills\":")?;
+    let refills = p.uint()?;
+    p.lit(b",\"barriers\":")?;
+    let barriers = p.uint()?;
+    p.lit(b"}")?;
+    protocol(authorized.checked_add(u128::from(unused)) == Some(prepaid))?;
+    Ok(RecordedWork {
+        prepaid,
+        authorized,
+        unused,
+        actions,
+        refills,
+        barriers,
+    })
+}
+fn recorded_counts(p: &mut Parser<'_>) -> Parsed<()> {
+    p.lit(b"{\"directions_issued\":")?;
+    let directions_issued = p.u64()?;
+    p.lit(b",\"directions_completed\":")?;
+    let directions_completed = p.u64()?;
+    p.lit(b",\"trials_issued\":")?;
+    let trials_issued = p.u64()?;
+    p.lit(b",\"trials_completed\":")?;
+    let trials_completed = p.u64()?;
+    p.lit(b",\"accepted_iterations\":")?;
+    let accepted = p.u64()?;
+    p.lit(b",\"rejected_trials\":")?;
+    let rejected = p.u64()?;
+    p.lit(b"}")?;
+    protocol(
+        directions_completed <= directions_issued
+            && trials_completed <= trials_issued
+            && accepted
+                .checked_add(rejected)
+                .is_some_and(|n| n <= trials_completed),
+    )
+}
+fn recorded_finite(bits: u64) -> Parsed<f64> {
+    let value = f64::from_bits(bits);
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(Code::Value)
+    }
+}
+fn recorded_bounds_pair(p: &mut Parser<'_>) -> Parsed<[f64; 2]> {
+    p.lit(b"[")?;
+    let a = recorded_finite(p.bits()?)?;
+    p.lit(b",")?;
+    let b = recorded_finite(p.bits()?)?;
+    p.lit(b"]")?;
+    protocol(a >= 0. && b >= 0.)?;
+    Ok([a, b])
+}
+impl NativePhysicsSeriesDecoderV1 {
+    fn decode_refinement(&self, p: &mut Parser<'_>, ext: &mut RecordedExtension) -> Parsed<()> {
+        let h = self.header.ok_or(Code::Protocol)?;
+        let active = self.active.ok_or(Code::Protocol)?;
+        protocol(
+            ext.schema == Some(Schema::RefinedV3)
+                && ext.expected
+                && ext.pending.is_none()
+                && self.progress.observations_in_active == 0,
+        )?;
+        p.lit(b",\"ordinal\":")?;
+        let ordinal = p.u64()?;
+        protocol(ordinal > 0 && Some(ordinal) == self.progress.active_ordinal)?;
+        p.lit(b",\"first_x_owner\":")?;
+        let first_x_owner = recorded_owner(p)?;
+        p.lit(b",\"final_x_owner\":")?;
+        let final_x_owner = recorded_owner(p)?;
+        protocol(first_x_owner != final_x_owner)?;
+        p.lit(b",\"witness\":{\"record\":")?;
+        let record = p.u64()?;
+        p.lit(b",\"branch_row\":")?;
+        let branch_row = p.u64()?;
+        protocol(record < ext.devices && branch_row >= h.nodes && branch_row < h.unknowns)?;
+        p.lit(b",\"signed_lower_bits\":")?;
+        let signed_lower_bits = p.bits()?;
+        let lo = recorded_finite(signed_lower_bits)?;
+        p.lit(b",\"signed_upper_bits\":")?;
+        let signed_upper_bits = p.bits()?;
+        let hi = recorded_finite(signed_upper_bits)?;
+        p.lit(b",\"defect_upper_bits\":")?;
+        let defect_upper_bits = p.bits()?;
+        let defect = recorded_finite(defect_upper_bits)?;
+        p.lit(b",\"local_scale_bits\":")?;
+        let local_scale_bits = p.bits()?;
+        let scale = recorded_finite(local_scale_bits)?;
+        p.lit(b",\"threshold_bits\":")?;
+        let threshold_bits = p.bits()?;
+        let threshold = recorded_finite(threshold_bits)?;
+        protocol(
+            lo <= hi
+                && defect >= 0.
+                && defect_upper_bits == lo.abs().max(hi.abs()).to_bits()
+                && scale > 0.
+                && threshold >= 0.
+                && defect > threshold,
+        )?;
+        p.lit(b"},\"first_audit\":{\"stage\":")?;
+        p.label(b"Device")?;
+        p.lit(b",\"index\":")?;
+        protocol(p.option_u64()? == Some(record))?;
+        p.lit(b",\"lengths\":[")?;
+        p.u64()?;
+        p.lit(b",")?;
+        p.u64()?;
+        p.lit(b"],\"requested_bytes\":[")?;
+        p.uint()?;
+        p.lit(b",")?;
+        p.uint()?;
+        p.lit(b"],\"actual_capacity_bytes\":[")?;
+        p.option_u64()?;
+        p.lit(b",")?;
+        p.option_u64()?;
+        p.lit(b"],\"work\":")?;
+        recorded_work(p)?;
+        p.lit(b"},\"first_counts\":")?;
+        recorded_counts(p)?;
+        p.lit(b",\"eligibility_work\":")?;
+        let eligibility = recorded_work(p)?;
+        protocol(
+            eligibility.prepaid == 64
+                && eligibility.authorized == 64
+                && eligibility.unused == 0
+                && eligibility.actions == 1
+                && eligibility.refills == 1
+                && eligibility.barriers == 1,
+        )?;
+        p.lit(b",\"repair_direction_issued\":")?;
+        protocol(parse_bool(p)?)?;
+        p.lit(b",\"decision\":{\"checked_rows\":")?;
+        protocol(p.u64()? == h.unknowns)?;
+        p.lit(b",\"outcome\":")?;
+        p.label(b"WithinRepresentedTolerance")?;
+        p.lit(b",\"bounds\":{\"old_lower_bits\":")?;
+        let old_lower = recorded_bounds_pair(p)?;
+        p.lit(b",\"old_upper_bits\":")?;
+        let old_upper = recorded_bounds_pair(p)?;
+        p.lit(b",\"new_lower_bits\":")?;
+        let new_lower = recorded_bounds_pair(p)?;
+        p.lit(b",\"new_upper_bits\":")?;
+        let new_upper = recorded_bounds_pair(p)?;
+        protocol(
+            old_lower.into_iter().zip(old_upper).all(|(a, b)| a <= b)
+                && new_lower.into_iter().zip(new_upper).all(|(a, b)| a <= b),
+        )?;
+        p.lit(b"},\"work\":")?;
+        recorded_work(p)?;
+        p.lit(b"},\"decision_within\":")?;
+        protocol(parse_bool(p)?)?;
+        p.lit(b",\"decision_strict_descent\":")?;
+        protocol(parse_bool(p)?)?;
+        ext.pending = Some(NativePhysicsRecordedRepairV1 {
+            ordinal,
+            time_bits: active.time_bits,
+            record,
+            branch_row,
+            signed_lower_bits,
+            signed_upper_bits,
+            defect_upper_bits,
+            local_scale_bits,
+            threshold_bits,
+            first_x_owner,
+            final_x_owner,
+            eligibility_authorized: u64::try_from(eligibility.authorized)
+                .map_err(|_| Code::Protocol)?,
+        });
+        Ok(())
+    }
+}
+
 fn parse_bool(p: &mut Parser<'_>) -> Parsed<bool> {
     match p.peek() {
         Some(b't') => {

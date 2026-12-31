@@ -4,7 +4,7 @@ use std::cell::RefCell;
 
 struct Viewer {
     chunk: [u8; NATIVE_PHYSICS_PREVIEW_CHUNK_BYTES_V1],
-    preview: Option<NativePhysicsPreviewV1>,
+    preview: Option<NativePhysicsRecordedPreviewV2>,
 }
 thread_local! {
     static VIEWER: RefCell<Viewer> = const { RefCell::new(Viewer {
@@ -12,7 +12,7 @@ thread_local! {
         preview: None,
     }) };
 }
-fn status(p: &NativePhysicsPreviewV1) -> u32 {
+fn status(p: &NativePhysicsRecordedPreviewV2) -> u32 {
     p.status() as u32
 }
 fn invalid() -> u32 {
@@ -45,7 +45,7 @@ pub extern "C" fn nv_view_reset(
 ) -> u32 {
     VIEWER.with_borrow_mut(|v| {
         v.preview = None;
-        let p = NativePhysicsPreviewV1::new(NativePhysicsPreviewOptionsV1 {
+        let p = NativePhysicsRecordedPreviewV2::new(NativePhysicsPreviewOptionsV1 {
             index,
             point_budget,
             file_bytes,
@@ -104,7 +104,7 @@ pub extern "C" fn nv_view_error_offset() -> u64 {
     VIEWER.with_borrow(|v| {
         v.preview
             .as_ref()
-            .and_then(NativePhysicsPreviewV1::error)
+            .and_then(NativePhysicsRecordedPreviewV2::error)
             .map_or(0, |e| e.offset)
     })
 }
@@ -114,7 +114,7 @@ pub extern "C" fn nv_view_header_present() -> u32 {
         u32::from(
             v.preview
                 .as_ref()
-                .and_then(NativePhysicsPreviewV1::header)
+                .and_then(NativePhysicsRecordedPreviewV2::header)
                 .is_some(),
         )
     })
@@ -124,7 +124,7 @@ pub extern "C" fn nv_view_header_field(field: u32) -> u64 {
     VIEWER.with_borrow(|v| {
         v.preview
             .as_ref()
-            .and_then(NativePhysicsPreviewV1::header)
+            .and_then(NativePhysicsRecordedPreviewV2::header)
             .map_or(0, |h| match field {
                 0 => h.nodes,
                 1 => h.unknowns,
@@ -179,5 +179,39 @@ pub extern "C" fn nv_view_point_field(slot: u32, field: u32) -> u64 {
                 4 => p.value_bits,
                 _ => 0,
             })
+    })
+}
+
+/// Actual committed recorded metadata only. Unknown field or absent
+/// record returns zero; field 2 explicitly identifies last presence.
+#[unsafe(no_mangle)]
+pub extern "C" fn nv_view_repair_field(field: u32) -> u64 {
+    VIEWER.with_borrow(|v| {
+        let Some(p) = &v.preview else {
+            return 0;
+        };
+        let summary = p.refinement_summary();
+        match field {
+            0 => p.schema().map_or(0, |s| s as u64),
+            1 => summary.completed_repairs,
+            2 => u64::from(summary.last.is_some()),
+            _ => summary.last.map_or(0, |r| match field {
+                3 => r.ordinal,
+                4 => r.time_bits,
+                5 => r.record,
+                6 => r.branch_row,
+                7 => r.signed_lower_bits,
+                8 => r.signed_upper_bits,
+                9 => r.defect_upper_bits,
+                10 => r.local_scale_bits,
+                11 => r.threshold_bits,
+                12 => u64::from(r.first_x_owner.slot),
+                13 => r.first_x_owner.generation,
+                14 => u64::from(r.final_x_owner.slot),
+                15 => r.final_x_owner.generation,
+                16 => r.eligibility_authorized,
+                _ => 0,
+            }),
+        }
     })
 }

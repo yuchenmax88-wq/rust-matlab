@@ -8,6 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N2d5d：原生离线查看器使用统一规范 schema 2/3 recorded decoder，固定待提交/最近完成物理修正摘要，真实完整状态事务提交，Rust/WASM getter与界面显示；旧严格解码、预览和实时服务不变；调试/优化各266项独立和6组资源、WASM142、默认1225/扩展1263项通过，真实Chromium远端门禁待验。[说明](docs/NV-NATIVE-PHYSICS-RECORDED-REFINEMENT.md)。
 - N2d5c：同一原生物理修正接入实际 CLI 文本/二进制范围及全量观测，显式 schema 3 修正证据、真实完整组及失败前缀；RC完整18步，十万节点百万观测实际优化验收通过，116项原生继承资源回归、默认1223/扩展1261项及WASM/Node通过，旧严格记录保持不变。[说明](docs/NV-NATIVE-PHYSICS-REFINED-OBSERVATIONS.md)。
 - N2d5b：统一真实滚动双历史及时间计划接入同一原生有界物理修正；实际RC两条路径18步，真实连通10万节点/20万未知量平衡各5步及大规模近零纠偏通过。逐步实际工作量对账及零资源残留；CI显式执行三项规模用例。CLI及记录格式未变。[说明](docs/NV-NATIVE-MNA-SCHEDULED-PHYSICAL-REFINEMENT.md)。
 - N2d5a：显式直连驱动BE/BDF2近零储能方程有界修正；同一原生MNA控制器、真实原方程/严格下降/完整物理审核，一次全步长额外尝试独立计费，失败不消耗真实历史。真实RC第8步与固定BDF2小储能率通过，原有CLI及失败记录不改。[说明](docs/NV-NATIVE-MNA-PHYSICAL-REFINEMENT.md)。

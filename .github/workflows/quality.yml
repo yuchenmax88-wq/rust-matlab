@@ -93,6 +93,8 @@ jobs:
             failed=0
             node validation/native-physics-viewer/browser-v.mjs "$viewer" "$out/ladder100000.ndjson" "$out/v" || failed=1
             node validation/native-physics-viewer/browser-r.mjs "$viewer" "$out/ladder100000.ndjson" "$out/r" || failed=1
+            node validation/native-physics-viewer-refined/verify_wasm.mjs target/native-physics-viewer.wasm validation/native-physics-viewer-refined/cases.json || failed=1
+            node validation/native-physics-viewer-refined/verify_browser.mjs "$viewer" validation/native-physics-viewer-refined/cases.json "$out/refined-v" || failed=1
             exit "$failed"
           ) 2>&1 | tee "$out/browser-ci.log"
       - name: Upload native physics viewer browser evidence
