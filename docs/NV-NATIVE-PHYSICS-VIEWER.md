@@ -100,6 +100,8 @@ absence of network requests. Screenshots are evidence only after real
 browser assertions. No fabricated screenshot is included in this
 candidate. The isolated test tooling is not a runtime dependency.
 
+The [first actual Chromium run](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52865887642) passed all 18 independent V graphical/data checks using Chrome 159, with genuine offline screenshots and no external requests. The independent R gate timed out at reselecting the same already-selected local file after an invalid-option replay; the actual Load/replay action is used for this case in the corrected test, retaining all reset/clear/stale assertions and adding observed-state diagnostics. The first-run [artifact](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52865887642/artifacts/18289372745) preserves the passing graphical evidence and failed resource log. The runner lacked Chinese glyphs, so the next test-only runner setup checks its CJK font. The R rerun and full graphical qualification remain pending; no product code or data fixtures changed.
+
 A known upstream numerical limitation remains visible: the independently
 authored non-monotonic dynamic R/C exercise actually refuses
 StorageLaw at ordinal 8 in the current producer. Eight genuine
@@ -124,6 +126,8 @@ N2d4c 是原生波形图形查看器候选，使用和上一版相同的 Rust �
 RC 样例仍保留八个真实状态并明确不完整。
 
 当前实际 Rust/WASM 本地验收通过；由于本云端实际 Chromium 二进制
-缺失，远端 GitHub CI 浏览器验收仍待实际运行。只有真实文件导入、绘图
-及资源边界验证通过，才发布图形截图；不冒称已经验证图形界面或
-MATLAB性能。
+缺失，改为远端 GitHub CI 实测。首轮真实 Chromium V 图形验收
+18/18 通过，独立 R 在无效选项后重选同一文件时超时，已改用实际
+Load/replay 动作并保留原有清除、取消、旧异步结果和资源断言。另补
+CI 字体检查以避免截图中文缺字。R 复测仍待执行，不冒称已完成全面
+图形验收或 MATLAB 性能对拍。

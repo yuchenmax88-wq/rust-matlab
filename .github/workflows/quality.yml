@@ -65,6 +65,16 @@ jobs:
             export CHROMIUM_PATH="$browser"
             "$CHROMIUM_PATH" --version
 
+            # Screenshot text must render both English and Chinese. The font
+            # is runner-only, not a library, runtime or network dependency.
+            if [[ -z "$(fc-list :lang=zh family)" ]]; then
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+              fc-cache -f
+            fi
+            test -n "$(fc-list :lang=zh family)"
+            fc-match ':lang=zh' family
+
             # Independent public deck generator; no recorded result is fabricated.
             python -B validation/native-physics-viewer/generate-scale.py
             deck="$PWD/validation/native-physics-viewer/scale/ladder100000.nvmna"
