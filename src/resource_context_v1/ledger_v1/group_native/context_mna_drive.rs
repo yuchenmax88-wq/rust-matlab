@@ -132,6 +132,7 @@ pub enum NativeMnaDriveCodeV1 {
     UnsupportedDevice,
     NonFinite,
     NoKnot,
+    NonPositiveConductance,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaDriveCauseV1 {
@@ -254,7 +255,7 @@ impl DriveInputs<'_, '_> {
             })
             .sum()
     }
-    fn descriptor(
+    fn descriptor<const SCHEMA: u64>(
         self,
         source_count: u64,
         knot_count: u64,
@@ -262,7 +263,7 @@ impl DriveInputs<'_, '_> {
     ) -> NativeMnaDriveProgramDescriptorV1 {
         let s = self.structure.receipt_ref();
         NativeMnaDriveProgramDescriptorV1 {
-            schema_version: 1,
+            schema_version: SCHEMA,
             source: s.source,
             structure_owner_ids: s.owner_ids,
             branch_kind_owner_id: s.branch_kind_owner_id,
@@ -457,6 +458,36 @@ impl JobBudgetV1 {
         values: &'a PinnedF64V1<'j>,
         cancel: &AtomicBool,
     ) -> A<(NativeMnaDriveProgramV1<'a, 'j>, NativeMnaDriveBindReceiptV1)> {
+        self.bind_native_mna_drive_program_profile::<false>(
+            structure, ordinals, times, values, cancel,
+        )
+    }
+
+    /// Bind an immutable typed V/I/G drive table. G is the existing direct
+    /// conductance (native tag 10), whose every authored value must be finite
+    /// and strictly positive. All other source, sampling, and ownership
+    /// rules are shared with V1; this does not admit zero or topology changes.
+    pub fn bind_native_mna_drive_program_v2<'a, 'j>(
+        &'j self,
+        structure: &'a NativeMnaStructureV1<'j>,
+        ordinals: &'a PinnedU64V1<'j>,
+        times: &'a PinnedF64V1<'j>,
+        values: &'a PinnedF64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> A<(NativeMnaDriveProgramV1<'a, 'j>, NativeMnaDriveBindReceiptV1)> {
+        self.bind_native_mna_drive_program_profile::<true>(
+            structure, ordinals, times, values, cancel,
+        )
+    }
+
+    fn bind_native_mna_drive_program_profile<'a, 'j, const ALLOW_G: bool>(
+        &'j self,
+        structure: &'a NativeMnaStructureV1<'j>,
+        ordinals: &'a PinnedU64V1<'j>,
+        times: &'a PinnedF64V1<'j>,
+        values: &'a PinnedF64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> A<(NativeMnaDriveProgramV1<'a, 'j>, NativeMnaDriveBindReceiptV1)> {
         let mut completed = NativeMnaDriveCompletedV1::default();
         let entry = |error| completed.fail(S::Entry, Cause::Ledger { error }, None);
         let mut guard = self.ctx.admission(cancel).map_err(entry)?;
@@ -474,11 +505,16 @@ impl JobBudgetV1 {
         let mut metadata = DriveMeter::new(self, cancel, S::Metadata, completed, 64);
         metadata.pay(None, 64)?;
         let (d, k, n) = drive_shape(inputs, &metadata)?;
-        let descriptor = inputs.descriptor(d, k, n);
+        let descriptor = if ALLOW_G {
+            inputs.descriptor::<2>(d, k, n)
+        } else {
+            inputs.descriptor::<1>(d, k, n)
+        };
         let metadata_work = metadata.seal()?;
         completed.metadata_work = Some(metadata_work);
 
-        let ceiling = 16 * u128::from(d) + 8 * u128::from(k) + u128::from(n);
+        let ceiling =
+            16 * u128::from(d) + 8 * u128::from(k) + u128::from(n) * if ALLOW_G { 9 } else { 1 };
         let mut meter = DriveMeter::new(self, cancel, S::Ordinals, completed, ceiling);
         meter.scan_barrier(ceiling)?;
         let records = structure.source_records().as_slice();
@@ -505,7 +541,7 @@ impl JobBudgetV1 {
             let tag = *records
                 .get(offset)
                 .ok_or_else(|| meter.fail(Cause::Invariant))?;
-            if !matches!(tag, 1 | 2) {
+            if !(matches!(tag, 1 | 2) || ALLOW_G && tag == 10) {
                 return Err(meter.fail(input(
                     O::Ordinals,
                     Code::UnsupportedDevice,
@@ -542,19 +578,78 @@ impl JobBudgetV1 {
         let mut start = 0_u64;
         while start < n {
             let count = (n - start).min(256);
-            meter.pay(Some(start), count)?;
+            // One genuine whole-chunk authorization, not a per-cell charge.
+            // V2 pays the existing scalar read plus the typed identity lane
+            // (actual ordinal and record tag) for every cell in the chunk.
+            meter.pay(Some(start), count * if ALLOW_G { 9 } else { 1 })?;
             let end = start + count;
-            for (offset, &v) in values.as_slice()[start as usize..end as usize]
-                .iter()
-                .enumerate()
-            {
-                if !v.is_finite() {
-                    return Err(meter.fail(input(
-                        O::Values,
-                        Code::NonFinite,
-                        Some(start + offset as u64),
-                        Some(v.to_bits()),
-                    )));
+            if ALLOW_G {
+                for index in start..end {
+                    #[cfg(test)]
+                    checkpoint(TestPoint::MnaDriveV2BeforeCellData { index });
+                    check_cancel(cancel).map_err(|error| meter.fail(Cause::Ledger { error }))?;
+                    let v = *values
+                        .as_slice()
+                        .get(index as usize)
+                        .ok_or_else(|| meter.fail(Cause::Invariant))?;
+                    #[cfg(test)]
+                    checkpoint(TestPoint::MnaDriveV2AfterCellValue {
+                        index,
+                        raw_word: v.to_bits(),
+                    });
+                    check_cancel(cancel).map_err(|error| meter.fail(Cause::Ledger { error }))?;
+                    if !v.is_finite() {
+                        return Err(meter.fail(input(
+                            O::Values,
+                            Code::NonFinite,
+                            Some(index),
+                            Some(v.to_bits()),
+                        )));
+                    }
+                    let column = index % d;
+                    let ordinal = *ordinals
+                        .as_slice()
+                        .get(column as usize)
+                        .ok_or_else(|| meter.fail(Cause::Invariant))?;
+                    let offset = usize::try_from(ordinal)
+                        .ok()
+                        .and_then(|word| word.checked_mul(5))
+                        .ok_or_else(|| meter.fail(Cause::Invariant))?;
+                    let tag = *records
+                        .get(offset)
+                        .ok_or_else(|| meter.fail(Cause::Invariant))?;
+                    #[cfg(test)]
+                    checkpoint(TestPoint::MnaDriveV2AfterCellIdentity {
+                        index,
+                        ordinal,
+                        tag,
+                    });
+                    check_cancel(cancel).map_err(|error| meter.fail(Cause::Ledger { error }))?;
+                    if !matches!(tag, 1 | 2 | 10) {
+                        return Err(meter.fail(Cause::Invariant));
+                    }
+                    if tag == 10 && v <= 0. {
+                        return Err(meter.fail(input(
+                            O::Values,
+                            Code::NonPositiveConductance,
+                            Some(index),
+                            Some(v.to_bits()),
+                        )));
+                    }
+                }
+            } else {
+                for (offset, &v) in values.as_slice()[start as usize..end as usize]
+                    .iter()
+                    .enumerate()
+                {
+                    if !v.is_finite() {
+                        return Err(meter.fail(input(
+                            O::Values,
+                            Code::NonFinite,
+                            Some(start + offset as u64),
+                            Some(v.to_bits()),
+                        )));
+                    }
                 }
             }
             start = end;
@@ -646,7 +741,11 @@ impl JobBudgetV1 {
             || u128::from(d.knot_count) != inputs.times.as_slice().len() as u128
             || u128::from(d.value_count) != inputs.values.as_slice().len() as u128
             || u128::from(d.source_count) * u128::from(d.knot_count) != u128::from(d.value_count)
-            || *d != inputs.descriptor(d.source_count, d.knot_count, d.value_count)
+            || match d.schema_version {
+                1 => *d != inputs.descriptor::<1>(d.source_count, d.knot_count, d.value_count),
+                2 => *d != inputs.descriptor::<2>(d.source_count, d.knot_count, d.value_count),
+                _ => true,
+            }
         {
             return Err(wrong(Code::WrongSource));
         }
@@ -1021,14 +1120,26 @@ const DRIVE_METADATA: usize = size_of::<DriveMeter>()
     + size_of::<[usize; 4]>()
     + size_of::<(u64, u64, u64)>()
     + size_of::<u128>();
-const DRIVE_SCAN: usize = size_of::<NativeMnaDriveProgramDescriptorV1>()
+const DRIVE_SCAN_COMMON: usize = size_of::<NativeMnaDriveProgramDescriptorV1>()
     + size_of::<WorkPrepayReceiptV1>()
     + size_of::<DriveMeter>()
     + size_of::<&[u64]>()
     + size_of::<[u64; 6]>()
     + size_of::<Option<u64>>()
-    + size_of::<Option<f64>>()
-    + size_of::<core::iter::Enumerate<core::slice::Iter<'static, f64>>>();
+    + size_of::<Option<f64>>();
+const DRIVE_SCAN: usize =
+    DRIVE_SCAN_COMMON + size_of::<core::iter::Enumerate<core::slice::Iter<'static, f64>>>();
+// V2 reads a real contiguous range, one actual value and its typed source
+// identity. No V1 iterator is live in this disjoint phase, no tag array.
+const DRIVE_SCAN_V2: usize = DRIVE_SCAN_COMMON
+    + size_of::<std::ops::Range<u64>>()
+    + size_of::<[u64; 4]>() // flat index, column, ordinal, tag
+    + size_of::<f64>()
+    + size_of::<usize>() // checked record offset
+    + size_of::<&[f64]>()
+    + size_of::<Option<usize>>()
+    + size_of::<Option<&u64>>()
+    + size_of::<Result<(), E>>();
 const DRIVE_SAMPLE_OUTER: usize = DRIVE_OUTER
     + size_of::<&NativeMnaDriveProgramV1>()
     + size_of::<&NativeMnaDriveProgramDescriptorV1>()
@@ -1073,6 +1184,13 @@ pub const NATIVE_MNA_DRIVE_METADATA_ROLES_V1: [usize; 7] = [
         + size_of::<NativeMnaDriveSampleReceiptV1>(),
 ];
 const _: () = {
+    // Same shell; preserve the public V1 role roster exactly.
+    assert!(
+        DRIVE_OUTER
+            + DRIVE_SCAN_V2
+            + role_max(DRIVE_METER_LOCK, size_of::<NativeMnaDriveErrorV1>())
+            <= SHELL_BYTES as usize
+    );
     let mut i = 0;
     while i < NATIVE_MNA_DRIVE_METADATA_ROLES_V1.len() {
         assert!(NATIVE_MNA_DRIVE_METADATA_ROLES_V1[i] <= SHELL_BYTES as usize);
@@ -2101,11 +2219,17 @@ impl DriveCursorLane for DrivenCursor<'_> {
                 return Err(());
             }
             if next == record {
-                if !matches!(tag, 1 | 2) {
+                // A selected G10 ordinal can originate only in a real
+                // authenticated immutable V2 program. The sampled value is
+                // from its exact knot or existing convex PWL row, not base G.
+                if !matches!(tag, 1 | 2 | 10) {
                     return Err(());
                 }
                 let i = self.next;
                 let value = *self.row.get(i).ok_or(())?;
+                if tag == 10 && (!value.is_finite() || value <= 0.) {
+                    return Err(());
+                }
                 self.next += 1;
                 return Ok((Some(i as u64), Some(value)));
             }

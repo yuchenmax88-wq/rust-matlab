@@ -2893,6 +2893,21 @@ enum TestPoint {
         cost: u64,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDriveV2BeforeCellData {
+        index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDriveV2AfterCellValue {
+        index: u64,
+        raw_word: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDriveV2AfterCellIdentity {
+        index: u64,
+        ordinal: u64,
+        tag: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaDriveBeforeSeal {
         stage: NativeMnaDriveStageV1,
     },
@@ -5912,3 +5927,6 @@ mod n4d3b_event_plan_output_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n5a1_conductance_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5a2_g_drive_paid_boundary_r;

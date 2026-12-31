@@ -125,6 +125,12 @@ jobs:
             target/viewer-browser-proof/browser-ci.log
             target/viewer-browser-proof/**/*.png
             target/viewer-browser-proof/**/*.json
+      - name: Verify actual connected positive conductance drive Event at 100000 nodes
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked --offline --test native_mna_conductance_drive_public_v -- --ignored --nocapture --test-threads=1
       - name: Verify actual connected native positive conductance at 100000 nodes
         if: runner.os == 'Linux'
         shell: bash

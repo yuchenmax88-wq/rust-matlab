@@ -209,6 +209,7 @@ src/resource_context_v1/ledger_v1/n4d2_roster_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n4d3a_text_event_plan_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n4d3b_event_plan_output_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n5a1_conductance_paid_boundary_r.rs
+src/resource_context_v1/ledger_v1/n5a2_g_drive_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/native_physics.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_file.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_observation.rs
