@@ -178,6 +178,11 @@ fn n3b_cancel_private_advance_preserves_both_genuine_prior_tokens() {
         TEST_PROBE.with(|probe| *probe.borrow_mut() = None);
         assert!(seen.get());
         assert_eq!(e.stage, S::Decision);
+        assert_eq!(
+            e.completed.knot.unwrap().next.unwrap().time_bits,
+            1f64.to_bits()
+        );
+        assert_eq!(e.completed.cap_time_bits, Some(1f64.to_bits()));
         assert!(
             matches!(e.cause,NativeMnaAdaptiveBeControllerCauseV1::Ledger{error} if error.code==ResourceLedgerCodeV1::Cancelled)
         );

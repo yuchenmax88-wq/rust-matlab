@@ -206,6 +206,10 @@ fn n3b_paid_plan_grid_and_private_accepted_decision_cancellation() {
             assert!(seen.get() && flag.load(Ordering::SeqCst));
             assert_eq!(later.get(), 0);
             assert_eq!(e.stage, stage);
+            assert_eq!(
+                e.completed.knot.unwrap().next.unwrap().time_bits,
+                1f64.to_bits()
+            );
             assert!(
                 matches!(e.cause,NativeMnaAdaptiveBeControllerCauseV1::Ledger{error} if error.code==ResourceLedgerCodeV1::Cancelled)
             );
@@ -261,7 +265,7 @@ fn n3b_paid_plan_grid_and_private_accepted_decision_cancellation() {
                     &no,
                 )
                 .unwrap();
-            assert!(terminal.plan.is_none() && terminal.trial.is_none());
+            assert!(terminal.knot.is_none() && terminal.plan.is_none() && terminal.trial.is_none());
             assert_eq!(c.snapshot().unwrap(), before);
             let (previous, older) = cursor.into_states();
             assert!(older.is_none());

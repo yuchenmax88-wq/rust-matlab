@@ -105,6 +105,7 @@ pub enum NativeMnaDriveStageV1 {
     Lookup,
     Row,
     Bracket,
+    NextKnot,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaDriveOperandV1 {
@@ -360,7 +361,7 @@ impl<'j, 'c> DriveMeter<'j, 'c> {
         });
         #[cfg(not(test))]
         let _ = index;
-        Ok(())
+        check_cancel(self.cancel).map_err(|error| self.fail(Cause::Ledger { error }))
     }
     fn scan_barrier(&mut self, ceiling: u128) -> A<()> {
         #[cfg(test)]
@@ -387,6 +388,10 @@ impl<'j, 'c> DriveMeter<'j, 'c> {
             stage: self.stage,
             work,
         });
+        check_cancel(self.cancel).map_err(|error| {
+            self.completed
+                .fail(self.stage, Cause::Ledger { error }, Some(work))
+        })?;
         Ok(work)
     }
 }
@@ -589,7 +594,7 @@ impl JobBudgetV1 {
                 _ => unreachable!("ordinary lookup has no PWL permit or interpolation"),
             })?;
         match lookup.position {
-            LookupPosition::Hit(index, knot) => finish_drive_exact_row(
+            LookupPosition::Hit { index, knot, .. } => finish_drive_exact_row(
                 program,
                 target_time,
                 index,
@@ -728,7 +733,13 @@ impl JobBudgetV1 {
             m.pay(Some(mid), 8)?;
             let value = program.times()[mid as usize];
             if value == target_time {
-                break LookupPosition::Hit(mid, value);
+                break LookupPosition::Hit {
+                    index: mid,
+                    knot: value,
+                    // Only an actually read immediate upper neighbor is
+                    // retained. No successor read by ordinary sampling.
+                    upper: upper.filter(|(i, _)| mid.checked_add(1) == Some(*i)),
+                };
             }
             if value < target_time {
                 lower = Some((mid, value));
@@ -746,7 +757,11 @@ impl JobBudgetV1 {
     }
 }
 enum LookupPosition {
-    Hit(u64, f64),
+    Hit {
+        index: u64,
+        knot: f64,
+        upper: Option<(u64, f64)>,
+    },
     Miss {
         insertion: u64,
         lower: Option<(u64, f64)>,
@@ -758,6 +773,152 @@ struct DriveLookup<'j, 'c> {
     time_validation: WorkPrepayReceiptV1,
     meter: DriveMeter<'j, 'c>,
 }
+
+/// One actual authored time word. A query never reads the amplitude row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaDriveKnotV1 {
+    pub index: u64,
+    pub time_bits: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaDriveNextKnotRelationV1 {
+    Exact,
+    Interior,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaDriveNextKnotReceiptV1 {
+    pub program: NativeMnaDriveProgramDescriptorV1,
+    pub query_time_bits: u64,
+    pub relation: NativeMnaDriveNextKnotRelationV1,
+    pub lower: NativeMnaDriveKnotV1,
+    pub next: Option<NativeMnaDriveKnotV1>,
+    pub search_visits: u64,
+    /// True only if the immediate successor was not already read by the
+    /// shared binary search and its actual time word was separately read.
+    pub successor_read: bool,
+    pub time_validation: WorkPrepayReceiptV1,
+    pub lookup_work: WorkPrepayReceiptV1,
+}
+fn knot_word(index: u64, time: f64) -> NativeMnaDriveKnotV1 {
+    NativeMnaDriveKnotV1 {
+        index,
+        time_bits: time.to_bits(),
+    }
+}
+impl JobBudgetV1 {
+    /// Strict successor of a finite in-range authored time. On an exact
+    /// final knot the successor is None. No interpolation or value-row read.
+    pub fn next_native_mna_drive_knot_v1<'j>(
+        &'j self,
+        permit: &NativeMnaDrivePwlPermitV1,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        current_time: f64,
+        cancel: &AtomicBool,
+    ) -> Result<NativeMnaDriveNextKnotReceiptV1, NativeMnaDrivePwlErrorV1> {
+        let DriveLookup {
+            position,
+            time_validation,
+            mut meter,
+        } = self.drive_sample_lookup(Some(permit), program, current_time, cancel)?;
+        let k = program.descriptor.knot_count;
+        let visits = u64::try_from(meter.work.receipt().actions)
+            .map_err(|_| meter.fail(Cause::Invariant))?;
+        meter.stage = S::NextKnot;
+        let mut successor_read = false;
+        let (relation, lower, next, insertion) = match position {
+            LookupPosition::Hit { index, knot, upper } => {
+                let successor = index
+                    .checked_add(1)
+                    .ok_or_else(|| meter.fail(Cause::Invariant))?;
+                let next = if successor < k {
+                    let actual = if let Some((i, t)) = upper.filter(|(i, _)| *i == successor) {
+                        (i, t)
+                    } else {
+                        meter.pay(Some(successor), 8)?;
+                        let t = *program
+                            .times()
+                            .get(
+                                usize::try_from(successor)
+                                    .map_err(|_| meter.fail(Cause::Invariant))?,
+                            )
+                            .ok_or_else(|| meter.fail(Cause::Invariant))?;
+                        successor_read = true;
+                        (successor, t)
+                    };
+                    Some(actual)
+                } else {
+                    None
+                };
+                (
+                    NativeMnaDriveNextKnotRelationV1::Exact,
+                    Some((index, knot)),
+                    next,
+                    None,
+                )
+            }
+            LookupPosition::Miss {
+                insertion,
+                lower,
+                upper,
+            } => (
+                NativeMnaDriveNextKnotRelationV1::Interior,
+                lower,
+                upper,
+                Some(insertion),
+            ),
+        };
+        // The final actual metadata/adjacency proof is paid separately
+        // even when the successor came from the shared search cache.
+        meter.pay(None, 8)?;
+        if insertion.is_some_and(|i| i == 0 || i >= k) {
+            return Err(meter
+                .fail(input(
+                    O::TargetTime,
+                    Code::OutOfRange,
+                    None,
+                    Some(current_time.to_bits()),
+                ))
+                .into());
+        }
+        let Some((index, knot)) = lower else {
+            return Err(meter.fail(Cause::Invariant).into());
+        };
+        if index >= k || !knot.is_finite() {
+            return Err(meter.fail(Cause::Invariant).into());
+        }
+        let lower_valid = match relation {
+            NativeMnaDriveNextKnotRelationV1::Exact => knot == current_time,
+            NativeMnaDriveNextKnotRelationV1::Interior => knot < current_time && next.is_some(),
+        };
+        if !lower_valid {
+            return Err(meter.fail(Cause::Invariant).into());
+        }
+        match next {
+            Some((i, t))
+                if index.checked_add(1) == Some(i)
+                    && i < k
+                    && t.is_finite()
+                    && t > current_time
+                    && insertion.is_none_or(|actual| actual == i) => {}
+            None if relation == NativeMnaDriveNextKnotRelationV1::Exact
+                && index.checked_add(1) == Some(k) => {}
+            _ => return Err(meter.fail(Cause::Invariant).into()),
+        }
+        let lookup_work = meter.seal()?;
+        Ok(NativeMnaDriveNextKnotReceiptV1 {
+            program: program.descriptor,
+            query_time_bits: current_time.to_bits(),
+            relation,
+            lower: knot_word(index, knot),
+            next: next.map(|(i, t)| knot_word(i, t)),
+            search_visits: visits,
+            successor_read,
+            time_validation,
+            lookup_work,
+        })
+    }
+}
+
 fn finish_drive_exact_row<'p, 'a, 'j>(
     program: &'p NativeMnaDriveProgramV1<'a, 'j>,
     target_time: f64,
@@ -1284,7 +1445,7 @@ impl JobBudgetV1 {
     )> {
         let lookup = self.drive_sample_lookup(Some(permit), program, target_time, cancel)?;
         match lookup.position {
-            LookupPosition::Hit(index, knot) => {
+            LookupPosition::Hit { index, knot, .. } => {
                 let (sample, receipt) = finish_drive_exact_row(
                     program,
                     target_time,
@@ -1648,6 +1809,32 @@ const PWL_COMMIT: usize = size_of::<NativeMnaDriveInterpolatedDescriptorV1>()
     + size_of::<&mut JobEntry>()
     + size_of::<[u64; 6]>()
     + size_of::<[u32; 2]>();
+// The shared lookup is complete before successor/final metadata. The
+// actual immutable table is borrowed; only two paid endpoint words survive.
+pub const NATIVE_MNA_DRIVE_NEXT_KNOT_METADATA_ROLES_V1: [usize; 3] = [
+    PWL_LOOKUP_ROLE,
+    PWL_ENTRY
+        + size_of::<DriveLookup>()
+        + size_of::<[Option<(u64, f64)>; 2]>()
+        + size_of::<Option<u64>>()
+        + size_of::<[u64; 4]>()
+        + size_of::<[f64; 2]>()
+        + size_of::<NativeMnaDriveNextKnotRelationV1>()
+        + size_of::<bool>()
+        + size_of::<&mut DriveMeter>()
+        + size_of::<&mut WorkPrepayV1>()
+        + role_max(
+            DRIVE_METER_LOCK,
+            size_of::<NativeMnaDriveErrorV1>() + size_of::<NativeMnaDrivePwlErrorV1>(),
+        ),
+    PWL_ENTRY
+        + size_of::<[Option<(u64, f64)>; 2]>()
+        + size_of::<[u64; 4]>()
+        + 2 * size_of::<WorkPrepayReceiptV1>()
+        + size_of::<NativeMnaDriveNextKnotRelationV1>()
+        + size_of::<bool>()
+        + size_of::<Result<NativeMnaDriveNextKnotReceiptV1, NativeMnaDrivePwlErrorV1>>(),
+];
 pub const NATIVE_MNA_DRIVE_PWL_METADATA_ROLES_V1: [usize; 9] = [
     PWL_LOOKUP_ROLE,
     PWL_BRACKET_ROLE,
@@ -1668,6 +1855,11 @@ pub const NATIVE_MNA_DRIVE_PWL_METADATA_SHELL_BYTES_V1: u64 = {
     let mut i = 0;
     while i < NATIVE_MNA_DRIVE_PWL_METADATA_ROLES_V1.len() {
         max = role_max(max, NATIVE_MNA_DRIVE_PWL_METADATA_ROLES_V1[i]);
+        i += 1;
+    }
+    let mut i = 0;
+    while i < NATIVE_MNA_DRIVE_NEXT_KNOT_METADATA_ROLES_V1.len() {
+        max = role_max(max, NATIVE_MNA_DRIVE_NEXT_KNOT_METADATA_ROLES_V1[i]);
         i += 1;
     }
     assert!(max as u128 <= u64::MAX as u128);

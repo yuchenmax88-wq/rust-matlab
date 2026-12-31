@@ -1,4 +1,4 @@
-//! Independent actual N3b controller compositing same genuine N3a lower attempts.
+//! Independent N3c knot-aware controller compositing same genuine N3a lower attempts.
 #![cfg(feature = "runtime-scalable-value-experimental")]
 use ruat::resource_context_v1::{ResourceLimitsV1, ResourceRequestV1, ledger_v1::*};
 use std::sync::atomic::AtomicBool;
@@ -80,6 +80,8 @@ fn near(a: &[f64], b: &[f64]) {
 #[derive(Clone, Copy)]
 struct Manual {
     trial: NativeMnaAdaptiveBeTrialReceiptV1,
+    knot: NativeMnaDriveNextKnotReceiptV1,
+    knot_work: u128,
     work: u128,
     attempts: u64,
     peak: u64,
@@ -141,7 +143,31 @@ fn exercise(kind: u8, manual: &[Manual]) -> Vec<Manual> {
             let mut older = None;
             let targets: &[f64] = if kind == 0 { &[1., 0.5, 1.] } else { &[1.] };
             for (i, &target) in targets.iter().enumerate() {
+                let knot_before = ctx.snapshot().unwrap();
+                let knot = j
+                    .next_native_mna_drive_knot_v1(
+                        permit.drive_pwl(),
+                        &program,
+                        f64::from_bits(current.descriptor().state.time_bits),
+                        &NO,
+                    )
+                    .unwrap();
+                assert_eq!(knot.program, program.descriptor());
+                assert_eq!(knot.next.unwrap().index, 1);
+                assert_eq!(knot.next.unwrap().time_bits, 1f64.to_bits());
+                assert_eq!(
+                    (
+                        knot.search_visits,
+                        knot.successor_read,
+                        knot.lookup_work.authorized,
+                        knot.lookup_work.prepaid
+                    ),
+                    (2, false, 24, 32)
+                );
                 let before = ctx.snapshot().unwrap();
+                let knot_work = before.work_spent - knot_before.work_spent;
+                assert_eq!(knot_work, 96);
+                assert_eq!(before.allocator_attempts, knot_before.allocator_attempts);
                 let (out, trial) = j
                     .trial_native_mna_adaptive_be_v1(
                         permit.adaptive_mut(),
@@ -172,6 +198,8 @@ fn exercise(kind: u8, manual: &[Manual]) -> Vec<Manual> {
                 let after = ctx.snapshot().unwrap();
                 results.push(Manual {
                     trial,
+                    knot,
+                    knot_work,
                     work: after.work_spent - before.work_spent,
                     attempts: after.allocator_attempts - before.allocator_attempts,
                     peak: after.peak_resident_bytes,
@@ -230,11 +258,16 @@ fn exercise(kind: u8, manual: &[Manual]) -> Vec<Manual> {
                         m.trial,
                         "actual genuine N3a receipt mismatch at attempt {i}"
                     );
+                    assert_eq!(r.knot.unwrap(), m.knot);
+                    assert_eq!(r.cap_time_bits, Some(1f64.to_bits()));
                     assert_eq!(r.plan.unwrap().authorized, 64);
                     assert_eq!(r.candidates.iter().flatten().count(), 1);
                     assert_eq!(r.candidates[0].unwrap().work.authorized, 32);
                     assert_eq!(r.decision.unwrap().authorized, 64);
-                    assert_eq!(after.work_spent - before.work_spent, m.work + 160);
+                    assert_eq!(
+                        after.work_spent - before.work_spent,
+                        m.work + m.knot_work + 160
+                    );
                     assert_eq!(
                         after.allocator_attempts - before.allocator_attempts,
                         m.attempts
@@ -280,7 +313,8 @@ fn exercise(kind: u8, manual: &[Manual]) -> Vec<Manual> {
                     .unwrap();
                 assert_eq!(terminal.outcome, Some(O::Finished));
                 assert!(
-                    terminal.plan.is_none()
+                    terminal.knot.is_none()
+                        && terminal.plan.is_none()
                         && terminal.trial.is_none()
                         && terminal.decision.is_none()
                 );
@@ -288,11 +322,13 @@ fn exercise(kind: u8, manual: &[Manual]) -> Vec<Manual> {
             } else {
                 // One-short real global budget before stages, same genuine accepted lower receipt in Decision lane.
                 let lower = manual[0].work;
+                let knot_work = manual[0].knot_work;
                 let left = match kind {
-                    3 => 63,
-                    4 => 64 + 31,
-                    5 => 64 + 32 + lower + 63,
-                    6 => 64 + 32 + 64,
+                    3 => knot_work + 63,
+                    4 => knot_work + 64 + 31,
+                    5 => knot_work + 64 + 32 + lower + 63,
+                    6 => knot_work + 64 + 32 + 64,
+                    7 => 87,
                     _ => unreachable!(),
                 };
                 other
@@ -321,10 +357,42 @@ fn exercise(kind: u8, manual: &[Manual]) -> Vec<Manual> {
                     3 => S::Plan,
                     4 => S::Grid,
                     5 => S::Decision,
+                    7 => S::Knot,
                     _ => S::Trial,
                 };
                 assert_eq!(e.stage, expected);
-                if kind == 6 {
+                if kind == 7 {
+                    let NativeMnaAdaptiveBeControllerCauseV1::Drive {
+                        error: NativeMnaDrivePwlErrorV1::Drive(error),
+                    } = e.cause
+                    else {
+                        panic!("actual nested knot error")
+                    };
+                    assert_eq!(error.stage, NativeMnaDriveStageV1::NextKnot);
+                    assert!(
+                        matches!(error.cause,NativeMnaDriveCauseV1::Ledger{error} if error.code==ResourceLedgerCodeV1::WorkLimit)
+                    );
+                    let active = error.active_work.unwrap();
+                    assert_eq!(
+                        (active.prepaid, active.authorized, active.unused),
+                        (23, 16, 7)
+                    );
+                    assert_eq!(error.completed.time_validation.unwrap().authorized, 64);
+                    assert!(
+                        e.active_work.is_none()
+                            && e.completed.knot.is_none()
+                            && e.completed.cap_time_bits.is_none()
+                            && e.completed.plan.is_none()
+                            && e.completed.candidates.iter().all(Option::is_none)
+                            && e.completed.trial.is_none()
+                    );
+                    assert_eq!((c.issued, c.completed), (0, 0));
+                    assert_eq!(ctx.snapshot().unwrap().work_spent - old.work_spent, 87);
+                    assert_eq!(
+                        ctx.snapshot().unwrap().allocator_attempts,
+                        old.allocator_attempts
+                    );
+                } else if kind == 6 {
                     assert!(matches!(
                         e.cause,
                         NativeMnaAdaptiveBeControllerCauseV1::Trial { .. }
@@ -335,13 +403,16 @@ fn exercise(kind: u8, manual: &[Manual]) -> Vec<Manual> {
                         matches!(e.cause,NativeMnaAdaptiveBeControllerCauseV1::Ledger{error} if error.code==ResourceLedgerCodeV1::WorkLimit)
                     );
                 }
+                if kind != 7 {
+                    assert_eq!(e.completed.knot.unwrap(), manual[0].knot);
+                }
                 if kind == 5 {
                     assert_eq!(e.completed.trial.unwrap(), manual[0].trial);
                     assert_eq!((c.issued, c.completed), (1, 1));
                     assert!(e.completed.decision.is_none());
                     assert_eq!(
                         ctx.snapshot().unwrap().work_spent - old.work_spent,
-                        64 + 32 + lower
+                        knot_work + 64 + 32 + lower
                     );
                     assert_eq!(
                         ctx.snapshot().unwrap().allocator_attempts - old.allocator_attempts,
@@ -367,7 +438,8 @@ fn exercise(kind: u8, manual: &[Manual]) -> Vec<Manual> {
                     .unwrap();
                 assert!(matches!(terminal.outcome, Some(O::Stopped(_))));
                 assert!(
-                    terminal.plan.is_none()
+                    terminal.knot.is_none()
+                        && terminal.plan.is_none()
                         && terminal.trial.is_none()
                         && terminal.decision.is_none()
                 );
@@ -388,7 +460,7 @@ fn adaptive_controller_actual_n3a_manual_composition_and_real_budget_boundaries(
     exercise(2, &manual);
     let acceptance = exercise(1, &[]);
     assert_eq!(acceptance.len(), 1);
-    for kind in 3..=6 {
+    for kind in 3..=7 {
         exercise(kind, &acceptance);
     }
 }
@@ -632,10 +704,11 @@ fn adaptive_controller_grid_check_actual_paid_one_ulp_horizon_no_lower() {
         let src = j.bind_native_mna_source_v1(1, &rec, &par, &NO).unwrap();
         let shape = j.compile_native_mna_structure_v1(&src, &NO).unwrap();
         let t = 1e16f64;
-        let end = t.next_up();
+        let knot = t.next_up();
+        let end = knot.next_up();
         let ord = j.import_u64(&[0], &NO).unwrap().0;
-        let times = j.import_f64(&[t, end], &NO).unwrap().0;
-        let table = j.import_f64(&[1., 1.], &NO).unwrap().0;
+        let times = j.import_f64(&[t, knot, end], &NO).unwrap().0;
+        let table = j.import_f64(&[1., 1., 1.], &NO).unwrap().0;
         let (program, _) = j
             .bind_native_mna_drive_program_v1(&shape, &ord, &times, &table, &NO)
             .unwrap();
@@ -683,20 +756,121 @@ fn adaptive_controller_grid_check_actual_paid_one_ulp_horizon_no_lower() {
         let after = ctx.snapshot().unwrap();
         assert_eq!(r.status, Status::Stopped(Code::UnrepresentableGrid));
         assert_eq!(r.outcome, Some(O::Stopped(Code::UnrepresentableGrid)));
-        assert_eq!(r.nominal_target_bits, Some(end.to_bits()));
+        assert_eq!(r.nominal_target_bits, Some(knot.to_bits()));
+        assert_eq!(r.knot.unwrap().next.unwrap().time_bits, knot.to_bits());
+        assert_eq!(r.cap_time_bits, Some(knot.to_bits()));
         assert_eq!(r.plan.unwrap().authorized, 64);
         assert_eq!(r.candidates.iter().flatten().count(), 1);
         let g = r.candidates[0].unwrap();
-        assert_eq!(g.target_bits, end.to_bits());
+        assert_eq!(g.target_bits, knot.to_bits());
         assert!(g.grid.is_none());
         assert_eq!(g.code, Some(Code::UnrepresentableGrid));
         assert_eq!(g.work.authorized, 32);
         assert!(r.trial.is_none() && r.decision.is_none());
         assert_eq!((r.counters.issued, r.counters.completed), (0, 0));
-        assert_eq!(after.work_spent - old.work_spent, 96);
+        assert_eq!(after.work_spent - old.work_spent, 192);
         assert_eq!(after.allocator_attempts, old.allocator_attempts);
         assert_eq!(cursor.current().descriptor(), desc);
         assert_eq!(live(&ctx), base);
+        drop(cursor);
+    }
+    assert_eq!(live(&ctx), (0, 0, 0, 0, 0));
+}
+#[test]
+fn adaptive_controller_next_knot_boundary_strict_min_no_grid_or_lower() {
+    use NativeMnaAdaptiveBeControllerCodeV1 as Code;
+    use NativeMnaAdaptiveBeControllerOutcomeV1 as O;
+    use NativeMnaAdaptiveBeControllerStatusV1 as Status;
+    let (ctx, mut permit) = create_native_mna_adaptive_be_controller_context_v1(
+        ResourceRequestV1::ExplicitV1(limits(2)),
+        slots(),
+        &NO,
+    )
+    .unwrap();
+    let j = ctx.open_job(limits(1), &NO).unwrap();
+    {
+        let na = u64::MAX;
+        let rec = j
+            .import_u64(&[1, 0, 1, na, na, 0, 0, 1, na, na], &NO)
+            .unwrap()
+            .0;
+        let par = j.import_f64(&[99., 1.], &NO).unwrap().0;
+        let src = j.bind_native_mna_source_v1(1, &rec, &par, &NO).unwrap();
+        let shape = j.compile_native_mna_structure_v1(&src, &NO).unwrap();
+        let ord = j.import_u64(&[0], &NO).unwrap().0;
+        let times = j.import_f64(&[0., 0.0625, 1.], &NO).unwrap().0;
+        let table = j.import_f64(&[1., 1., 1.], &NO).unwrap().0;
+        let (program, _) = j
+            .bind_native_mna_drive_program_v1(&shape, &ord, &times, &table, &NO)
+            .unwrap();
+        let guess = j.import_f64(&[1., -1.], &NO).unwrap().0;
+        let mut p = policy(1.);
+        p.gmres.restart = 2;
+        let (initial, _) = j
+            .accept_native_mna_driven_initial_v1(
+                permit.adaptive_mut().driven_mut(),
+                &shape,
+                &guess,
+                &program,
+                0.,
+                p.gmres,
+                p.nonlinear,
+                &NO,
+            )
+            .unwrap();
+        let desc = initial.descriptor();
+        let base = live(&ctx);
+        let (mut cursor, _) = j
+            .begin_native_mna_adaptive_be_controller_v1(
+                &mut permit,
+                &shape,
+                &program,
+                initial,
+                p,
+                &NO,
+            )
+            .unwrap();
+        let old = ctx.snapshot().unwrap();
+        let r = j
+            .advance_native_mna_adaptive_be_controller_v1(
+                &mut permit,
+                &shape,
+                &program,
+                &mut cursor,
+                &NO,
+            )
+            .unwrap();
+        let after = ctx.snapshot().unwrap();
+        assert_eq!(r.status, Status::Stopped(Code::MinStep));
+        assert_eq!(r.outcome, Some(O::Stopped(Code::MinStep)));
+        let knot = r.knot.unwrap();
+        assert_eq!(knot.next.unwrap().time_bits, 0.0625f64.to_bits());
+        assert_eq!(r.cap_time_bits, Some(0.0625f64.to_bits()));
+        assert_eq!(
+            (knot.lookup_work.authorized, knot.lookup_work.prepaid),
+            (24, 32)
+        );
+        assert_eq!(r.plan.unwrap().authorized, 64);
+        assert!(
+            r.candidates.iter().all(Option::is_none) && r.trial.is_none() && r.decision.is_none()
+        );
+        assert_eq!(r.counters.issued, 0);
+        assert_eq!(after.work_spent - old.work_spent, 160);
+        assert_eq!(after.allocator_attempts, old.allocator_attempts);
+        assert_eq!(cursor.current().descriptor(), desc);
+        assert_eq!(live(&ctx), base);
+        let before = ctx.snapshot().unwrap();
+        let terminal = j
+            .advance_native_mna_adaptive_be_controller_v1(
+                &mut permit,
+                &shape,
+                &program,
+                &mut cursor,
+                &NO,
+            )
+            .unwrap();
+        assert!(terminal.knot.is_none() && terminal.plan.is_none());
+        assert_eq!(ctx.snapshot().unwrap(), before);
         drop(cursor);
     }
     assert_eq!(live(&ctx), (0, 0, 0, 0, 0));

@@ -5502,11 +5502,12 @@ pub use group_native::{
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
-    NATIVE_MNA_DRIVE_METADATA_ROLES_V1, NativeMnaDriveBindReceiptV1, NativeMnaDriveCauseV1,
-    NativeMnaDriveCodeV1, NativeMnaDriveCompletedV1, NativeMnaDriveErrorV1,
-    NativeMnaDriveOperandV1, NativeMnaDriveProgramDescriptorV1, NativeMnaDriveProgramV1,
-    NativeMnaDriveSampleDescriptorV1, NativeMnaDriveSampleReceiptV1, NativeMnaDriveSampleV1,
-    NativeMnaDriveStageV1,
+    NATIVE_MNA_DRIVE_METADATA_ROLES_V1, NATIVE_MNA_DRIVE_NEXT_KNOT_METADATA_ROLES_V1,
+    NativeMnaDriveBindReceiptV1, NativeMnaDriveCauseV1, NativeMnaDriveCodeV1,
+    NativeMnaDriveCompletedV1, NativeMnaDriveErrorV1, NativeMnaDriveKnotV1,
+    NativeMnaDriveNextKnotReceiptV1, NativeMnaDriveNextKnotRelationV1, NativeMnaDriveOperandV1,
+    NativeMnaDriveProgramDescriptorV1, NativeMnaDriveProgramV1, NativeMnaDriveSampleDescriptorV1,
+    NativeMnaDriveSampleReceiptV1, NativeMnaDriveSampleV1, NativeMnaDriveStageV1,
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
@@ -5654,3 +5655,6 @@ mod n3a_adaptive_be_paid_boundary_r;
 mod n3b_adaptive_controller_paid_boundary_r;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n3b_adaptive_controller_retained_pair_supplement_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n3c_knot_paid_boundary_r;

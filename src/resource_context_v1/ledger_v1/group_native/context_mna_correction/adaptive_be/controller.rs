@@ -65,6 +65,7 @@ pub enum NativeMnaAdaptiveBeControllerStageV1 {
     Grid,
     Trial,
     Decision,
+    Knot,
 }
 use NativeMnaAdaptiveBeControllerStageV1 as CStage;
 #[derive(Debug, PartialEq)]
@@ -80,6 +81,9 @@ pub enum NativeMnaAdaptiveBeControllerCauseV1 {
     Trial {
         error: NativeMnaAdaptiveBeTrialErrorV1,
     },
+    Drive {
+        error: NativeMnaDrivePwlErrorV1,
+    },
 }
 use NativeMnaAdaptiveBeControllerCauseV1 as CCause;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +95,8 @@ pub struct NativeMnaAdaptiveBeControllerGridCheckV1 {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeMnaAdaptiveBeControllerAdvanceReceiptV1 {
+    pub knot: Option<NativeMnaDriveNextKnotReceiptV1>,
+    pub cap_time_bits: Option<u64>,
     pub plan: Option<WorkPrepayReceiptV1>,
     pub nominal_target_bits: Option<u64>,
     pub candidates: [Option<NativeMnaAdaptiveBeControllerGridCheckV1>; 3],
@@ -140,6 +146,10 @@ pub struct NativeMnaAdaptiveBeControllerPermitV1 {
 impl NativeMnaAdaptiveBeControllerPermitV1 {
     pub fn adaptive_mut(&mut self) -> &mut NativeMnaAdaptiveBePermitV1 {
         &mut self.adaptive
+    }
+    /// Borrow the same genuine PWL authority; no new context or permit.
+    pub fn drive_pwl(&self) -> &NativeMnaDrivePwlPermitV1 {
+        &self.adaptive.driven.pwl
     }
 }
 #[derive(Debug)]
@@ -347,25 +357,32 @@ enum TargetPlan {
     Stop(CCode),
     Choose(f64),
 }
-fn plan_target(cursor: &NativeMnaAdaptiveBeControllerV1<'_>) -> TargetPlan {
+fn plan_target(cursor: &NativeMnaAdaptiveBeControllerV1<'_>, next: f64) -> (f64, TargetPlan) {
+    // Numeric equality selects the actual authored knot word, including
+    // its signed zero, rather than manufacturing the policy endpoint bits.
+    let cap = if next <= cursor.policy.end_time {
+        next
+    } else {
+        cursor.policy.end_time
+    };
     if cursor.counters.issued >= cursor.policy.max_total_attempts {
-        return TargetPlan::Stop(CCode::AttemptLimit);
+        return (cap, TargetPlan::Stop(CCode::AttemptLimit));
     }
     let time = f64::from_bits(cursor.current.state.descriptor.time_bits);
-    let end = cursor.policy.end_time;
-    let remaining = end - time;
+    let remaining = cap - time;
     if remaining < cursor.policy.minimum_h {
-        return TargetPlan::Stop(CCode::MinStep);
+        return (cap, TargetPlan::Stop(CCode::MinStep));
     }
-    let mut nominal = if remaining <= cursor.next_h {
-        end
+    let proposed = time + cursor.next_h;
+    let mut nominal = if remaining <= cursor.next_h || proposed >= cap {
+        cap
     } else {
-        (time + cursor.next_h).min(end)
+        proposed
     };
     if nominal <= time {
         nominal = time.next_up();
     }
-    TargetPlan::Choose(nominal)
+    (cap, TargetPlan::Choose(nominal))
 }
 fn check_grid(
     cursor: &NativeMnaAdaptiveBeControllerV1<'_>,
@@ -506,11 +523,32 @@ impl JobBudgetV1 {
                 return Ok(receipt);
             }
         }
-        let (plan, work) = paid(self, cancel, &receipt, CStage::Plan, None, PLAN, || {
-            Ok(plan_target(cursor))
+        // Ready is authenticated above. This is one actual shared PWL
+        // time lookup, not a row sample or a second numerical trial.
+        let knot = self
+            .next_native_mna_drive_knot_v1(
+                permit.drive_pwl(),
+                program,
+                f64::from_bits(cursor.current.state.descriptor.time_bits),
+                cancel,
+            )
+            .map_err(|error| {
+                let actual = receipt.fail(CStage::Knot, CCause::Drive { error }, None);
+                stopped_error(cursor, actual, CCode::ControllerFailure)
+            })?;
+        receipt.knot = Some(knot);
+        let Some(next) = knot.next else {
+            // A genuine ready cursor has current < end <= final authored
+            // knot by Start. None here is therefore a typed invariant stop.
+            let error = receipt.fail(CStage::Knot, cinput(CCode::Invariant, None), None);
+            return Err(stopped_error(cursor, error, CCode::ControllerFailure));
+        };
+        let ((cap, plan), work) = paid(self, cancel, &receipt, CStage::Plan, None, PLAN, || {
+            Ok(plan_target(cursor, f64::from_bits(next.time_bits)))
         })
         .map_err(|e| stopped_error(cursor, e, CCode::ControllerFailure))?;
         receipt.plan = Some(work);
+        receipt.cap_time_bits = Some(cap.to_bits());
         let nominal = match plan {
             TargetPlan::Stop(code) => {
                 stop(cursor, &mut receipt, code);
@@ -520,13 +558,12 @@ impl JobBudgetV1 {
         };
         receipt.nominal_target_bits = Some(nominal.to_bits());
         let time = f64::from_bits(cursor.current.state.descriptor.time_bits);
-        let end = cursor.policy.end_time;
         let mut chosen = None;
         let mut checked = 0;
         for candidate in [nominal, nominal.next_down(), nominal.next_up()] {
             if !candidate.is_finite()
                 || candidate <= time
-                || candidate > end
+                || candidate > cap
                 || receipt
                     .candidates
                     .iter()
@@ -644,6 +681,8 @@ const ADV_OUTER: usize = COMMON_ARGS
     + size_of::<CCursor>()
     + size_of::<CReceipt>()
     + size_of::<TargetPlan>()
+    + size_of::<NativeMnaDriveKnotV1>()
+    + size_of::<f64>() // actual cap
     + size_of::<[f64; 3]>()
     + size_of::<std::array::IntoIter<f64, 3>>()
     + size_of::<[f64; 4]>()
@@ -691,8 +730,10 @@ const START_DATA: usize = size_of::<&Token>()
     + size_of::<usize>()
     + size_of::<Option<(&f64, &f64)>>()
     + size_of::<Result<(), CCause>>();
-const PLAN_DATA: usize =
-    size_of::<&CCursor>() + size_of::<[f64; 4]>() + size_of::<Result<TargetPlan, CCause>>();
+const PLAN_DATA: usize = size_of::<&CCursor>()
+    + size_of::<[f64; 4]>()
+    + size_of::<f64>()
+    + size_of::<Result<(f64, TargetPlan), CCause>>();
 const GRID_DATA: usize = size_of::<&CCursor>()
     + size_of::<f64>()
     + size_of::<&NativeMnaAcceptedStateDescriptorV1>()
@@ -708,11 +749,18 @@ const DECISION_DATA: usize = size_of::<&CCursor>()
     + size_of::<[f64; 4]>()
     + size_of::<Result<Choice, CCause>>()
     + size_of::<[u128; 4]>();
-pub const NATIVE_MNA_ADAPTIVE_BE_CONTROLLER_METADATA_ROLES_V1: [usize; 10] = [
+pub const NATIVE_MNA_ADAPTIVE_BE_CONTROLLER_METADATA_ROLES_V1: [usize; 12] = [
     START_OUTER + C_AUTH,
     START_OUTER + START_DATA + METER,
     START_OUTER + size_of::<StartResult>() + size_of::<ContextInner>(),
     ADV_OUTER + C_AUTH,
+    ADV_OUTER
+        + size_of::<&NativeMnaDrivePwlPermitV1>()
+        + max_roles(NATIVE_MNA_DRIVE_NEXT_KNOT_METADATA_ROLES_V1),
+    ADV_OUTER
+        + size_of::<ContextInner>()
+        + size_of::<Result<NativeMnaDriveNextKnotReceiptV1, NativeMnaDrivePwlErrorV1>>()
+        + MAP_ERROR,
     ADV_OUTER + PLAN_DATA + METER,
     ADV_OUTER + GRID_DATA + METER,
     ADV_OUTER + max_roles(NATIVE_MNA_ADAPTIVE_BE_METADATA_ROLES_V1),
