@@ -75,7 +75,7 @@ def main():
    # Full original mandatory success. Strict host actually uses new explicit profile.
    out=logs/(name+'-'+fmt+'-projected.ndjson');st,err=run(cmd(deck,fmt,True),out)
    if name=='diode':
-    assert st==2 and 'reason=UnsupportedKind' in err;h=check_policy(out);assert len(out.read_text().splitlines())==1;summary[name+'-'+fmt]=dict(refusal=err)
+    assert st==2 and ('reason=WireUnsupportedKind' in err or 'code=WireUnsupportedKind' in err) and not out.stat().st_size,err;summary[name+'-'+fmt]=dict(refusal=err)
    elif name=='invalid_sense':
     assert st==2 and 'reason=Sense' in err and not out.stat().st_size,err;summary[name+'-'+fmt]=dict(refusal=err)
    else:

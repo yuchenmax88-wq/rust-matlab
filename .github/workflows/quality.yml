@@ -154,6 +154,26 @@ jobs:
           set -euo pipefail
           cargo test --release --locked --offline --test native_mna_current_controlled_resource_public -- --ignored --nocapture --test-threads=1
           python -B validation/native-current-controlled/verify_current_control.py target/release/ruat --logs "$RUNNER_TEMP/native-current-controlled" --scale range
+      - name: Upload current-controlled native actual evidence
+        if: ${{ always() && runner.os == 'Linux' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-current-controlled-actual
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/native-current-controlled/*.ndjson
+            ${{ runner.temp }}/native-current-controlled/*.stderr
+            ${{ runner.temp }}/native-current-controlled/*.status
+            ${{ runner.temp }}/native-current-controlled/summary.json
+      - name: Verify shared nonlinear diode physical acceptance and honest direct-only wire
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked --offline --test native_diode_physical_public_v -- --ignored --nocapture --test-threads=1
+          python -B validation/native-diode-physical/verify_wire_boundary.py target/release/ruat --logs "$RUNNER_TEMP/native-diode-wire"
+          python -B validation/native-diode-physical/verify_diode_direct_wire_boundary.py target/release/ruat --source . --logs "$RUNNER_TEMP/native-diode-old-wire"
       - name: Record canonical native and size-optimized WASM artifacts
         run: python -I -B validation/check_release_profile_artifacts.py
       - name: Verify explicit sparse quarantine and current native calculation

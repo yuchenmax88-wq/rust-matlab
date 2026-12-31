@@ -23,3 +23,5 @@ Following the N2d6b real generic correction and N2d6c default migration, the def
     python -B validation/native-vccs-physical/verify_vccs_full.py target/release/ruat --logs "$RUNNER_TEMP/vccs-full" --scale range
  
 Do not silently adjust original mathematical expectations or loosen physical KCL/storage/energy thresholds. The bounded refusal expectations are retained only under the explicit original diagnostic comparator, never as the default numerical scope. No adaptive LTE/event, diode physical, MATLAB parity, unrestricted resource or speed claim.
+
+N2d9 direct-only extension: canonical diode physical evaluation is separately admitted in the native API; wire hosts explicitly refuse tag6 at Source/WireUnsupportedKind before output. No-diode comparisons remain frozen. This does not claim diode file transport.

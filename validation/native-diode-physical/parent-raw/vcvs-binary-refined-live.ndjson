@@ -1,0 +1,3 @@
+{"schema":2,"kind":"series_header","scope":"native-workbench-selected-refined-series-v2","raw_schema":3,"physical_refinement":"one-full-strict-descent","index":0,"unit":"V","targets":1,"observe_start":0,"observe_count":4}
+{"schema":2,"kind":"point","ordinal":0,"time_bits":"0000000000000000","time":0.00000000000000000e0,"index":0,"unit":"V","value_bits":"4000000000000000","value":2.00000000000000000e0,"physical_refinement":null}
+{"schema":2,"kind":"series_end","scope":"native-workbench-selected-refined-series-v2","complete_prefix":1,"accepted_prefix":1,"producer_emitted_prefix":1,"producer_response_bytes":2988,"consumer_received_bytes":2988,"consumer_committed_bytes":2988,"projected_before_end":432,"completed_repairs":0}

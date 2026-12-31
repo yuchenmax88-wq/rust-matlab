@@ -85,6 +85,7 @@ fn physical_reason(e: &NativeMnaPhysicalAuditErrorV1) -> String {
         C::Ledger { error } | C::Native { error, .. } => format!("{:?}", error.code),
         C::UnsupportedMode { .. } => "UnsupportedMode".into(),
         C::UnsupportedKind { .. } => "UnsupportedKind".into(),
+        C::DiodeLaw { code } => format!("{code:?}"),
         C::VoltageSourceLaw { .. } => "VoltageSourceLaw".into(),
         C::Invariant => "Invariant".into(),
     }

@@ -179,9 +179,56 @@ def actual_equations(m,x,k):
   if t!=n:kcl[t].append(-i)
  for j,kc in enumerate(kcl):
   assert abs(sum(kc))<=REL*sum(map(abs,kc))*(1+F(4,2**52)),(j,kc)
+def represented_g_dissipation(m,field,k,history,current):
+ # Fixed BDF2 G-dissipation is mass*(dn-dp)^2/4. An ideal linear
+ # trajectory can have zero second difference while real accepted binary64
+ # history has a one-ULP second difference. Reconstruct that specific
+ # measured-energy primitive from the three emitted raw states, not from
+ # the ideal states or an absolute tolerance. Round each explicit binary64
+ # arithmetic primitive independently via exact Fraction arithmetic.
+ assert field in ('capacitor_g_dissipation_j','inductor_g_dissipation_j')
+ assert k>=2 and m['tags'][k]==2 and len(history)==k
+ assert F(m['targets'][k])-F(m['targets'][k-1])==F(m['targets'][k-1])-F(m['targets'][k-2])
+ tag_want=4 if field.startswith('capacitor') else 5
+ n=m['n'];branch=n;storage=[]
+ for rec,pa in zip(m['rec'],m['par']):
+  tag,a,b,*_=rec
+  if tag==tag_want:storage.append((a,b,branch,F(pa[0])))
+  if tag in (1,4,5,9):branch+=1
+ # The frozen zero-G case contains exactly one capacitor. Do not
+ # reinterpret absent storage as permitted nonzero measured power/energy,
+ # or assume a summation rule for unverified multiple-device categories.
+ assert len(storage)==1 and branch==len(current)
+ a,b,branch,mass=storage[0]
+ def rn(x):return F.from_float(float(x))
+ def ordinate(x):
+  if tag_want==5:return F.from_float(float(x[branch]))
+  vp=F(0) if a==n else F.from_float(float(x[a]))
+  vq=F(0) if b==n else F.from_float(float(x[b]))
+  return rn(vp-vq)
+ y,old,older=map(ordinate,(current,history[-1],history[-2]))
+ dn,dp=rn(y-old),rn(old-older)
+ dd=rn(dn-dp)
+ return rn(rn(mass/4)*rn(dd*dd))
+def check_represented_g_dissipation(actual,m,field,k,history,current):
+ expected=represented_g_dissipation(m,field,k,history,current)
+ assert expected>=0 and F.from_float(float(actual))==expected,(field,F.from_float(float(actual)),expected)
+def check_zero_g_oracle():
+ # Synthetic represented-history diagnostic, not a claimed product output:
+ # ideal reference second difference 0, last represented voltage 2-2^-52.
+ m=models()['mixed_rc_fixed'];x=[[float(F(v)) for v in q] for q in trajectory(m,'mixed_rc_fixed')]
+ field='capacitor_g_dissipation_j';current=x[2].copy();current[0]=float.fromhex('0x1.fffffffffffffp+0')
+ expected=F(1,2**106)
+ assert represented_g_dissipation(m,field,2,x[:2],current)==expected
+ check_represented_g_dissipation(float(expected),m,field,2,x[:2],current)
+ check_represented_g_dissipation(0.,m,field,2,x[:2],x[2])
+ for wrong,vals in ((0.,current),(float(2*expected),current),(float(expected),x[2])):
+  try:check_represented_g_dissipation(wrong,m,field,2,x[:2],vals)
+  except AssertionError:pass
+  else:raise AssertionError('wrong independently reconstructed G dissipation accepted')
 def score(path,m,refs,status,err,selection='all',scale=False):
  start,count=(0,len(m['guess'])) if selection=='all' else tuple(map(int,selection.split(':')))
- n=m['n'];targets=len(m['targets']);offset=0;k=0;pos=None;active=None;footer=False;vals=[];obs=0
+ n=m['n'];targets=len(m['targets']);offset=0;k=0;pos=None;active=None;footer=False;vals=[];obs=0;history=[];g_checks=[]
  for line in path.open('rb'):
   o=json.loads(line);assert line.endswith(b'\n') and o['schema']==2 and not footer
   kind=o['kind']
@@ -205,6 +252,10 @@ def score(path,m,refs,status,err,selection='all',scale=False):
     else:
      for z,v in w.items():
       if z=='kind':assert ph[q][z]==v
+      elif not scale and selection=='all' and F(v)==0 and z in ('capacitor_g_dissipation_j','inductor_g_dissipation_j') and any(rec[0]==(4 if z.startswith('capacitor') else 5) for rec in m['rec']):
+       # Check the genuine represented-history law at state_end, after
+       # this state's raw observations pass their original ideal target.
+       g_checks.append((z,ph[q][z]))
       else:close(ph[q][z],v)
      assert abs(ph[q]['energy_balance_j'])<=ph[q]['energy_allowance_j'] and ph[q]['max_storage_energy_defect_j']<=ph[q]['energy_allowance_j']
      if 'max_g_identity_defect_j'in ph[q]:assert ph[q]['max_g_identity_defect_j']<=ph[q]['energy_allowance_j']
@@ -218,7 +269,12 @@ def score(path,m,refs,status,err,selection='all',scale=False):
     close(v['value'],want);vals.append(v['value']);pos+=1;obs+=1
   elif kind=='state_end':
    assert active is not None and o['ordinal']==k and pos==start+count and o['observe_count']==count
-   if not scale and selection=='all':actual_equations(m,vals,k)
+   if not scale and selection=='all':
+    actual_equations(m,vals,k)
+    for field,value in g_checks:check_represented_g_dissipation(value,m,field,k,history,vals)
+    history.append(vals.copy())
+   else:assert not g_checks
+   g_checks=[]
    active=None;k+=1
   elif kind=='end':
    assert active is None and o['accepted_prefix']==o['emitted_prefix']==k==targets and o['response_before_end']==offset and not o['verified_external'] and not o['lte']
@@ -248,6 +304,7 @@ def prepare(out):
  (out/'reference.json').write_text(json.dumps(spec(),default=str,indent=2)+'\n')
 def main():
  p=argparse.ArgumentParser();p.add_argument('cli',type=Path,nargs='?');p.add_argument('--prepare',type=Path);p.add_argument('--logs',type=Path);p.add_argument('--scale',choices=['none','range','all'],default='range');p.add_argument('--bounded-review',action='store_true');a=p.parse_args()
+ check_zero_g_oracle()
  if a.prepare:a.prepare.mkdir(parents=True,exist_ok=True);prepare(a.prepare);return
  assert a.cli and a.logs;logs=a.logs.resolve();logs.mkdir(parents=True,exist_ok=False);cli=a.cli.resolve();summary={};bounded=[]
  assert json.loads((D/'fixtures/reference.json').read_text())==json.loads(json.dumps(spec(),default=str))

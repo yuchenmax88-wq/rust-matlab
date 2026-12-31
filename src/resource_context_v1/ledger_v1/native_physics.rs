@@ -1321,7 +1321,8 @@ fn run_inner<T: Carrier, L: HostLane, const PROJECTED: bool>(
             cancel,
         )
         .map_err(|e| fail.ingress(e, &job))?;
-    let source = match job.bind_native_mna_source_v1(deck.nodes, &records, &parameters, cancel) {
+    let source = match job.bind_native_mna_wire_source_v1(deck.nodes, &records, &parameters, cancel)
+    {
         Ok(value) => value,
         Err(error) => return Err(fail.source(p, S::Source, error, &job)),
     };

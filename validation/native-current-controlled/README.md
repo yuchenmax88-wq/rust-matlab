@@ -72,3 +72,5 @@ candidate. Root integrates the public Rust test and builds, then executes:
     python -B verify_current_control.py /actual/ruat --logs /fresh/output --scale range
 
 Keep frozen fixtures and references unchanged based on candidate output.
+
+N2d9 portability audit: the N2d8 Ubuntu remote scorer reported an ideal-zero energy component as 2^-106, but the historical runner had not retained the raw state. The frozen models/reference and original raw coordinate checks remain unchanged. When an ideal-zero fixed-G dissipation belongs to a genuinely present single storage device, the scorer now checks the exact independently reconstructed binary64 result from the three actual accepted raw states at state_end (otherwise the original comparisons hold). This admits only a proved measured-history value, not an arbitrary tolerance; synthetic nextafter checks reject incorrect zero/nonzero outputs. Linux CI retains actual raw/status/error files even on failure. No declaration of remote cause beyond the actual failure evidence.

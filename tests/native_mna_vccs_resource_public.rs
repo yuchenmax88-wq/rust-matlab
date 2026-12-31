@@ -145,7 +145,7 @@ fn public_vccs_signed_source_exact_audit_work_and_one_short() {
     }
 }
 #[test]
-fn public_vccs_admission_does_not_admit_diode() {
+fn public_vccs_and_diode_share_physical_admission() {
     let c =
         create_resource_context_v1(ResourceRequestV1::ExplicitV1(limits(1)), slots(), &NO).unwrap();
     let j = c.open_job(limits(1), &NO).unwrap();
@@ -163,18 +163,21 @@ fn public_vccs_admission_does_not_admit_diode() {
         .evaluate_native_mna_mode_v1(&structure, &x, NativeMnaEvaluationModeV1::Initial, &NO)
         .unwrap();
     let before = c.snapshot().unwrap();
-    let refused = j.audit_native_mna_physical_v1(&e, &NO).unwrap_err();
+    let receipt = j.audit_native_mna_physical_v1(&e, &NO).unwrap();
     assert_eq!(
-        (refused.stage, refused.index),
-        (NativeMnaPhysicalAuditStageV1::SourceCheck, Some(2))
+        receipt.physical.diode,
+        Some(NativeMnaDiodeContributionV1 {
+            device_count: 1,
+            absorbed_w: 0.,
+            interval_work_j: None,
+        })
     );
-    assert!(matches!(
-        refused.cause,
-        NativeMnaPhysicalAuditCauseV1::UnsupportedKind { tag: 6 }
-    ));
-    assert_eq!(refused.work.authorized, 48);
+    assert_eq!(receipt.physical.resistor_absorbed_w, 0.);
+    assert_eq!(receipt.physical.source_delivered_w, 0.);
+    assert_eq!(receipt.physical.power_balance_w, 0.);
+    assert_eq!(receipt.work.authorized, 1540);
     let after = c.snapshot().unwrap();
-    assert_eq!(after.allocator_attempts, before.allocator_attempts);
+    assert_eq!(after.allocator_attempts, before.allocator_attempts + 2);
     assert_eq!(after.live_owners, before.live_owners);
     assert_eq!(after.live_pin_slots, before.live_pin_slots);
 }

@@ -158,7 +158,7 @@ def main():
   for fmt,suffix in [('binary','nvmna'),('text','txt')]:
    p=D/'fixtures'/(name+'.'+suffix);out=logs/(name+'-'+fmt+'.ndjson');st,err=run(cli,p,fmt,out)
    if name=='diode':
-    assert st==2 and 'reason=UnsupportedKind' in err,err;rows=[json.loads(t) for t in out.read_text().splitlines()];assert len(rows)==1 and rows[0]['kind']=='header';summary[name+'-'+fmt]=dict(refusal=err)
+    assert st==2 and ('reason=WireUnsupportedKind' in err or 'code=WireUnsupportedKind' in err) and not out.stat().st_size,err;summary[name+'-'+fmt]=dict(refusal=err)
    elif name=='invalid_sense':
     assert st==2 and ('reason=Sense' in err or 'code=Sense' in err) and not out.stat().st_size,err;summary[name+'-'+fmt]=dict(refusal=err)
    elif name in ('unequal','absorption'):

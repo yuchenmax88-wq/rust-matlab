@@ -58,6 +58,7 @@ pub enum NativeMnaInputCodeV1 {
     Shape,
     Representation,
     Kind,
+    WireUnsupportedKind,
     Port,
     Sense,
     NonPositiveResistance,
@@ -445,6 +446,29 @@ impl JobBudgetV1 {
         parameters: &'j PinnedF64V1<'j>,
         cancel: &AtomicBool,
     ) -> A<NativeMnaSourceV1<'j>> {
+        self.bind_native_mna_source_policy_v1(nodes, records, parameters, true, cancel)
+    }
+
+    // The current wire protocol has no diode loss category. Reject in the
+    // existing paid source scan, before the runner emits any output.
+    pub(crate) fn bind_native_mna_wire_source_v1<'j>(
+        &'j self,
+        nodes: u64,
+        records: &'j PinnedU64V1<'j>,
+        parameters: &'j PinnedF64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> A<NativeMnaSourceV1<'j>> {
+        self.bind_native_mna_source_policy_v1(nodes, records, parameters, false, cancel)
+    }
+
+    fn bind_native_mna_source_policy_v1<'j>(
+        &'j self,
+        nodes: u64,
+        records: &'j PinnedU64V1<'j>,
+        parameters: &'j PinnedF64V1<'j>,
+        allow_diode: bool,
+        cancel: &AtomicBool,
+    ) -> A<NativeMnaSourceV1<'j>> {
         let mut m = Meter {
             phase: P::SourceBind,
             stage: S::Entry,
@@ -517,6 +541,17 @@ impl JobBudgetV1 {
             }
             let kind = static_topology(nodes, &rec[i..i + 5], false)
                 .map_err(|e| m.issue(e, Some(index)))?;
+            if !allow_diode && kind == NativeMnaDeviceKind::Diode {
+                return Err(m.input(
+                    Operand::Record,
+                    Code::WireUnsupportedKind,
+                    Some(index),
+                    Some(0),
+                    Some(6),
+                    None,
+                    None,
+                ));
+            }
             if kind.has_branch_sense() {
                 let ordinal = rec[i + 3];
                 if max_branch_reference.is_none_or(|(old, _)| ordinal > old) {
@@ -1176,6 +1211,7 @@ pub const MNA_STRUCTURE_METADATA_ROLES_V1: [usize; 3] = [
         + size_of::<JobEntry>()
         + 2 * size_of::<PinEntry>()
         + 2 * size_of::<OwnerEntry>()
+        + size_of::<bool>() // explicit wire admission policy
         + size_of::<Option<(u64,u64)>>() // deferred actual maximum branch reference
         + size_of::<[usize; 32]>(),
     COMMON

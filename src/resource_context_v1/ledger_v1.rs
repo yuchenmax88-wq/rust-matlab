@@ -5495,9 +5495,10 @@ pub use group_native::{
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
-    NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1, NativeMnaPhysicalAuditCauseV1,
-    NativeMnaPhysicalAuditErrorV1, NativeMnaPhysicalAuditReceiptV1, NativeMnaPhysicalAuditRoleV1,
-    NativeMnaPhysicalAuditStageV1, NativeMnaPhysicalReceiptV1,
+    NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1, NativeMnaDiodeContributionV1,
+    NativeMnaDiodePhysicalLawCodeV1, NativeMnaPhysicalAuditCauseV1, NativeMnaPhysicalAuditErrorV1,
+    NativeMnaPhysicalAuditReceiptV1, NativeMnaPhysicalAuditRoleV1, NativeMnaPhysicalAuditStageV1,
+    NativeMnaPhysicalReceiptV1,
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
@@ -5564,3 +5565,6 @@ mod n2d7_vcvs_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n2d8_current_controlled_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n2d9_diode_physical_paid_boundary_r;

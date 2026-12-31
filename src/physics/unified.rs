@@ -1054,6 +1054,9 @@ pub(crate) fn add(a: &mut f64, b: f64, what: &str) -> Result<()> {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Stamp {
     compensated_kcl: bool,
+    // Distinct category-total mode; existing KCL/equation semantics stay
+    // unchanged. This flag fits the existing scalar stamp padding.
+    certified_total: bool,
     signed_tail: f64,
     pub(crate) value: f64,
     pub(crate) error: f64,
@@ -1066,6 +1069,30 @@ impl Stamp {
             compensated_kcl,
             ..Self::default()
         }
+    }
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub(crate) fn physical_category_total() -> Self {
+        Self {
+            certified_total: true,
+            ..Self::default()
+        }
+    }
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub(crate) fn finalize_physical_category_total(&mut self) -> Result<()> {
+        debug_assert!(self.certified_total && !self.compensated_kcl);
+        let (sum, rem) =
+            stamp_fast_two_sum(self.value, self.signed_tail, "physical category total")?;
+        let loss = rem.abs();
+        if loss != 0. {
+            self.error = finite(
+                (self.error + loss).next_up(),
+                "physical category uncertainty",
+            )?;
+        }
+        self.value = sum;
+        self.signed_tail = 0.;
+        self.certified_total = false;
+        Ok(())
     }
     pub(crate) fn finalize_residual(&mut self) -> Result<()> {
         if self.compensated_kcl {
@@ -1271,23 +1298,73 @@ fn split_shockley(d: &super::diode::Device, tag: &str, dv: Two) -> Result<(f64, 
     ))
 }
 
-pub(crate) fn stamp_sum(a: &mut Stamp, b: f64, what: &str) -> Result<()> {
-    let (hi, lo) = if a.value.abs() >= b.abs() {
-        (a.value, b)
-    } else {
-        (b, a.value)
-    };
+// FastTwoSum: magnitude order makes the recovered residual exact for
+// finite binary64 addition (including gradual underflow).
+fn stamp_fast_two_sum(a: f64, b: f64, what: &str) -> Result<(f64, f64)> {
+    let (hi, lo) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
     let sum = finite(hi + lo, what)?;
     let rem = lo - (sum - hi);
-    if a.compensated_kcl {
-        a.signed_tail = finite(a.signed_tail + rem, what)?;
-    }
-    let loss = rem.abs();
+    Ok((sum, rem))
+}
+
+pub(crate) fn stamp_sum(a: &mut Stamp, b: f64, what: &str) -> Result<()> {
+    let (sum, rem) = stamp_fast_two_sum(a.value, b, what)?;
+    let loss = if a.certified_total {
+        debug_assert!(!a.compensated_kcl);
+        // Exact invariant: represented exact total = main + tail + unknown
+        // signed error bounded by error. The first residual is retained;
+        // only the second residual contributes an outward uncertainty.
+        let (tail, tail_rem) = stamp_fast_two_sum(a.signed_tail, rem, what)?;
+        a.signed_tail = tail;
+        tail_rem.abs()
+    } else {
+        if a.compensated_kcl {
+            a.signed_tail = finite(a.signed_tail + rem, what)?;
+        }
+        rem.abs()
+    };
     if loss != 0. {
         a.error = finite((a.error + loss).next_up(), "unified assembly uncertainty")?;
     }
     a.value = sum;
     Ok(())
+}
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[test]
+fn certified_physical_category_totals_bound_exact_represented_terms() {
+    use crate::dyadic::ExactSum;
+    assert_eq!(std::mem::size_of::<Stamp>(), 32);
+    for terms in [
+        vec![0.1; 100_000],
+        [1e20, 1., -1e20, f64::from_bits(1)].repeat(10_000),
+        [1., f64::from_bits(1), -1., f64::from_bits(2)].repeat(10_000),
+    ] {
+        let mut exact = ExactSum::default();
+        let mut stamp = Stamp::physical_category_total();
+        for v in terms {
+            exact.push(v);
+            stamp_sum(&mut stamp, v, "category test").unwrap();
+        }
+        // Once rounded, the exact independently accumulated reference
+        // differs from the approximation by no more than its stated
+        // uncertainty plus reference rounding.
+        let rn = match exact.total() {
+            Ok(v) => v,
+            Err(_) => panic!("finite exact test sum refused"),
+        };
+        stamp.finalize_physical_category_total().unwrap();
+        assert!(stamp.error.is_finite() && stamp.error >= 0.);
+        let rounding = if rn == 0. {
+            f64::from_bits(1)
+        } else {
+            (rn.abs().next_up() - rn.abs()).abs()
+        };
+        assert!((stamp.value - rn).abs() <= (stamp.error + rounding).next_up());
+    }
+    let mut q = Stamp::physical_category_total();
+    stamp_sum(&mut q, f64::MAX, "category overflow").unwrap();
+    assert!(stamp_sum(&mut q, f64::MAX, "category overflow").is_err());
 }
 
 // One typed assembly path for device equations; the default still compiles

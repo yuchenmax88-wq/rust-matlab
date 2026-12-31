@@ -541,6 +541,11 @@ fn state_begin_line(
     let r = &receipt.acceptance;
     let d = &r.state;
     let physical = &r.physical.physical;
+    // Until a versioned wire loss category exists, no accepted diode
+    // result may be encoded with an incomplete physical receipt.
+    if physical.diode.is_some() {
+        return Err(fmt::Error);
+    }
     let method = match (d.method, physical.energy) {
         (NativeMnaEvaluationMethodV1::Initial, None) => "initial",
         (

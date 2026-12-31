@@ -1,0 +1,77 @@
+{
+  "independent_law_current_hex": "3f922d78f0fa061a",
+  "wide_reference": {
+    "n": 100000,
+    "measured_powers_hex": [
+      "3fb122d78f0fa062",
+      "3fb0000000000000",
+      "3f722d78f0fa061a"
+    ],
+    "exact_totals": [
+      "7536537214937753125/1125899906842624",
+      "6250",
+      "7994604754741640625/18014398509481984"
+    ],
+    "center_hex": [
+      "40ba25ca2aab381a",
+      "40b86a0000000000",
+      "407bbca2aab3818f"
+    ],
+    "center_values": [
+      6693.789713574597,
+      6250.0,
+      443.7897135745961
+    ],
+    "exact_signed_balance": "9375/18014398509481984",
+    "exact_signed_balance_float": 5.204170427930421e-13,
+    "exact_scale": "241169190878008090625/18014398509481984",
+    "relative_64eps_exact_threshold": 1.9024894622744444e-10,
+    "rounded_category_balance_bound": 1.4122591984744304e-12,
+    "two_level_center_tail_bound": [
+      [
+        6693.789713574597,
+        4.218847493575595e-13
+      ],
+      [
+        6250.0,
+        0.0
+      ],
+      [
+        443.7897135745961,
+        2.403632848313464e-14
+      ]
+    ],
+    "old_category_values_and_loss": [
+      [
+        6693.7897135859575,
+        1.8442060156871994e-08
+      ],
+      [
+        6250.0,
+        0.0
+      ],
+      [
+        443.78971357446665,
+        1.3177269692180685e-10
+      ]
+    ],
+    "old_global_bound": 3.006472997650614e-08,
+    "old_threshold": 1.9024894622830285e-10
+  },
+  "signed_mixed_4096": {
+    "n": 4096,
+    "branch_hex": "bfd122d78f0fa062",
+    "absorbing_branch_hex": "3fcdba50e1e0bf3d",
+    "literal_measured_source_terms_hex": [
+      "3fb122d78f0fa062",
+      "bfadba50e1e0bf3d",
+      "3fc0000000000000"
+    ],
+    "source_center_hex": "407122d78f0fa062",
+    "source_center": 274.1776266680155,
+    "resistor_center": 256.0,
+    "diode_center": 18.177626668015456,
+    "exact_signed_balance": "1/140737488355328"
+  },
+  "worst_reference_law_envelope_ratio": 0.13533290001433784
+}

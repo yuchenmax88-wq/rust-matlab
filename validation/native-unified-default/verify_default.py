@@ -237,11 +237,10 @@ def main():
   for flag in ('--projected-defect','--original-defect'):
    r=run(cli,['workbench',mode,str(missing),flag,'--observe-all','--series-index','0','--series-input-bytes','65536','--series-output-bytes','65536',*old.CAP],logs/(mode+flag+'.ndjson'))
    assert r==(2,mode+' cause=InvalidOptions offset=0 received_bytes=0 committed_bytes=0 complete_prefix=0 projected_bytes=0 producer=none\n',b''),r;summary[mode+flag]='InvalidOptions'
- for name,reason in [('diode','UnsupportedKind'),('invalid_sense','Sense')]:
+ for name,reason in [('diode','WireUnsupportedKind'),('invalid_sense','Sense')]:
   for fmt in ('binary','text'):
    l=name+'-'+fmt;r=run(cli,commands(root,name,fmt,2,'all'),logs/(l+'.ndjson'))
-   assert r[0]==2 and ('reason='+reason in r[1] or 'code='+reason in r[1]);assert bool(r[2])==(name=='diode')
-   if r[2]:policy(json.loads(r[2]),NEW)
+   assert r[0]==2 and ('reason='+reason in r[1] or 'code='+reason in r[1]);assert not r[2]
    summary[l]=rec(*r)
  if a.scale=='range':
   m=old.scalemodel();deck=logs/'wide100k.nvmna';old.write_binary(deck,m);sel='99999:4'

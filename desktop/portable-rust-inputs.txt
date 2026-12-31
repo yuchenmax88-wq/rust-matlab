@@ -181,6 +181,7 @@ src/resource_context_v1/ledger_v1/group_native/symbolic_group_reference_tests.rs
 src/resource_context_v1/ledger_v1/group_resource.rs
 src/resource_context_v1/ledger_v1/n2d7_vcvs_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n2d8_current_controlled_paid_boundary_r.rs
+src/resource_context_v1/ledger_v1/n2d9_diode_physical_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/native_physics.rs
 src/resource_context_v1/ledger_v1/native_physics/observation.rs
 src/resource_context_v1/ledger_v1/native_physics/refined_observation.rs

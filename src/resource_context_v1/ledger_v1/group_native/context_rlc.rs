@@ -825,8 +825,9 @@ use super::context_mna_compile::{
 use super::context_mna_solve::{PaidRankMeter, find, lookup, union};
 use crate::physics::{
     ImplicitDiscretization, JacobianEntries, NATIVE_CONTROLLED_READING_ROLE_BYTES,
-    NATIVE_VCVS_READING_ROLE_BYTES, NativeMnaDevice, NativeMnaDeviceKind, ResidualEvaluation,
-    ResidualMethod, Stamp, native_controlled_reading, native_current_controlled_reading,
+    NATIVE_DIODE_ROLE_BYTES, NATIVE_VCVS_READING_ROLE_BYTES, NativeDiodeLawError, NativeMnaDevice,
+    NativeMnaDeviceKind, ResidualEvaluation, ResidualMethod, Stamp, native_controlled_reading,
+    native_current_controlled_reading, native_diode_law, native_diode_voltage,
     native_measured_branch_column, native_mna_stamp, native_rlc_reading, native_vcvs_reading,
     normalized_value, stamp_sum, upper_stamp_sum,
 };
@@ -2017,6 +2018,94 @@ struct Energies {
     allow: f64,
     maximum_defect: f64,
 }
+#[derive(Default)]
+struct DiodePhysical {
+    count: u64,
+    power: Stamp,
+    work: Stamp,
+}
+// At most seven members per group, borrowed in a single bounded stack
+// array. No extra numeric owner, and no read of category centers occurs
+// before all compensated totals have been finalized.
+fn power_categories<'a>(
+    powers: &'a mut Powers,
+    diode: &'a mut DiodePhysical,
+) -> [&'a mut Stamp; 7] {
+    [
+        &mut powers.source,
+        &mut powers.resistor,
+        &mut powers.capacitor,
+        &mut powers.inductor,
+        &mut powers.capacitor_e,
+        &mut powers.inductor_e,
+        &mut diode.power,
+    ]
+}
+fn energy_categories<'a>(
+    energies: &'a mut Energies,
+    diode: &'a mut DiodePhysical,
+) -> [&'a mut Stamp; 7] {
+    [
+        &mut energies.source,
+        &mut energies.resistor,
+        &mut energies.capacitor_change,
+        &mut energies.inductor_change,
+        &mut energies.capacitor_damping,
+        &mut energies.inductor_damping,
+        &mut diode.work,
+    ]
+}
+fn g_categories(g: &mut GEnergy) -> [&mut Stamp; 4] {
+    [
+        &mut g.capacitor_change,
+        &mut g.inductor_change,
+        &mut g.capacitor_dissipation,
+        &mut g.inductor_dissipation,
+    ]
+}
+fn begin_compensated_categories(
+    powers: &mut Powers,
+    energies: &mut Energies,
+    diode: &mut DiodePhysical,
+    g: &mut Option<GEnergy>,
+) {
+    for stamp in power_categories(powers, diode) {
+        *stamp = Stamp::physical_category_total();
+    }
+    for stamp in energy_categories(energies, diode) {
+        *stamp = Stamp::physical_category_total();
+    }
+    if let Some(g) = g {
+        for stamp in g_categories(g) {
+            *stamp = Stamp::physical_category_total();
+        }
+    }
+}
+fn finish_compensated_categories(
+    powers: &mut Powers,
+    energies: &mut Energies,
+    diode: &mut DiodePhysical,
+    g: &mut Option<GEnergy>,
+) -> Math<()> {
+    for stamp in power_categories(powers, diode) {
+        stamp
+            .finalize_physical_category_total()
+            .map_err(|msg| (F::Power, msg))?;
+    }
+    for stamp in energy_categories(energies, diode) {
+        stamp
+            .finalize_physical_category_total()
+            .map_err(|msg| (F::EnergyOverflow, msg))?;
+    }
+    if let Some(g) = g {
+        for stamp in g_categories(g) {
+            stamp
+                .finalize_physical_category_total()
+                .map_err(|msg| (F::EnergyOverflow, msg))?;
+        }
+    }
+    Ok(())
+}
 fn categories_balance(source: Stamp, absorbed: &[Stamp], code: F) -> Math<(f64, f64)> {
     let mut total = Stamp::default();
     add_stamp(&mut total, source.value, code, "balance source")?;
@@ -2668,6 +2757,9 @@ const CONTROLLED_READING_COST: u64 = 16;
 const VCVS_READING_COST: u64 = 64;
 const CCCS_READING_COST: u64 = 32;
 const CCVS_READING_COST: u64 = 64;
+const DIODE_PHYSICAL_COST: u64 = 256;
+const COMPENSATED_CATEGORY_DEVICE_COST: u64 = 64;
+const COMPENSATED_CATEGORY_FINAL_COST: u64 = 256;
 
 /// The independent physical voltage law uses exact-enclosing intervals,
 /// not the computed residual or an analytically guessed source voltage.
@@ -3060,6 +3152,89 @@ fn physical_device<M: PhysicalFaultMapper, S: PhysicalSense>(
     }
     Ok(())
 }
+// Independent physical read of the actual accepted state, using the
+// identical scaled nonlinear law but never a cached evaluator current.
+#[allow(clippy::too_many_arguments)]
+fn physical_diode_device<W: StorageViolationSink>(
+    m: &PackedPhysicalMeter<'_, '_, W>,
+    idx: Option<u64>,
+    f: usize,
+    t: usize,
+    ground: usize,
+    is: f64,
+    nvt: f64,
+    x: &[f64],
+    history: Option<PhysicalHistory<'_>>,
+    kcl: &mut [Stamp],
+    kcl_scale: &mut [f64],
+    powers: &mut Powers,
+    energies: &mut Energies,
+    diode: &mut DiodePhysical,
+) -> PA<()> {
+    macro_rules! math {
+        ($expr:expr) => {
+            $expr.map_err(|(code, message)| m.phys(code, idx, message))?
+        };
+    }
+    let vp = native_diode_voltage(x, f, ground);
+    let vq = native_diode_voltage(x, t, ground);
+    let (current, _) = native_diode_law(vp, vq, is, nvt)
+        .map_err(|err| m.fail(idx, PC::DiodeLaw { code: err.into() }))?;
+    // Law uses the compensated terminal drop; its leading RN value is
+    // the same terminal voltage used by the common physical ledger.
+    let voltage = math!(finite_guard(vp - vq, F::Power, "diode terminal voltage"));
+    let power = math!(finite_guard(
+        voltage * current,
+        F::Power,
+        "diode absorbed power"
+    ));
+    if power < 0. || (power == 0. && voltage != 0. && current != 0.) {
+        return Err(m.phys(F::Power, idx, "P_MNA diode power sign or erasure".into()));
+    }
+    accumulate_measured_kcl(m, idx, f, t, ground, current, kcl, kcl_scale)?;
+    powers.scale = math!(upward(powers.scale, power.abs(), F::Power, "power scale"));
+    math!(add_stamp(&mut diode.power, power, F::Power, "diode power"));
+    if let Some((h, _, _, _)) = history {
+        let work = math!(energy_mul(h, power, "diode work"));
+        math!(add_stamp(
+            &mut diode.work,
+            work,
+            F::EnergyOverflow,
+            "diode work"
+        ));
+        // Same branch-work allowance as resistor/source; terminal drop
+        // itself is enclosed, including two-node subtraction roundoff.
+        let primitive = math!(
+            interval_voltage(x, f, t, ground, F::EnergyOverflow)
+                .and_then(|v| Interval::point(h).times(v, F::EnergyOverflow))
+                .and_then(|v| v.times(Interval::point(current), F::EnergyOverflow))
+                .and_then(|v| v.error(work, F::EnergyOverflow))
+        );
+        let tolerance = math!(upper_product(
+            REL,
+            work.abs(),
+            F::EnergyOverflow,
+            "branch work tolerance"
+        ));
+        let allow = math!(upward(
+            primitive,
+            tolerance,
+            F::EnergyOverflow,
+            "branch allowance"
+        ));
+        energies.allow = math!(upward(
+            energies.allow,
+            allow,
+            F::EnergyOverflow,
+            "aggregate allowance"
+        ));
+    }
+    diode.count = diode
+        .count
+        .checked_add(1)
+        .ok_or_else(|| m.fail(idx, PC::Invariant))?;
+    Ok(())
+}
 fn physical_kcl<M: PhysicalFaultMapper>(
     m: &M,
     idx: Option<u64>,
@@ -3084,6 +3259,7 @@ fn physical_balance<M: PhysicalFaultMapper>(
     m: &M,
     powers: &Powers,
     energies: &Energies,
+    diode: Option<&DiodePhysical>,
     g_energy: Option<GEnergy>,
     has_history: bool,
     bdf2: bool,
@@ -3095,11 +3271,24 @@ fn physical_balance<M: PhysicalFaultMapper>(
         };
     }
     let (power_balance, power_bound) = math!(
-        categories_balance(
-            powers.source,
-            &[powers.resistor, powers.capacitor, powers.inductor],
-            F::Power
-        ),
+        if let Some(diode) = diode {
+            categories_balance(
+                powers.source,
+                &[
+                    powers.resistor,
+                    powers.capacitor,
+                    powers.inductor,
+                    diode.power,
+                ],
+                F::Power,
+            )
+        } else {
+            categories_balance(
+                powers.source,
+                &[powers.resistor, powers.capacitor, powers.inductor],
+                F::Power,
+            )
+        },
         None
     );
     math!(
@@ -3108,17 +3297,32 @@ fn physical_balance<M: PhysicalFaultMapper>(
     );
     let energy = if has_history {
         let (energy_balance, bound) = math!(
-            categories_balance(
-                energies.source,
-                &[
-                    energies.resistor,
-                    energies.capacitor_change,
-                    energies.inductor_change,
-                    energies.capacitor_damping,
-                    energies.inductor_damping
-                ],
-                F::EnergyOverflow
-            ),
+            if let Some(diode) = diode {
+                categories_balance(
+                    energies.source,
+                    &[
+                        energies.resistor,
+                        energies.capacitor_change,
+                        energies.inductor_change,
+                        energies.capacitor_damping,
+                        energies.inductor_damping,
+                        diode.work,
+                    ],
+                    F::EnergyOverflow,
+                )
+            } else {
+                categories_balance(
+                    energies.source,
+                    &[
+                        energies.resistor,
+                        energies.capacitor_change,
+                        energies.inductor_change,
+                        energies.capacitor_damping,
+                        energies.inductor_damping,
+                    ],
+                    F::EnergyOverflow,
+                )
+            },
             None
         );
         if bound > energies.allow {
@@ -3370,6 +3574,7 @@ fn audit(
         &m,
         &powers,
         &energies,
+        None,
         g_energy,
         history.is_some(),
         bdf2,
@@ -3431,6 +3636,28 @@ impl PR {
         }
     }
 }
+enumeration!(NativeMnaDiodePhysicalLawCodeV1 {
+    VoltageDifferenceOverflow,
+    BiasQuotientArithmetic,
+    BiasQuotientErasure,
+    ExponentialScaleArithmetic,
+    CurrentArithmetic,
+    CurrentErasure,
+    DerivativeArithmetic
+});
+impl From<NativeDiodeLawError> for NativeMnaDiodePhysicalLawCodeV1 {
+    fn from(value: NativeDiodeLawError) -> Self {
+        match value {
+            NativeDiodeLawError::VoltageDifferenceOverflow => Self::VoltageDifferenceOverflow,
+            NativeDiodeLawError::BiasQuotientArithmetic => Self::BiasQuotientArithmetic,
+            NativeDiodeLawError::BiasQuotientErasure => Self::BiasQuotientErasure,
+            NativeDiodeLawError::ExponentialScaleArithmetic => Self::ExponentialScaleArithmetic,
+            NativeDiodeLawError::CurrentArithmetic => Self::CurrentArithmetic,
+            NativeDiodeLawError::CurrentErasure => Self::CurrentErasure,
+            NativeDiodeLawError::DerivativeArithmetic => Self::DerivativeArithmetic,
+        }
+    }
+}
 #[derive(Debug, PartialEq)]
 pub enum NativeMnaPhysicalAuditCauseV1 {
     Input {
@@ -3445,6 +3672,9 @@ pub enum NativeMnaPhysicalAuditCauseV1 {
     },
     UnsupportedKind {
         tag: u64,
+    },
+    DiodeLaw {
+        code: NativeMnaDiodePhysicalLawCodeV1,
     },
     Invariant,
     Physics {
@@ -3475,6 +3705,14 @@ pub struct NativeMnaPhysicalAuditErrorV1 {
     pub work: WorkPrepayReceiptV1,
 }
 type PA<T> = Result<T, NativeMnaPhysicalAuditErrorV1>;
+/// Distinct endpoint absorption and (when a genuine history exists)
+/// interval endpoint work; no diode loss is attributed to a resistor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaDiodeContributionV1 {
+    pub device_count: u64,
+    pub absorbed_w: f64,
+    pub interval_work_j: Option<f64>,
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeMnaPhysicalReceiptV1 {
     pub max_kcl_a: f64,
@@ -3489,6 +3727,7 @@ pub struct NativeMnaPhysicalReceiptV1 {
     pub capacitor_stored_j: f64,
     pub inductor_stored_j: f64,
     pub energy: Option<NativeRlcIntervalEnergyV1>,
+    pub diode: Option<NativeMnaDiodeContributionV1>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeMnaPhysicalAuditReceiptV1 {
@@ -3886,6 +4125,7 @@ impl JobBudgetV1 {
             cancel,
         };
         let mut offset = 0usize;
+        let mut has_diode = false;
         let floor = {
             let mut controlled_work = 0_u128;
             let mut branch = 0usize;
@@ -3894,14 +4134,16 @@ impl JobBudgetV1 {
                 let r = &records[5 * k as usize..5 * k as usize + 5];
                 let kind = super::context_mna_compile::static_topology(p as u64, r, false)
                     .map_err(|_| m.fail(Some(k), PC::Invariant))?;
-                if !matches!(r[0], 0..=5 | 7..=9) {
+                if !matches!(r[0], 0..=9) {
                     return Err(m.fail(Some(k), PC::UnsupportedKind { tag: r[0] }));
                 }
+                has_diode |= kind == NativeMnaDeviceKind::Diode;
                 let reading = match kind {
                     NativeMnaDeviceKind::Vccs => CONTROLLED_READING_COST,
                     NativeMnaDeviceKind::Vcvs => VCVS_READING_COST,
                     NativeMnaDeviceKind::Cccs => CCCS_READING_COST,
                     NativeMnaDeviceKind::Ccvs => CCVS_READING_COST,
+                    NativeMnaDeviceKind::Diode => DIODE_PHYSICAL_COST,
                     _ => 0,
                 };
                 controlled_work = controlled_work
@@ -3924,7 +4166,17 @@ impl JobBudgetV1 {
             {
                 return Err(m.fail(None, PC::Invariant));
             }
-            3 * p as u128 + u128::from(tariff + D::COST) * u128::from(devices) + controlled_work + 1
+            let aggregate_work = if has_diode {
+                u128::from(COMPENSATED_CATEGORY_DEVICE_COST) * u128::from(devices)
+                    + u128::from(COMPENSATED_CATEGORY_FINAL_COST)
+            } else {
+                0
+            };
+            3 * p as u128
+                + u128::from(tariff + D::COST) * u128::from(devices)
+                + controlled_work
+                + aggregate_work
+                + 1
         };
         m.progress.lengths = [p as u64; 2];
         m.progress.requested = PHYSICAL_ROLES.map(|s| s.bytes(p as u64));
@@ -3987,7 +4239,11 @@ impl JobBudgetV1 {
         m.init(PR::KclScale, scale, p, 0.)?;
         let mut powers = Powers::default();
         let mut energies = Energies::default();
+        let mut diode = DiodePhysical::default();
         let mut g = fixed_grid.then(GEnergy::default);
+        if has_diode {
+            begin_compensated_categories(&mut powers, &mut energies, &mut diode, &mut g);
+        }
         let mut max_storage = 0_f64;
         let mut max_voltage = 0_f64;
         let mut delta_h = 0.;
@@ -3998,6 +4254,10 @@ impl JobBudgetV1 {
         for k in 0..devices {
             m.pay(Some(k), None, tariff)?;
             let idx = Some(k);
+            if has_diode {
+                m.pay(idx, None, COMPENSATED_CATEGORY_DEVICE_COST)?;
+                check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
+            }
             if k == 0
                 && let Some((h, c, _, _)) = history
             {
@@ -4047,12 +4307,12 @@ impl JobBudgetV1 {
                     } else {
                         parameters[offset]
                     };
-                    let initial = if matches!(kind, 4 | 5) {
+                    let initial = if matches!(kind, 4..=6) {
                         parameters[offset + 1]
                     } else {
                         0.
                     };
-                    offset += if matches!(kind, 4 | 5) { 2 } else { 1 };
+                    offset += if matches!(kind, 4..=6) { 2 } else { 1 };
                     let col = if matches!(kind, 1 | 4 | 5 | 7 | 9) {
                         let c = next;
                         next += 1;
@@ -4100,31 +4360,54 @@ impl JobBudgetV1 {
                             max_voltage = max_voltage.max(relative);
                         }
                     }
-                    physical_device(
-                        &m,
-                        idx,
-                        kind,
-                        f,
-                        t,
-                        p,
-                        parameter,
-                        initial,
-                        col,
-                        x,
-                        history,
-                        fixed_grid,
-                        delta_h,
-                        kcl,
-                        scale,
-                        &mut powers,
-                        &mut energies,
-                        &mut g,
-                        &mut max_storage,
-                        $sense,
-                    )?;
+                    if kind == 6 {
+                        physical_diode_device(
+                            &m,
+                            idx,
+                            f,
+                            t,
+                            p,
+                            parameter,
+                            initial,
+                            x,
+                            history,
+                            kcl,
+                            scale,
+                            &mut powers,
+                            &mut energies,
+                            &mut diode,
+                        )?;
+                    } else {
+                        physical_device(
+                            &m,
+                            idx,
+                            kind,
+                            f,
+                            t,
+                            p,
+                            parameter,
+                            initial,
+                            col,
+                            x,
+                            history,
+                            fixed_grid,
+                            delta_h,
+                            kcl,
+                            scale,
+                            &mut powers,
+                            &mut energies,
+                            &mut g,
+                            &mut max_storage,
+                            $sense,
+                        )?;
+                    }
                 }};
             }
-            if matches!(kind, 3 | 7) {
+            if kind == 6 {
+                m.pay(idx, None, DIODE_PHYSICAL_COST)?;
+                check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
+                packed_device!(NoSense, false);
+            } else if matches!(kind, 3 | 7) {
                 m.pay(
                     idx,
                     None,
@@ -4170,8 +4453,23 @@ impl JobBudgetV1 {
         }
         m.stage = PS::Balance;
         m.pay(None, None, 1)?;
-        let (power_balance, energy) =
-            physical_balance(&m, &powers, &energies, g, history.is_some(), bdf2, delta_h)?;
+        if has_diode {
+            m.pay(None, None, COMPENSATED_CATEGORY_FINAL_COST)?;
+            check_cancel(cancel).map_err(|error| m.fail(None, PC::Ledger { error }))?;
+            finish_compensated_categories(&mut powers, &mut energies, &mut diode, &mut g)
+                .map_err(|(code, msg)| m.phys(code, None, msg))?;
+        }
+        let diode_contribution = (diode.count != 0).then_some(&diode);
+        let (power_balance, energy) = physical_balance(
+            &m,
+            &powers,
+            &energies,
+            diode_contribution,
+            g,
+            history.is_some(),
+            bdf2,
+            delta_h,
+        )?;
         let physical = NativeMnaPhysicalReceiptV1 {
             max_kcl_a: max_kcl,
             max_kcl_relative,
@@ -4185,6 +4483,11 @@ impl JobBudgetV1 {
             capacitor_stored_j: powers.capacitor_e.value,
             inductor_stored_j: powers.inductor_e.value,
             energy,
+            diode: diode_contribution.map(|d| NativeMnaDiodeContributionV1 {
+                device_count: d.count,
+                absorbed_w: d.power.value,
+                interval_work_j: history.map(|_| d.work.value),
+            }),
         };
         let progress = m.progress;
         let before = m.work.receipt();
@@ -4256,7 +4559,8 @@ const PHYSICAL_VIEW_BYTES: usize =
         + size_of::<[&[f64]; 2]>()
         + size_of::<[Option<&[f64]>; 2]>()
         + size_of::<Option<&[u64]>>()
-        + size_of::<[usize; 16]>();
+        + size_of::<[usize; 16]>()
+        + size_of::<bool>(); // paid diode presence census
 const PHYSICAL_ACTIVE_BYTES: usize = size_of::<ContextInner>()
     + PHYSICAL_VIEW_BYTES
     + size_of::<PackedPhysicalMeter>()
@@ -4308,6 +4612,7 @@ const PHYSICAL_SOURCE_FLOOR_BYTES: usize = size_of::<ContextInner>()
     + size_of::<PackedPhysicalMeter>()
     + size_of::<u128>() // paid controlled-work floor accumulator
     + 2 * size_of::<usize>() // offset, branch
+    + size_of::<u128>() // compensated aggregate work
     + 3 * size_of::<u128>(); // partial sum and two product operands
 const PHYSICAL_SOURCE_SCAN_BYTES: usize = max_role(
     PHYSICAL_SOURCE_SCAN_OUTER_BYTES
@@ -4366,6 +4671,7 @@ const PHYSICAL_ALLOCATE_BYTES: usize = max_role(
         + size_of::<WorkPrepayReceiptV1>(),
 );
 const PHYSICAL_LOOP_BYTES: usize = PHYSICAL_COMMON_BYTES
+    + size_of::<DiodePhysical>()
     + size_of::<Powers>()
     + size_of::<Energies>()
     + size_of::<Option<GEnergy>>()
@@ -4388,6 +4694,36 @@ const PHYSICAL_ARITHMETIC_BYTES: usize = PHYSICAL_LOOP_BYTES
 // The additional controlled debit precedes the pair. Only the genuine
 // controlled lane retains that pair across cursor authorization/data and
 // the final cancellation check. The normal meter/ledger scope stays shared.
+// Second FastTwoSum retains only its true signed residual uncertainty.
+// All category stamps themselves live once in PHYSICAL_LOOP_BYTES.
+const PHYSICAL_CERTIFIED_CATEGORY_ARITHMETIC_BYTES: usize = PHYSICAL_LOOP_BYTES
+    + size_of::<[&mut Stamp; 7]>()
+    + size_of::<&mut Powers>()
+    + size_of::<&mut Energies>()
+    + size_of::<&mut DiodePhysical>()
+    + size_of::<&mut Option<GEnergy>>()
+    + size_of::<&mut Stamp>()
+    + size_of::<[f64; 10]>()
+    + size_of::<&str>()
+    + size_of::<Result<(f64, f64), String>>()
+    + size_of::<Math<()>>()
+    + size_of::<std::array::IntoIter<&mut Stamp, 7>>();
+const PHYSICAL_DIODE_ARITHMETIC_BYTES: usize = PHYSICAL_LOOP_BYTES
+    + size_of::<&PackedPhysicalMeter>()
+    + size_of::<Option<u64>>()
+    + size_of::<[usize; 3]>()
+    + size_of::<[f64; 2]>()
+    + size_of::<&[f64]>()
+    + size_of::<Option<PhysicalHistory>>()
+    + size_of::<&mut [Stamp]>()
+    + size_of::<&mut [f64]>()
+    + size_of::<&mut Powers>()
+    + size_of::<&mut Energies>()
+    + size_of::<&mut DiodePhysical>()
+    + max_role(
+        NATIVE_DIODE_ROLE_BYTES,
+        size_of::<[Interval; 4]>() + size_of::<[f64; 8]>() + size_of::<Math<f64>>(),
+    );
 const PHYSICAL_CONTROLLED_PAID_BYTES: usize = max_role(
     PHYSICAL_PAID_BYTES + size_of::<&[u64]>() + size_of::<Option<u64>>(),
     PHYSICAL_PAID_BYTES + size_of::<ControlledSense>(),
@@ -4445,7 +4781,7 @@ const CONTROLLED_ADD_STAMP_BYTES: usize = size_of::<&mut Stamp>()
         size_of::<&mut Stamp>()
             + size_of::<f64>()
             + size_of::<&str>()
-            + 5 * size_of::<f64>()
+            + 8 * size_of::<f64>() // actual secondary category sum/tail residual when active
             + size_of::<f64>()
             + size_of::<&str>()
             + size_of::<std::result::Result<f64, String>>(),
@@ -4651,7 +4987,10 @@ pub const NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1: [usize; 7] = [
         PHYSICAL_CONTROLLED_CANCEL_BYTES,
     ),
     max_role(
-        PHYSICAL_ARITHMETIC_BYTES,
+        max_role(
+            PHYSICAL_CERTIFIED_CATEGORY_ARITHMETIC_BYTES,
+            max_role(PHYSICAL_ARITHMETIC_BYTES, PHYSICAL_DIODE_ARITHMETIC_BYTES),
+        ),
         max_role(
             PHYSICAL_CONTROLLED_ARITHMETIC_BYTES,
             max_role(VCVS_VOLTAGE_LAW_BYTES, CCVS_VOLTAGE_LAW_BYTES),

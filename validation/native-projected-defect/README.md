@@ -29,3 +29,5 @@ scale case. The existing physical oracle's relative numerical comparison
 is unchanged; zero reference values must remain zero. No new tolerance,
 future-state guess, hidden fallback, MATLAB parity or universal solver
 convergence claim is introduced. The projected flag remains an all/range alias for the default projected-direction policy; this historical verifier checks that alias and the original comparator. Unified default and live-series behavior are additionally verified by their current gates.
+
+N2d9 direct-only extension: canonical diode physical evaluation is separately admitted in the native API; wire hosts explicitly refuse tag6 at Source/WireUnsupportedKind before output. No-diode comparisons remain frozen. This does not claim diode file transport.
