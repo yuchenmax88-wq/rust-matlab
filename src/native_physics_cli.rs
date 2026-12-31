@@ -423,6 +423,24 @@ fn refined_observation_diagnostic(e: &NativePhysicsRefinedObservationRunErrorV3)
     s
 }
 #[derive(Clone, Copy)]
+enum Mode {
+    Native,
+    StrictSeries,
+    RefinedSeries,
+}
+impl Mode {
+    fn is_series(self) -> bool {
+        !matches!(self, Self::Native)
+    }
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Native => "native-physics",
+            Self::StrictSeries => "native-physics-series",
+            Self::RefinedSeries => "native-physics-refined-series",
+        }
+    }
+}
+#[derive(Clone, Copy)]
 enum ParsedOptions {
     Single(NativePhysicsOptionsV1),
     Observation(NativePhysicsObservationOptionsV2),
@@ -431,8 +449,13 @@ enum ParsedOptions {
         NativePhysicsObservationOptionsV2,
         NativePhysicsSeriesOptionsV1,
     ),
+    RefinedSeries(
+        NativePhysicsObservationOptionsV2,
+        NativePhysicsSeriesOptionsV1,
+    ),
 }
-fn parse(args: &[OsString], series_mode: bool) -> Option<(ParsedOptions, bool)> {
+fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
+    let series_mode = mode.is_series();
     if args.is_empty() {
         return None;
     }
@@ -579,7 +602,11 @@ fn parse(args: &[OsString], series_mode: bool) -> Option<(ParsedOptions, bool)> 
             if series.input_bytes == 0 || series.output_bytes == 0 {
                 return None;
             }
-            ParsedOptions::Series(native, series)
+            if matches!(mode, Mode::RefinedSeries) {
+                ParsedOptions::RefinedSeries(native, series)
+            } else {
+                ParsedOptions::Series(native, series)
+            }
         } else if physical_refinement {
             ParsedOptions::RefinedObservation(native)
         } else {
@@ -589,16 +616,21 @@ fn parse(args: &[OsString], series_mode: bool) -> Option<(ParsedOptions, bool)> 
     Some((options, text))
 }
 pub(crate) fn execute(args: &[OsString]) -> u8 {
-    execute_mode(args, false)
+    execute_mode(args, Mode::Native)
 }
 pub(crate) fn execute_series(args: &[OsString]) -> u8 {
-    execute_mode(args, true)
+    execute_mode(args, Mode::StrictSeries)
 }
-fn execute_mode(args: &[OsString], series_mode: bool) -> u8 {
-    let Some((options, text)) = parse(args, series_mode) else {
+pub(crate) fn execute_refined_series(args: &[OsString]) -> u8 {
+    execute_mode(args, Mode::RefinedSeries)
+}
+fn execute_mode(args: &[OsString], mode: Mode) -> u8 {
+    let series_mode = mode.is_series();
+    let prefix = mode.prefix();
+    let Some((options, text)) = parse(args, mode) else {
         if series_mode {
             eprintln!(
-                "native-physics-series cause=InvalidOptions offset=0 received_bytes=0 committed_bytes=0 complete_prefix=0 projected_bytes=0 producer=none"
+                "{prefix} cause=InvalidOptions offset=0 received_bytes=0 committed_bytes=0 complete_prefix=0 projected_bytes=0 producer=none"
             );
             return 2;
         }
@@ -620,7 +652,7 @@ fn execute_mode(args: &[OsString], series_mode: bool) -> u8 {
             Err(_) => {
                 if series_mode {
                     eprintln!(
-                        "native-physics-series stage=HostWorker cause=WorkerSpawn accepted_prefix=0 emitted_prefix=0 response_bytes=0"
+                        "{prefix} stage=HostWorker cause=WorkerSpawn accepted_prefix=0 emitted_prefix=0 response_bytes=0"
                     );
                 } else {
                     eprintln!(
@@ -633,7 +665,7 @@ fn execute_mode(args: &[OsString], series_mode: bool) -> u8 {
                 Ok(code) => code,
                 Err(_) => {
                     if series_mode {
-                        eprintln!("native-physics-series stage=HostWorker cause=WorkerPanic");
+                        eprintln!("{prefix} stage=HostWorker cause=WorkerPanic");
                     } else {
                         eprintln!("native-physics stage=HostWorker cause=WorkerPanic");
                     }
@@ -643,6 +675,27 @@ fn execute_mode(args: &[OsString], series_mode: bool) -> u8 {
         }
     })
 }
+// Actual native and consumer failures remain separate; the shared
+// status projection never substitutes a synthetic producer receipt.
+macro_rules! series_exit {
+    ($result:ident, $receipt:expr, $prefix:literal, $diagnostic:ident) => {{
+        if let Some(Err(error)) = &$result.native {
+            eprintln!("{}", $diagnostic(error));
+        }
+        let r = $receipt;
+        if let Some(error) = $result.error {
+            let producer = match $result.native.as_ref() {
+                None => "none",
+                Some(Ok(_)) => "ok",
+                Some(Err(_)) => "error",
+            };
+            eprintln!(concat!($prefix," cause={:?} offset={} received_bytes={} committed_bytes={} complete_prefix={} projected_bytes={} producer={}"),
+                error.code,error.offset,r.received_bytes,r.decoded.frame_bytes,r.projected_complete_prefix,r.projected_bytes,producer);
+        }
+        if matches!($result.native,Some(Ok(_))) && $result.error.is_none() && r.end_emitted { 0 } else { 2 }
+    }};
+}
+
 fn execute_native(path: &Path, options: ParsedOptions, text: bool) -> u8 {
     let cancel = AtomicBool::new(false);
     let stdout = std::io::stdout();
@@ -696,35 +749,31 @@ fn execute_native(path: &Path, options: ParsedOptions, text: bool) -> u8 {
             } else {
                 run_native_physics_series_v1(path, native, series, &mut writer, &cancel)
             };
-            if let Some(Err(error)) = &result.native {
-                eprintln!("{}", observation_diagnostic(error));
-            }
-            if let Some(error) = result.error {
-                let r = result.receipt;
-                let producer = match result.native.as_ref() {
-                    None => "none",
-                    Some(Ok(_)) => "ok",
-                    Some(Err(_)) => "error",
-                };
-                eprintln!(
-                    "native-physics-series cause={:?} offset={} received_bytes={} committed_bytes={} complete_prefix={} projected_bytes={} producer={}",
-                    error.code,
-                    error.offset,
-                    r.received_bytes,
-                    r.decoded.frame_bytes,
-                    r.projected_complete_prefix,
-                    r.projected_bytes,
-                    producer
-                );
-            }
-            if matches!(result.native, Some(Ok(_)))
-                && result.error.is_none()
-                && result.receipt.end_emitted
-            {
-                0
+            series_exit!(
+                result,
+                result.receipt,
+                "native-physics-series",
+                observation_diagnostic
+            )
+        }
+        ParsedOptions::RefinedSeries(native, series) => {
+            let result = if text {
+                run_native_physics_text_refined_series_v2(
+                    path,
+                    native,
+                    series,
+                    &mut writer,
+                    &cancel,
+                )
             } else {
-                2
-            }
+                run_native_physics_refined_series_v2(path, native, series, &mut writer, &cancel)
+            };
+            series_exit!(
+                result,
+                result.receipt.series,
+                "native-physics-refined-series",
+                refined_observation_diagnostic
+            )
         }
     }
 }

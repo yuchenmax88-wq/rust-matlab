@@ -42,6 +42,7 @@
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最近GitHub完整验证节点 | [6413dee](https://github.com/yuchenmax88-wq/rust-matlab/commit/6413deebfcf36b0577985c309da873bd5639e629)：N2d5c 原生CLI物理修正；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52883057701)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52883057721)均通过。 |
+| **实时工作台原生修正序列（N2d5e）** | 显式单次求解，复用同一有界解码器并真实提交修正数据；调试/优化版各7组资源与38/40项CLI独立通过，真实十万节点选定观测、默认1227/扩展1265项及离线质量门禁通过。[命令和证据](docs/NV-NATIVE-PHYSICS-LIVE-REFINED-SERIES.md#中文说明) |
 | **双格式离线物理修正查看器（N2d5d）** | 同一有界Rust解码/预览核心，完整状态才提交真实记录摘要；调试/优化版各266项独立及6组资源验收、实际WASM142项、默认1225/扩展1263项及离线门禁通过；真实Chromium远端门禁待验。[说明](docs/NV-NATIVE-PHYSICS-RECORDED-REFINEMENT.md#中文说明) |
 | **原生 CLI 物理修正（N2d5c）** | 显式选择 schema 3，真实RC完整18步、唯一第8步修正；真实连通十万节点、20万未知量全量100万个独立评分观测值。调试/优化独立数值与资源验收、原生继承资源116项、默认1223/扩展1261项、离线WASM/Node及旧严格记录回归通过，原严格路径与物理判定不变。[命令与证据](docs/NV-NATIVE-PHYSICS-REFINED-OBSERVATIONS.md#中文说明) |
 | **统一滚动/调度物理修正（N2d5b）** | 真实RC两条路径18步全部通过；真实连通10万节点、20万未知量、399999元件平衡工况各5步，实际大规模近零纠偏通过严格物理审核；实际逐步计量及零资源残留。独立调试/优化V3/R7、旧资源109组、默认1221/扩展1259项、三项显式优化规模测试通过。[契约与证据](docs/NV-NATIVE-MNA-SCHEDULED-PHYSICAL-REFINEMENT.md#中文说明) |

@@ -66,8 +66,7 @@ was absent (exit127). A test-only import fallback was independently applied
 and verified to reach the actual browser launch; no expectation or runtime
 implementation was changed. The real offline Chromium gate is configured
 in Linux GitHub Actions using the existing pinned Playwright environment.
-Browser rendering and screenshots are pending that actual gate; no claim
-of browser verification follows from the successful WASM tests.
+In the first actual hosted Chromium run (52886582341, artifact 18297682330), the original strict viewer and the new refined viewer reached real screenshots using actual file inputs. The final same-file replay after an intentionally invalid option timed out. The independent test-only correction asserts the actual selected file name and extent and invokes the existing Load/replay button instead of re-selecting the same file; all original reset, clear, exact value/evidence and network assertions remain. The corrected complete browser gate is pending, and successful intermediate screenshots are not presented as a completed gate.
 
 ## 中文说明
 

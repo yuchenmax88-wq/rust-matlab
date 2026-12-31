@@ -58,7 +58,8 @@ try{
  const strict=get('strict2-refusal-0-18');await load(strict);await page.evaluate(()=>window.__releaseRead());await page.waitForTimeout(100);await check(strict);
  await load(rc);await page.locator('#selected-index').fill('-1');await page.locator('#load-button').click();await page.waitForFunction(()=>document.getElementById('status').dataset.status==='invalid');
  assert.equal(await attr('repair-summary','schema'),null);assert.equal(await attr('repair-summary','ordinal'),null);assert.equal(await attr('progress','retained'),'0');
- await load(rc);await page.locator('#file-input').setInputFiles([]);await page.waitForFunction(()=>document.getElementById('status').dataset.status==='idle');assert.equal(await attr('repair-summary','schema'),null);
+ assert.deepEqual(await page.locator('#file-input').evaluate(el=>({name:el.files[0]?.name,size:el.files[0]?.size})),{name:path.basename(rc.path),size:rc.file_bytes});
+ await load(rc,true);await page.locator('#file-input').setInputFiles([]);await page.waitForFunction(()=>document.getElementById('status').dataset.status==='idle');assert.equal(await attr('repair-summary','schema'),null);
  assert.deepEqual(network,[]);assert.deepEqual(errors,[]);
  fs.writeFileSync(path.join(logs,'browser-result.json'),JSON.stringify({actual:'passed',browser:await browser.version(),network,errors},null,2)+'\n');console.log('actual offline schema3 viewer passed');
 }finally{await browser.close();}

@@ -1211,6 +1211,22 @@ pub struct NativePhysicsSeriesRunV1 {
     pub receipt: NativePhysicsSeriesReceiptV1,
     pub error: Option<NativePhysicsSeriesErrorV1>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativePhysicsRefinedSeriesReceiptV2 {
+    pub series: NativePhysicsSeriesReceiptV1,
+    pub refinement: NativePhysicsRecordedRefinementSummaryV1,
+}
+#[derive(Debug, PartialEq)]
+pub struct NativePhysicsRefinedSeriesRunV2 {
+    pub native: Option<
+        Result<
+            NativePhysicsRefinedObservationRunReceiptV3,
+            NativePhysicsRefinedObservationRunErrorV3,
+        >,
+    >,
+    pub receipt: NativePhysicsRefinedSeriesReceiptV2,
+    pub error: Option<NativePhysicsSeriesErrorV1>,
+}
 struct SeriesProjectionLineV1 {
     raw: [u8; NATIVE_PHYSICS_SERIES_PROJECTION_BYTES_V1],
     len: usize,
@@ -1288,11 +1304,208 @@ fn series_checkpoint(point: SeriesTestPointV1) {
         }
     });
 }
-struct SeriesSinkV1<'a> {
+
+// Static live producer lanes. The strict sink retains its original
+// decoder and native receipt types; only the refined lane borrows actual
+// recorded point metadata from the same unpublished decode candidate.
+trait LiveSeriesDecoder: Copy + 'static {
+    const REFINED: bool;
+    type NativeReceipt;
+    type PointMetadata<'a>
+    where
+        Self: 'a;
+    fn new(index: u64) -> Self;
+    fn progress(&self) -> NativePhysicsSeriesDecodeProgressV1;
+    fn header_value(&self) -> Option<NativePhysicsSeriesHeaderV1>;
+    fn consume_prepared(&mut self, line: &[u8]) -> SeriesResult<Option<Event>>;
+    fn live_header_valid(&self) -> bool;
+    fn point_metadata(&self, ordinal: u64) -> Self::PointMetadata<'_>;
+    fn format_header(
+        line: &mut SeriesProjectionLineV1,
+        h: &NativePhysicsSeriesHeaderV1,
+    ) -> fmt::Result;
+    fn format_point(
+        line: &mut SeriesProjectionLineV1,
+        p: &NativePhysicsSeriesPointV1,
+        meta: &Self::PointMetadata<'_>,
+    ) -> fmt::Result;
+    fn format_end(
+        line: &mut SeriesProjectionLineV1,
+        sink: &SeriesSink<'_, Self>,
+        native: &Self::NativeReceipt,
+    ) -> fmt::Result;
+    fn match_native(
+        sink: &SeriesSink<'_, Self>,
+        native: &Self::NativeReceipt,
+        options: NativePhysicsObservationOptionsV2,
+    ) -> bool;
+}
+// One versioned formatting grammar. Only the explicit refined expansion
+// supplies its extra fields; old schema1 writes the exact prior bytes.
+macro_rules! live_format_methods {
+    ($schema:literal,$scope:literal,$extra_header:literal; [$($summary:ident)?]) => {
+        fn format_header(line:&mut SeriesProjectionLineV1,h:&NativePhysicsSeriesHeaderV1)->fmt::Result {
+            writeln!(line,concat!("{{\"schema\":",$schema,",\"kind\":\"series_header\",\"scope\":\"",$scope,"\"",$extra_header,",\"index\":{},\"unit\":\"{}\",\"targets\":{},\"observe_start\":{},\"observe_count\":{}}}"),
+                h.index,h.unit.label(),h.targets,h.observe_start,h.observe_count)
+        }
+        fn format_point(line:&mut SeriesProjectionLineV1,p:&NativePhysicsSeriesPointV1,_meta:&Self::PointMetadata<'_>)->fmt::Result {
+            write!(line,concat!("{{\"schema\":",$schema,",\"kind\":\"point\",\"ordinal\":{},\"time_bits\":\"{:016x}\",\"time\":{:.17e},\"index\":{},\"unit\":\"{}\",\"value_bits\":\"{:016x}\",\"value\":{:.17e}"),
+                p.ordinal,p.time_bits,f64::from_bits(p.time_bits),p.index,p.unit.label(),p.value_bits,f64::from_bits(p.value_bits))?;
+            $(let $summary = _meta; format_refinement_point(line, *$summary)?;)?
+            line.write_str("}\n")
+        }
+        fn format_end(line:&mut SeriesProjectionLineV1,sink:&SeriesSink<'_,Self>,native:&Self::NativeReceipt)->fmt::Result {
+            let decoded = sink.decoder.progress();
+            write!(line,concat!("{{\"schema\":",$schema,",\"kind\":\"series_end\",\"scope\":\"",$scope,"\",\"complete_prefix\":{},\"accepted_prefix\":{},\"producer_emitted_prefix\":{},\"producer_response_bytes\":{},\"consumer_received_bytes\":{},\"consumer_committed_bytes\":{},\"projected_before_end\":{}"),
+                decoded.complete_prefix,native.progress.accepted_prefix,native.progress.emitted_prefix,native.progress.response_bytes,
+                sink.received_bytes,decoded.frame_bytes,sink.projected_bytes)?;
+            $(let $summary = sink.decoder.refinement_summary(); write!(line,",\"completed_repairs\":{}", $summary.completed_repairs)?;)?
+            line.write_str("}\n")
+        }
+    };
+}
+fn format_refinement_point(
+    line: &mut SeriesProjectionLineV1,
+    meta: Option<&NativePhysicsRecordedRepairV1>,
+) -> fmt::Result {
+    line.write_str(",\"physical_refinement\":")?;
+    if let Some(r) = meta {
+        write!(
+            line,
+            r#"{{"record":{},"branch_row":{},"signed_lower_bits":"{:016x}","signed_upper_bits":"{:016x}","defect_upper_bits":"{:016x}","local_scale_bits":"{:016x}","threshold_bits":"{:016x}","first_x_owner":[{},{}],"final_x_owner":[{},{}],"eligibility_authorized":{}}}"#,
+            r.record,
+            r.branch_row,
+            r.signed_lower_bits,
+            r.signed_upper_bits,
+            r.defect_upper_bits,
+            r.local_scale_bits,
+            r.threshold_bits,
+            r.first_x_owner.slot,
+            r.first_x_owner.generation,
+            r.final_x_owner.slot,
+            r.final_x_owner.generation,
+            r.eligibility_authorized
+        )
+    } else {
+        line.write_str("null")
+    }
+}
+macro_rules! actual_receipt_matches {
+    ($sink:ident,$native:ident,$options:ident) => {{
+        let Some(end) = $sink.recorded_end else {
+            return false;
+        };
+        let Some(h) = $sink.decoder.header_value() else {
+            return false;
+        };
+        let decoded = $sink.decoder.progress();
+        let p = $native.progress;
+        let j = $native.job;
+        $sink.decoder.finish().is_ok()
+            && $sink.header_emitted
+            && $sink.len == 0
+            && !$sink.end_emitted
+            && decoded.complete_prefix == h.targets
+            && p.accepted_prefix == h.targets
+            && p.emitted_prefix == h.targets
+            && $sink.projected_complete_prefix == h.targets
+            && $sink.received_bytes == decoded.frame_bytes
+            && p.response_bytes == decoded.frame_bytes
+            && p.active_ordinal.is_none()
+            && !p.state_begin_emitted
+            && p.observations_emitted == 0
+            && end.accepted_prefix == p.accepted_prefix
+            && end.emitted_prefix == p.emitted_prefix
+            && end.work_spent == j.work_spent
+            && end.peak_resident_bytes == j.peak_resident_bytes
+            && decoded
+                .frame_bytes
+                .checked_sub(end.response_before_end)
+                .and_then(|n| end.payload_before_end.checked_add(n))
+                == Some(j.payload_spent)
+            && end.resident_bytes == $options.limits.resident_bytes
+            && end.work_credits == $options.limits.work_credits
+            && end.payload_bytes == $options.limits.payload_bytes
+            && end.metadata_bytes == $options.slots.metadata_bytes
+            && end.response_bytes == $options.response_bytes
+    }};
+}
+impl LiveSeriesDecoder for NativePhysicsSeriesDecoderV1 {
+    const REFINED: bool = false;
+    type NativeReceipt = NativePhysicsObservationRunReceiptV2;
+    type PointMetadata<'a> = ();
+    fn new(index: u64) -> Self {
+        Self::new(index)
+    }
+    fn progress(&self) -> NativePhysicsSeriesDecodeProgressV1 {
+        self.progress()
+    }
+    fn header_value(&self) -> Option<NativePhysicsSeriesHeaderV1> {
+        self.header
+    }
+    fn consume_prepared(&mut self, line: &[u8]) -> SeriesResult<Option<Event>> {
+        self.consume_prepared(line)
+    }
+    fn live_header_valid(&self) -> bool {
+        true
+    }
+    fn point_metadata(&self, _ordinal: u64) -> Self::PointMetadata<'_> {}
+    live_format_methods!("1","native-workbench-selected-series-v1","";[]);
+    fn match_native(
+        sink: &SeriesSink<'_, Self>,
+        native: &Self::NativeReceipt,
+        options: NativePhysicsObservationOptionsV2,
+    ) -> bool {
+        actual_receipt_matches!(sink, native, options)
+    }
+}
+impl LiveSeriesDecoder for NativePhysicsSeriesDecoderV2 {
+    const REFINED: bool = true;
+    type NativeReceipt = NativePhysicsRefinedObservationRunReceiptV3;
+    type PointMetadata<'a> = Option<&'a NativePhysicsRecordedRepairV1>;
+    fn new(index: u64) -> Self {
+        Self::new(index)
+    }
+    fn progress(&self) -> NativePhysicsSeriesDecodeProgressV1 {
+        self.progress()
+    }
+    fn header_value(&self) -> Option<NativePhysicsSeriesHeaderV1> {
+        self.common.header
+    }
+    fn consume_prepared(&mut self, line: &[u8]) -> SeriesResult<Option<Event>> {
+        self.consume_prepared(line)
+    }
+    fn live_header_valid(&self) -> bool {
+        self.schema() == Some(Schema::RefinedV3)
+    }
+    fn point_metadata(&self, ordinal: u64) -> Self::PointMetadata<'_> {
+        self.extension
+            .summary
+            .last
+            .as_ref()
+            .filter(|r| r.ordinal == ordinal)
+    }
+    live_format_methods!("2","native-workbench-selected-refined-series-v2",r#","raw_schema":3,"physical_refinement":"one-full-strict-descent""#;[summary]);
+    fn match_native(
+        sink: &SeriesSink<'_, Self>,
+        native: &Self::NativeReceipt,
+        options: NativePhysicsObservationOptionsV2,
+    ) -> bool {
+        let summary = sink.decoder.refinement_summary();
+        !native.progress.repair_expected
+            && !native.progress.repair_emitted
+            && sink.decoder.live_header_valid()
+            && summary.completed_repairs <= sink.projected_complete_prefix
+            && (summary.completed_repairs > 0) == summary.last.is_some()
+            && actual_receipt_matches!(sink, native, options)
+    }
+}
+
+struct SeriesSink<'a, D: LiveSeriesDecoder> {
     series: NativePhysicsSeriesOptionsV1,
     writer: &'a mut dyn Write,
     cancel: &'a AtomicBool,
-    decoder: NativePhysicsSeriesDecoderV1,
+    decoder: D,
     line: [u8; NATIVE_PHYSICS_SERIES_FRAME_BYTES_V1],
     len: usize,
     received_bytes: u64,
@@ -1303,18 +1516,25 @@ struct SeriesSinkV1<'a> {
     recorded_end: Option<NativePhysicsSeriesEndV1>,
     error: Option<NativePhysicsSeriesErrorV1>,
 }
+type SeriesSinkV1<'a> = SeriesSink<'a, NativePhysicsSeriesDecoderV1>;
+type RefinedSeriesSinkV2<'a> = SeriesSink<'a, NativePhysicsSeriesDecoderV2>;
 pub const NATIVE_PHYSICS_SERIES_DECODER_INLINE_BYTES_V1: usize =
     size_of::<NativePhysicsSeriesDecoderV1>();
 pub const NATIVE_PHYSICS_SERIES_SINK_INLINE_BYTES_V1: usize = size_of::<SeriesSinkV1<'static>>();
 pub const NATIVE_PHYSICS_SERIES_RUN_INLINE_BYTES_V1: usize = size_of::<NativePhysicsSeriesRunV1>();
 pub const NATIVE_PHYSICS_SERIES_PROJECTION_INLINE_BYTES_V1: usize =
     size_of::<SeriesProjectionLineV1>();
-enum Projection<'a> {
+pub const NATIVE_PHYSICS_REFINED_SERIES_SINK_INLINE_BYTES_V2: usize =
+    size_of::<RefinedSeriesSinkV2<'static>>();
+pub const NATIVE_PHYSICS_REFINED_SERIES_RUN_INLINE_BYTES_V2: usize =
+    size_of::<NativePhysicsRefinedSeriesRunV2>();
+
+enum Projection<'a, D: LiveSeriesDecoder> {
     Header(NativePhysicsSeriesHeaderV1),
-    Point(NativePhysicsSeriesPointV1),
-    End(&'a NativePhysicsObservationRunReceiptV2),
+    Point(NativePhysicsSeriesPointV1, D::PointMetadata<'a>),
+    End(&'a D::NativeReceipt),
 }
-impl<'a> SeriesSinkV1<'a> {
+impl<'a, D: LiveSeriesDecoder> SeriesSink<'a, D> {
     fn new(
         series: NativePhysicsSeriesOptionsV1,
         writer: &'a mut dyn Write,
@@ -1324,7 +1544,7 @@ impl<'a> SeriesSinkV1<'a> {
             series,
             writer,
             cancel,
-            decoder: NativePhysicsSeriesDecoderV1::new(series.index),
+            decoder: D::new(series.index),
             line: [0; NATIVE_PHYSICS_SERIES_FRAME_BYTES_V1],
             len: 0,
             received_bytes: 0,
@@ -1352,7 +1572,7 @@ impl<'a> SeriesSinkV1<'a> {
     fn refuse(&mut self, code: Code) -> io::Error {
         self.error.get_or_insert(NativePhysicsSeriesErrorV1 {
             code,
-            offset: self.decoder.progress.frame_bytes,
+            offset: self.decoder.progress().frame_bytes,
         });
         io::Error::from(io::ErrorKind::Other)
     }
@@ -1363,40 +1583,12 @@ impl<'a> SeriesSinkV1<'a> {
             Ok(())
         }
     }
-    fn project(&mut self, event: Projection<'_>) -> io::Result<()> {
+    fn project(&mut self, event: Projection<'_, D>) -> io::Result<()> {
         let mut line = SeriesProjectionLineV1::new();
         let formatted = match &event {
-            Projection::Header(h) => writeln!(
-                &mut line,
-                "{{\"schema\":1,\"kind\":\"series_header\",\"scope\":\"native-workbench-selected-series-v1\",\"index\":{},\"unit\":\"{}\",\"targets\":{},\"observe_start\":{},\"observe_count\":{}}}",
-                h.index,
-                h.unit.label(),
-                h.targets,
-                h.observe_start,
-                h.observe_count
-            ),
-            Projection::Point(p) => writeln!(
-                &mut line,
-                "{{\"schema\":1,\"kind\":\"point\",\"ordinal\":{},\"time_bits\":\"{:016x}\",\"time\":{:.17e},\"index\":{},\"unit\":\"{}\",\"value_bits\":\"{:016x}\",\"value\":{:.17e}}}",
-                p.ordinal,
-                p.time_bits,
-                f64::from_bits(p.time_bits),
-                p.index,
-                p.unit.label(),
-                p.value_bits,
-                f64::from_bits(p.value_bits)
-            ),
-            Projection::End(native) => writeln!(
-                &mut line,
-                "{{\"schema\":1,\"kind\":\"series_end\",\"scope\":\"native-workbench-selected-series-v1\",\"complete_prefix\":{},\"accepted_prefix\":{},\"producer_emitted_prefix\":{},\"producer_response_bytes\":{},\"consumer_received_bytes\":{},\"consumer_committed_bytes\":{},\"projected_before_end\":{}}}",
-                self.decoder.progress.complete_prefix,
-                native.progress.accepted_prefix,
-                native.progress.emitted_prefix,
-                native.progress.response_bytes,
-                self.received_bytes,
-                self.decoder.progress.frame_bytes,
-                self.projected_bytes
-            ),
+            Projection::Header(h) => D::format_header(&mut line, h),
+            Projection::Point(p, meta) => D::format_point(&mut line, p, meta),
+            Projection::End(native) => D::format_end(&mut line, self, native),
         };
         formatted.map_err(|_| self.refuse(Code::OutputLimit))?;
         let bytes = line.len as u64;
@@ -1404,7 +1596,7 @@ impl<'a> SeriesSinkV1<'a> {
         series_checkpoint(SeriesTestPointV1::BeforeProjectionAuthorization {
             kind: match &event {
                 Projection::Header(_) => SeriesProjectionKindV1::Header,
-                Projection::Point(_) => SeriesProjectionKindV1::Point,
+                Projection::Point(..) => SeriesProjectionKindV1::Point,
                 Projection::End(_) => SeriesProjectionKindV1::End,
             },
             bytes,
@@ -1425,55 +1617,20 @@ impl<'a> SeriesSinkV1<'a> {
         // No fallible action follows actual successful downstream flush.
         match event {
             Projection::Header(_) => self.header_emitted = true,
-            Projection::Point(_) => self.projected_complete_prefix += 1,
+            Projection::Point(..) => self.projected_complete_prefix += 1,
             Projection::End(_) => self.end_emitted = true,
         }
         Ok(())
     }
     fn match_native(
         &self,
-        native: &NativePhysicsObservationRunReceiptV2,
+        native: &D::NativeReceipt,
         options: NativePhysicsObservationOptionsV2,
     ) -> bool {
-        let Some(end) = self.recorded_end else {
-            return false;
-        };
-        let Some(h) = self.decoder.header else {
-            return false;
-        };
-        let decoded = self.decoder.progress;
-        let p = native.progress;
-        let j = native.job;
-        self.decoder.finish().is_ok()
-            && self.header_emitted
-            && self.len == 0
-            && !self.end_emitted
-            && decoded.complete_prefix == h.targets
-            && p.accepted_prefix == h.targets
-            && p.emitted_prefix == h.targets
-            && self.projected_complete_prefix == h.targets
-            && self.received_bytes == decoded.frame_bytes
-            && p.response_bytes == decoded.frame_bytes
-            && p.active_ordinal.is_none()
-            && !p.state_begin_emitted
-            && p.observations_emitted == 0
-            && end.accepted_prefix == p.accepted_prefix
-            && end.emitted_prefix == p.emitted_prefix
-            && end.work_spent == j.work_spent
-            && end.peak_resident_bytes == j.peak_resident_bytes
-            && decoded
-                .frame_bytes
-                .checked_sub(end.response_before_end)
-                .and_then(|n| end.payload_before_end.checked_add(n))
-                == Some(j.payload_spent)
-            && end.resident_bytes == options.limits.resident_bytes
-            && end.work_credits == options.limits.work_credits
-            && end.payload_bytes == options.limits.payload_bytes
-            && end.metadata_bytes == options.slots.metadata_bytes
-            && end.response_bytes == options.response_bytes
+        D::match_native(self, native, options)
     }
 }
-impl Write for SeriesSinkV1<'_> {
+impl<D: LiveSeriesDecoder> Write for SeriesSink<'_, D> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if bytes.is_empty() {
             return Ok(0);
@@ -1485,7 +1642,7 @@ impl Write for SeriesSinkV1<'_> {
         series_checkpoint(SeriesTestPointV1::BeforeRawCopy {
             len: bytes.len() as u64,
             received_bytes: self.received_bytes,
-            committed_bytes: self.decoder.progress.frame_bytes,
+            committed_bytes: self.decoder.progress().frame_bytes,
         });
         self.cancelled()?;
         let count = u64::try_from(bytes.len()).map_err(|_| self.refuse(Code::InputLimit))?;
@@ -1518,7 +1675,7 @@ impl Write for SeriesSinkV1<'_> {
             return Err(self.refuse(Code::FrameExtent));
         }
         let mut candidate = self.decoder;
-        let event = match candidate.consume_frame(&self.line[..self.len]) {
+        let event = match candidate.consume_prepared(&self.line[..self.len]) {
             Ok(v) => v,
             Err(e) => {
                 self.error = Some(e);
@@ -1526,8 +1683,17 @@ impl Write for SeriesSinkV1<'_> {
             }
         };
         match event {
-            Some(Event::Header(h)) => self.project(Projection::Header(h))?,
-            Some(Event::Point(p)) => self.project(Projection::Point(p))?,
+            Some(Event::Header(h)) => {
+                if D::REFINED && !candidate.live_header_valid() {
+                    return Err(self.refuse(Code::Protocol));
+                }
+                self.project(Projection::Header(h))?;
+            }
+            Some(Event::Point(p)) => {
+                let meta = candidate.point_metadata(p.ordinal);
+                self.project(Projection::Point(p, meta))?;
+            }
+
             Some(Event::End(end)) => self.recorded_end = Some(end),
             None => {}
         }
@@ -1536,6 +1702,51 @@ impl Write for SeriesSinkV1<'_> {
         Ok(())
     }
 }
+impl RefinedSeriesSinkV2<'_> {
+    fn refined_receipt(&self) -> NativePhysicsRefinedSeriesReceiptV2 {
+        NativePhysicsRefinedSeriesReceiptV2 {
+            series: self.receipt(),
+            refinement: self.decoder.refinement_summary(),
+        }
+    }
+}
+// Exactly one genuine host call; type-specialized direct result construction
+// avoids forwarding a second wide producer receipt or error envelope.
+macro_rules! run_live_series {
+    ($path:ident,$native:ident,$series:ident,$writer:ident,$cancel:ident,$text:ident;
+     $sink:ident,$run:ident,$receipt:ident,$binary_run:ident,$text_run:ident) => {{
+        let mut sink = $sink::new($series, $writer, $cancel);
+        if $series.input_bytes == 0 || $series.output_bytes == 0 {
+            let _ = sink.refuse(Code::InvalidOptions);
+            return $run {
+                native: None,
+                receipt: sink.$receipt(),
+                error: sink.first_error(),
+            };
+        }
+        // The sole source of numerical authority is the actual native host call.
+        let actual = if $text {
+            $text_run($path, $native, &mut sink, $cancel)
+        } else {
+            $binary_run($path, $native, &mut sink, $cancel)
+        };
+        if let Ok(receipt) = &actual
+            && sink.error.is_none()
+        {
+            if sink.match_native(receipt, $native) {
+                let _ = sink.project(Projection::End(receipt));
+            } else {
+                let _ = sink.refuse(Code::ReceiptMismatch);
+            }
+        }
+        $run {
+            native: Some(actual),
+            receipt: sink.$receipt(),
+            error: sink.first_error(),
+        }
+    }};
+}
+
 fn run_series(
     path: &Path,
     native: NativePhysicsObservationOptionsV2,
@@ -1544,35 +1755,17 @@ fn run_series(
     cancel: &AtomicBool,
     text: bool,
 ) -> NativePhysicsSeriesRunV1 {
-    let mut sink = SeriesSinkV1::new(series, writer, cancel);
-    if series.input_bytes == 0 || series.output_bytes == 0 {
-        let _ = sink.refuse(Code::InvalidOptions);
-        return NativePhysicsSeriesRunV1 {
-            native: None,
-            receipt: sink.receipt(),
-            error: sink.first_error(),
-        };
-    }
-    // The sole source of numerical authority is the actual native host call.
-    let actual = if text {
-        run_native_physics_text_observation_v2(path, native, &mut sink, cancel)
-    } else {
-        run_native_physics_observation_v2(path, native, &mut sink, cancel)
-    };
-    if let Ok(receipt) = &actual
-        && sink.error.is_none()
-    {
-        if sink.match_native(receipt, native) {
-            let _ = sink.project(Projection::End(receipt));
-        } else {
-            let _ = sink.refuse(Code::ReceiptMismatch);
-        }
-    }
-    NativePhysicsSeriesRunV1 {
-        native: Some(actual),
-        receipt: sink.receipt(),
-        error: sink.first_error(),
-    }
+    run_live_series!(path,native,series,writer,cancel,text;SeriesSinkV1,NativePhysicsSeriesRunV1,receipt,run_native_physics_observation_v2,run_native_physics_text_observation_v2)
+}
+fn run_refined_series(
+    path: &Path,
+    native: NativePhysicsObservationOptionsV2,
+    series: NativePhysicsSeriesOptionsV1,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+    text: bool,
+) -> NativePhysicsRefinedSeriesRunV2 {
+    run_live_series!(path,native,series,writer,cancel,text;RefinedSeriesSinkV2,NativePhysicsRefinedSeriesRunV2,refined_receipt,run_native_physics_refined_observation_v3,run_native_physics_text_refined_observation_v3)
 }
 pub fn run_native_physics_series_v1(
     path: &Path,
@@ -1591,6 +1784,25 @@ pub fn run_native_physics_text_series_v1(
     cancel: &AtomicBool,
 ) -> NativePhysicsSeriesRunV1 {
     run_series(path, native, series, writer, cancel, true)
+}
+
+pub fn run_native_physics_refined_series_v2(
+    path: &Path,
+    native: NativePhysicsObservationOptionsV2,
+    series: NativePhysicsSeriesOptionsV1,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+) -> NativePhysicsRefinedSeriesRunV2 {
+    run_refined_series(path, native, series, writer, cancel, false)
+}
+pub fn run_native_physics_text_refined_series_v2(
+    path: &Path,
+    native: NativePhysicsObservationOptionsV2,
+    series: NativePhysicsSeriesOptionsV1,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+) -> NativePhysicsRefinedSeriesRunV2 {
+    run_refined_series(path, native, series, writer, cancel, true)
 }
 
 #[cfg(test)]
