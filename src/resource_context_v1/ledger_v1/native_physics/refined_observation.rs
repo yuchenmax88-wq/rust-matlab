@@ -240,7 +240,7 @@ pub fn run_native_physics_refined_observation_v3(
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> ObsRun {
-    run_observation::<BinaryCarrier>(path, options, writer, cancel)
+    run_observation::<BinaryCarrier, false>(path, options, writer, cancel)
 }
 pub fn run_native_physics_text_refined_observation_v3(
     path: &Path,
@@ -248,16 +248,32 @@ pub fn run_native_physics_text_refined_observation_v3(
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> ObsRun {
-    run_observation::<text::TextCursor>(path, options, writer, cancel)
+    run_observation::<text::TextCursor, false>(path, options, writer, cancel)
 }
-fn run_observation<T: Carrier>(
+pub fn run_native_physics_projected_refined_observation_v3(
+    path: &Path,
+    options: ObsOptions,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+) -> ObsRun {
+    run_observation::<BinaryCarrier, true>(path, options, writer, cancel)
+}
+pub fn run_native_physics_text_projected_refined_observation_v3(
+    path: &Path,
+    options: ObsOptions,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+) -> ObsRun {
+    run_observation::<text::TextCursor, true>(path, options, writer, cancel)
+}
+fn run_observation<T: Carrier, const PROJECTED: bool>(
     path: &Path,
     options: ObsOptions,
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> ObsRun {
     let mut failure = ObservationFailureSlot(None);
-    match run_inner::<T, RefinedLane>(path, options, writer, cancel, &mut failure) {
+    match run_inner::<T, RefinedLane, PROJECTED>(path, options, writer, cancel, &mut failure) {
         Ok(receipt) => {
             assert!(
                 failure.0.is_none(),
@@ -849,6 +865,8 @@ const V3_HEADER_ARGS: usize = V1_HEADER_ADAPTER_ARGS
     + size_of::<Resolved>()
     + size_of::<&mut P>()
     + size_of::<&mut ObservationFailureSlot>();
+// Selection label and actual direction-policy label are formatted in
+// separate calls: the same one &str role bounds either return.
 const V3_HEADER_FORMAT: usize =
     HEADER_LINE_ARGS - size_of::<NativePhysicsOptionsV1>() - size_of::<&str>()
         + size_of::<ObsOptions>()

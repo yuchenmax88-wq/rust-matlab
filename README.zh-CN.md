@@ -48,7 +48,8 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最近GitHub完整验证节点 | [288000c](https://github.com/yuchenmax88-wq/rust-matlab/commit/288000c266fd955929f4a3b2621bf3b26d3040d4)：N2d5e 实时修正序列及真实浏览器验收；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52890074757)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52890074769)均通过。 |
+| 最近GitHub完整验证节点 | [e18c97e](https://github.com/yuchenmax88-wq/rust-matlab/commit/e18c97eddace4587326255b0e94550e654a0a537)：N2d6a有界VCCS物理验收；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52894138891)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52894138887)均通过。 |
+| **通用原坐标投影缺陷修正（N2d6b）** | 共享求解器和精确约束证明，原两类变动控制量真实失败显式新策略全通过，真实100001未知量原缺陷1→0；干净门禁1234/1272通过。[命令和证据](docs/NV-NATIVE-MNA-PROJECTED-DEFECT.md#中文说明) |
 | **统一VCCS物理接受（N2d6a，有界）** | 复用真实受控源运算、输出端KCL和有符号净供给，固定步/直接物理及真实10万节点百万观测平衡工况通过，默认1232/扩展1270项通过；变动控制电压BDF2当前预测仍有真实上游缺陷修正拒绝，直接独立候选通过，下一阶段补通用修正。[证据及缺口](docs/NV-NATIVE-MNA-VCCS-PHYSICAL-ACCEPTANCE.md#中文说明) |
 | **实时工作台原生修正序列（N2d5e）** | 显式单次求解，复用同一有界解码器并真实提交修正数据；调试/优化版各7组资源与38/40项CLI独立通过，真实十万节点选定观测、默认1227/扩展1265项及离线质量门禁通过。[命令和证据](docs/NV-NATIVE-PHYSICS-LIVE-REFINED-SERIES.md#中文说明) |
 | **双格式离线物理修正查看器（N2d5d）** | 同一有界Rust解码/预览核心，完整状态才提交真实记录摘要；调试/优化版各266项独立及6组资源验收、实际WASM142项、默认1225/扩展1263项及离线门禁通过；已在后续提交的真实Chromium门禁中通过。[说明](docs/NV-NATIVE-PHYSICS-RECORDED-REFINEMENT.md#中文说明) |

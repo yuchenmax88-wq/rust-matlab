@@ -52,6 +52,8 @@ pub enum GmresExactDefectStageV1 {
     DefectRhs,
     CorrectionRun,
     Proposal,
+    ProposalProjection,
+    ProposalCompare,
     ProposedProbe,
     Merit,
     Recheck,
@@ -101,6 +103,16 @@ pub enum GmresExactDefectFailureCauseV1 {
         actual_capacity_bytes: [u64; 2],
     },
 }
+/// Actual partial algebraic proof, independent of final normalized acceptance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GmresProjectedProofPartialV1 {
+    pub sweeps: u64,
+    pub proved_columns: u64,
+    pub changed_columns: u64,
+    pub authorized_delta: u128,
+    pub actions_delta: u128,
+    pub completed: bool,
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GmresExactDefectPartialV1 {
     pub plan_length: u64,
@@ -111,6 +123,8 @@ pub struct GmresExactDefectPartialV1 {
     pub current_bounds: Option<GmresDefectMeritBoundsV1>,
     pub correction_progress: Option<GmresProgressV1>,
     pub proposal_columns_written: u64,
+    pub projected_proof: Option<GmresProjectedProofPartialV1>,
+    pub compared_columns: u64,
     pub changed_columns: u64,
     pub proposed_rows: u64,
     pub proposed_bounds: Option<GmresDefectMeritBoundsV1>,
@@ -187,6 +201,7 @@ impl DefectLayout {
         stage: St,
         e: GmresErrorV1,
         r: GmresExactDefectReceiptV1,
+        projection: Option<&GmresExactProjectionReceiptV1>,
     ) -> GmresExactDefectErrorV1 {
         let changed = r.status == Status::Refined;
         self.error(
@@ -201,6 +216,15 @@ impl DefectLayout {
                 current_bounds: Some(r.current_bounds),
                 correction_progress: r.correction_progress,
                 proposal_columns_written: if changed { self.n } else { 0 },
+                projected_proof: projection.map(|proof| GmresProjectedProofPartialV1 {
+                    sweeps: proof.sweeps,
+                    proved_columns: proof.proved_columns,
+                    changed_columns: proof.changed_columns,
+                    authorized_delta: proof.authorized_delta,
+                    actions_delta: proof.actions_delta,
+                    completed: true,
+                }),
+                compared_columns: if projection.is_some() { self.n } else { 0 },
                 changed_columns: r.changed_columns,
                 proposed_rows: if changed { self.n } else { 0 },
                 proposed_bounds: r.proposed_bounds,
@@ -631,7 +655,7 @@ fn probe(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn profile_rows(
+fn profile_rows<P: DefectCarrier>(
     c: &mut Meter<'_, '_>,
     job: &JobBudgetV1,
     cancel: &AtomicBool,
@@ -866,7 +890,9 @@ fn profile_rows(
             let y =
                 m.c.finite(candidate[col] + correction[col], "defect_proposal", ix(col))
                     .map_err(|error| shared(St::Proposal, error))?;
-            state.partial.changed_columns += u64::from(y != candidate[col]);
+            if !P::PROJECTED {
+                state.partial.changed_columns += u64::from(y != candidate[col]);
+            }
             correction[col] = y;
             state.partial.proposal_columns_written += 1;
         }
@@ -881,9 +907,107 @@ fn profile_rows(
         Some(correction),
         None
     );
+    if P::PROJECTED {
+        let prefix_len = n.checked_mul(3).ok_or_else(|| {
+            refusal(
+                St::ProposalProjection,
+                Refuse::Invariant,
+                Site::default(),
+                None,
+                None,
+            )
+        })?;
+        if prefix_len > working.len() {
+            return Err(refusal(
+                St::ProposalProjection,
+                Refuse::Invariant,
+                Site::default(),
+                None,
+                None,
+            ));
+        }
+        let before = c.work.receipt();
+        let mut proof = ExactProjection::default();
+        #[cfg(test)]
+        {
+            checkpoint(TestPoint::GmresBeforeExactProjection {
+                candidate_ptr: correction.as_ptr() as usize,
+                scratch_ptr: working.as_ptr() as usize,
+                len: n as u64,
+                scratch_prefix_elements: prefix_len as u64,
+                workspace_elements: (base + 2 * n) as u64,
+                scratch_capacity_bytes: c.actual_capacity_bytes[1],
+            });
+            observe_projection(
+                GmresProjectionObservationPhaseV1::Before,
+                correction,
+                &working[..prefix_len],
+            );
+        }
+        let result = exact_singleton_projection_into(
+            c,
+            original.matrix,
+            original.rhs,
+            correction,
+            &mut working[..prefix_len],
+            (n as u64).min(p.max_iterations),
+            &mut proof,
+        );
+        let after = c.work.receipt();
+        state.partial.projected_proof = Some(GmresProjectedProofPartialV1 {
+            sweeps: proof.sweeps,
+            proved_columns: proof.proved_columns,
+            changed_columns: proof.changed_columns,
+            authorized_delta: after.authorized - before.authorized,
+            actions_delta: after.actions - before.actions,
+            completed: result.is_ok(),
+        });
+        result.map_err(|error| shared(St::ProposalProjection, error))?;
+        #[cfg(test)]
+        {
+            checkpoint(TestPoint::GmresAfterExactProjection {
+                candidate_ptr: correction.as_ptr() as usize,
+                scratch_ptr: working.as_ptr() as usize,
+                len: n as u64,
+                scratch_prefix_elements: prefix_len as u64,
+                workspace_elements: (base + 2 * n) as u64,
+                scratch_capacity_bytes: c.actual_capacity_bytes[1],
+                sweeps: proof.sweeps,
+                proved_columns: proof.proved_columns,
+                changed_columns: proof.changed_columns,
+            });
+            observe_projection(
+                GmresProjectionObservationPhaseV1::After,
+                correction,
+                &working[..prefix_len],
+            );
+        }
+        let mut m = Adapter {
+            c,
+            cancel,
+            stage: St::ProposalCompare,
+        };
+        for col in 0..n {
+            let site = Site {
+                column: Some(col as u64),
+                ..Site::default()
+            };
+            m.action(None, site, 1)?;
+            check_cancel(cancel).map_err(|error| Issue::Local {
+                stage: St::ProposalCompare,
+                cause: Local::Ledger { site, error },
+            })?;
+            state.partial.changed_columns += u64::from(correction[col] != candidate[col]);
+            state.partial.compared_columns += 1;
+        }
+    }
     if state.partial.changed_columns == 0 {
         return Err(refusal(
-            St::Proposal,
+            if P::PROJECTED {
+                St::ProposalCompare
+            } else {
+                St::Proposal
+            },
             Refuse::NoRepresentableChange,
             Site::default(),
             None,
@@ -977,7 +1101,7 @@ fn profile_rows(
     Ok(Status::Refined)
 }
 #[allow(clippy::too_many_arguments)]
-pub(super) fn execute_defect_profile(
+pub(super) fn execute_defect_profile<P: DefectCarrier>(
     c: &mut Meter<'_, '_>,
     job: &JobBudgetV1,
     cancel: &AtomicBool,
@@ -993,7 +1117,7 @@ pub(super) fn execute_defect_profile(
     base: usize,
     l: &DefectLayout,
     p: GmresPolicyV1,
-) -> Result<GmresExactDefectReceiptV1, GmresExactDefectErrorV1> {
+) -> Result<(GmresExactDefectReceiptV1, P::Projection), GmresExactDefectErrorV1> {
     let mut state = State::new(*l, c);
     let result = (|| -> Result<Status, Issue> {
         let floor = u128::from(l.plan_length) + 2634 * u128::from(l.n) + 265 * u128::from(l.nnz);
@@ -1011,7 +1135,7 @@ pub(super) fn execute_defect_profile(
             native_issue(St::PlanAllocate, Some(2), e.phase, e.error)
         })?;
         state.partial.plan_actual_capacity_bytes = Some(cap);
-        let status = profile_rows(
+        let status = profile_rows::<P>(
             c,
             job,
             cancel,
@@ -1051,7 +1175,26 @@ pub(super) fn execute_defect_profile(
                 None,
                 Some(&receipt)
             );
-            Ok(receipt)
+            let projected = if P::PROJECTED {
+                if let Some(proof) = state.partial.projected_proof {
+                    debug_assert!(proof.completed);
+                    P::projection_completed(GmresExactProjectionReceiptV1 {
+                        algorithm: GmresExactProjectionAlgorithmV1::ExactOriginalSingletonV1,
+                        sweeps: proof.sweeps,
+                        proved_columns: proof.proved_columns,
+                        changed_columns: proof.changed_columns,
+                        authorized_delta: proof.authorized_delta,
+                        actions_delta: proof.actions_delta,
+                        final_normalized_residual_bits: receipt.final_normalized_residual_bits,
+                        rechecked: true,
+                    })
+                } else {
+                    P::projection_absent()
+                }
+            } else {
+                P::projection_absent()
+            };
+            Ok((receipt, projected))
         }
     }
 }
@@ -1180,6 +1323,71 @@ const PROFILE_RETURN: usize = PROFILE_BASE
         ),
     )
     + size_of::<[usize; 12]>();
+// Projection and the coupled run are disjoint. The existing plan and
+// private candidate/working/q/proposal borrows remain, but no extra
+// numeric allocation or second ContextInner enters this actual phase.
+const PROJECTED_OUTER: usize = PROFILE_COMMON
+    + size_of::<OriginalRowPlan>()
+    + size_of::<GmresDefectMeritBoundsV1>() // actual current baseline copy
+    + size_of::<GmresProgressV1>() // actual initial progress copy
+    + 3 * size_of::<&mut [f64]>()
+    + size_of::<&mut [f64]>() // proposal and original candidate views are separate
+    + size_of::<usize>() // proof prefix length
+    + size_of::<WorkPrepayReceiptV1>(); // proof start
+const PROJECTED_HELPER: usize = size_of::<ExactProjection>()
+    + SHARED_PROOF_FORWARD_BYTES
+    + 3 * size_of::<&mut [f64]>() // known/state/remaining
+    + size_of::<u64>() // newly
+    + 2 * size_of::<usize>() // column and slot
+    + size_of::<Option<f64>>() // proposal
+    + size_of::<bool>() // known
+    + 3 * size_of::<f64>() // coefficient, term, sum
+    + trial_max_role(
+        PAY_LOCAL,
+        // exact represented product equality or exact subtraction,
+        // actual mantissa/exponent triples and integer product.
+        trial_max_role(
+            3 * size_of::<(bool,u64,usize)>() + size_of::<u128>() + 2 * size_of::<u32>(),
+            6 * size_of::<f64>() + size_of::<Option<(f64,f64)>>(),
+        ),
+    );
+const PROJECTED_PROOF: usize = PROJECTED_OUTER
+    + trial_max_role(
+        PROJECTED_HELPER,
+        size_of::<ExactProjection>()
+            + size_of::<WorkPrepayReceiptV1>()
+            + size_of::<A<()>>()
+            + size_of::<GmresProjectedProofPartialV1>(),
+    );
+const PROJECTED_COMPARE: usize = PROFILE_COMMON
+    + size_of::<OriginalRowPlan>()
+    + size_of::<GmresDefectMeritBoundsV1>()
+    + size_of::<GmresProgressV1>()
+    + 3 * size_of::<&mut [f64]>()
+    + size_of::<&mut [f64]>()
+    + size_of::<Adapter>()
+    + size_of::<Site>()
+    + size_of::<usize>()
+    + trial_max_role(PAY_LOCAL, size_of::<Issue>() + size_of::<E>());
+const PROJECTED_RETURN: usize = PROFILE_BASE
+    + trial_max_role(
+        size_of::<State>()
+            + trial_max_role(
+                size_of::<GmresExactDefectReceiptV1>()
+                    + size_of::<GmresProjectedProofPartialV1>()
+                    + size_of::<GmresExactProjectionReceiptV1>(),
+                // The real receipt moves into the returned pair.
+                size_of::<(
+                    GmresExactDefectReceiptV1,
+                    Option<GmresExactProjectionReceiptV1>,
+                )>(),
+            ),
+        // No completed proof construction when consuming the typed issue.
+        trial_max_role(
+            size_of::<State>() + size_of::<Issue>(),
+            size_of::<GmresExactDefectErrorV1>(),
+        ),
+    );
 pub(super) const DEFECT_EXTRA_BYTES_V1: usize = trial_max_role(
     trial_max_role(
         PROFILE_RESERVATION,
@@ -1187,6 +1395,18 @@ pub(super) const DEFECT_EXTRA_BYTES_V1: usize = trial_max_role(
     ),
     trial_max_role(
         trial_max_role(PROBE_ACCUMULATE, PROBE_FINALIZE),
-        trial_max_role(PROBE_SINK, trial_max_role(PROFILE_RUN, PROFILE_RETURN)),
+        trial_max_role(
+            PROBE_SINK,
+            trial_max_role(
+                PROFILE_RUN,
+                trial_max_role(
+                    PROFILE_RETURN,
+                    trial_max_role(
+                        PROJECTED_PROOF,
+                        trial_max_role(PROJECTED_COMPARE, PROJECTED_RETURN),
+                    ),
+                ),
+            ),
+        ),
     ),
 );

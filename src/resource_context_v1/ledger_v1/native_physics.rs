@@ -1202,7 +1202,7 @@ fn run_carrier<T: Carrier>(
     cancel: &AtomicBool,
 ) -> Run<NativePhysicsRunReceiptV1> {
     let mut failure = FailureSlot(None);
-    match run_inner::<T, SingleLane>(path, options, writer, cancel, &mut failure) {
+    match run_inner::<T, SingleLane, false>(path, options, writer, cancel, &mut failure) {
         Ok(receipt) => {
             assert!(
                 failure.0.is_none(),
@@ -1217,7 +1217,7 @@ fn run_carrier<T: Carrier>(
     }
 }
 #[inline(never)]
-fn run_inner<T: Carrier, L: HostLane>(
+fn run_inner<T: Carrier, L: HostLane, const PROJECTED: bool>(
     path: &Path,
     options: L::Options,
     writer: &mut dyn Write,
@@ -1339,7 +1339,11 @@ fn run_inner<T: Carrier, L: HostLane>(
         return Err(fail.simple(p, S::Structure, SimpleCause::Invariant, Some(&job)));
     }
     let resolved = L::resolve(options, src, &job, p, fail)?;
-    let (gm, policy) = policies(src.unknowns);
+    let (gm, mut policy) = policies(src.unknowns);
+    if PROJECTED {
+        policy.direction_profile =
+            NativeMnaDirectionProfileV1::ExactOriginalProjectedDefectRefinement;
+    }
     L::emit_header::<T>(
         &job,
         &mut p,

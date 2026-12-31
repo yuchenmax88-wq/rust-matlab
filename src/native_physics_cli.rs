@@ -443,8 +443,8 @@ impl Mode {
 #[derive(Clone, Copy)]
 enum ParsedOptions {
     Single(NativePhysicsOptionsV1),
-    Observation(NativePhysicsObservationOptionsV2),
-    RefinedObservation(NativePhysicsObservationOptionsV2),
+    Observation(NativePhysicsObservationOptionsV2, bool),
+    RefinedObservation(NativePhysicsObservationOptionsV2, bool),
     Series(
         NativePhysicsObservationOptionsV2,
         NativePhysicsSeriesOptionsV1,
@@ -482,10 +482,18 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     let mut selection = None;
     let mut single = None;
     let mut physical_refinement = false;
+    let mut projected_defect = false;
     let mut i = start;
     while i < args.len() {
         let flag = args[i].to_str()?;
         i += 1;
+        if flag == "--projected-defect" {
+            if series_mode || projected_defect {
+                return None;
+            }
+            projected_defect = true;
+            continue;
+        }
         if flag == "--physical-refinement" {
             if series_mode || physical_refinement {
                 return None;
@@ -575,7 +583,7 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     let input_bytes = u64v(7)?;
     let response_bytes = u64v(8)?;
     let options = if let Some(observe) = single {
-        if physical_refinement {
+        if physical_refinement || projected_defect {
             return None;
         }
         ParsedOptions::Single(NativePhysicsOptionsV1 {
@@ -608,9 +616,9 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
                 ParsedOptions::Series(native, series)
             }
         } else if physical_refinement {
-            ParsedOptions::RefinedObservation(native)
+            ParsedOptions::RefinedObservation(native, projected_defect)
         } else {
-            ParsedOptions::Observation(native)
+            ParsedOptions::Observation(native, projected_defect)
         }
     };
     Some((options, text))
@@ -715,8 +723,19 @@ fn execute_native(path: &Path, options: ParsedOptions, text: bool) -> u8 {
                 }
             }
         }
-        ParsedOptions::Observation(options) => {
-            let result = if text {
+        ParsedOptions::Observation(options, projected) => {
+            let result = if projected {
+                if text {
+                    run_native_physics_text_projected_observation_v2(
+                        path,
+                        options,
+                        &mut writer,
+                        &cancel,
+                    )
+                } else {
+                    run_native_physics_projected_observation_v2(path, options, &mut writer, &cancel)
+                }
+            } else if text {
                 run_native_physics_text_observation_v2(path, options, &mut writer, &cancel)
             } else {
                 run_native_physics_observation_v2(path, options, &mut writer, &cancel)
@@ -729,8 +748,24 @@ fn execute_native(path: &Path, options: ParsedOptions, text: bool) -> u8 {
                 }
             }
         }
-        ParsedOptions::RefinedObservation(options) => {
-            let result = if text {
+        ParsedOptions::RefinedObservation(options, projected) => {
+            let result = if projected {
+                if text {
+                    run_native_physics_text_projected_refined_observation_v3(
+                        path,
+                        options,
+                        &mut writer,
+                        &cancel,
+                    )
+                } else {
+                    run_native_physics_projected_refined_observation_v3(
+                        path,
+                        options,
+                        &mut writer,
+                        &cancel,
+                    )
+                }
+            } else if text {
                 run_native_physics_text_refined_observation_v3(path, options, &mut writer, &cancel)
             } else {
                 run_native_physics_refined_observation_v3(path, options, &mut writer, &cancel)

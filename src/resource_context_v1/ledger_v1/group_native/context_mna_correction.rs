@@ -38,6 +38,7 @@ pub enum NativeMnaDirectionProfileV1 {
     Unprojected,
     ExactOriginalSingleton,
     ExactOriginalDefectRefinement,
+    ExactOriginalProjectedDefectRefinement,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeMnaCorrectionPolicyV1 {
@@ -1744,7 +1745,8 @@ impl JobBudgetV1 {
                 None
             }
             NativeMnaDirectionProfileV1::ExactOriginalSingleton
-            | NativeMnaDirectionProfileV1::ExactOriginalDefectRefinement => Some(negative),
+            | NativeMnaDirectionProfileV1::ExactOriginalDefectRefinement
+            | NativeMnaDirectionProfileV1::ExactOriginalProjectedDefectRefinement => Some(negative),
         };
         let (normal, normalized_csc_prepaid) = self
             .validate_csc_accounted(
@@ -1789,22 +1791,36 @@ impl JobBudgetV1 {
                     });
                 }
             });
-            self.gmres_csc_checked_trial(
-                &normal,
-                &rhs,
-                negative.as_ref().map(|v| (&original, v)),
-                trial_policy.direction_profile
-                    == NativeMnaDirectionProfileV1::ExactOriginalDefectRefinement,
-                policy,
-                cancel,
-                |delta, _| {
-                    let result = audit(self, &original, f, delta, units, cancel);
-                    if let Ok(r) = &result {
-                        audited_paid.set(Some(r.work.prepaid));
-                    }
-                    result
-                },
-            )
+            let decide = |delta: &[f64], _: &()| {
+                let result = audit(self, &original, f, delta, units, cancel);
+                if let Ok(r) = &result {
+                    audited_paid.set(Some(r.work.prepaid));
+                }
+                result
+            };
+            if trial_policy.direction_profile
+                == NativeMnaDirectionProfileV1::ExactOriginalProjectedDefectRefinement
+            {
+                self.gmres_csc_checked_projected_trial(
+                    &normal,
+                    &rhs,
+                    negative.as_ref().map(|v| (&original, v)),
+                    policy,
+                    cancel,
+                    decide,
+                )
+            } else {
+                self.gmres_csc_checked_trial(
+                    &normal,
+                    &rhs,
+                    negative.as_ref().map(|v| (&original, v)),
+                    trial_policy.direction_profile
+                        == NativeMnaDirectionProfileV1::ExactOriginalDefectRefinement,
+                    policy,
+                    cancel,
+                    decide,
+                )
+            }
         };
         drop(negative);
         completed.original_audit = audited_paid.get();
@@ -2249,8 +2265,17 @@ const TRIAL_TERMINAL: usize = size_of::<ContextInner>()
 const TRIAL_ACCEPT: usize = size_of::<ContextInner>()
     + TRIAL_CALLER
     + max_role(
-        super::context_gmres::GMRES_TRIAL_ACCEPT_SEAL_BYTES_V1,
-        super::context_gmres::GMRES_TRIAL_ACCEPT_FINAL_BYTES_V1,
+        max_role(
+            super::context_gmres::GMRES_TRIAL_ACCEPT_SEAL_BYTES_V1,
+            super::context_gmres::GMRES_TRIAL_ACCEPT_FINAL_BYTES_V1,
+        ),
+        // The actual ledger/native guard has returned before mapping a
+        // late shared error. The retained private Draft/Meter/caller
+        // coexist with copied layout/receipt and typed error construction.
+        super::context_gmres::GMRES_TRIAL_TERMINAL_RETAINED_BYTES_V1
+            // Shared GmresError has moved into the actual cause/return.
+            - size_of::<GmresErrorV1>()
+            + super::context_gmres::GMRES_DEFECT_LATE_ERROR_BYTES_V1,
     )
     + size_of::<NativeMnaCorrectionAuditReceiptV1>()
     + size_of::<Option<GmresExactProjectionReceiptV1>>()

@@ -366,7 +366,10 @@ fn unit(p: &mut Parser<'_>) -> Parsed<Unit> {
 }
 fn policy(p: &mut Parser<'_>) -> Parsed<()> {
     p.lit(b",\"policy\":{\"direction_profile\":")?;
-    p.label(b"exact-original-defect-refinement")?;
+    match p.string()? {
+        b"exact-original-defect-refinement" | b"exact-original-projected-defect-refinement" => (),
+        _ => return Err(Code::Protocol),
+    }
     p.lit(b",\"restart\":")?;
     p.u64()?;
     p.lit(b",\"max_iterations\":")?;

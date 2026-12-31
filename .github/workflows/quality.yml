@@ -129,6 +129,12 @@ jobs:
           cargo test --release --locked --offline --test native_vccs_direct_public -- --ignored --nocapture --test-threads=1
           cargo test --release --locked --offline --test native_vccs_changing_rail_diagnostic_public -- --nocapture --test-threads=1 > "$RUNNER_TEMP/nv-vccs-isolation.log"
           python -B validation/native-vccs-physical/verify_vccs_bounded.py target/release/ruat --logs "$RUNNER_TEMP/nv-vccs-bounded" --isolation-log "$RUNNER_TEMP/nv-vccs-isolation.log" --scale range
+      - name: Verify explicit projected-defect current predictor and full controlled-source cases
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B validation/native-projected-defect/verify_projected_cli.py target/release/ruat --validation validation/native-vccs-physical --logs "$RUNNER_TEMP/projected-defect-cli" --scale range
       - name: Record canonical native and size-optimized WASM artifacts
         run: python -I -B validation/check_release_profile_artifacts.py
       - name: Verify explicit sparse quarantine and current native calculation

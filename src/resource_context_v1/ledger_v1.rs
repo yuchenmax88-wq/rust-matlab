@@ -5549,7 +5549,7 @@ pub use group_native::{
     GmresDefectMeritBoundsV1, GmresDefectRatioWitnessV1, GmresExactDefectErrorV1,
     GmresExactDefectFailureCauseV1, GmresExactDefectLocalCauseV1, GmresExactDefectPartialV1,
     GmresExactDefectReceiptV1, GmresExactDefectRefusalV1, GmresExactDefectStageV1,
-    GmresExactDefectStatusV1,
+    GmresExactDefectStatusV1, GmresProjectedProofPartialV1,
 };
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[allow(unused_imports)]

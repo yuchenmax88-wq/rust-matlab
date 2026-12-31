@@ -1012,6 +1012,24 @@ fn exact_singleton_projection(
     scratch_prefix: &mut [f64],
     max_sweeps: u64,
 ) -> A<ExactProjection> {
+    let before = c.work.receipt();
+    let mut out = ExactProjection::default();
+    exact_singleton_projection_into(c, a, b, x, scratch_prefix, max_sweeps, &mut out)?;
+    let after = c.work.receipt();
+    out.authorized_delta = after.authorized - before.authorized;
+    out.actions_delta = after.actions - before.actions;
+    Ok(out)
+}
+#[allow(clippy::too_many_arguments)] // One actual mutable scratch proof and progressive evidence.
+fn exact_singleton_projection_into(
+    c: &mut Meter<'_, '_>,
+    a: Matrix<'_>,
+    b: &[f64],
+    x: &mut [f64],
+    scratch_prefix: &mut [f64],
+    max_sweeps: u64,
+    out: &mut ExactProjection,
+) -> A<()> {
     let n = x.len();
     let need = n
         .checked_mul(3)
@@ -1021,12 +1039,10 @@ fn exact_singleton_projection(
     }
     let (known, rest) = scratch_prefix.split_at_mut(n);
     let (states, remaining) = rest.split_at_mut(n);
-    let before = c.work.receipt();
     for (k, chunk) in known.chunks_mut(256).enumerate() {
         c.pay("exact_known_init", ix(k * 256), chunk.len() as u64)?;
         chunk.fill(0.);
     }
-    let mut out = ExactProjection::default();
     while out.sweeps < max_sweeps {
         for offset in (0..n).step_by(256) {
             let count = (n - offset).min(256);
@@ -1104,10 +1120,7 @@ fn exact_singleton_projection(
             break;
         }
     }
-    let after = c.work.receipt();
-    out.authorized_delta = after.authorized - before.authorized;
-    out.actions_delta = after.actions - before.actions;
-    Ok(out)
+    Ok(())
 }
 #[allow(clippy::too_many_arguments)] // Borrowed actual original and normalized inputs plus one live meter.
 fn polish_candidate(
@@ -1914,6 +1927,11 @@ trait DefectCarrier {
     type Failure;
     type Layout: Copy;
     const SELECTED: bool;
+    const PROJECTED: bool = false;
+    type Projection: Copy;
+    fn projection_absent() -> Self::Projection;
+    fn projection_completed(receipt: GmresExactProjectionReceiptV1) -> Self::Projection;
+    fn projection_public(p: Self::Projection) -> Option<GmresExactProjectionReceiptV1>;
     fn absent_layout() -> Self::Layout;
     fn selected_layout(layout: DefectLayout) -> Self::Layout;
     fn layout(layout: &Self::Layout) -> Option<&DefectLayout>;
@@ -1924,7 +1942,16 @@ trait DefectCarrier {
 }
 struct Legacy;
 struct Selected;
+struct SelectedProjected;
 impl DefectCarrier for Legacy {
+    type Projection = ();
+    fn projection_absent() {}
+    fn projection_completed(_: GmresExactProjectionReceiptV1) {
+        unreachable!("nonprojected defect proof")
+    }
+    fn projection_public(_: ()) -> Option<GmresExactProjectionReceiptV1> {
+        None
+    }
     type Receipt = ();
     type Failure = std::convert::Infallible;
     type Layout = ();
@@ -1948,6 +1975,52 @@ impl DefectCarrier for Legacy {
     }
 }
 impl DefectCarrier for Selected {
+    type Projection = ();
+    fn projection_absent() {}
+    fn projection_completed(_: GmresExactProjectionReceiptV1) {
+        unreachable!("nonprojected defect proof")
+    }
+    fn projection_public(_: ()) -> Option<GmresExactProjectionReceiptV1> {
+        None
+    }
+    type Receipt = Option<GmresExactDefectReceiptV1>;
+    type Failure = GmresExactDefectErrorV1;
+    type Layout = Option<DefectLayout>;
+    const SELECTED: bool = true;
+    fn absent_layout() -> Self::Layout {
+        None
+    }
+    fn selected_layout(layout: DefectLayout) -> Self::Layout {
+        Some(layout)
+    }
+    fn layout(layout: &Self::Layout) -> Option<&DefectLayout> {
+        layout.as_ref()
+    }
+    fn absent() -> Self::Receipt {
+        None
+    }
+    fn completed(receipt: GmresExactDefectReceiptV1) -> Self::Receipt {
+        Some(receipt)
+    }
+    fn failure(error: GmresExactDefectErrorV1) -> Self::Failure {
+        error
+    }
+    fn evidence(receipt: &Self::Receipt) -> Option<&GmresExactDefectReceiptV1> {
+        receipt.as_ref()
+    }
+}
+impl DefectCarrier for SelectedProjected {
+    type Projection = Option<GmresExactProjectionReceiptV1>;
+    const PROJECTED: bool = true;
+    fn projection_absent() -> Self::Projection {
+        None
+    }
+    fn projection_completed(receipt: GmresExactProjectionReceiptV1) -> Self::Projection {
+        Some(receipt)
+    }
+    fn projection_public(p: Self::Projection) -> Option<GmresExactProjectionReceiptV1> {
+        p
+    }
     type Receipt = Option<GmresExactDefectReceiptV1>;
     type Failure = GmresExactDefectErrorV1;
     type Layout = Option<DefectLayout>;
@@ -2302,6 +2375,36 @@ impl JobBudgetV1 {
             projection,
             defect_refinement,
             decision.expect("explicit generic trial decision"),
+        ))
+    }
+    /// The explicitly selected combined proof on the same private checked trial.
+    pub(super) fn gmres_csc_checked_projected_trial<'j, R, D>(
+        &'j self,
+        matrix: &CanonicalCscViewV1<'_>,
+        rhs: &PinnedF64V1<'_>,
+        original: Option<(&CanonicalCscViewV1<'_>, &PinnedF64V1<'_>)>,
+        p: GmresPolicyV1,
+        cancel: &AtomicBool,
+        decide: impl FnOnce(&[f64], &()) -> Result<D, R>,
+    ) -> GmresGenericTrialResult<'j, R, D> {
+        let (x, r, projection, defect_refinement, _, _, _, (), decision) = self
+            .gmres_csc_checked_policy(
+                matrix,
+                rhs,
+                original.map(|(a, b)| (a, b, None)),
+                None,
+                SelectedProjected,
+                p,
+                cancel,
+                |_| Ok::<_, std::convert::Infallible>(()),
+                Some(decide),
+            )?;
+        Ok((
+            x,
+            r,
+            projection,
+            defect_refinement,
+            decision.expect("explicit projected trial decision"),
         ))
     }
     #[allow(clippy::type_complexity, clippy::too_many_arguments)] // One checked solver, optional original-equation profile.
@@ -2689,31 +2792,30 @@ impl JobBudgetV1 {
                 }
             })?;
         }
-        let defect_refinement = if let Some(l) = P::layout(&defect_layout) {
-            P::completed(
-                execute_defect_profile(
-                    &mut c,
-                    self,
-                    cancel,
-                    &mut draft.res,
-                    &mut draft.plan,
-                    defect_bound
-                        .as_ref()
-                        .expect("authenticated selected matrix"),
-                    original.as_ref().expect("authenticated original"),
-                    defect_rhs_owner.expect("actual original RHS owner"),
-                    Matrix { ptr, rows, values },
-                    b,
-                    x,
-                    scratch,
-                    base as usize,
-                    l,
-                    p,
-                )
-                .map_err(|e| GmresTrialFailure::DefectFailed(P::failure(e)))?,
+        let (defect_refinement, defect_projection) = if let Some(l) = P::layout(&defect_layout) {
+            let (receipt, projected) = execute_defect_profile::<P>(
+                &mut c,
+                self,
+                cancel,
+                &mut draft.res,
+                &mut draft.plan,
+                defect_bound
+                    .as_ref()
+                    .expect("authenticated selected matrix"),
+                original.as_ref().expect("authenticated original"),
+                defect_rhs_owner.expect("actual original RHS owner"),
+                Matrix { ptr, rows, values },
+                b,
+                x,
+                scratch,
+                base as usize,
+                l,
+                p,
             )
+            .map_err(|e| GmresTrialFailure::DefectFailed(P::failure(e)))?;
+            (P::completed(receipt), projected)
         } else {
-            P::absent()
+            (P::absent(), P::projection_absent())
         };
         let refinement = if let Some(profile) = equation.as_mut() {
             Some(equation_correct(
@@ -2749,7 +2851,10 @@ impl JobBudgetV1 {
                 None
             };
         let (projection, distinct) = if defect {
-            (None, P::layout(&defect_layout).map(|l| l.distinct))
+            (
+                P::projection_public(defect_projection),
+                P::layout(&defect_layout).map(|l| l.distinct),
+            )
         } else if let Some(original) = original {
             let distinct = original.distinct;
             (
@@ -2838,9 +2943,16 @@ impl JobBudgetV1 {
             None
         };
         let late = |stage, e| match (P::layout(&defect_layout), P::evidence(&defect_refinement)) {
-            (Some(l), Some(r)) => {
-                GmresTrialFailure::DefectFailed(P::failure(l.late_error(stage, e, *r)))
-            }
+            (Some(l), Some(r)) => GmresTrialFailure::DefectFailed(P::failure(l.late_error(
+                stage,
+                e,
+                *r,
+                if P::PROJECTED {
+                    projection.as_ref()
+                } else {
+                    None
+                },
+            ))),
             _ => GmresTrialFailure::from(e),
         };
         let progress = c.progress;
@@ -2954,7 +3066,22 @@ pub(super) const GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2: usize = size_of::<Draft<
 // does retain plan result and final layout until seal and owner commit.
 pub(super) const GMRES_DEFECT_FINAL_LAYOUT_BYTES_V1: usize = size_of::<Option<DefectLayout>>()
     + size_of::<&Option<DefectLayout>>()
-    + size_of::<&Option<GmresExactDefectReceiptV1>>();
+    + size_of::<&Option<GmresExactDefectReceiptV1>>()
+    + size_of::<&Option<GmresExactProjectionReceiptV1>>();
+// The captured receipts stay borrowed, and late_error receives actual
+// copied layout/defect receipt and stage; its shared error is moved from
+// the terminal Meter/wrapper rather than retained twice. Its nested
+// proof-partial construction is sequential with the completed error.
+pub(super) const GMRES_DEFECT_LATE_ERROR_BYTES_V1: usize = size_of::<DefectLayout>()
+    + size_of::<GmresExactDefectReceiptV1>()
+    + size_of::<GmresExactDefectStageV1>()
+    + size_of::<Option<&GmresExactProjectionReceiptV1>>()
+    + trial_max_role(
+        size_of::<GmresExactDefectFailureCauseV1>()
+            + size_of::<GmresExactDefectPartialV1>()
+            + size_of::<Option<GmresProjectedProofPartialV1>>(),
+        size_of::<GmresExactDefectErrorV1>(),
+    );
 pub(super) const GMRES_DEFECT_CALLBACK_RETAINED_ROLE_BYTES_V1: usize =
     GMRES_CALLBACK_RETAINED_ROLE_BYTES_V2
         + size_of::<Option<DefectLayout>>()
@@ -3105,7 +3232,14 @@ pub(super) const GMRES_EQUATION_DECISION_BYTES_V1: usize = size_of::<
     + size_of::<Matrix>()
     + 3 * size_of::<&mut [f64]>()
     + size_of::<WorkPrepayReceiptV1>();
-pub(super) const GMRES_EXACT_PROJECTION_EXTRA_BYTES_V1: usize = size_of::<ExactOriginalInputs>()
+const SHARED_PROOF_FORWARD_BYTES: usize = size_of::<&mut Meter>()
+    + size_of::<Matrix>()
+    + size_of::<&[f64]>()
+    + 2 * size_of::<&mut [f64]>()
+    + size_of::<u64>()
+    + size_of::<&mut ExactProjection>();
+pub(super) const GMRES_EXACT_PROJECTION_EXTRA_BYTES_V1: usize = SHARED_PROOF_FORWARD_BYTES
+    + size_of::<ExactOriginalInputs>()
     + size_of::<Matrix>()
     + size_of::<ExactProjection>()
     + size_of::<Option<f64>>()

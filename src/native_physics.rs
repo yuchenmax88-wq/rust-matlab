@@ -22,7 +22,10 @@ pub use crate::resource_context_v1::ledger_v1::{
     quote_native_physics_refined_observation_context_v3, quote_native_physics_text_context_v1,
     quote_native_physics_text_observation_context_v2,
     quote_native_physics_text_refined_observation_context_v3, run_native_physics_observation_v2,
-    run_native_physics_refined_observation_v3, run_native_physics_text_observation_v2,
+    run_native_physics_projected_observation_v2,
+    run_native_physics_projected_refined_observation_v3, run_native_physics_refined_observation_v3,
+    run_native_physics_text_observation_v2, run_native_physics_text_projected_observation_v2,
+    run_native_physics_text_projected_refined_observation_v3,
     run_native_physics_text_refined_observation_v3, run_native_physics_text_v1,
     run_native_physics_v1,
 };

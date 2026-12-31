@@ -84,9 +84,7 @@ The original full-demand CLI verification remains in
 named bounded regression verifies all genuine successful cases,
 the exact typed refusal and independently scored two-state prefixes, and
 requires the actual two-case direct physical isolation evidence.
-The next solver work is to close the generic zero-row constraint defect
-gap with structurally proven original-coordinate projection and actual
-strict rechecks, never by loosening tolerances or special-casing VCCS.
+N2d6b closes this generic zero-row constraint defect gap under its explicit projected-defect policy, from the same actual current predictor. See [projected exact-original defect refinement](NV-NATIVE-MNA-PROJECTED-DEFECT.md). The old policy comparator genuinely refuses; this historical bounded gate remains evidence.
 
 Actual clean local gates passed: 1,232 default and 1,270 expanded tests (zero failures, 41 explicitly ignored each), 49 acceptance checks, strict Clippy, optimized binary, offline WASM/Node and exact old strict streams. The full-demand changing-rail CLI cases remain genuinely refused; the bounded gate is not a full CLI claim. Remote CI is separate.
 
@@ -110,4 +108,4 @@ BDF2 两种真实电路在当前预测求解第3状态被通用原坐标缺陷�
 缺陷显著下降。独立解析得到的充分近似候选值，经相同真实前序
 状态直接提交，真实物理审核两例均通过，但不能冒充当前预测
 CLI成功。保留完整的原始验收要求和真实拒绝，不放宽容差；
-下一阶段补通用原坐标约束证明/缺陷修正组合，再重跑原完整验收。
+后续N2d6b显式通用投影缺陷修正已真实完成两种原失败工况，旧默认诊断比较仍真实拒绝，详见[通用修正证据](NV-NATIVE-MNA-PROJECTED-DEFECT.md)。
