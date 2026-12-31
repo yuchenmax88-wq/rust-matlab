@@ -27,6 +27,29 @@
 
 > **开发版脚本入口已迁移：** `ruat calc` 默认使用普通 F64 类型化运行时（schema 3，可选原生稀疏输入），不回退旧工作区。旧 calc 位置参数导出/CSV 及旧语言语法在此明确拒绝。详见[类型化计算](docs/TYPED-CALC.md#中文说明)和剩余迁移边界。
 
+## 项目概览
+
+Numveris 的目标是用 Rust 建设统一的离线科学计算与工程仿真平台，长期覆盖 MATLAB、Simulink 和 Simscape 的典型工程任务。当前正在建设新一代底层，不是正式替代版本。
+
+| 方向 | 当前主线可复现的能力 |
+| --- | --- |
+| 数值计算 | 原生类型化脚本与 REPL、列主序多维数组、零复制视图、写时复制索引赋值、结构化控制流、用户函数。[运行示例](docs/TYPED-CALC.md#中文说明) |
+| 可扩展数值内核 | 原生稀疏 CSC 运算、可复用分解、GMRES、显式普通 F64 与可选快速矩阵后端。已实测千万元素计算及文件往返；并非所有算法均达到此规模。[规模验证](docs/NV-RES-NATIVE-STREAM-GEMM.md) |
+| 工程仿真 | 共用 MNA 残差、雅可比、求解器与物理审计；支持已验收的 RLC、受控源和二极管场景、BE/BDF2、自适应试步及驱动节点对齐。[可编辑电路及命令](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md#中文说明) |
+| 混合事件基础 | 实际离散阈值检测、缩步定位、同一已接受时刻切换驱动程序并保持储能连续。十万连通节点、25 万未知量的真实案例已核验。[事件验证](docs/NV-NATIVE-MNA-DRIVEN-EVENT.md#中文说明) |
+| 工作台与数据 | 真实离线波形查看器、工程记录与单位、来源、审核信息；独立文件转换边界。新内核与全部桌面工作流仍在集成。[查看器](docs/NV-NATIVE-PHYSICS-VIEWER.md#中文说明) |
+
+**快速体验当前开发源码：**
+
+```sh
+cargo build --locked --offline --release --bin ruat
+./target/release/ruat calc examples/typed-calc.rscript --result Y
+```
+
+[运行原生自适应电路](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md#中文说明) · [完整技术路线](docs/NUMVERIS-ARCHITECTURE-AND-GATES.zh-CN.md) · [研发日志](docs/PROGRESS.md) · [实时 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions)
+
+规模由真实资源准入与可配置预算约束，目标是逐步消除固定元素数上限；目前仍有算法、载体、平台限制。性能必须按同机、同任务、同精度对拍确认，不宣称已经全面领先 MATLAB。
+
 ## 真实离线波形查看器
 
 <p align="center">
@@ -48,9 +71,15 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最新完整远端CI检查点 | [8ae4e75](https://github.com/yuchenmax88-wq/rust-matlab/commit/8ae4e7521e537e8e5ed8141961b8405c2bbe6d42)：N4a 原生自适应状态守卫；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52972609971)与[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52972610001)均通过。 |
+| 最新完整远端CI检查点 | [6fd4759](https://github.com/yuchenmax88-wq/rust-matlab/commit/6fd47591448ec76e16e03cb51643022be5fe24b3)：N4b 原生离散守卫定位器；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665794)与[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665729)均通过。 |
 | **原生直接驱动事件（N4c1）** | 同一已接受时刻切换真实驱动程序，保持电容差分电压和电感电流连续；共享MNA求解与独立瞬时物理审计，真实BE/BDF2重启，拒绝不相容理想源/储能约束；十万真实连通节点/25万未知量、1380/1418项测试、162组旧输出逐字节通过。[Rust接口、精确案例与限制](docs/NV-NATIVE-MNA-DRIVEN-EVENT.md#中文说明) |
 | **原生离散守卫定位器（N4b）** | 基于真实保留历史重新缩步试算，提供受限实际样本区间及细化窗口清除状态；10组独立数值（含真实十万节点）、7组资源、1373/1411项本地测试、162组输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665794)通过；不插值伪造连续根或接受事件重置。[Rust接口、精确案例与限制](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD-LOCALIZER.md#中文说明) |
+
+<details>
+<summary>展开完整研发验收记录与历史阶段</summary>
+
+| 事项 | 已核验的情况 |
+| --- | --- |
 | **原生自适应状态守卫（N4a）** | 真实私有中间/终点执行一个电压或电流方向性阈值检查；首次离散跨越在游标提交前停止，保留真实历史；13组数值（含真实十万节点）、7组资源、1357/1395项本地测试和162组旧输出逐字节通过。[Rust接口与独立案例](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD.md#中文说明) |
 | **原生自适应文件与命令行（N3e）** | 明确 `native-physics-adaptive`、六段二进制/文本载体，共用原生控制与输出服务；82组真实CLI（含双载体十万节点）、7组资源验收、1338/1376本地测试、80组旧输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52968849471)通过。[实际示例与格式](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md#中文说明) |
 | **原生自适应真实轨迹输出（N3d）** | schema4真实初始、试算、半步与终点；提交/输出前缀分离，十万节点/60万观测有界输出，修复标准调试栈；1331/1369本地测试和80组旧输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52963014937)成功，opt-in取消。[证据](docs/NV-NATIVE-PHYSICS-ADAPTIVE-HOST.md#中文说明) |
@@ -185,6 +214,8 @@
 | 统一结构化控制调度专项规划（仅设计） | [E0c 类型化控制图与调度器](docs/NV-A03E0C-CONTROL-GRAPH.zh-CN.md)：基线冻结后七个逐层门禁，分支、循环、函数依次迁入同一调度器，严格保持旧行为；文档不代表功能已实现。 |
 | 性能研究 | [独立计时证据](docs/NUMVERIS-NV00-EVIDENCE.zh-CN.md)：固定的三组小型方阵 CLI 算例，同机新旧版本配对中位速度比的几何均值 2.055463×；不是 MATLAB 对比。 |
 
+</details>
+
 **新增可选 Rust 宿主示例（C7b2）：** `cargo run --locked --offline --release --features runtime-mixed-host-experimental --example typed_mixed_host`。[公开接口与验收](docs/NV-A03E0C-C7B2-PUBLIC-MIXED-HOST.md#中文说明)。 **新增 C7c 规模与计时验证：** `cargo run --locked --offline --release --features runtime-mixed-host-experimental --example typed_mixed_scale -- check --tier core`。[独立复跑和证据](docs/NV-A03E0C-C7C-SCALE-AND-REUSE.md#中文说明)。
 
 **当前研发重心：** 统一原生值模型、可复用执行计划、写时复制、稀疏数据、结构化控制流、有界循环与函数调用帧、阶段间强类型数据绑定和受控数值后端，逐步合并图与物理求解契约。未合入、未验收的候选不列作已实现能力。首页按已验证的源码阶段更新；详见[研发记录](docs/PROGRESS.md)、[主线提交](https://github.com/yuchenmax88-wq/rust-matlab/commits/main/)和[实时 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions)。
@@ -211,9 +242,11 @@
 | [![公开 v0.8.0 浏览器工作台运行 RC 仿真，501 个样点](docs/demo/assets/workbench.jpg)](docs/demo/assets/workbench.jpg) | [![公开 v0.8.0 浏览器工作台计算 RC 幅频响应，101 个样点](docs/demo/assets/rc-frequency.jpg)](docs/demo/assets/rc-frequency.jpg) |
 | 501 个样点，5 ms，电容末电压约 4.96631 V。 | 101 个频率样点，复数传递函数及幅频曲线。 |
 
-**[离线运行历史演示](docs/demo/README.md)**，或[下载其单文件 HTML](docs/demo/RUAT.html?raw=1) 后本地打开。[截图来源](docs/demo/PROVENANCE.md)记录对应的公开源码和演示文件。更新版本请从 Releases 获取 RC 发行包。
+**[离线运行历史演示](docs/demo/README.md)**，或[下载其单文件 HTML](docs/demo/RUAT.html?raw=1) 后本地打开。[截图来源](docs/demo/PROVENANCE.md)记录对应的公开源码和演示文件。旧 RC 发行包仍可从 Releases 获取作为历史参考；体验新内核请构建当前 main。
 
-## 项目覆盖的能力
+## 历史子系统与剩余整合工作
+
+下表横跨旧 RC 与后续研发。新一代主线能力以首页上方概览为准，相关界面和子系统尚未全部迁移到新内核。
 
 | 领域 | 当前已实现范围（以链接中的契约为准） |
 | --- | --- |
@@ -246,7 +279,7 @@ cargo build --locked --offline --release --features runtime-foundation-experimen
 
 ## 快速开始
 
-### 1. 获取便携发行包
+### 1. 历史便携发行包（不再维护）
 
 打开 **[GitHub Releases 的 v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)**。选择适合自己系统的发行包，对照提供的 SHA-256 校验和验证文件，解压并阅读随包说明。
 

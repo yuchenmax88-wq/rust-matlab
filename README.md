@@ -27,6 +27,29 @@
 
 > **Development script entrypoint changed:** `ruat calc` now uses the primary ordinary-F64 typed runtime (schema 3, native sparse input optional), with no old Workspace fallback. Old calc positional export/CSV and legacy language syntax are intentionally unsupported here. See [typed calculation](docs/TYPED-CALC.md) for the current scope and remaining migration boundaries.
 
+## Project at a glance
+
+Numveris aims to unite scientific computing and engineering simulation in an offline Rust platform, ultimately covering typical MATLAB, Simulink and Simscape workflows. Current main is building the next-generation foundation, not a finished replacement.
+
+| Area | Reproducible capabilities on current main |
+| --- | --- |
+| Numerical computing | Native typed scripts and REPL, column-major N-D arrays, zero-copy views, copy-on-write indexed assignment, structured control flow and user functions. [Try it](docs/TYPED-CALC.md) |
+| Scalable numerical core | Native CSC operations, reusable factorizations, GMRES, ordinary F64 and opt-in fast matrix backends. Ten-million-element computation and file roundtrips have been exercised; not every algorithm reaches that scale. [Scale evidence](docs/NV-RES-NATIVE-STREAM-GEMM.md) |
+| Engineering simulation | Shared MNA residual/Jacobian, solver and physical audit for validated RLC, controlled-source and diode cases, BE/BDF2, adaptive trials and drive-knot alignment. [Editable circuit and command](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md) |
+| Hybrid-event foundation | Actual discrete threshold checks, smaller-grid localization and same-time drive-program changes preserving storage continuity. A genuine connected 100,000-node / 250,000-unknown case passed. [Event evidence](docs/NV-NATIVE-MNA-DRIVEN-EVENT.md) |
+| Workbench and data | Actual offline waveform viewer, engineering records, units, provenance and reviews; isolated exchange boundaries. Full desktop integration of the new core remains underway. [Viewer](docs/NV-NATIVE-PHYSICS-VIEWER.md) |
+
+**Try the current development source:**
+
+```sh
+cargo build --locked --offline --release --bin ruat
+./target/release/ruat calc examples/typed-calc.rscript --result Y
+```
+
+[Run a native adaptive circuit](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md) · [Architecture roadmap](docs/NUMVERIS-ARCHITECTURE-AND-GATES.md) · [Development log](docs/PROGRESS.md) · [Live CI](https://github.com/yuchenmax88-wq/rust-matlab/actions)
+
+Resource admission and configurable budgets are replacing fixed element-count caps. Algorithm, carrier and platform limits still exist. Performance claims require matched hardware, workload and precision; overall MATLAB superiority has not been established.
+
 ## Actual offline waveform viewer
 
 <p align="center">
@@ -48,9 +71,15 @@ Genuine screenshots from the successful [offline Chromium gate](https://github.c
 | Track | Verified status |
 | --- | --- |
 | Historical prerelease (unsupported) | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1), a historical prerelease, not maintained or a current compatibility target. |
-| Last fully qualified GitHub checkpoint | [8ae4e75](https://github.com/yuchenmax88-wq/rust-matlab/commit/8ae4e7521e537e8e5ed8141961b8405c2bbe6d42): N4a native adaptive state guard; [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52972609971) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52972610001) both succeeded. |
+| Last fully qualified GitHub checkpoint | [6fd4759](https://github.com/yuchenmax88-wq/rust-matlab/commit/6fd47591448ec76e16e03cb51643022be5fe24b3): N4b native discrete guard localizer; [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665794) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665729) both succeeded. |
 | **Native direct driven Event (N4c1)** | Same-time right-program change with authentic prior C differential/L current, one shared MNA solve and independent instantaneous physical audit; true BE/BDF2 restart, incompatible ideal-source/storage continuity rejected. Actual 100,000 connected nodes / 250,000 unknowns, 1,380/1,418 local tests, 162 exact wire replays. [Rust interface, exact fixtures and limits](docs/NV-NATIVE-MNA-DRIVEN-EVENT.md) |
 | **Native discrete guard localizer (N4b)** | Actual smaller-grid trials with authentic retained history, bounded sampled brackets and separate refined-interval-clear outcome; 10 independent V groups including connected 100,000 nodes, 7 resource groups, 1,373/1,411 local tests and 162 exact wire replays; [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665794) passed; no inferred continuous root or event reset. [Rust interface, exact fixtures and limits](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD-LOCALIZER.md) |
+
+<details>
+<summary>Expand complete engineering evidence and historical milestones</summary>
+
+| Track | Verified status |
+| --- | --- |
 | **Native adaptive state guard (N4a)** | One authenticated voltage/current guard on actual private midpoint/final trial states; first directional discrete crossing stops before cursor commit, keeps genuine history; actual interior-only current crossing, 13 V groups including connected 100,000 nodes, 7 resource groups, 1,357/1,395 local tests and 162 exact wire replays. [Rust interface and independent cases](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD.md) |
 | **Native adaptive binary/text CLI (N3e)** | Explicit `native-physics-adaptive` command and dedicated six-section carriers NVMNA002 / NVMNATEXT2; one shared native controller/writer, complete schema4 evidence; 82 actual CLI scenarios (both connected 100,000-node carriers), 7 resource groups, 1,338/1,376 local tests and 80 exact prior fixed-wire replays; [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52968849471) passed. [Try the circuit and inspect the format](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md) |
 | **Native adaptive trajectory writer (N3d)** | Actual schema4 Initial/round/midpoint/final stream, separate committed/emitted prefixes; 100,000 nodes / 600,000 scalar observations verified through bounded writer, standard Debug stack repaired; 1,331/1,369 local tests and 80 exact fixed-wire replays; [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52963014937) passed, opt-in cancelled. [Evidence](docs/NV-NATIVE-PHYSICS-ADAPTIVE-HOST.md) |
@@ -185,6 +214,8 @@ Genuine screenshots from the successful [offline Chromium gate](https://github.c
 | Structured control scheduler roadmap (design only) | [E0c typed control graph and scheduler](docs/NV-A03E0C-CONTROL-GRAPH.md): seven successive verification gates after the baseline freeze, migrating branch, repeat, then functions onto one scheduler while preserving old behavior. Not implemented by this document. |
 | Performance research | [Independent timing evidence](docs/NUMVERIS-NV00-EVIDENCE.md): 2.055463× geometric mean of paired median speed ratios for three fixed small square CLI workloads, old versus new on one host; not a MATLAB comparison. |
 
+</details>
+
 **New optional typed-host example (C7b2):** `cargo run --locked --offline --release --features runtime-mixed-host-experimental --example typed_mixed_host`. [Bounded public interface and evidence](docs/NV-A03E0C-C7B2-PUBLIC-MIXED-HOST.md). **New deterministic scale and timing harness (C7c):** `cargo run --locked --offline --release --features runtime-mixed-host-experimental --example typed_mixed_scale -- check --tier core`. [Independent reproduction and raw evidence](docs/NV-A03E0C-C7C-SCALE-AND-REUSE.md).
 
 **Current engineering priority:** unify native values, reusable execution plans, copy-on-write, sparse data, structured control flow and bounded repetition, typed data interchange between executable stages and qualified numerical backends, then consolidate signal and physical solver contracts. Unmerged or unverified candidates are not counted as implemented features. The homepage follows verified source milestones; see [development progress](docs/PROGRESS.md), [main commits](https://github.com/yuchenmax88-wq/rust-matlab/commits/main/) and [live CI](https://github.com/yuchenmax88-wq/rust-matlab/actions).
@@ -211,9 +242,11 @@ These are **genuine historical screenshots of the public v0.8.0 offline browser 
 | [![Public v0.8.0 browser workspace displaying a 501-point RC simulation](docs/demo/assets/workbench.jpg)](docs/demo/assets/workbench.jpg) | [![Public v0.8.0 browser workspace displaying a 101-point frequency response](docs/demo/assets/rc-frequency.jpg)](docs/demo/assets/rc-frequency.jpg) |
 | 501 samples, 5 ms, final capacitor voltage ≈ 4.96631 V. | 101 frequency samples with a complex transfer function and gain plot. |
 
-**[Launch the historical demo offline](docs/demo/README.md)** or [download its single-file HTML](docs/demo/RUAT.html?raw=1) and open it locally. [Screenshot provenance](docs/demo/PROVENANCE.md) identifies the exact public source and demonstration artifact. Get the RC distribution from Releases for the newer build.
+**[Launch the historical demo offline](docs/demo/README.md)** or [download its single-file HTML](docs/demo/RUAT.html?raw=1) and open it locally. [Screenshot provenance](docs/demo/PROVENANCE.md) identifies the exact public source and demonstration artifact. The historical RC distribution is also available for reference; build current main for the new kernel.
 
-## What the project covers
+## Historical subsystems and remaining integration
+
+The following capabilities span the older RC and subsequent development. The current native scope is summarized above; these interfaces have not all migrated onto the new core.
 
 | Area | Current implemented scope (see linked contracts) |
 | --- | --- |
@@ -246,7 +279,7 @@ The numerical core is separated from the interfaces. Model and workspace formats
 
 ## Getting started
 
-### 1. Download a portable build
+### 1. Historical portable builds (unsupported)
 
 Open **[v1.0.0-rc.1 on GitHub Releases](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)**. Choose the appropriate archive, verify its SHA-256 against the supplied checksums, extract it and read the bundled instructions.
 
@@ -323,7 +356,7 @@ cargo run --locked --offline --example quality -- --full --no-bench
 - Native scripts and exchange formats cover declared subsets, not arbitrary MATLAB programs or universal Simulink/Simscape projects.
 - The default native MAT4 path supports finite dense two-dimensional real/complex binary64 arrays; default native MAT5 supports uncompressed finite real double data. Separate extended MAT5 and bounded MAT7/SLX/FIG/MLX adapters are not included in the RC packages.
 - Resource limits differ by matrix, workspace, solver and viewer. The 10-million-row stress case remains ignored; do not infer unlimited system size from selected scale experiments.
-- Current RC real-browser qualification, a distributable current Windows screenshot, broad cross-platform desktop parity and same-device MATLAB performance comparisons remain outstanding.
+- Current main full workbench qualification, a distributable current Windows screenshot, broad cross-platform desktop parity and same-device MATLAB performance comparisons remain outstanding.
 - No full MATLAB/Simulink/Simscape replacement or speed advantage is claimed.
 
 ## Roadmap and contributing
