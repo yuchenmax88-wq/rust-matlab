@@ -1,0 +1,77 @@
+{
+  "nodes": 100000,
+  "resistors": 254054,
+  "capacitors": 50000,
+  "independent_sources": 100000,
+  "devices": 404054,
+  "unknowns": 150000,
+  "case": [
+    {
+      "scale": "1",
+      "resistor_w": "516192",
+      "source_w": "516192",
+      "capacitor_j": "25000",
+      "guard_v": "1"
+    },
+    {
+      "scale": "3/2",
+      "resistor_w": "920896",
+      "source_w": "920896",
+      "capacitor_j": "25000",
+      "guard_v": "3/2"
+    },
+    {
+      "scale": "2",
+      "resistor_w": "1456672",
+      "source_w": "1456672",
+      "capacitor_j": "25000",
+      "guard_v": "2"
+    },
+    {
+      "scale": "3",
+      "resistor_w": "2921440",
+      "source_w": "2921440",
+      "capacitor_j": "25000",
+      "guard_v": "3"
+    },
+    {
+      "scale": "5",
+      "resistor_w": "7423840",
+      "source_w": "7423840",
+      "capacitor_j": "25000",
+      "guard_v": "5"
+    }
+  ],
+  "transition": {
+    "event_time": "1/8",
+    "event": {
+      "scale": "3",
+      "resistor_w": "2921440",
+      "source_w": "2921440",
+      "capacitor_j": "25000",
+      "guard_v": "3"
+    },
+    "fresh_mid_time": "3/16",
+    "fresh_end_time": "1/4",
+    "fresh_mid": {
+      "scale": "3",
+      "resistor_w": "2921440",
+      "source_w": "2921440",
+      "capacitor_j": "25000",
+      "guard_v": "3"
+    },
+    "fresh_end": {
+      "scale": "3",
+      "resistor_w": "2921440",
+      "source_w": "2921440",
+      "capacitor_j": "25000",
+      "guard_v": "3"
+    },
+    "source_work_half_j": "182590",
+    "source_work_coarse_j": "365180",
+    "resistor_work_half_j": "182590",
+    "resistor_work_coarse_j": "365180",
+    "capacitor_change_j": "0",
+    "capacitor_damping_j": "0"
+  }
+}

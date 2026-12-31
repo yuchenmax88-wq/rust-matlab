@@ -3302,6 +3302,13 @@ enum TestPoint {
         owner_id: ResourceOwnerIdV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAdaptiveBeGuardTransitionBeforeRestart {
+        event_lineage_id: u64,
+        event_owner_id: ResourceOwnerIdV1,
+        event_time_bits: u64,
+        event_publication: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaPhysicalBeforeAction {
         stage: NativeMnaPhysicalAuditStageV1,
         index: Option<u64>,
@@ -5544,6 +5551,8 @@ pub use group_native::{
     NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_LOCALIZER_METADATA_SHELL_BYTES_V1,
     NATIVE_MNA_ADAPTIVE_BE_GUARD_LOCALIZER_METADATA_ROLES_V1,
     NATIVE_MNA_ADAPTIVE_BE_GUARD_LOCALIZER_METADATA_SHELL_BYTES_V1,
+    NATIVE_MNA_ADAPTIVE_BE_GUARD_TRANSITION_METADATA_ROLES_V1,
+    NATIVE_MNA_ADAPTIVE_BE_GUARD_TRANSITION_METADATA_SHELL_BYTES_V1,
     NATIVE_MNA_ADAPTIVE_BE_GUARDED_CONTROLLER_METADATA_ROLES_V1,
     NATIVE_MNA_ADAPTIVE_BE_GUARDED_CONTROLLER_METADATA_SHELL_BYTES_V1,
     NATIVE_MNA_ADAPTIVE_BE_METADATA_ROLES_V1, NATIVE_MNA_ADAPTIVE_BE_METADATA_SHELL_BYTES_V1,
@@ -5569,23 +5578,27 @@ pub use group_native::{
     NativeMnaAdaptiveBeGuardLocalizerPolicyV1, NativeMnaAdaptiveBeGuardLocalizerProgressV1,
     NativeMnaAdaptiveBeGuardLocalizerStatusV1, NativeMnaAdaptiveBeGuardLocalizerV1,
     NativeMnaAdaptiveBeGuardPendingEndpointV1, NativeMnaAdaptiveBeGuardReceiptV1,
-    NativeMnaAdaptiveBeGuardSampleV1, NativeMnaAdaptiveBeGuardV1,
-    NativeMnaAdaptiveBeGuardedAdvanceReceiptV1, NativeMnaAdaptiveBeGuardedBeginReceiptV1,
-    NativeMnaAdaptiveBeGuardedControllerErrorV1, NativeMnaAdaptiveBeGuardedControllerPermitV1,
-    NativeMnaAdaptiveBeGuardedControllerV1, NativeMnaAdaptiveBeOutcomeV1,
-    NativeMnaAdaptiveBePermitV1, NativeMnaAdaptiveBeSampleKindV1, NativeMnaAdaptiveBeStageV1,
-    NativeMnaAdaptiveBeStepSummaryV1, NativeMnaAdaptiveBeToleranceV1,
+    NativeMnaAdaptiveBeGuardSampleV1, NativeMnaAdaptiveBeGuardTransitionFailureV1,
+    NativeMnaAdaptiveBeGuardTransitionPendingRestartV1, NativeMnaAdaptiveBeGuardTransitionPermitV1,
+    NativeMnaAdaptiveBeGuardTransitionPlanV1, NativeMnaAdaptiveBeGuardTransitionReceiptV1,
+    NativeMnaAdaptiveBeGuardV1, NativeMnaAdaptiveBeGuardedAdvanceReceiptV1,
+    NativeMnaAdaptiveBeGuardedBeginReceiptV1, NativeMnaAdaptiveBeGuardedControllerErrorV1,
+    NativeMnaAdaptiveBeGuardedControllerPermitV1, NativeMnaAdaptiveBeGuardedControllerV1,
+    NativeMnaAdaptiveBeOutcomeV1, NativeMnaAdaptiveBePermitV1, NativeMnaAdaptiveBeSampleKindV1,
+    NativeMnaAdaptiveBeStageV1, NativeMnaAdaptiveBeStepSummaryV1, NativeMnaAdaptiveBeToleranceV1,
     NativeMnaAdaptiveBeTrialErrorV1, NativeMnaAdaptiveBeTrialReceiptV1, NativeMnaAdaptiveBeUnitV1,
     NativeMnaAdaptiveBeWitnessV1, create_native_mna_adaptive_be_context_v1,
     create_native_mna_adaptive_be_controller_context_v1,
     create_native_mna_adaptive_be_guard_endpoint_event_context_v1,
     create_native_mna_adaptive_be_guard_endpoint_localizer_context_v1,
     create_native_mna_adaptive_be_guard_localizer_context_v1,
+    create_native_mna_adaptive_be_guard_transition_context_v1,
     create_native_mna_adaptive_be_guarded_controller_context_v1,
     quote_native_mna_adaptive_be_context_v1, quote_native_mna_adaptive_be_controller_context_v1,
     quote_native_mna_adaptive_be_guard_endpoint_event_context_v1,
     quote_native_mna_adaptive_be_guard_endpoint_localizer_context_v1,
     quote_native_mna_adaptive_be_guard_localizer_context_v1,
+    quote_native_mna_adaptive_be_guard_transition_context_v1,
     quote_native_mna_adaptive_be_guarded_controller_context_v1,
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
@@ -5769,3 +5782,6 @@ mod n4c2b_endpoint_event_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n4c2c_post_event_restart_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n4d1_transition_paid_boundary_r;
