@@ -5766,3 +5766,6 @@ mod n4c2a_endpoint_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n4c2b_endpoint_event_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n4c2c_post_event_restart_paid_boundary_r;

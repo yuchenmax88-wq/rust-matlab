@@ -1,0 +1,250 @@
+{
+  "bdf2": [
+    "4",
+    "-223/32",
+    "95/32"
+  ],
+  "be2": [
+    "4",
+    "-207/32",
+    "79/32"
+  ],
+  "clear_first": {
+    "difference": "0",
+    "physical": [
+      {
+        "damping": "9/128",
+        "delta": "135/256",
+        "inductor_w": "153/32",
+        "resistor_w": "9",
+        "resistor_work": "9/8",
+        "source_w": "441/32",
+        "source_work": "441/256",
+        "stored": "2601/2048"
+      },
+      {
+        "damping": "9/512",
+        "delta": "63/256",
+        "inductor_w": "135/32",
+        "resistor_w": "9",
+        "resistor_work": "9/16",
+        "source_w": "423/32",
+        "source_work": "423/512",
+        "stored": "2025/2048"
+      },
+      {
+        "damping": "9/512",
+        "delta": "9/32",
+        "inductor_w": "153/32",
+        "resistor_w": "9",
+        "resistor_work": "9/16",
+        "source_w": "441/32",
+        "source_work": "441/512",
+        "stored": "2601/2048"
+      }
+    ],
+    "states": [
+      [
+        "3",
+        "-147/32",
+        "51/32"
+      ],
+      [
+        "3",
+        "-141/32",
+        "45/32"
+      ],
+      [
+        "3",
+        "-147/32",
+        "51/32"
+      ]
+    ],
+    "times": [
+      "1/8",
+      "3/16",
+      "1/4"
+    ]
+  },
+  "clear_second": {
+    "difference": "0",
+    "physical": [
+      {
+        "damping": "9/128",
+        "delta": "171/256",
+        "inductor_w": "189/32",
+        "resistor_w": "9",
+        "resistor_work": "9/8",
+        "source_w": "477/32",
+        "source_work": "477/256",
+        "stored": "3969/2048"
+      },
+      {
+        "damping": "9/512",
+        "delta": "81/256",
+        "inductor_w": "171/32",
+        "resistor_w": "9",
+        "resistor_work": "9/16",
+        "source_w": "459/32",
+        "source_work": "459/512",
+        "stored": "3249/2048"
+      },
+      {
+        "damping": "9/512",
+        "delta": "45/128",
+        "inductor_w": "189/32",
+        "resistor_w": "9",
+        "resistor_work": "9/16",
+        "source_w": "477/32",
+        "source_work": "477/512",
+        "stored": "3969/2048"
+      }
+    ],
+    "states": [
+      [
+        "3",
+        "-159/32",
+        "63/32"
+      ],
+      [
+        "3",
+        "-153/32",
+        "57/32"
+      ],
+      [
+        "3",
+        "-159/32",
+        "63/32"
+      ]
+    ],
+    "times": [
+      "1/4",
+      "5/16",
+      "3/8"
+    ]
+  },
+  "event": [
+    "3",
+    "-135/32",
+    "39/32"
+  ],
+  "event2": [
+    "4",
+    "-191/32",
+    "63/32"
+  ],
+  "rejected": {
+    "difference": "1/16",
+    "physical": [
+      {
+        "damping": "25/128",
+        "delta": "245/256",
+        "inductor_w": "295/32",
+        "resistor_w": "25",
+        "resistor_work": "25/8",
+        "source_w": "1095/32",
+        "source_work": "1095/256",
+        "stored": "3481/2048"
+      },
+      {
+        "damping": "1/32",
+        "delta": "43/128",
+        "inductor_w": "47/8",
+        "resistor_w": "16",
+        "resistor_work": "1",
+        "source_w": "175/8",
+        "source_work": "175/128",
+        "stored": "2209/2048"
+      },
+      {
+        "damping": "25/512",
+        "delta": "65/128",
+        "inductor_w": "285/32",
+        "resistor_w": "25",
+        "resistor_work": "25/16",
+        "source_w": "1085/32",
+        "source_work": "1085/512",
+        "stored": "3249/2048"
+      }
+    ],
+    "states": [
+      [
+        "5",
+        "-219/32",
+        "59/32"
+      ],
+      [
+        "4",
+        "-175/32",
+        "47/32"
+      ],
+      [
+        "5",
+        "-217/32",
+        "57/32"
+      ]
+    ],
+    "times": [
+      "1/8",
+      "3/16",
+      "1/4"
+    ]
+  },
+  "retry": {
+    "difference": "1/64",
+    "physical": [
+      {
+        "damping": "1/32",
+        "delta": "43/128",
+        "inductor_w": "47/8",
+        "resistor_w": "16",
+        "resistor_work": "1",
+        "source_w": "175/8",
+        "source_work": "175/128",
+        "stored": "2209/2048"
+      },
+      {
+        "damping": "49/8192",
+        "delta": "1141/8192",
+        "inductor_w": "595/128",
+        "resistor_w": "49/4",
+        "resistor_work": "49/128",
+        "source_w": "2163/128",
+        "source_work": "2163/4096",
+        "stored": "7225/8192"
+      },
+      {
+        "damping": "1/128",
+        "delta": "89/512",
+        "inductor_w": "93/16",
+        "resistor_w": "16",
+        "resistor_work": "1/2",
+        "source_w": "349/16",
+        "source_work": "349/512",
+        "stored": "8649/8192"
+      }
+    ],
+    "states": [
+      [
+        "4",
+        "-175/32",
+        "47/32"
+      ],
+      [
+        "7/2",
+        "-309/64",
+        "85/64"
+      ],
+      [
+        "4",
+        "-349/64",
+        "93/64"
+      ]
+    ],
+    "times": [
+      "1/8",
+      "5/32",
+      "3/16"
+    ]
+  }
+}

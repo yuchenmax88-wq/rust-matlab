@@ -198,6 +198,7 @@ src/resource_context_v1/ledger_v1/n4b_localizer_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n4c1_event_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n4c2a_endpoint_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n4c2b_endpoint_event_paid_boundary_r.rs
+src/resource_context_v1/ledger_v1/n4c2c_post_event_restart_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/native_physics.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_file.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_observation.rs
