@@ -8,6 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N4d3c：统一Rust有界schema5记录读取器与8实际记录/全部观察坐标、16项独立验证、完整组与交付分离；1474/1512项测试和162+11项生产器输出逐字节通过。[接口与证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-RECORDED.md)。
 - N4d3b：可编辑事件工程原生 CLI/schema5，真实提交/候选/输出分离，双事件、96未知量分块、真实资源和取消；1458/1496项测试、162组旧输出逐字节通过。[命令行和证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-CLI.md)。
 - N4d3a：原生可编辑NVMNATEXT3有限切换计划与作用域文件服务；统一实际序列步骤与标准栈修复、真实十万文本行/首个切换、分配器超额与资源拒绝；1445/1483项本地测试及162组旧输出逐字节通过。CLI下一阶段。[证据](docs/NV-NATIVE-PHYSICS-TEXT-EVENT-PLAN.md)。
 - N4d2：不可变借用有限事件计划，显式单动作和真实双提交序号，待重启不重读/收费；十万实际计划行扫描与首个转换，1428/1466项测试、162组旧输出逐字节通过。[证据](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD-ROSTER.md)。

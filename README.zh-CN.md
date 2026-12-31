@@ -36,7 +36,7 @@ Numveris 的目标是用 Rust 建设统一的离线科学计算与工程仿真�
 | 数值计算 | 原生类型化脚本与 REPL、列主序多维数组、零复制视图、写时复制索引赋值、结构化控制流、用户函数。[运行示例](docs/TYPED-CALC.md#中文说明) |
 | 可扩展数值内核 | 原生稀疏 CSC 运算、可复用分解、GMRES、显式普通 F64 与可选快速矩阵后端。已实测千万元素计算及文件往返；并非所有算法均达到此规模。[规模验证](docs/NV-RES-NATIVE-STREAM-GEMM.md) |
 | 工程仿真 | 共用 MNA 残差、雅可比、求解器与物理审计；支持已验收的 RLC、受控源和二极管场景、BE/BDF2、自适应试步及驱动节点对齐。[可编辑电路及命令](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md#中文说明) |
-| 混合事件基础 | 离散守卫定位、可直接命令行运行的有限多段事件工程，真实提交/候选/输出与失败前缀独立有据；实际64节点96未知量分块观察、此前十万真实文本行及十万连通节点真实事件接续。[运行事件工程](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-CLI.md#简体中文) |
+| 混合事件基础 | 可直接命令行运行的有限多段事件工程与统一有界Rust结果读取器，真实提交/候选/动作报告/成功交付分离；实际96未知量分块记录、此前十万文本行及十万连通节点真实事件接续。[运行事件工程](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-CLI.md#简体中文) · [结果读取](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-RECORDED.md#简体中文) |
 | 工作台与数据 | 真实离线波形查看器、工程记录与单位、来源、审核信息；独立文件转换边界。新内核与全部桌面工作流仍在集成。[查看器](docs/NV-NATIVE-PHYSICS-VIEWER.md#中文说明) |
 
 **快速体验当前开发源码：**
@@ -46,7 +46,7 @@ cargo build --locked --offline --release --bin ruat
 ./target/release/ruat calc examples/typed-calc.rscript --result Y
 ```
 
-[运行原生自适应电路](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md#中文说明) · [运行可编辑事件工程](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-CLI.md#简体中文) · [完整技术路线](docs/NUMVERIS-ARCHITECTURE-AND-GATES.zh-CN.md) · [研发日志](docs/PROGRESS.md) · [实时 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions)
+[运行原生自适应电路](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md#中文说明) · [运行可编辑事件工程](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-CLI.md#简体中文) · [读取事件结果](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-RECORDED.md#简体中文) · [完整技术路线](docs/NUMVERIS-ARCHITECTURE-AND-GATES.zh-CN.md) · [研发日志](docs/PROGRESS.md) · [实时 CI](https://github.com/yuchenmax88-wq/rust-matlab/actions)
 
 规模由真实资源准入与可配置预算约束，目标是逐步消除固定元素数上限；目前仍有算法、载体、平台限制。性能必须按同机、同任务、同精度对拍确认，不宣称已经全面领先 MATLAB。
 
@@ -72,7 +72,8 @@ cargo build --locked --offline --release --bin ruat
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最新完整远端CI检查点 | [6fd4759](https://github.com/yuchenmax88-wq/rust-matlab/commit/6fd47591448ec76e16e03cb51643022be5fe24b3)：N4b 原生离散守卫定位器；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665794)与[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665729)均通过。 |
-| **可编辑事件工程命令行（N4d3b）** | 原生 NVMNATEXT3 命令与有界schema5，真实已提交/候选/已输出前缀分离，真实待重启和部分输出。两次真实Event、全量/范围和96未知量分块；1,458/1,496项本地测试、162组旧输出逐字节通过。[命令、示例与证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-CLI.md#简体中文) |
+| **有界事件记录读取器（N4d3c）** | 统一Rust解析器、事务帧、固定4096字节schema5增量读取，完整/候选/报告/交付独立计数，精确位型。八份真实记录及全部选择坐标、16项独立测试、1,474/1,512项本地测试、162+11组生产者输出完全一致。[Rust接口与证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-RECORDED.md#简体中文) |
+| **可编辑事件工程命令行（N4d3b）** | 原生 NVMNATEXT3 命令与有界schema5，真实已提交/候选/已输出前缀分离，真实待重启和部分输出。两次真实Event、全量/范围和96未知量分块；1,458/1,496项本地测试、162组旧输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53034845374)通过，扩展CI取消。[命令、示例与证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-CLI.md#简体中文) |
 | **可编辑事件计划文件服务（N4d3a）** | 原生 NVMNATEXT3 文本、双驱动实际绑定和作用域Rust消费者，共用单一序列步进核心。真实十万条文本计划与首个Event/Begin、标准栈、实际分配器超额和取消清理通过；1,445/1,483项本地测试、162组历史输出逐字节通过。[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53029132096)通过，扩展CI取消。[格式与证据](docs/NV-NATIVE-PHYSICS-TEXT-EVENT-PLAN.md#中文说明) |
 | **不可变多段事件计划（N4d2）** | 显式单动作推进，真实双提交后才增加序号，待重启不重复选行或计算。实际十万条借用计划扫描和首个真实转换（非十万次仿真切换）；1,428/1,466项本地测试、162组旧输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53021627772) Linux/Windows通过，扩展CI取消。[接口与证据](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD-ROSTER.md#中文说明) |
 | **声明式双提交事件切换（N4d1）** | Event 未发布失败返回原游标；Event 已发布但新段失败保留实际Event、完整回执和不可变计划；重试只执行Begin。11类真实取消，十万连通节点、404,054个真实元件、15万未知量及真实后续宏步；1,414/1,452项本地测试、162组旧输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53014662056)通过，扩展CI取消。[接口与证据](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD-TRANSITION.md#中文说明) |

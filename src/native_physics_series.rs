@@ -1913,3 +1913,7 @@ mod tests {
         assert!(output.is_empty());
     }
 }
+
+// Explicit recorded schema-5 decoder; original recorded series APIs unchanged.
+mod event_plan_recorded;
+pub use event_plan_recorded::*;

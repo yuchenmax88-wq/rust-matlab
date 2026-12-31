@@ -55,7 +55,7 @@ The expected final stream has 4 Action frames, 3 committed groups (initial + two
 
 ### Schema 5: frames, evidence, prefixes
 
-Every nonempty stdout line is one complete schema-5 JSON object terminated by a newline on a successful write. Stdout is data only; status/error diagnostics go to stderr. Do not feed schema 5 to earlier decoders/viewers. Keep the schema field and inspect `kind`.
+Every nonempty stdout line is one complete schema-5 JSON object terminated by a newline on a successful write. Stdout is data only; status/error diagnostics go to stderr. Do not feed schema 5 to earlier decoders/viewers. The subsequent [strict Rust schema5 reader](NV-NATIVE-PHYSICS-EVENT-PLAN-RECORDED.md) provides bounded recorded-data consumption; viewer integration remains separate. Keep the schema field and inspect `kind`.
 
 | Kind | Meaning |
 |---|---|

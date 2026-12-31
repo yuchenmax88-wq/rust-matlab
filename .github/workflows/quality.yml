@@ -299,6 +299,8 @@ jobs:
           cargo test --release --locked --offline --test native_physics_event_plan_observation_public_v -- --nocapture --test-threads=1
           cargo test --release --locked --offline --test native_physics_event_plan_observation_resource_public_r -- --nocapture --test-threads=1
           cargo test --release --locked --offline --lib n4d3b_ -- --nocapture --test-threads=1
+          cargo test --release --locked --offline --test native_event_plan_recorded_public_v -- --nocapture --test-threads=1
+          cargo test --release --locked --offline --test native_event_plan_recorded_resource_public_r -- --nocapture --test-threads=1
           cargo test --release --locked --offline --test native_mna_roster_scale_public_r -- --nocapture --test-threads=1
           cargo test --release --locked --offline --test native_adaptive_guard_transition_scale_public_v -- --ignored --nocapture --test-threads=1
       - name: Record canonical native and size-optimized WASM artifacts
