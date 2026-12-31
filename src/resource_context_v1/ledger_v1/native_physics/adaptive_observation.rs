@@ -542,6 +542,11 @@ fn code_label(c: ControllerCode) -> &'static str {
         ControllerCode::DecisionFailure => "decision-failure",
         ControllerCode::ControllerFailure => "controller-failure",
         ControllerCode::Invariant => "invariant",
+        ControllerCode::InvalidGuardCoordinate => "invalid-guard-coordinate",
+        ControllerCode::InvalidGuardUnit => "invalid-guard-unit",
+        ControllerCode::InvalidGuardThreshold => "invalid-guard-threshold",
+        ControllerCode::GuardCrossing => "guard-crossing",
+        ControllerCode::GuardFailure => "guard-failure",
     }
 }
 fn optional_code(line: &mut Line, c: Option<ControllerCode>) -> fmt::Result {

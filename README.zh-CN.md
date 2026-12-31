@@ -49,7 +49,8 @@
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最近GitHub完整验证节点 | [f4a37d2](https://github.com/yuchenmax88-wq/rust-matlab/commit/f4a37d2a1ea7151d44a70712f54164f2ccc5f8ff)：N3a原生自适应BE离散试算；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52951787618)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52951787637)均通过。 |
-| **原生自适应文件与命令行（N3e）** | 明确 `native-physics-adaptive`、六段二进制/文本载体，共用原生控制与输出服务；82组真实CLI（含双载体十万节点）、7组资源验收、1338/1376本地测试、80组旧输出逐字节通过。[实际示例与格式](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md#中文说明) |
+| **原生自适应状态守卫（N4a）** | 真实私有中间/终点执行一个电压或电流方向性阈值检查；首次离散跨越在游标提交前停止，保留真实历史；13组数值（含真实十万节点）、7组资源、1357/1395项本地测试和162组旧输出逐字节通过。[Rust接口与独立案例](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD.md#中文说明) |
+| **原生自适应文件与命令行（N3e）** | 明确 `native-physics-adaptive`、六段二进制/文本载体，共用原生控制与输出服务；82组真实CLI（含双载体十万节点）、7组资源验收、1338/1376本地测试、80组旧输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52968849471)通过。[实际示例与格式](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md#中文说明) |
 | **原生自适应真实轨迹输出（N3d）** | schema4真实初始、试算、半步与终点；提交/输出前缀分离，十万节点/60万观测有界输出，修复标准调试栈；1331/1369本地测试和80组旧输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52963014937)成功，opt-in取消。[证据](docs/NV-NATIVE-PHYSICS-ADAPTIVE-HOST.md#中文说明) |
 | **真实自适应驱动节点对齐（N3c）** | 实测短脉冲不再漏过；共享按实际读取计费的二分节点查询、十万时间节点及严格边界/取消；1316/1354本地测试，80组旧输出逐字节一致；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52957965745)通过。[证据](docs/NV-NATIVE-MNA-ADAPTIVE-KNOT.md#中文说明) |
 | **原生驱动BE自适应滚动控制器（N3b）** | 真实缩步、增步和相邻历史；六次尝试达到精确终点，十万节点/二十万坐标、1300/1338本地测试和80项旧记录逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52955036536)通过，扩展CI被取消。[证据](docs/NV-NATIVE-MNA-ADAPTIVE-BE-CONTROLLER.md#中文说明) |
@@ -284,6 +285,8 @@ cargo run --locked --offline --example offline
 ```
 
 Windows 原生命令行为 `target\release\ruat.exe`。也可参照[公开 RLC 电路演示](docs/demo/README.md#2-复算串联-rlc)。
+
+**Rust 原生自适应阈值检测：**[状态守卫接口与真实离散跨越证据](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD.md#中文说明)。复用同一求解器和回滚边界，不插值虚构事件状态。
 
 **直接运行原生自适应电路：**[二进制/文本命令、示例及显式控制策略](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md#中文说明)。复用真实驱动节点对齐控制器和 schema4 输出，不生成固定时间计划。
 

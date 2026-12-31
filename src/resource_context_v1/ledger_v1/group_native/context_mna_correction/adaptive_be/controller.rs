@@ -2,6 +2,9 @@
 //! N3a trial per advance; no prediction or alternative numerical engine.
 #![allow(clippy::result_large_err)]
 use super::*;
+mod guarded;
+pub use guarded::*;
+use guarded::{GuardPhase, NoGuard};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeMnaAdaptiveBeControllerPolicyV1 {
@@ -38,6 +41,11 @@ pub enum NativeMnaAdaptiveBeControllerCodeV1 {
     DecisionFailure,
     ControllerFailure,
     Invariant,
+    InvalidGuardCoordinate,
+    InvalidGuardUnit,
+    InvalidGuardThreshold,
+    GuardCrossing,
+    GuardFailure,
 }
 use NativeMnaAdaptiveBeControllerCodeV1 as CCode;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -66,6 +74,8 @@ pub enum NativeMnaAdaptiveBeControllerStageV1 {
     Trial,
     Decision,
     Knot,
+    GuardValidate,
+    GuardRead,
 }
 use NativeMnaAdaptiveBeControllerStageV1 as CStage;
 #[derive(Debug, PartialEq)]
@@ -377,6 +387,19 @@ impl JobBudgetV1 {
         ) {
             return Err((previous, error));
         }
+        self.start_adaptive_authenticated(program, previous, policy, cancel, &receipt)
+    }
+
+    // Both entry paths authenticate once before the same actual Start.
+    #[inline(never)]
+    fn start_adaptive_authenticated<'j>(
+        &'j self,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: Token<'j>,
+        policy: NativeMnaAdaptiveBeControllerPolicyV1,
+        cancel: &AtomicBool,
+        receipt: &CReceipt,
+    ) -> StartResult<'j> {
         match paid(self, cancel, CStage::Start, None, START, || {
             validate_start(&previous, program, policy)
         }) {
@@ -392,7 +415,7 @@ impl JobBudgetV1 {
                 },
                 work,
             )),
-            Err(error) => Err((previous, error.public(&receipt))),
+            Err(error) => Err((previous, error.public(receipt))),
         }
     }
 }
@@ -597,6 +620,7 @@ impl JobBudgetV1 {
             cancel,
             &mut receipt,
             &mut failure,
+            &mut NoGuard,
         ) {
             Ok(()) => Ok(receipt),
             Err(ControllerStop) => Err(failure
@@ -606,7 +630,7 @@ impl JobBudgetV1 {
     }
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
-    fn advance_adaptive_inner<'j>(
+    fn advance_adaptive_inner<'j, G: GuardPhase>(
         &'j self,
         permit: &mut NativeMnaAdaptiveBeControllerPermitV1,
         structure: &NativeMnaStructureV1<'j>,
@@ -615,6 +639,7 @@ impl JobBudgetV1 {
         cancel: &AtomicBool,
         receipt: &mut CReceipt,
         failure: &mut Option<CError>,
+        guard: &mut G,
     ) -> ControllerSmall<()> {
         cauthenticate(
             self,
@@ -766,15 +791,37 @@ impl JobBudgetV1 {
             })?;
         receipt.update(cursor);
         let accepted = matches!(&outcome, NativeMnaAdaptiveBeOutcomeV1::Accepted { .. });
+        // Inspect the actual private accepted pair before any cursor transfer.
+        // The ordinary phase is zero-sized and does not read or charge.
+        let crossed = match &outcome {
+            NativeMnaAdaptiveBeOutcomeV1::Accepted {
+                midpoint,
+                final_state,
+            } => guard
+                .check(self, &cursor.current, midpoint, final_state, &trial, cancel)
+                .map_err(|e| record_phase(failure, receipt, cursor, e, CCode::GuardFailure))?,
+            NativeMnaAdaptiveBeOutcomeV1::Rejected => false,
+        };
         let (choice, work) = paid(self, cancel, CStage::Decision, None, DECISION, || {
-            decide(cursor, grid, &trial, accepted)
+            if crossed {
+                Ok(Choice {
+                    next_h: cursor.next_h,
+                    last_rejected_h: cursor.last_rejected_h,
+                    status: Status::Stopped(CCode::GuardCrossing),
+                    counters: cursor.counters,
+                    outcome: Outcome::Stopped(CCode::GuardCrossing),
+                })
+            } else {
+                decide(cursor, grid, &trial, accepted)
+            }
         })
         .map_err(|e| record_phase(failure, receipt, cursor, e, CCode::DecisionFailure))?;
         receipt.decision = Some(work);
-        if let NativeMnaAdaptiveBeOutcomeV1::Accepted {
-            midpoint,
-            final_state,
-        } = outcome
+        if !crossed
+            && let NativeMnaAdaptiveBeOutcomeV1::Accepted {
+                midpoint,
+                final_state,
+            } = outcome
         {
             let old_current = std::mem::replace(&mut cursor.current, final_state);
             let old_older = cursor.older.replace(midpoint);

@@ -5520,6 +5520,8 @@ pub(crate) use group_native::{MnaPhysicalBindObservationV1, TEST_MNA_PHYSICAL_BI
 pub use group_native::{
     NATIVE_MNA_ADAPTIVE_BE_CONTROLLER_METADATA_ROLES_V1,
     NATIVE_MNA_ADAPTIVE_BE_CONTROLLER_METADATA_SHELL_BYTES_V1,
+    NATIVE_MNA_ADAPTIVE_BE_GUARDED_CONTROLLER_METADATA_ROLES_V1,
+    NATIVE_MNA_ADAPTIVE_BE_GUARDED_CONTROLLER_METADATA_SHELL_BYTES_V1,
     NATIVE_MNA_ADAPTIVE_BE_METADATA_ROLES_V1, NATIVE_MNA_ADAPTIVE_BE_METADATA_SHELL_BYTES_V1,
     NativeMnaAdaptiveBeCauseV1, NativeMnaAdaptiveBeCodeV1,
     NativeMnaAdaptiveBeControllerAdvanceReceiptV1, NativeMnaAdaptiveBeControllerCauseV1,
@@ -5528,12 +5530,20 @@ pub use group_native::{
     NativeMnaAdaptiveBeControllerOutcomeV1, NativeMnaAdaptiveBeControllerPermitV1,
     NativeMnaAdaptiveBeControllerPolicyV1, NativeMnaAdaptiveBeControllerStageV1,
     NativeMnaAdaptiveBeControllerStatusV1, NativeMnaAdaptiveBeControllerV1,
-    NativeMnaAdaptiveBeGridV1, NativeMnaAdaptiveBeOutcomeV1, NativeMnaAdaptiveBePermitV1,
-    NativeMnaAdaptiveBeSampleKindV1, NativeMnaAdaptiveBeStageV1, NativeMnaAdaptiveBeStepSummaryV1,
-    NativeMnaAdaptiveBeToleranceV1, NativeMnaAdaptiveBeTrialErrorV1,
-    NativeMnaAdaptiveBeTrialReceiptV1, NativeMnaAdaptiveBeUnitV1, NativeMnaAdaptiveBeWitnessV1,
-    create_native_mna_adaptive_be_context_v1, create_native_mna_adaptive_be_controller_context_v1,
+    NativeMnaAdaptiveBeGridV1, NativeMnaAdaptiveBeGuardCrossingV1,
+    NativeMnaAdaptiveBeGuardDirectionV1, NativeMnaAdaptiveBeGuardReceiptV1,
+    NativeMnaAdaptiveBeGuardSampleV1, NativeMnaAdaptiveBeGuardV1,
+    NativeMnaAdaptiveBeGuardedAdvanceReceiptV1, NativeMnaAdaptiveBeGuardedBeginReceiptV1,
+    NativeMnaAdaptiveBeGuardedControllerErrorV1, NativeMnaAdaptiveBeGuardedControllerPermitV1,
+    NativeMnaAdaptiveBeGuardedControllerV1, NativeMnaAdaptiveBeOutcomeV1,
+    NativeMnaAdaptiveBePermitV1, NativeMnaAdaptiveBeSampleKindV1, NativeMnaAdaptiveBeStageV1,
+    NativeMnaAdaptiveBeStepSummaryV1, NativeMnaAdaptiveBeToleranceV1,
+    NativeMnaAdaptiveBeTrialErrorV1, NativeMnaAdaptiveBeTrialReceiptV1, NativeMnaAdaptiveBeUnitV1,
+    NativeMnaAdaptiveBeWitnessV1, create_native_mna_adaptive_be_context_v1,
+    create_native_mna_adaptive_be_controller_context_v1,
+    create_native_mna_adaptive_be_guarded_controller_context_v1,
     quote_native_mna_adaptive_be_context_v1, quote_native_mna_adaptive_be_controller_context_v1,
+    quote_native_mna_adaptive_be_guarded_controller_context_v1,
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
@@ -5698,3 +5708,5 @@ mod n3c_knot_paid_boundary_r;
 mod n3d_adaptive_output_paid_boundary_r;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n3e_adaptive_file_paid_boundary_r;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n4a_guard_paid_boundary_r;

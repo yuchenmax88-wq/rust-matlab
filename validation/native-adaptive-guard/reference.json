@@ -1,0 +1,364 @@
+{
+  "pulse_up": {
+    "trial": {
+      "times": [
+        "0",
+        "1/4",
+        "1/2"
+      ],
+      "states": [
+        [
+          "1",
+          "-2",
+          "1"
+        ],
+        [
+          "3",
+          "-19/4",
+          "7/4"
+        ],
+        [
+          "5",
+          "-8",
+          "3"
+        ]
+      ],
+      "coarse": [
+        "5",
+        "-17/2",
+        "7/2"
+      ],
+      "error": "1/2"
+    },
+    "checks": [
+      {
+        "index": 0,
+        "threshold": "2",
+        "rising": true,
+        "bracket": {
+          "half": 0,
+          "lower_time": "0",
+          "upper_time": "1/4",
+          "lower_value": "1",
+          "upper_value": "3"
+        }
+      },
+      {
+        "index": 0,
+        "threshold": "4",
+        "rising": true,
+        "bracket": {
+          "half": 1,
+          "lower_time": "1/4",
+          "upper_time": "1/2",
+          "lower_value": "3",
+          "upper_value": "5"
+        }
+      },
+      {
+        "index": 0,
+        "threshold": "3",
+        "rising": true,
+        "bracket": {
+          "half": 0,
+          "lower_time": "0",
+          "upper_time": "1/4",
+          "lower_value": "1",
+          "upper_value": "3"
+        }
+      },
+      {
+        "index": 0,
+        "threshold": "5",
+        "rising": true,
+        "bracket": {
+          "half": 1,
+          "lower_time": "1/4",
+          "upper_time": "1/2",
+          "lower_value": "3",
+          "upper_value": "5"
+        }
+      },
+      {
+        "index": 0,
+        "threshold": "1",
+        "rising": true,
+        "bracket": null
+      },
+      {
+        "index": 0,
+        "threshold": "4",
+        "rising": false,
+        "bracket": null
+      }
+    ]
+  },
+  "pulse_down": {
+    "trial": {
+      "times": [
+        "1/2",
+        "3/4",
+        "1"
+      ],
+      "states": [
+        [
+          "5",
+          "-8",
+          "3"
+        ],
+        [
+          "3",
+          "-27/4",
+          "15/4"
+        ],
+        [
+          "1",
+          "-5",
+          "4"
+        ]
+      ],
+      "coarse": [
+        "1",
+        "-9/2",
+        "7/2"
+      ],
+      "error": "1/2"
+    },
+    "checks": [
+      {
+        "index": 0,
+        "threshold": "4",
+        "rising": false,
+        "bracket": {
+          "half": 0,
+          "lower_time": "1/2",
+          "upper_time": "3/4",
+          "lower_value": "5",
+          "upper_value": "3"
+        }
+      },
+      {
+        "index": 0,
+        "threshold": "2",
+        "rising": false,
+        "bracket": {
+          "half": 1,
+          "lower_time": "3/4",
+          "upper_time": "1",
+          "lower_value": "3",
+          "upper_value": "1"
+        }
+      },
+      {
+        "index": 0,
+        "threshold": "1",
+        "rising": false,
+        "bracket": {
+          "half": 1,
+          "lower_time": "3/4",
+          "upper_time": "1",
+          "lower_value": "3",
+          "upper_value": "1"
+        }
+      },
+      {
+        "index": 0,
+        "threshold": "5",
+        "rising": false,
+        "bracket": null
+      },
+      {
+        "index": 0,
+        "threshold": "2",
+        "rising": true,
+        "bracket": null
+      }
+    ]
+  },
+  "interior_branch": {
+    "trial": {
+      "times": [
+        "0",
+        "1/2",
+        "1"
+      ],
+      "states": [
+        [
+          "7/2",
+          "-9/2",
+          "1"
+        ],
+        [
+          "5/2",
+          "-19/4",
+          "9/4"
+        ],
+        [
+          "3/2",
+          "-9/2",
+          "3"
+        ]
+      ],
+      "coarse": [
+        "3/2",
+        "-4",
+        "5/2"
+      ],
+      "error": "1/2"
+    },
+    "checks": [
+      {
+        "index": 1,
+        "threshold": "-37/8",
+        "rising": false,
+        "bracket": {
+          "half": 0,
+          "lower_time": "0",
+          "upper_time": "1/2",
+          "lower_value": "-9/2",
+          "upper_value": "-19/4"
+        }
+      },
+      {
+        "index": 1,
+        "threshold": "-37/8",
+        "rising": true,
+        "bracket": {
+          "half": 1,
+          "lower_time": "1/2",
+          "upper_time": "1",
+          "lower_value": "-19/4",
+          "upper_value": "-9/2"
+        }
+      },
+      {
+        "index": 1,
+        "threshold": "-19/4",
+        "rising": false,
+        "bracket": {
+          "half": 0,
+          "lower_time": "0",
+          "upper_time": "1/2",
+          "lower_value": "-9/2",
+          "upper_value": "-19/4"
+        }
+      },
+      {
+        "index": 1,
+        "threshold": "-19/4",
+        "rising": true,
+        "bracket": null
+      },
+      {
+        "index": 1,
+        "threshold": "-9/2",
+        "rising": false,
+        "bracket": null
+      },
+      {
+        "index": 1,
+        "threshold": "-9/2",
+        "rising": true,
+        "bracket": {
+          "half": 1,
+          "lower_time": "1/2",
+          "upper_time": "1",
+          "lower_value": "-19/4",
+          "upper_value": "-9/2"
+        }
+      }
+    ]
+  },
+  "manual_hit": {
+    "trial": {
+      "times": [
+        "0",
+        "1/8",
+        "1/4"
+      ],
+      "states": [
+        [
+          "1",
+          "-2",
+          "1"
+        ],
+        [
+          "2",
+          "-13/4",
+          "5/4"
+        ],
+        [
+          "3",
+          "-37/8",
+          "13/8"
+        ]
+      ],
+      "coarse": [
+        "3",
+        "-19/4",
+        "7/4"
+      ],
+      "error": "1/8"
+    },
+    "checks": [
+      {
+        "index": 0,
+        "threshold": "3",
+        "rising": true,
+        "bracket": {
+          "half": 1,
+          "lower_time": "1/8",
+          "upper_time": "1/4",
+          "lower_value": "2",
+          "upper_value": "3"
+        }
+      }
+    ]
+  },
+  "rejected_ramp": {
+    "trial": {
+      "times": [
+        "0",
+        "1/2",
+        "1"
+      ],
+      "states": [
+        [
+          "1",
+          "-2",
+          "1"
+        ],
+        [
+          "3",
+          "-11/2",
+          "5/2"
+        ],
+        [
+          "5",
+          "-10",
+          "5"
+        ]
+      ],
+      "coarse": [
+        "5",
+        "-11",
+        "6"
+      ],
+      "error": "1"
+    },
+    "checks": [
+      {
+        "index": 0,
+        "threshold": "3",
+        "rising": true,
+        "bracket": {
+          "half": 0,
+          "lower_time": "0",
+          "upper_time": "1/2",
+          "lower_value": "1",
+          "upper_value": "3"
+        }
+      }
+    ]
+  }
+}
