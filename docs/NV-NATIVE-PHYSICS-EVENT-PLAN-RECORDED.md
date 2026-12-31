@@ -41,6 +41,8 @@ assert_eq!((end.accepted_prefix, end.retained_prefix), (3, 4));
 
 The fixture is a static embedded test input; applications reading large files should supply bounded chunks rather than load the entire file. The frame decoder itself does not own an input array or file buffer.
 
+The explicit schema-5 [offline waveform preview](NV-NATIVE-PHYSICS-EVENT-PLAN-VIEWER.md) consumes this same incremental reader.
+
 ### Incremental chunk API
 
 Use `NativePhysicsEventPlanRecordedDecoderV1` when bytes arrive incrementally (a file reader, pipe or later offline viewer). The options contain `index: u64` and a positive `input_bytes: u64` ceiling. `feed(chunk, consumer, cancel)` accepts borrowed bytes, potentially split at any byte or frame boundary. It owns exactly one fixed 4,096-byte newline-inclusive assembly buffer and finite decoder state. Every complete frame is validated before callback delivery; UTF-8 is checked after assembly of the full frame. The consumer is synchronous and may return its typed stop. `finish(cancel)` succeeds only on a real, valid End without incomplete groups or buffered suffix. It returns the recorded End outcome (which may be Stopped or Error, not necessarily Complete).

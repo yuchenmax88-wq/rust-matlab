@@ -95,16 +95,31 @@ pub struct NativePhysicsPreviewProgressV1 {
     pub mode: NativePhysicsPreviewModeV1,
 }
 use NativePhysicsSeriesPointV1 as Point;
-#[derive(Clone, Copy)]
-struct Bucket {
-    bin: u32,
-    first: Point,
-    last: Point,
-    min: Point,
-    max: Point,
+// The actual recorded-event sampler shares the original real-sample
+// first/last/extrema semantics. Default generic parameters retain the
+// legacy bucket's field sizes and u32 bin mapping unchanged.
+trait PlotSample: Copy {
+    fn ordinal(self) -> u64;
+    fn value_bits(self) -> u64;
 }
-impl Bucket {
-    fn new(bin: u32, point: Point) -> Self {
+impl PlotSample for Point {
+    fn ordinal(self) -> u64 {
+        self.ordinal
+    }
+    fn value_bits(self) -> u64 {
+        self.value_bits
+    }
+}
+#[derive(Clone, Copy)]
+struct Bucket<P = Point, B = u32> {
+    bin: B,
+    first: P,
+    last: P,
+    min: P,
+    max: P,
+}
+impl<P: PlotSample, B: Copy> Bucket<P, B> {
+    fn new(bin: B, point: P) -> Self {
         Self {
             bin,
             first: point,
@@ -113,23 +128,26 @@ impl Bucket {
             max: point,
         }
     }
-    fn push(&mut self, point: Point) {
+    fn push(&mut self, point: P) {
         self.last = point;
-        let value = f64::from_bits(point.value_bits);
-        if value < f64::from_bits(self.min.value_bits) {
+        let value = f64::from_bits(point.value_bits());
+        if value < f64::from_bits(self.min.value_bits()) {
             self.min = point;
         }
-        if value > f64::from_bits(self.max.value_bits) {
+        if value > f64::from_bits(self.max.value_bits()) {
             self.max = point;
         }
     }
     // All four values are genuine completed decoder events from this bucket.
-    fn sorted(self) -> [Point; 4] {
+    fn sorted(&self) -> [P; 4] {
         let mut candidates = [self.first, self.last, self.min, self.max];
-        candidates.sort_unstable_by_key(|point| point.ordinal);
+        candidates.sort_unstable_by_key(|point| point.ordinal());
         candidates
     }
 }
+
+mod event_plan;
+pub use event_plan::*;
 
 // Both public wrappers own exactly one core and one actual point Vec.
 // The strict decoder keeps its original layout; only recorded V2 has

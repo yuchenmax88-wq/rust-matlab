@@ -95,6 +95,23 @@ jobs:
             node validation/native-physics-viewer/browser-r.mjs "$viewer" "$out/ladder100000.ndjson" "$out/r" || failed=1
             node validation/native-physics-viewer-refined/verify_wasm.mjs target/native-physics-viewer.wasm validation/native-physics-viewer-refined/cases.json || failed=1
             node validation/native-physics-viewer-refined/verify_browser.mjs "$viewer" validation/native-physics-viewer-refined/cases.json "$out/refined-v" || failed=1
+            # New schema5 playback uses the actual same native producer,
+            # the independently frozen long deck, and the shared Rust decoder.
+            eventv="validation/native-event-plan-preview-v"
+            eventr="validation/native-event-plan-preview-r"
+            target/release/ruat native-physics-event-plan "$eventv/producer/twentyfour_events.txt" --observe-all \
+              --resident-bytes 134217728 --work-credits 1000000000 \
+              --payload-bytes 67108864 --metadata-bytes 1000000 \
+              --owner-slots 96 --pin-slots 128 --reservation-slots 48 \
+              --input-bytes 1048576 --response-bytes 1048576 \
+              > "$out/twentyfour_events.ndjson"
+            cmp "$out/twentyfour_events.ndjson" "$eventv/fixtures/twentyfour_events.ndjson"
+            cp -r "$eventv/producer" "$out/event-producer-oracle"
+            python -B "$out/event-producer-oracle/generate.py" "$out/event-producer-oracle/original-two-events.txt" "$out/twentyfour_events.ndjson"
+            (cd "$out/event-producer-oracle"; sha256sum -c SHA256SUMS)
+            node "$eventv/verify_wasm.mjs" target/native-physics-viewer.wasm "$eventv/browser_cases.json" "$eventv/fixtures" || failed=1
+            node "$eventv/browser_v.mjs" "$viewer" "$eventv/browser_cases.json" "$eventv/fixtures" validation/native-physics-viewer/rc.ndjson "$out/event-v" || failed=1
+            node "$eventr/browser-event-plan-resource-r.mjs" "$viewer" "$eventr/fixtures" "$out/event-r" || failed=1
             exit "$failed"
           ) 2>&1 | tee "$out/browser-ci.log"
       - name: Upload native physics viewer browser evidence
