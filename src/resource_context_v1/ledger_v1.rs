@@ -3147,6 +3147,34 @@ enum TestPoint {
         older_owner_id: ResourceOwnerIdV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAdaptiveBeBeforeAction {
+        stage: NativeMnaAdaptiveBeStageV1,
+        index: Option<u64>,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAdaptiveBeAfterAction {
+        stage: NativeMnaAdaptiveBeStageV1,
+        index: Option<u64>,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAdaptiveBeBeforeData {
+        stage: NativeMnaAdaptiveBeStageV1,
+        index: Option<u64>,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAdaptiveBeBeforeSeal {
+        stage: NativeMnaAdaptiveBeStageV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAdaptiveBeAfterSeal {
+        stage: NativeMnaAdaptiveBeStageV1,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaInitialAcceptanceBeforeAction {
         stage: NativeMnaInitialAcceptanceStageV1,
         cost: u64,
@@ -5427,6 +5455,16 @@ pub(crate) use group_native::{
 pub(crate) use group_native::{MnaPhysicalBindObservationV1, TEST_MNA_PHYSICAL_BIND_PROBE};
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
+    NATIVE_MNA_ADAPTIVE_BE_METADATA_ROLES_V1, NATIVE_MNA_ADAPTIVE_BE_METADATA_SHELL_BYTES_V1,
+    NativeMnaAdaptiveBeCauseV1, NativeMnaAdaptiveBeCodeV1, NativeMnaAdaptiveBeGridV1,
+    NativeMnaAdaptiveBeOutcomeV1, NativeMnaAdaptiveBePermitV1, NativeMnaAdaptiveBeSampleKindV1,
+    NativeMnaAdaptiveBeStageV1, NativeMnaAdaptiveBeStepSummaryV1, NativeMnaAdaptiveBeToleranceV1,
+    NativeMnaAdaptiveBeTrialErrorV1, NativeMnaAdaptiveBeTrialReceiptV1, NativeMnaAdaptiveBeUnitV1,
+    NativeMnaAdaptiveBeWitnessV1, create_native_mna_adaptive_be_context_v1,
+    quote_native_mna_adaptive_be_context_v1,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
     NATIVE_MNA_DRIVE_METADATA_ROLES_V1, NativeMnaDriveBindReceiptV1, NativeMnaDriveCauseV1,
     NativeMnaDriveCodeV1, NativeMnaDriveCompletedV1, NativeMnaDriveErrorV1,
     NativeMnaDriveOperandV1, NativeMnaDriveProgramDescriptorV1, NativeMnaDriveProgramV1,
@@ -5571,3 +5609,6 @@ mod n2d9_diode_physical_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n2d10_diode_wire_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n3a_adaptive_be_paid_boundary_r;

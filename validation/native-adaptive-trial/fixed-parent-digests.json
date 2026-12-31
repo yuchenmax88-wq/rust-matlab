@@ -1,0 +1,1234 @@
+{
+  "vccs-binary-single-default": {
+    "args": [
+      "native-physics",
+      "validation/native-vccs-physical/fixtures/positive.nvmna",
+      "--format",
+      "binary",
+      "--observe",
+      "0"
+    ],
+    "status": 0,
+    "bytes": 5506,
+    "sha256": "c84bb5fc3f9c21e27eb7f055a8526082047bcce773605eebd3b2679fe492e638",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-binary-single-original": {
+    "args": [
+      "native-physics",
+      "validation/native-vccs-physical/fixtures/positive.nvmna",
+      "--format",
+      "binary",
+      "--observe",
+      "0",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 5496,
+    "sha256": "e6c22c84028f934ee53ff1bd7af10a5515b1487883e321a735ccc28d79e55802",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-binary-all-default": {
+    "args": [
+      "native-physics",
+      "validation/native-vccs-physical/fixtures/positive.nvmna",
+      "--format",
+      "binary",
+      "--observe-all"
+    ],
+    "status": 0,
+    "bytes": 6958,
+    "sha256": "31c7fc16b047149dffcd3870494bb3f2b0c509d1fa1ed178b204a0410d9e41d5",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-binary-all-original": {
+    "args": [
+      "native-physics",
+      "validation/native-vccs-physical/fixtures/positive.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 6948,
+    "sha256": "3510a5001fbebc0c0a6be1413b1dc92bc5ef6414b95211b34b938a129fecaa49",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-binary-all-projected": {
+    "args": [
+      "native-physics",
+      "validation/native-vccs-physical/fixtures/positive.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--projected-defect"
+    ],
+    "status": 0,
+    "bytes": 6958,
+    "sha256": "31c7fc16b047149dffcd3870494bb3f2b0c509d1fa1ed178b204a0410d9e41d5",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-binary-refined-default": {
+    "args": [
+      "native-physics",
+      "validation/native-vccs-physical/fixtures/positive.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--physical-refinement"
+    ],
+    "status": 0,
+    "bytes": 7141,
+    "sha256": "f6a31e2f74bdfbd53865adaac35ce739bd3bc220a6330ca61a9832177d101be5",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-binary-refined-original": {
+    "args": [
+      "native-physics",
+      "validation/native-vccs-physical/fixtures/positive.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--physical-refinement",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 7131,
+    "sha256": "793f3b6a60fb2e6a06c3ef755696fe91895fcf63c6c1fb4b5792da98d5f4879f",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-binary-refined-projected": {
+    "args": [
+      "native-physics",
+      "validation/native-vccs-physical/fixtures/positive.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--physical-refinement",
+      "--projected-defect"
+    ],
+    "status": 0,
+    "bytes": 7141,
+    "sha256": "f6a31e2f74bdfbd53865adaac35ce739bd3bc220a6330ca61a9832177d101be5",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-binary-live-default": {
+    "args": [
+      "workbench",
+      "native-physics-series",
+      "validation/native-vccs-physical/fixtures/positive.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--series-index",
+      "0",
+      "--series-input-bytes",
+      "65536",
+      "--series-output-bytes",
+      "65536"
+    ],
+    "status": 0,
+    "bytes": 970,
+    "sha256": "65b9dba447632d138e0b38844581ee951e526f6ba74ab90b4b853834f63e30eb",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-binary-refined-live-default": {
+    "args": [
+      "workbench",
+      "native-physics-refined-series",
+      "validation/native-vccs-physical/fixtures/positive.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--series-index",
+      "0",
+      "--series-input-bytes",
+      "65536",
+      "--series-output-bytes",
+      "65536"
+    ],
+    "status": 0,
+    "bytes": 1152,
+    "sha256": "41088d745b5eaf370c75ae525c1a8f43bf00e249052905fae0d6527e5313e024",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-text-single-default": {
+    "args": [
+      "native-physics",
+      "validation/native-vccs-physical/fixtures/positive.txt",
+      "--format",
+      "text",
+      "--observe",
+      "0"
+    ],
+    "status": 0,
+    "bytes": 5508,
+    "sha256": "3d0e473428fa84587becb0ce53764fa5e7fae214c50a8f38d9f7f42369dd8e93",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-text-single-original": {
+    "args": [
+      "native-physics",
+      "validation/native-vccs-physical/fixtures/positive.txt",
+      "--format",
+      "text",
+      "--observe",
+      "0",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 5498,
+    "sha256": "09f9912271144904f1886cd8ec8b37e5ed4063dd26e74798f9f5fc588bc8b508",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-text-all-default": {
+    "args": [
+      "native-physics",
+      "validation/native-vccs-physical/fixtures/positive.txt",
+      "--format",
+      "text",
+      "--observe-all"
+    ],
+    "status": 0,
+    "bytes": 6960,
+    "sha256": "936aa5918ffed12877ab9a27405ddbc083ae8405c2b3049b6f70b0df9dd785d6",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-text-all-original": {
+    "args": [
+      "native-physics",
+      "validation/native-vccs-physical/fixtures/positive.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 6950,
+    "sha256": "fbe75f07ce633913f15553d6e45f3c4697e20bef611cc3b98a916918fabd897a",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-text-all-projected": {
+    "args": [
+      "native-physics",
+      "validation/native-vccs-physical/fixtures/positive.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--projected-defect"
+    ],
+    "status": 0,
+    "bytes": 6960,
+    "sha256": "936aa5918ffed12877ab9a27405ddbc083ae8405c2b3049b6f70b0df9dd785d6",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-text-refined-default": {
+    "args": [
+      "native-physics",
+      "validation/native-vccs-physical/fixtures/positive.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--physical-refinement"
+    ],
+    "status": 0,
+    "bytes": 7143,
+    "sha256": "cb011a7d0fe2aa252edad43d3037bd5ce3bbaad395f12b7fdb89b65652dc91be",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-text-refined-original": {
+    "args": [
+      "native-physics",
+      "validation/native-vccs-physical/fixtures/positive.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--physical-refinement",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 7133,
+    "sha256": "283dc681b03cf2e6703a7873edcdef80b3964d7df7fb402936e3a63ccaa7e272",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-text-refined-projected": {
+    "args": [
+      "native-physics",
+      "validation/native-vccs-physical/fixtures/positive.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--physical-refinement",
+      "--projected-defect"
+    ],
+    "status": 0,
+    "bytes": 7143,
+    "sha256": "cb011a7d0fe2aa252edad43d3037bd5ce3bbaad395f12b7fdb89b65652dc91be",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-text-live-default": {
+    "args": [
+      "workbench",
+      "native-physics-series",
+      "validation/native-vccs-physical/fixtures/positive.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--series-index",
+      "0",
+      "--series-input-bytes",
+      "65536",
+      "--series-output-bytes",
+      "65536"
+    ],
+    "status": 0,
+    "bytes": 970,
+    "sha256": "b715d9eebc73b0ab45bbaa3530aab0221448f8296e00ec343f72a254e591a632",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vccs-text-refined-live-default": {
+    "args": [
+      "workbench",
+      "native-physics-refined-series",
+      "validation/native-vccs-physical/fixtures/positive.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--series-index",
+      "0",
+      "--series-input-bytes",
+      "65536",
+      "--series-output-bytes",
+      "65536"
+    ],
+    "status": 0,
+    "bytes": 1152,
+    "sha256": "c13999e7bcb1c3e7e2d500f2efef522bf57fe224cabb3b0e2a8206569d21226a",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-binary-single-default": {
+    "args": [
+      "native-physics",
+      "validation/native-vcvs/fixtures/overlap.nvmna",
+      "--format",
+      "binary",
+      "--observe",
+      "0"
+    ],
+    "status": 0,
+    "bytes": 2281,
+    "sha256": "a568b6f518eb8f88222305ff0d9e8b6a76260533282329cfdb8cf1bfff6d881f",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-binary-single-original": {
+    "args": [
+      "native-physics",
+      "validation/native-vcvs/fixtures/overlap.nvmna",
+      "--format",
+      "binary",
+      "--observe",
+      "0",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 2271,
+    "sha256": "0effa809963ce26ab8805243388a232b50d9af2324e17bf560502a435fb29b70",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-binary-all-default": {
+    "args": [
+      "native-physics",
+      "validation/native-vcvs/fixtures/overlap.nvmna",
+      "--format",
+      "binary",
+      "--observe-all"
+    ],
+    "status": 0,
+    "bytes": 2853,
+    "sha256": "5e5b66ea9616bcba934bd763bb5ac4ee80142d75ca54c37efa0e32cb72d77f97",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-binary-all-original": {
+    "args": [
+      "native-physics",
+      "validation/native-vcvs/fixtures/overlap.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 2843,
+    "sha256": "8744786b018d4aed852bccb7759c42b2c12d1c32729dbe02639e1c980531392f",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-binary-all-projected": {
+    "args": [
+      "native-physics",
+      "validation/native-vcvs/fixtures/overlap.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--projected-defect"
+    ],
+    "status": 0,
+    "bytes": 2853,
+    "sha256": "5e5b66ea9616bcba934bd763bb5ac4ee80142d75ca54c37efa0e32cb72d77f97",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-binary-refined-default": {
+    "args": [
+      "native-physics",
+      "validation/native-vcvs/fixtures/overlap.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--physical-refinement"
+    ],
+    "status": 0,
+    "bytes": 2988,
+    "sha256": "6627fe59be923633ecbd00f1edf2af32707bee94e727bf35e8403e6122b06807",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-binary-refined-original": {
+    "args": [
+      "native-physics",
+      "validation/native-vcvs/fixtures/overlap.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--physical-refinement",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 2978,
+    "sha256": "d67d17bcb6bd956ce94d5f29df039abf693841e93a3f54b76a2cd3ea0ba2ed97",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-binary-refined-projected": {
+    "args": [
+      "native-physics",
+      "validation/native-vcvs/fixtures/overlap.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--physical-refinement",
+      "--projected-defect"
+    ],
+    "status": 0,
+    "bytes": 2988,
+    "sha256": "6627fe59be923633ecbd00f1edf2af32707bee94e727bf35e8403e6122b06807",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-binary-live-default": {
+    "args": [
+      "workbench",
+      "native-physics-series",
+      "validation/native-vcvs/fixtures/overlap.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--series-index",
+      "0",
+      "--series-input-bytes",
+      "65536",
+      "--series-output-bytes",
+      "65536"
+    ],
+    "status": 0,
+    "bytes": 602,
+    "sha256": "7dea94f6b4ff91221edef468a43008e51c5f6c57fe3b92edae9f9b9613fc5477",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-binary-refined-live-default": {
+    "args": [
+      "workbench",
+      "native-physics-refined-series",
+      "validation/native-vcvs/fixtures/overlap.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--series-index",
+      "0",
+      "--series-input-bytes",
+      "65536",
+      "--series-output-bytes",
+      "65536"
+    ],
+    "status": 0,
+    "bytes": 730,
+    "sha256": "ce902d99b28a78703119c68406fdfa65b4bd98d921dd5b5be729cac7d349da1a",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-text-single-default": {
+    "args": [
+      "native-physics",
+      "validation/native-vcvs/fixtures/overlap.txt",
+      "--format",
+      "text",
+      "--observe",
+      "0"
+    ],
+    "status": 0,
+    "bytes": 2283,
+    "sha256": "75afab3c7beba0dc8b01d04f167976ef0bbe2e8caccc824cf93d9bd9eabbd40c",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-text-single-original": {
+    "args": [
+      "native-physics",
+      "validation/native-vcvs/fixtures/overlap.txt",
+      "--format",
+      "text",
+      "--observe",
+      "0",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 2273,
+    "sha256": "5b1e4d713a083d2a038068fc15b0468b3ece37f7ae5e2da4d3b7355aab6df2d8",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-text-all-default": {
+    "args": [
+      "native-physics",
+      "validation/native-vcvs/fixtures/overlap.txt",
+      "--format",
+      "text",
+      "--observe-all"
+    ],
+    "status": 0,
+    "bytes": 2855,
+    "sha256": "5a04b7d4e6db70365e5ed4fb93b7dc8a8cdea24fd53aa7c1cc899df083f7e01c",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-text-all-original": {
+    "args": [
+      "native-physics",
+      "validation/native-vcvs/fixtures/overlap.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 2845,
+    "sha256": "f2206d30cd9e1e31bcfa0a4da90c8f933cef46bd6fed017c827a21f42c5dfff9",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-text-all-projected": {
+    "args": [
+      "native-physics",
+      "validation/native-vcvs/fixtures/overlap.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--projected-defect"
+    ],
+    "status": 0,
+    "bytes": 2855,
+    "sha256": "5a04b7d4e6db70365e5ed4fb93b7dc8a8cdea24fd53aa7c1cc899df083f7e01c",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-text-refined-default": {
+    "args": [
+      "native-physics",
+      "validation/native-vcvs/fixtures/overlap.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--physical-refinement"
+    ],
+    "status": 0,
+    "bytes": 2990,
+    "sha256": "f1ae2316414fecf1abb7e288af3f1c5e2d07a961d48ea10b0f6da66f3cc33aa0",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-text-refined-original": {
+    "args": [
+      "native-physics",
+      "validation/native-vcvs/fixtures/overlap.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--physical-refinement",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 2980,
+    "sha256": "91d9d3bfa3ba89d89e6eb473a998502952bd9a036a484c4617b1185936a65ff5",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-text-refined-projected": {
+    "args": [
+      "native-physics",
+      "validation/native-vcvs/fixtures/overlap.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--physical-refinement",
+      "--projected-defect"
+    ],
+    "status": 0,
+    "bytes": 2990,
+    "sha256": "f1ae2316414fecf1abb7e288af3f1c5e2d07a961d48ea10b0f6da66f3cc33aa0",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-text-live-default": {
+    "args": [
+      "workbench",
+      "native-physics-series",
+      "validation/native-vcvs/fixtures/overlap.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--series-index",
+      "0",
+      "--series-input-bytes",
+      "65536",
+      "--series-output-bytes",
+      "65536"
+    ],
+    "status": 0,
+    "bytes": 602,
+    "sha256": "c5c7087cc4f14c210f0b88eae25871f537e202b55063ce754982aad883f2df23",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "vcvs-text-refined-live-default": {
+    "args": [
+      "workbench",
+      "native-physics-refined-series",
+      "validation/native-vcvs/fixtures/overlap.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--series-index",
+      "0",
+      "--series-input-bytes",
+      "65536",
+      "--series-output-bytes",
+      "65536"
+    ],
+    "status": 0,
+    "bytes": 730,
+    "sha256": "44686498a3094d12f4798e6fed55df1417f3d625591265535896445d2c8f0ccf",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-binary-single-default": {
+    "args": [
+      "native-physics",
+      "validation/native-current-controlled/fixtures/ccvs_positive.nvmna",
+      "--format",
+      "binary",
+      "--observe",
+      "0"
+    ],
+    "status": 0,
+    "bytes": 2282,
+    "sha256": "8a9112bb5d14e7ce6f7a4f4bc1cef8ee550271126b9b63a81bc45a5e18176dd1",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-binary-single-original": {
+    "args": [
+      "native-physics",
+      "validation/native-current-controlled/fixtures/ccvs_positive.nvmna",
+      "--format",
+      "binary",
+      "--observe",
+      "0",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 2272,
+    "sha256": "236eaf1563f863176599addd9c13acb24af6102798fc565fdedc7befb71aa27c",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-binary-all-default": {
+    "args": [
+      "native-physics",
+      "validation/native-current-controlled/fixtures/ccvs_positive.nvmna",
+      "--format",
+      "binary",
+      "--observe-all"
+    ],
+    "status": 0,
+    "bytes": 3013,
+    "sha256": "eae4e3a7bf5d0725a8cd84e147beeb258d37c5b95fce1af939a7245e206ad0e8",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-binary-all-original": {
+    "args": [
+      "native-physics",
+      "validation/native-current-controlled/fixtures/ccvs_positive.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 3003,
+    "sha256": "0dbcaac0b65299dfba36e7e7e49ce85358cafdc7f410b4f061dd3c4397b788e2",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-binary-all-projected": {
+    "args": [
+      "native-physics",
+      "validation/native-current-controlled/fixtures/ccvs_positive.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--projected-defect"
+    ],
+    "status": 0,
+    "bytes": 3013,
+    "sha256": "eae4e3a7bf5d0725a8cd84e147beeb258d37c5b95fce1af939a7245e206ad0e8",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-binary-refined-default": {
+    "args": [
+      "native-physics",
+      "validation/native-current-controlled/fixtures/ccvs_positive.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--physical-refinement"
+    ],
+    "status": 0,
+    "bytes": 3148,
+    "sha256": "415942797513182c5eb58c669ef6b476cd1aa2b34816e72b12fc7626ac4e4224",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-binary-refined-original": {
+    "args": [
+      "native-physics",
+      "validation/native-current-controlled/fixtures/ccvs_positive.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--physical-refinement",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 3138,
+    "sha256": "ebf3d595ecdcde9d94df769ecb2e780d093b7b141412f9fe3c3fd4ba624f8c25",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-binary-refined-projected": {
+    "args": [
+      "native-physics",
+      "validation/native-current-controlled/fixtures/ccvs_positive.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--physical-refinement",
+      "--projected-defect"
+    ],
+    "status": 0,
+    "bytes": 3148,
+    "sha256": "415942797513182c5eb58c669ef6b476cd1aa2b34816e72b12fc7626ac4e4224",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-binary-live-default": {
+    "args": [
+      "workbench",
+      "native-physics-series",
+      "validation/native-current-controlled/fixtures/ccvs_positive.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--series-index",
+      "0",
+      "--series-input-bytes",
+      "65536",
+      "--series-output-bytes",
+      "65536"
+    ],
+    "status": 0,
+    "bytes": 602,
+    "sha256": "57193278412a6ee259d15a219324eefc4d4f8042cb5507cbb129e992551c281a",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-binary-refined-live-default": {
+    "args": [
+      "workbench",
+      "native-physics-refined-series",
+      "validation/native-current-controlled/fixtures/ccvs_positive.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--series-index",
+      "0",
+      "--series-input-bytes",
+      "65536",
+      "--series-output-bytes",
+      "65536"
+    ],
+    "status": 0,
+    "bytes": 730,
+    "sha256": "97c9f6dd3d7f37a0fc57df68ea99dbad406308612370b89cffc2d737a18a86db",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-text-single-default": {
+    "args": [
+      "native-physics",
+      "validation/native-current-controlled/fixtures/ccvs_positive.txt",
+      "--format",
+      "text",
+      "--observe",
+      "0"
+    ],
+    "status": 0,
+    "bytes": 2284,
+    "sha256": "7f7605ac9f42820cca0fe215914e6da4684b129e96cfb2af4d308948a20e780b",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-text-single-original": {
+    "args": [
+      "native-physics",
+      "validation/native-current-controlled/fixtures/ccvs_positive.txt",
+      "--format",
+      "text",
+      "--observe",
+      "0",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 2274,
+    "sha256": "91583e3ac234fbead985ef01302da02096a3d1775ab12099130bd0b1d7f6d2e0",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-text-all-default": {
+    "args": [
+      "native-physics",
+      "validation/native-current-controlled/fixtures/ccvs_positive.txt",
+      "--format",
+      "text",
+      "--observe-all"
+    ],
+    "status": 0,
+    "bytes": 3015,
+    "sha256": "39dbfe61beb321b41059d8463061b048cffefc96afa96237d4337cdb3692b52d",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-text-all-original": {
+    "args": [
+      "native-physics",
+      "validation/native-current-controlled/fixtures/ccvs_positive.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 3005,
+    "sha256": "3b14fdf056b605dcd6c772e500b9a88b7a8c14ec97dfdfa9556f9c3fd03711ed",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-text-all-projected": {
+    "args": [
+      "native-physics",
+      "validation/native-current-controlled/fixtures/ccvs_positive.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--projected-defect"
+    ],
+    "status": 0,
+    "bytes": 3015,
+    "sha256": "39dbfe61beb321b41059d8463061b048cffefc96afa96237d4337cdb3692b52d",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-text-refined-default": {
+    "args": [
+      "native-physics",
+      "validation/native-current-controlled/fixtures/ccvs_positive.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--physical-refinement"
+    ],
+    "status": 0,
+    "bytes": 3150,
+    "sha256": "2a0a8777f2b51c36989e0d2ecebbd181c0fddde10f944353d74c8e866831db7c",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-text-refined-original": {
+    "args": [
+      "native-physics",
+      "validation/native-current-controlled/fixtures/ccvs_positive.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--physical-refinement",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 3140,
+    "sha256": "57f90492cb828de742aa39d27840ec6bfd568bf2cb25cdb9e3f9ef5098bb036c",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-text-refined-projected": {
+    "args": [
+      "native-physics",
+      "validation/native-current-controlled/fixtures/ccvs_positive.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--physical-refinement",
+      "--projected-defect"
+    ],
+    "status": 0,
+    "bytes": 3150,
+    "sha256": "2a0a8777f2b51c36989e0d2ecebbd181c0fddde10f944353d74c8e866831db7c",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-text-live-default": {
+    "args": [
+      "workbench",
+      "native-physics-series",
+      "validation/native-current-controlled/fixtures/ccvs_positive.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--series-index",
+      "0",
+      "--series-input-bytes",
+      "65536",
+      "--series-output-bytes",
+      "65536"
+    ],
+    "status": 0,
+    "bytes": 602,
+    "sha256": "e2d51e5ae66b960210f6057be987d06a77b0fcbd1913344dcd19dbb4361f4009",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ccvs-text-refined-live-default": {
+    "args": [
+      "workbench",
+      "native-physics-refined-series",
+      "validation/native-current-controlled/fixtures/ccvs_positive.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--series-index",
+      "0",
+      "--series-input-bytes",
+      "65536",
+      "--series-output-bytes",
+      "65536"
+    ],
+    "status": 0,
+    "bytes": 730,
+    "sha256": "27cc40bcaf74b2fa7c51920ecd18212fe297b3858e6a1edc1c69c44a4a66f27a",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-binary-single-default": {
+    "args": [
+      "native-physics",
+      "validation/native-diode-wire-r/fixtures/resource.nvmna",
+      "--format",
+      "binary",
+      "--observe",
+      "0"
+    ],
+    "status": 0,
+    "bytes": 5805,
+    "sha256": "fa7be5bd455999b08bbb003639078ad8ef35fc4805f3735562d327811b8927aa",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-binary-single-original": {
+    "args": [
+      "native-physics",
+      "validation/native-diode-wire-r/fixtures/resource.nvmna",
+      "--format",
+      "binary",
+      "--observe",
+      "0",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 5795,
+    "sha256": "27508b53fedc8c8e73f15062725af5e28d4b67a3ed51411444e7720d4d278e82",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-binary-all-default": {
+    "args": [
+      "native-physics",
+      "validation/native-diode-wire-r/fixtures/resource.nvmna",
+      "--format",
+      "binary",
+      "--observe-all"
+    ],
+    "status": 0,
+    "bytes": 6780,
+    "sha256": "e331022618778286173741fcc80e87fc73697610579653a7b05c5630da4cbabe",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-binary-all-original": {
+    "args": [
+      "native-physics",
+      "validation/native-diode-wire-r/fixtures/resource.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 6770,
+    "sha256": "39ea2c4064a6d728673d1c2710bc2ba4ce42b427c744714cc62008f5a3de0081",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-binary-all-projected": {
+    "args": [
+      "native-physics",
+      "validation/native-diode-wire-r/fixtures/resource.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--projected-defect"
+    ],
+    "status": 0,
+    "bytes": 6780,
+    "sha256": "e331022618778286173741fcc80e87fc73697610579653a7b05c5630da4cbabe",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-binary-refined-default": {
+    "args": [
+      "native-physics",
+      "validation/native-diode-wire-r/fixtures/resource.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--physical-refinement"
+    ],
+    "status": 0,
+    "bytes": 6963,
+    "sha256": "37b194d1b59d91e88b651c68d3f5d5b12ef6f6213ee51cdb42391b3e3b244169",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-binary-refined-original": {
+    "args": [
+      "native-physics",
+      "validation/native-diode-wire-r/fixtures/resource.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--physical-refinement",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 6953,
+    "sha256": "16bde069c0191289da76e0439cb15c8255fda34d2db4d3b6f9cb1d150574fb83",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-binary-refined-projected": {
+    "args": [
+      "native-physics",
+      "validation/native-diode-wire-r/fixtures/resource.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--physical-refinement",
+      "--projected-defect"
+    ],
+    "status": 0,
+    "bytes": 6963,
+    "sha256": "37b194d1b59d91e88b651c68d3f5d5b12ef6f6213ee51cdb42391b3e3b244169",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-binary-native-physics-series": {
+    "args": [
+      "workbench",
+      "native-physics-series",
+      "validation/native-diode-wire-r/fixtures/resource.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--series-index",
+      "0",
+      "--series-input-bytes",
+      "65536",
+      "--series-output-bytes",
+      "65536"
+    ],
+    "status": 0,
+    "bytes": 1025,
+    "sha256": "c5cc550d788f94a7bf0fe59dde571fdc9510527c49ebe6cd5230ff0c36a709df",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-binary-native-physics-refined-series": {
+    "args": [
+      "workbench",
+      "native-physics-refined-series",
+      "validation/native-diode-wire-r/fixtures/resource.nvmna",
+      "--format",
+      "binary",
+      "--observe-all",
+      "--series-index",
+      "0",
+      "--series-input-bytes",
+      "65536",
+      "--series-output-bytes",
+      "65536"
+    ],
+    "status": 0,
+    "bytes": 1207,
+    "sha256": "7b3933908f129a123888ed20c536c0d2c41195767837531f3cab2ca5cff1814f",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-text-single-default": {
+    "args": [
+      "native-physics",
+      "validation/native-diode-wire-r/fixtures/resource.txt",
+      "--format",
+      "text",
+      "--observe",
+      "0"
+    ],
+    "status": 0,
+    "bytes": 5807,
+    "sha256": "42a58bb70c2de5bbb4e218a61c2ddcaf9ba9f7a17b429a2c6791d5d386aeae23",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-text-single-original": {
+    "args": [
+      "native-physics",
+      "validation/native-diode-wire-r/fixtures/resource.txt",
+      "--format",
+      "text",
+      "--observe",
+      "0",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 5797,
+    "sha256": "ec96676dc25db3b2172e663b606e0f16851005829f19e3bb6df2fcada7e48853",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-text-all-default": {
+    "args": [
+      "native-physics",
+      "validation/native-diode-wire-r/fixtures/resource.txt",
+      "--format",
+      "text",
+      "--observe-all"
+    ],
+    "status": 0,
+    "bytes": 6782,
+    "sha256": "35d53a7f8ae674fdd6ecc9794e08cfe68d3fe42e9878982c036d02cb20656a9e",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-text-all-original": {
+    "args": [
+      "native-physics",
+      "validation/native-diode-wire-r/fixtures/resource.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 6772,
+    "sha256": "dd0e34f12138899263404a2a0defc5b0986e1b8c6c3c2bf81e2739b692ddbf57",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-text-all-projected": {
+    "args": [
+      "native-physics",
+      "validation/native-diode-wire-r/fixtures/resource.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--projected-defect"
+    ],
+    "status": 0,
+    "bytes": 6782,
+    "sha256": "35d53a7f8ae674fdd6ecc9794e08cfe68d3fe42e9878982c036d02cb20656a9e",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-text-refined-default": {
+    "args": [
+      "native-physics",
+      "validation/native-diode-wire-r/fixtures/resource.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--physical-refinement"
+    ],
+    "status": 0,
+    "bytes": 6965,
+    "sha256": "51672ad5c901d4edb60bfac6606ce250aa5e2ff9f98c0987fc4c44c000a9cc9e",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-text-refined-original": {
+    "args": [
+      "native-physics",
+      "validation/native-diode-wire-r/fixtures/resource.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--physical-refinement",
+      "--original-defect"
+    ],
+    "status": 0,
+    "bytes": 6955,
+    "sha256": "be16af06f3b16b50a734ee695ddd511c6832f950d3aadff93b9a21ba0a6910cf",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-text-refined-projected": {
+    "args": [
+      "native-physics",
+      "validation/native-diode-wire-r/fixtures/resource.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--physical-refinement",
+      "--projected-defect"
+    ],
+    "status": 0,
+    "bytes": 6965,
+    "sha256": "51672ad5c901d4edb60bfac6606ce250aa5e2ff9f98c0987fc4c44c000a9cc9e",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-text-native-physics-series": {
+    "args": [
+      "workbench",
+      "native-physics-series",
+      "validation/native-diode-wire-r/fixtures/resource.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--series-index",
+      "0",
+      "--series-input-bytes",
+      "65536",
+      "--series-output-bytes",
+      "65536"
+    ],
+    "status": 0,
+    "bytes": 1025,
+    "sha256": "1c22b5eaa3a29e7a3d817af9ffeac69ce6c514da3b7deac441dc881d29c12ffc",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "diode-text-native-physics-refined-series": {
+    "args": [
+      "workbench",
+      "native-physics-refined-series",
+      "validation/native-diode-wire-r/fixtures/resource.txt",
+      "--format",
+      "text",
+      "--observe-all",
+      "--series-index",
+      "0",
+      "--series-input-bytes",
+      "65536",
+      "--series-output-bytes",
+      "65536"
+    ],
+    "status": 0,
+    "bytes": 1207,
+    "sha256": "b343932345ef60f07b00bf931378718a3713fdb102f4998e8563ea70235e15e5",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+}

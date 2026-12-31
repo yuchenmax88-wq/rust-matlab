@@ -11,11 +11,13 @@ use super::context_mna_drive::{DriveEndpoint, DriveLane, DrivenSeal, UndrivenSea
 use super::context_mna_solve::accumulate_row_max;
 use super::context_mna_structure::{NativeMnaEvaluationParts, NativeMnaEvaluationView, RowUnits};
 use super::*;
+mod adaptive_be;
 use crate::physics::normalized_value;
 use crate::value_foundation::{
     Shape,
     views::{NativeBinaryF64, StridedLayout},
 };
+pub use adaptive_be::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeMnaCorrectionToleranceV1 {

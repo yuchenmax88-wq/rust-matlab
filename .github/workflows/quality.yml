@@ -194,6 +194,15 @@ jobs:
             ${{ runner.temp }}/native-diode-wire-v/*.stderr
             ${{ runner.temp }}/native-diode-wire-v/*.status
             ${{ runner.temp }}/native-diode-wire-v/summary.json
+      - name: Verify actual adaptive BE trial and unchanged fixed native wire
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked --offline --test native_adaptive_trial_public_v -- --nocapture --test-threads=1
+          cargo test --release --locked --offline --test native_adaptive_trial_public_v -- --ignored --nocapture --test-threads=1
+          cargo test --release --locked --offline --test native_mna_adaptive_be_resource_public -- --nocapture --test-threads=1
+          python -B validation/native-adaptive-trial/verify_fixed_parent.py target/release/ruat --source .
       - name: Record canonical native and size-optimized WASM artifacts
         run: python -I -B validation/check_release_profile_artifacts.py
       - name: Verify explicit sparse quarantine and current native calculation
