@@ -166,6 +166,7 @@ src/resource_context_v1/ledger_v1/group_native/context_mna_correction.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_correction/adaptive_be.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_correction/adaptive_be/controller.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_correction/adaptive_be/controller/guarded.rs
+src/resource_context_v1/ledger_v1/group_native/context_mna_correction/adaptive_be/controller/guarded/localizer.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_drive.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_evaluation.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_solve.rs
@@ -193,6 +194,7 @@ src/resource_context_v1/ledger_v1/n3c_knot_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n3d_adaptive_output_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n3e_adaptive_file_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n4a_guard_paid_boundary_r.rs
+src/resource_context_v1/ledger_v1/n4b_localizer_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/native_physics.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_file.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_observation.rs

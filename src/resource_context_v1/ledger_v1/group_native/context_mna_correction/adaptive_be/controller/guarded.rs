@@ -2,6 +2,8 @@
 //! pair boundary. A crossing is a discrete witness, not a continuous root.
 #![allow(clippy::result_large_err)]
 use super::*;
+mod localizer;
+pub use localizer::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaAdaptiveBeGuardDirectionV1 {
@@ -265,6 +267,31 @@ fn read_sample(
 }
 
 pub(super) trait GuardPhase {
+    /// Paid localizer planning, only after the one authentic base bind.
+    #[inline(always)]
+    fn after_auth(
+        &mut self,
+        _: &JobBudgetV1,
+        _: &mut CCursor<'_>,
+        _: &AtomicBool,
+    ) -> Result<bool, PhaseFault> {
+        Ok(true)
+    }
+    #[inline(always)]
+    fn extra_cap(&self) -> Option<f64> {
+        None
+    }
+    #[inline(always)]
+    fn before_decision(
+        &mut self,
+        _: &JobBudgetV1,
+        _: &CCursor<'_>,
+        _: &Receipt,
+        _: bool,
+        _: &AtomicBool,
+    ) -> Result<(), PhaseFault> {
+        Ok(())
+    }
     fn check(
         &mut self,
         job: &JobBudgetV1,
@@ -368,6 +395,25 @@ impl JobBudgetV1 {
         ) {
             return Err((previous, guarded_error(error, GuardReceipt::default())));
         }
+        self.start_guarded_authenticated(
+            structure, program, previous, policy, guard, cancel, &receipt,
+        )
+    }
+
+    // Use the same actual guarded validation/start from localizer begin;
+    // the calling entry must already have authenticated the original token.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn start_guarded_authenticated<'j>(
+        &'j self,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: Token<'j>,
+        policy: NativeMnaAdaptiveBeControllerPolicyV1,
+        guard: Guard,
+        cancel: &AtomicBool,
+        receipt: &CReceipt,
+    ) -> GuardStartResult<'j> {
         let (_, guard_validation) = match paid(
             self,
             cancel,
@@ -380,11 +426,11 @@ impl JobBudgetV1 {
             Err(fault) => {
                 return Err((
                     previous,
-                    guarded_error(fault.public(&receipt), GuardReceipt::default()),
+                    guarded_error(fault.public(receipt), GuardReceipt::default()),
                 ));
             }
         };
-        match self.start_adaptive_authenticated(program, previous, policy, cancel, &receipt) {
+        match self.start_adaptive_authenticated(program, previous, policy, cancel, receipt) {
             Ok((controller, start)) => Ok((
                 GuardCursor { controller, guard },
                 GuardBeginReceipt {
@@ -529,11 +575,21 @@ pub fn create_native_mna_adaptive_be_guarded_controller_context_v1(
     slots: LedgerSlotsV1,
     cancel: &AtomicBool,
 ) -> R<(ResourceContextV1, GuardPermit)> {
-    let (context, controller) = create_native_mna_adaptive_be_controller_context_with_shell_v1(
+    create_guarded_context_with_shell_v1(
         request,
         slots,
         cancel,
         NATIVE_MNA_ADAPTIVE_BE_GUARDED_CONTROLLER_METADATA_SHELL_BYTES_V1,
+    )
+}
+fn create_guarded_context_with_shell_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+    shell: u64,
+) -> R<(ResourceContextV1, GuardPermit)> {
+    let (context, controller) = create_native_mna_adaptive_be_controller_context_with_shell_v1(
+        request, slots, cancel, shell,
     )?;
     Ok((context, GuardPermit { controller }))
 }

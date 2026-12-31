@@ -547,6 +547,10 @@ fn code_label(c: ControllerCode) -> &'static str {
         ControllerCode::InvalidGuardThreshold => "invalid-guard-threshold",
         ControllerCode::GuardCrossing => "guard-crossing",
         ControllerCode::GuardFailure => "guard-failure",
+        ControllerCode::InvalidLocalizationWidth => "invalid-localization-width",
+        ControllerCode::LocalizationLimit => "localization-limit",
+        ControllerCode::LocalizationPlanFailure => "localization-plan-failure",
+        ControllerCode::LocalizationDecisionFailure => "localization-decision-failure",
     }
 }
 fn optional_code(line: &mut Line, c: Option<ControllerCode>) -> fmt::Result {

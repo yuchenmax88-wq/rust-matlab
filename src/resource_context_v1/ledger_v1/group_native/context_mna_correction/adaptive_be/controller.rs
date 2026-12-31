@@ -46,6 +46,10 @@ pub enum NativeMnaAdaptiveBeControllerCodeV1 {
     InvalidGuardThreshold,
     GuardCrossing,
     GuardFailure,
+    InvalidLocalizationWidth,
+    LocalizationLimit,
+    LocalizationPlanFailure,
+    LocalizationDecisionFailure,
 }
 use NativeMnaAdaptiveBeControllerCodeV1 as CCode;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -76,6 +80,9 @@ pub enum NativeMnaAdaptiveBeControllerStageV1 {
     Knot,
     GuardValidate,
     GuardRead,
+    LocalizerValidate,
+    LocalizationPlan,
+    LocalizationDecision,
 }
 use NativeMnaAdaptiveBeControllerStageV1 as CStage;
 #[derive(Debug, PartialEq)]
@@ -424,14 +431,23 @@ enum TargetPlan {
     Stop(CCode),
     Choose(f64),
 }
-fn plan_target(cursor: &NativeMnaAdaptiveBeControllerV1<'_>, next: f64) -> (f64, TargetPlan) {
+fn plan_target(
+    cursor: &NativeMnaAdaptiveBeControllerV1<'_>,
+    next: f64,
+    local_cap: Option<f64>,
+) -> (f64, TargetPlan) {
     // Numeric equality selects the actual authored knot word, including
     // its signed zero, rather than manufacturing the policy endpoint bits.
-    let cap = if next <= cursor.policy.end_time {
+    let mut cap = if next <= cursor.policy.end_time {
         next
     } else {
         cursor.policy.end_time
     };
+    if let Some(extra) = local_cap
+        && extra < cap
+    {
+        cap = extra;
+    }
     if cursor.counters.issued >= cursor.policy.max_total_attempts {
         return (cap, TargetPlan::Stop(CCode::AttemptLimit));
     }
@@ -651,6 +667,15 @@ impl JobBudgetV1 {
             receipt,
         )
         .map_err(|error| record_error(failure, error))?;
+        // Only the opaque localizer can supply a paid plan or rearm a
+        // retained crossing. Ordinary phases are compile-time no-ops.
+        if !guard
+            .after_auth(self, cursor, cancel)
+            .map_err(|fault| record_error(failure, fault.public(receipt)))?
+        {
+            return Ok(());
+        }
+        receipt.update(cursor);
         match cursor.status {
             Status::Ready => {}
             Status::Finished => {
@@ -689,7 +714,11 @@ impl JobBudgetV1 {
             ));
         };
         let ((cap, plan), work) = paid(self, cancel, CStage::Plan, None, PLAN, || {
-            Ok(plan_target(cursor, f64::from_bits(next.time_bits)))
+            Ok(plan_target(
+                cursor,
+                f64::from_bits(next.time_bits),
+                guard.extra_cap(),
+            ))
         })
         .map_err(|e| record_phase(failure, receipt, cursor, e, CCode::ControllerFailure))?;
         receipt.plan = Some(work);
@@ -802,6 +831,19 @@ impl JobBudgetV1 {
                 .map_err(|e| record_phase(failure, receipt, cursor, e, CCode::GuardFailure))?,
             NativeMnaAdaptiveBeOutcomeV1::Rejected => false,
         };
+        if accepted {
+            guard
+                .before_decision(self, cursor, &trial, crossed, cancel)
+                .map_err(|e| {
+                    record_phase(
+                        failure,
+                        receipt,
+                        cursor,
+                        e,
+                        CCode::LocalizationDecisionFailure,
+                    )
+                })?;
+        }
         let (choice, work) = paid(self, cancel, CStage::Decision, None, DECISION, || {
             if crossed {
                 Ok(Choice {

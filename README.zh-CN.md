@@ -48,7 +48,8 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最近GitHub完整验证节点 | [f4a37d2](https://github.com/yuchenmax88-wq/rust-matlab/commit/f4a37d2a1ea7151d44a70712f54164f2ccc5f8ff)：N3a原生自适应BE离散试算；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52951787618)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52951787637)均通过。 |
+| 最新完整远端CI检查点 | [8ae4e75](https://github.com/yuchenmax88-wq/rust-matlab/commit/8ae4e7521e537e8e5ed8141961b8405c2bbe6d42)：N4a 原生自适应状态守卫；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52972609971)与[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52972610001)均通过。 |
+| **原生离散守卫定位器（N4b）** | 基于真实保留历史重新缩步试算，提供受限实际样本区间及细化窗口清除状态；10组独立数值（含真实十万节点）、7组资源、1373/1411项本地测试、162组输出逐字节通过；不插值伪造连续根或接受事件重置。[Rust接口、精确案例与限制](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD-LOCALIZER.md#中文说明) |
 | **原生自适应状态守卫（N4a）** | 真实私有中间/终点执行一个电压或电流方向性阈值检查；首次离散跨越在游标提交前停止，保留真实历史；13组数值（含真实十万节点）、7组资源、1357/1395项本地测试和162组旧输出逐字节通过。[Rust接口与独立案例](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD.md#中文说明) |
 | **原生自适应文件与命令行（N3e）** | 明确 `native-physics-adaptive`、六段二进制/文本载体，共用原生控制与输出服务；82组真实CLI（含双载体十万节点）、7组资源验收、1338/1376本地测试、80组旧输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52968849471)通过。[实际示例与格式](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md#中文说明) |
 | **原生自适应真实轨迹输出（N3d）** | schema4真实初始、试算、半步与终点；提交/输出前缀分离，十万节点/60万观测有界输出，修复标准调试栈；1331/1369本地测试和80组旧输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52963014937)成功，opt-in取消。[证据](docs/NV-NATIVE-PHYSICS-ADAPTIVE-HOST.md#中文说明) |
