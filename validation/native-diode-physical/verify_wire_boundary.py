@@ -1,4 +1,4 @@
-"""Direct-only stage: no diode-bearing raw host can emit incomplete physical energy."""
+"""N2d10 actual raw diode wire: positive loss and separate resistor category."""
 import argparse,hashlib,json,subprocess
 from pathlib import Path
 D=Path(__file__).resolve().parent
@@ -14,8 +14,13 @@ def main():
    label=f'{fmt}-v{schema}';out=logs/(label+'.ndjson');err=logs/(label+'.stderr')
    with out.open('wb') as f,err.open('wb') as g:r=subprocess.run(args+CAP,stdout=f,stderr=g)
    (logs/(label+'.status')).write_text(str(r.returncode)+'\n')
-   e=err.read_text();assert r.returncode==2 and out.stat().st_size==0 and 'stage=Source cause=Source accepted_prefix=0 emitted_prefix=0 response_bytes=0 reason=WireUnsupportedKind' in e,e
+   e=err.read_text();assert r.returncode==0 and not e,e
+   rows=[json.loads(t) for t in out.read_bytes().splitlines()]; assert rows[0]['diode_devices']==1 and rows[-1]['accepted_prefix']==rows[-1]['emitted_prefix']==1
+   ph=rows[1]['physical']; d=ph['diode']; from decimal import Decimal, localcontext
+   with localcontext() as c:
+    c.prec=80; want=float((Decimal(1).exp()-1)/16)
+   assert d['device_count']==1 and d['interval_work_j'] is None and abs(d['absorbed_w']-want)<=256*2**-52*want and ph['resistor_absorbed_w']==1. and abs(ph['source_delivered_w']-1.-want)<=256*2**-52*(1.+want)
    summary[label]=dict(status=r.returncode,stderr=e,stdout_sha256=hashlib.sha256(out.read_bytes()).hexdigest())
  (logs/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
- print('Actual direct-only raw diode refusals:',len(summary))
+ print('Actual diode-bearing raw admissions:',len(summary))
 if __name__=='__main__':main()

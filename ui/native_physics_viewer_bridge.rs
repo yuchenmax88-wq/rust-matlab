@@ -133,6 +133,7 @@ pub extern "C" fn nv_view_header_field(field: u32) -> u64 {
                 4 => h.observe_count,
                 5 => h.index,
                 6 => unit(h.unit),
+                7 => h.diode_devices,
                 _ => 0,
             })
     })

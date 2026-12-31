@@ -75,6 +75,7 @@ pub struct NativePhysicsRefinedObservationRunErrorV3 {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativePhysicsRefinedObservationRunReceiptV3 {
+    pub diode_devices: u64,
     pub progress: NativePhysicsRefinedObservationProgressV3,
     pub job: ResourceJobSnapshotV1,
 }
@@ -427,7 +428,14 @@ fn emit_refined_state(
     let ordinal = selection.ordinal;
     {
         let frame = Frame::StateBegin { ordinal };
-        begin(job, *p, frame, 128, cancel, fail)?;
+        begin(
+            job,
+            *p,
+            frame,
+            state_work(resolved.diode_devices),
+            cancel,
+            fail,
+        )?;
         let mut line = Line::new();
         state_begin_line(
             &mut line,
@@ -520,6 +528,7 @@ impl HostLane for RefinedLane {
     fn resolve(
         options: ObsOptions,
         src: NativeMnaSourceDescriptorV1,
+        diode_devices: u64,
         job: &JobBudgetV1,
         p: P,
         fail: &mut ObservationFailureSlot,
@@ -549,6 +558,7 @@ impl HostLane for RefinedLane {
             start,
             count,
             nodes: src.nodes,
+            diode_devices,
         })
     }
     #[allow(clippy::too_many_arguments)]
@@ -567,7 +577,14 @@ impl HostLane for RefinedLane {
         fail: &mut ObservationFailureSlot,
     ) -> SmallRun<()> {
         let frame = Frame::Header;
-        begin(job, *p, frame, 128, cancel, fail)?;
+        begin(
+            job,
+            *p,
+            frame,
+            header_work(resolved.diode_devices),
+            cancel,
+            fail,
+        )?;
         let mut line = Line::new();
         observation_header::<T>(&mut line, src, structure, plan, opts, resolved, gm, policy)
             .map_err(|_| fail.frame(*p, frame, SimpleCause::OutputFormat, job))?;
@@ -668,6 +685,7 @@ impl HostLane for RefinedLane {
         job: &JobBudgetV1,
         p: &mut P,
         options: ObsOptions,
+        diode_devices: u64,
         writer: &mut dyn Write,
         cancel: &AtomicBool,
         fail: &mut ObservationFailureSlot,
@@ -695,6 +713,7 @@ impl HostLane for RefinedLane {
             .map_err(|e| fail.frame_ledger(*p, frame, e, job))?;
         write(job, p, frame, &line, writer, cancel, fail)?;
         Ok(NativePhysicsRefinedObservationRunReceiptV3 {
+            diode_devices,
             progress: *p,
             job: final_job,
         })
@@ -809,12 +828,12 @@ const V3_REPAIR_FORMAT: usize = size_of::<&mut Line>()
         size_of::<&mut Line>() + size_of::<&NativeMnaNonlinearCountsV1>() + FORMAT_CALL,
         2 * size_of::<bool>() + size_of::<Result<bool, fmt::Error>>() + FORMAT_CALL,
     ]);
-const V3_STATE_LINE: usize = STATE_LINE_ARGS - size_of::<f64>()
+const V3_STATE_LINE: usize = STATE_LINE_ARGS - size_of::<f64>() - size_of::<u64>()
     + size_of::<Resolved>()
     + size_of::<bool>()
     + host_max([
         STATE_LINE_LOCALS + host_max([FORMAT_CALL + size_of::<f64>(), OPTIONAL_ROLE, FORMAT_CALL]),
-        size_of::<&NativeMnaPhysicalReceiptV1>() + ENERGY_ROLE,
+        size_of::<&NativeMnaPhysicalReceiptV1>() + host_max([ENERGY_ROLE, DIODE_FORMAT_ROLE]),
     ]);
 const V3_CHUNK_ARGS: usize = size_of::<&JobBudgetV1>()
     + size_of::<&mut P>()
@@ -886,11 +905,12 @@ const V3_HEADER_ARGS: usize = V1_HEADER_ADAPTER_ARGS
 // Selection label and actual direction-policy label are formatted in
 // separate calls: the same one &str role bounds either return.
 const V3_HEADER_FORMAT: usize =
-    HEADER_LINE_ARGS - size_of::<NativePhysicsOptionsV1>() - size_of::<&str>()
+    HEADER_LINE_ARGS - size_of::<NativePhysicsOptionsV1>() - size_of::<&str>() - size_of::<u64>()
         + size_of::<ObsOptions>()
         + size_of::<Resolved>()
         + host_max([size_of::<&str>() + FORMAT_CALL, PAIR_ROLE]);
-const V3_RESOLVE_ARGS: usize = size_of::<ObsOptions>()
+const V3_RESOLVE_ARGS: usize = size_of::<u64>()
+    + size_of::<ObsOptions>()
     + size_of::<NativeMnaSourceDescriptorV1>()
     + size_of::<&JobBudgetV1>()
     + size_of::<P>()
@@ -909,7 +929,8 @@ const V3_HEADER: usize = V3_LOWER
             ]),
         V3_RESOLVE_ARGS + 2 * size_of::<u64>() + size_of::<SmallRun<Resolved>>() + V3_COLD,
     ]);
-const V3_FOOTER_ARGS: usize = size_of::<&JobBudgetV1>()
+const V3_FOOTER_ARGS: usize = size_of::<u64>()
+    + size_of::<&JobBudgetV1>()
     + size_of::<&mut P>()
     + size_of::<ObsOptions>()
     + size_of::<&mut dyn Write>()

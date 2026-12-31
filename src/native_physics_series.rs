@@ -28,6 +28,8 @@ impl Unit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativePhysicsSeriesHeaderV1 {
     pub nodes: u64,
+    /// Positive declared source count, or zero when absent.
+    pub diode_devices: u64,
     pub unknowns: u64,
     pub targets: u64,
     pub observe_start: u64,
@@ -182,6 +184,29 @@ impl<'a> Parser<'a> {
     fn peek(&self) -> Option<u8> {
         self.raw.get(self.at).copied()
     }
+    fn starts(&self, needle: &[u8]) -> bool {
+        self.raw
+            .get(self.at..)
+            .is_some_and(|r| r.starts_with(needle))
+    }
+    fn nonnegative(&mut self) -> Parsed<()> {
+        let start = self.at;
+        let value = self.float()?;
+        // Reject negative tiny lexical values that rounded to -0.
+        let raw = &self.raw[start..self.at];
+        let negative_nonzero = raw.first() == Some(&b'-')
+            && raw
+                .iter()
+                .skip(1)
+                .take_while(|&&b| !matches!(b, b'e' | b'E'))
+                .any(|&b| matches!(b, b'1'..=b'9'));
+        if value < 0. || negative_nonzero {
+            Err(Code::Value)
+        } else {
+            Ok(())
+        }
+    }
+
     fn digit(&self) -> bool {
         self.peek().is_some_and(|b| b.is_ascii_digit())
     }
@@ -420,7 +445,7 @@ fn nonlinear(p: &mut Parser<'_>) -> Parsed<()> {
     p.uint()?;
     p.lit(b"}")
 }
-fn physical(p: &mut Parser<'_>, method: &[u8]) -> Parsed<()> {
+fn physical(p: &mut Parser<'_>, method: &[u8], diode_devices: u64) -> Parsed<()> {
     p.floats(&[
         b",\"physical\":{\"max_kcl_a\":",
         b",\"max_kcl_relative\":",
@@ -476,6 +501,23 @@ fn physical(p: &mut Parser<'_>, method: &[u8]) -> Parsed<()> {
             p.floats(&[b",\"max_g_identity_defect_j\":"])?;
         }
         p.floats(&[b",\"energy_allowance_j\":"])?;
+        p.lit(b"}")?;
+    }
+    let present = p.starts(b",\"diode\":");
+    protocol(present == (diode_devices != 0))?;
+    if present {
+        p.lit(b",\"diode\":{\"device_count\":")?;
+        protocol(p.u64()? == diode_devices)?;
+        p.lit(b",\"absorbed_w\":")?;
+        p.nonnegative()?;
+        p.lit(b",\"interval_work_j\":")?;
+        let null = p.peek() == Some(b'n');
+        protocol(null == (method == b"initial"))?;
+        if null {
+            p.lit(b"null")?;
+        } else {
+            p.nonnegative()?;
+        }
         p.lit(b"}")?;
     }
     p.lit(b"}")
@@ -663,6 +705,14 @@ impl NativePhysicsSeriesDecoderV1 {
             p.label(b"one-full-strict-descent")?;
             extension.state().devices = devices;
         }
+        let diode_devices = if p.starts(b",\"diode_devices\":") {
+            p.lit(b",\"diode_devices\":")?;
+            let count = p.u64()?;
+            protocol(count > 0 && count <= devices)?;
+            count
+        } else {
+            0
+        };
         for key in [
             b",\"source_owner_ids\":".as_slice(),
             b",\"structure_owner_ids\":",
@@ -677,6 +727,7 @@ impl NativePhysicsSeriesDecoderV1 {
         }
         let h = NativePhysicsSeriesHeaderV1 {
             nodes,
+            diode_devices,
             unknowns,
             targets,
             observe_start,
@@ -742,7 +793,7 @@ impl NativePhysicsSeriesDecoderV1 {
             ext.expected = expected;
         }
         nonlinear(p)?;
-        physical(p, method)?;
+        physical(p, method, h.diode_devices)?;
         self.active = Some(Active {
             time_bits,
             selected: None,
@@ -1348,8 +1399,12 @@ trait LiveSeriesDecoder: Copy + 'static {
 macro_rules! live_format_methods {
     ($schema:literal,$scope:literal,$extra_header:literal; [$($summary:ident)?]) => {
         fn format_header(line:&mut SeriesProjectionLineV1,h:&NativePhysicsSeriesHeaderV1)->fmt::Result {
-            writeln!(line,concat!("{{\"schema\":",$schema,",\"kind\":\"series_header\",\"scope\":\"",$scope,"\"",$extra_header,",\"index\":{},\"unit\":\"{}\",\"targets\":{},\"observe_start\":{},\"observe_count\":{}}}"),
-                h.index,h.unit.label(),h.targets,h.observe_start,h.observe_count)
+            write!(line,concat!("{{\"schema\":",$schema,",\"kind\":\"series_header\",\"scope\":\"",$scope,"\"",$extra_header,",\"index\":{},\"unit\":\"{}\",\"targets\":{},\"observe_start\":{},\"observe_count\":{}"),
+                h.index,h.unit.label(),h.targets,h.observe_start,h.observe_count)?;
+            if h.diode_devices != 0 {
+                write!(line,",\"diode_devices\":{},\"physical_scope\":\"selected-va-only\"",h.diode_devices)?;
+            }
+            line.write_str("}\n")
         }
         fn format_point(line:&mut SeriesProjectionLineV1,p:&NativePhysicsSeriesPointV1,_meta:&Self::PointMetadata<'_>)->fmt::Result {
             write!(line,concat!("{{\"schema\":",$schema,",\"kind\":\"point\",\"ordinal\":{},\"time_bits\":\"{:016x}\",\"time\":{:.17e},\"index\":{},\"unit\":\"{}\",\"value_bits\":\"{:016x}\",\"value\":{:.17e}"),
@@ -1408,6 +1463,7 @@ macro_rules! actual_receipt_matches {
             && $sink.header_emitted
             && $sink.len == 0
             && !$sink.end_emitted
+            && h.diode_devices == $native.diode_devices
             && decoded.complete_prefix == h.targets
             && p.accepted_prefix == h.targets
             && p.emitted_prefix == h.targets

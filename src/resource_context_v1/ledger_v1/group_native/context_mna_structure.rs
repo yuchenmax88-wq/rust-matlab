@@ -195,8 +195,13 @@ pub struct NativeMnaSourceV1<'j> {
     records: &'j PinnedU64V1<'j>,
     parameters: &'j PinnedF64V1<'j>,
     receipt: NativeMnaSourceReceiptV1,
+    diode_devices: u64,
 }
 impl NativeMnaSourceV1<'_> {
+    /// Count authenticated by the existing paid packed source scan.
+    pub fn diode_devices(&self) -> u64 {
+        self.diode_devices
+    }
     pub fn receipt(&self) -> NativeMnaSourceReceiptV1 {
         self.receipt
     }
@@ -446,29 +451,6 @@ impl JobBudgetV1 {
         parameters: &'j PinnedF64V1<'j>,
         cancel: &AtomicBool,
     ) -> A<NativeMnaSourceV1<'j>> {
-        self.bind_native_mna_source_policy_v1(nodes, records, parameters, true, cancel)
-    }
-
-    // The current wire protocol has no diode loss category. Reject in the
-    // existing paid source scan, before the runner emits any output.
-    pub(crate) fn bind_native_mna_wire_source_v1<'j>(
-        &'j self,
-        nodes: u64,
-        records: &'j PinnedU64V1<'j>,
-        parameters: &'j PinnedF64V1<'j>,
-        cancel: &AtomicBool,
-    ) -> A<NativeMnaSourceV1<'j>> {
-        self.bind_native_mna_source_policy_v1(nodes, records, parameters, false, cancel)
-    }
-
-    fn bind_native_mna_source_policy_v1<'j>(
-        &'j self,
-        nodes: u64,
-        records: &'j PinnedU64V1<'j>,
-        parameters: &'j PinnedF64V1<'j>,
-        allow_diode: bool,
-        cancel: &AtomicBool,
-    ) -> A<NativeMnaSourceV1<'j>> {
         let mut m = Meter {
             phase: P::SourceBind,
             stage: S::Entry,
@@ -525,6 +507,7 @@ impl JobBudgetV1 {
         let mut voltage_sources = 0u64;
         let mut branch_unknowns = 0u64;
         let mut storage_devices = 0u64;
+        let mut diode_devices = 0u64;
         let mut offset = 0usize;
         let mut max_branch_reference: Option<(u64, u64)> = None;
         for index in 0..devices {
@@ -541,16 +524,10 @@ impl JobBudgetV1 {
             }
             let kind = static_topology(nodes, &rec[i..i + 5], false)
                 .map_err(|e| m.issue(e, Some(index)))?;
-            if !allow_diode && kind == NativeMnaDeviceKind::Diode {
-                return Err(m.input(
-                    Operand::Record,
-                    Code::WireUnsupportedKind,
-                    Some(index),
-                    Some(0),
-                    Some(6),
-                    None,
-                    None,
-                ));
+            if kind == NativeMnaDeviceKind::Diode {
+                diode_devices = diode_devices
+                    .checked_add(1)
+                    .ok_or_else(|| representation(&m))?;
             }
             if kind.has_branch_sense() {
                 let ordinal = rec[i + 3];
@@ -669,6 +646,7 @@ impl JobBudgetV1 {
             job: self,
             records,
             parameters,
+            diode_devices,
             receipt: NativeMnaSourceReceiptV1 {
                 descriptor,
                 actual_capacity_bytes: caps,
@@ -1211,7 +1189,7 @@ pub const MNA_STRUCTURE_METADATA_ROLES_V1: [usize; 3] = [
         + size_of::<JobEntry>()
         + 2 * size_of::<PinEntry>()
         + 2 * size_of::<OwnerEntry>()
-        + size_of::<bool>() // explicit wire admission policy
+        + size_of::<u64>() // paid diode count
         + size_of::<Option<(u64,u64)>>() // deferred actual maximum branch reference
         + size_of::<[usize; 32]>(),
     COMMON

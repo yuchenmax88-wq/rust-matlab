@@ -16,6 +16,14 @@ def run(cmd,out):
  return r.returncode,out.with_suffix('.stderr').read_text()
 def sha(p):
  with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+def score_zero_diode(path):
+ rows=[json.loads(t) for t in path.read_text().splitlines()]
+ assert rows[0]['kind']=='header' and rows[0]['diode_devices']==1
+ states=[row for row in rows if row['kind'] in ('state_begin','accepted')]
+ assert len(states)==1 and states[0]['physical']['diode']==dict(device_count=1,absorbed_w=0.,interval_work_j=None)
+ assert states[0]['physical']['source_delivered_w']==states[0]['physical']['resistor_absorbed_w']==states[0]['physical']['power_balance_w']==0.
+ assert rows[-1]['kind']=='end' and rows[-1]['accepted_prefix']==rows[-1]['emitted_prefix']==1
+ return dict(states=1,diode_devices=1,absorbed_w=0.)
 def main():
  p=argparse.ArgumentParser();p.add_argument('cli',type=Path);p.add_argument('--validation',type=Path,required=True);p.add_argument('--logs',type=Path,required=True);p.add_argument('--scale',choices=['none','range','all'],default='none');a=p.parse_args()
  sys.path.insert(0,str(a.validation.resolve()));import verify_vccs_full as old
@@ -75,7 +83,7 @@ def main():
    # Full original mandatory success. Strict host actually uses new explicit profile.
    out=logs/(name+'-'+fmt+'-projected.ndjson');st,err=run(cmd(deck,fmt,True),out)
    if name=='diode':
-    assert st==2 and ('reason=WireUnsupportedKind' in err or 'code=WireUnsupportedKind' in err) and not out.stat().st_size,err;summary[name+'-'+fmt]=dict(refusal=err)
+    assert st==0 and not err,err;summary[name+'-'+fmt]=score_zero_diode(out)
    elif name=='invalid_sense':
     assert st==2 and 'reason=Sense' in err and not out.stat().st_size,err;summary[name+'-'+fmt]=dict(refusal=err)
    else:

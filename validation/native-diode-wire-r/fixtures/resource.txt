@@ -1,0 +1,27 @@
+NVMNATEXT1 1 3 4 1 2 3 2
+[topology]
+D 0 gnd
+V 0 gnd
+R 0 gnd
+[parameters]
+0 1.0 A 1.0 V
+1 -64.0 V
+2 64.0 ohm
+[driven]
+1
+[knots]
+0.0 s
+2.0 s
+[amplitudes]
+-64.0 V
+-64.0 V
+[targets]
+0.0 s
+1.0 s
+2.0 s
+[methods]
+Initial BE BDF2
+[guess]
+-64.0 V
+2.0 A
+[end]

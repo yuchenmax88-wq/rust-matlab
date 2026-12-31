@@ -53,3 +53,5 @@ not yet been run at preregistration. The hashes/status in parent-reference.json 
 The resource replay (verify_unified_resource_cli.py) uses actual parent-baseline hashes and the separately existing authored VCCS oracle. It verifies six old/new logical receipt comparisons, preserved true RC18 strict failure and genuine refined witness, and a 100k connected VCCS equilibrium with exactly unchanged logical work/peak. The Rust integration regression exercises V1/V2/V3 and live partial output/cap/cancellation.
 
 N2d9 direct-only extension: canonical diode physical evaluation is separately admitted in the native API; wire hosts explicitly refuse tag6 at Source/WireUnsupportedKind before output. No-diode comparisons remain frozen. This does not claim diode file transport.
+
+N2d10: diode-aware truthful raw/selected output is now explicitly admitted. Historical direct-only wire refusal is no longer a current requirement; original no-diode exact checks remain, and the actual diode count/physical fields and acceptance now have their own independent checks.

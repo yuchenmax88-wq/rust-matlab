@@ -93,7 +93,7 @@ const repairKeys=["schema","completedRepairs","lastPresent","ordinal","timeBits"
   "firstOwnerSlot","firstOwnerGeneration","finalOwnerSlot","finalOwnerGeneration","eligibilityAuthorized"];
 function clearRepair(){clearAttrs(repairNode,repairKeys);repairNode.textContent="";}
 function clearMetadata(){
-  clearAttrs(metadata,["index","unit","targets","observeStart","observeCount"]);metadata.textContent="";
+  clearAttrs(metadata,["index","unit","targets","observeStart","observeCount","diodeDevices"]);metadata.textContent="";
   clearRepair();
 }
 function repairSummary(){
@@ -149,6 +149,12 @@ function header(){
   Object.assign(metadata.dataset,{index:index.toString(),unit,targets:targets.toString(),observeStart:start.toString(),observeCount:count.toString()});
   metadata.textContent="Selected unknown "+index+" ("+unit+") · Declared targets "+targets+
     " · Observed range ["+start+", "+(start+count)+") · Recorded data, not authenticated.";
+  const diodes=h(7);
+  if(diodes!==0n){
+    metadata.dataset.diodeDevices=diodes.toString();
+    metadata.textContent+=" · Diode devices / 二极管: "+diodes+
+      " · Selected V/A only; diode loss is in the validated full recorded physical frames, not this plot.";
+  }
   repairSummary();
 }
 const field=(slot,id)=>unsigned(engine.nv_view_point_field(slot,id));

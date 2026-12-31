@@ -5568,3 +5568,6 @@ mod n2d8_current_controlled_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n2d9_diode_physical_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n2d10_diode_wire_paid_boundary_r;

@@ -31,3 +31,5 @@ future-state guess, hidden fallback, MATLAB parity or universal solver
 convergence claim is introduced. The projected flag remains an all/range alias for the default projected-direction policy; this historical verifier checks that alias and the original comparator. Unified default and live-series behavior are additionally verified by their current gates.
 
 N2d9 direct-only extension: canonical diode physical evaluation is separately admitted in the native API; wire hosts explicitly refuse tag6 at Source/WireUnsupportedKind before output. No-diode comparisons remain frozen. This does not claim diode file transport.
+
+N2d10: diode-aware truthful raw/selected output is now explicitly admitted. Historical direct-only wire refusal is no longer a current requirement; original no-diode exact checks remain, and the actual diode count/physical fields and acceptance now have their own independent checks.

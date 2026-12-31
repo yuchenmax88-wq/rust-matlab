@@ -124,6 +124,7 @@ pub struct NativePhysicsRunErrorV1 {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativePhysicsRunReceiptV1 {
+    pub diode_devices: u64,
     pub accepted_prefix: u64,
     pub emitted_prefix: u64,
     pub response_bytes: u64,
@@ -645,10 +646,62 @@ fn pair(line: &mut Line, x: [ResourceOwnerIdV1; 2]) -> fmt::Result {
         x[0].slot, x[0].generation, x[1].slot, x[1].generation
     )
 }
+const fn header_work(diode_devices: u64) -> u128 {
+    if diode_devices == 0 { 128 } else { 144 }
+}
+const fn state_work(diode_devices: u64) -> u128 {
+    if diode_devices == 0 { 128 } else { 192 }
+}
+fn header_diode(line: &mut Line, devices: u64, diode_devices: u64) -> fmt::Result {
+    if diode_devices > devices {
+        return Err(fmt::Error);
+    }
+    if diode_devices != 0 {
+        write!(line, ",\"diode_devices\":{}", diode_devices)?;
+    }
+    Ok(())
+}
+fn physical_diode(
+    line: &mut Line,
+    physical: &NativeMnaPhysicalReceiptV1,
+    diode_devices: u64,
+    initial: bool,
+) -> fmt::Result {
+    let Some(d) = physical.diode.as_ref() else {
+        return if diode_devices == 0 {
+            Ok(())
+        } else {
+            Err(fmt::Error)
+        };
+    };
+    if diode_devices == 0
+        || d.device_count != diode_devices
+        || !d.absorbed_w.is_finite()
+        || d.absorbed_w < 0.
+        || d.interval_work_j.is_none() != initial
+        || d.interval_work_j
+            .is_some_and(|work| !work.is_finite() || work < 0.)
+    {
+        return Err(fmt::Error);
+    }
+    write!(
+        line,
+        ",\"diode\":{{\"device_count\":{},\"absorbed_w\":{:.17e},\"interval_work_j\":",
+        d.device_count, d.absorbed_w
+    )?;
+    if let Some(work) = d.interval_work_j {
+        write!(line, "{work:.17e}")?;
+    } else {
+        line.write_str("null")?;
+    }
+    line.write_str("}")
+}
+
 #[allow(clippy::too_many_arguments)] // Explicit actual descriptors and chosen policies.
 fn header_line<T: Carrier>(
     line: &mut Line,
     src: NativeMnaSourceDescriptorV1,
+    diode_devices: u64,
     structure: &NativeMnaStructureReceiptV1,
     plan: NativeMnaDrivenScheduleDescriptorV1,
     opts: NativePhysicsOptionsV1,
@@ -658,7 +711,7 @@ fn header_line<T: Carrier>(
 ) -> fmt::Result {
     write!(
         line,
-        "{{\"schema\":1,\"kind\":\"header\",\"scope\":\"native-scheduled-discrete-v1\",\"format\":\"{}\",\"nodes\":{},\"devices\":{},\"unknowns\":{},\"targets\":{},\"observe\":{},\"unit\":\"{}\",\"source_owner_ids\":",
+        "{{\"schema\":1,\"kind\":\"header\",\"scope\":\"native-scheduled-discrete-v1\",\"format\":\"{}\",\"nodes\":{},\"devices\":{},\"unknowns\":{},\"targets\":{},\"observe\":{},\"unit\":\"{}\"",
         T::FORMAT,
         src.nodes,
         src.devices,
@@ -667,6 +720,8 @@ fn header_line<T: Carrier>(
         opts.observe,
         unit
     )?;
+    header_diode(line, src.devices, diode_devices)?;
+    line.write_str(",\"source_owner_ids\":")?;
     pair(line, src.source_owner_ids)?;
     line.write_str(",\"structure_owner_ids\":")?;
     pair(line, structure.owner_ids)?;
@@ -761,6 +816,7 @@ fn state_line(
     receipt: &NativeMnaDrivenAcceptanceReceiptV1,
     older: Option<u64>,
     value: f64,
+    diode_devices: u64,
 ) -> fmt::Result {
     let r = &receipt.acceptance;
     let d = &r.state;
@@ -837,6 +893,7 @@ fn state_line(
         physical.inductor_stored_j
     )?;
     energy_line(line, physical.energy)?;
+    physical_diode(line, physical, diode_devices, method == "initial")?;
     line.write_str("}}\n")
 }
 fn end_line(
@@ -865,6 +922,7 @@ fn begin_frame(
     job: &JobBudgetV1,
     p: Progress,
     stage: S,
+    cost: u128,
     cancel: &AtomicBool,
     fail: &mut FailureSlot,
 ) -> SmallRun<()> {
@@ -874,7 +932,7 @@ fn begin_frame(
         accepted_prefix: p.accepted_prefix,
         emitted_prefix: p.emitted_prefix,
     });
-    job.debit_work(128, cancel)
+    job.debit_work(cost, cancel)
         .map_err(|e| fail.ledger(p, stage, job, e))?;
     #[cfg(test)]
     checkpoint(TestPoint::NativePhysicsAfterOutputWork {
@@ -882,6 +940,9 @@ fn begin_frame(
         accepted_prefix: p.accepted_prefix,
         emitted_prefix: p.emitted_prefix,
     });
+    if cost != 128 {
+        check_cancel(cancel).map_err(|e| fail.ledger(p, stage, job, e))?;
+    }
     Ok(())
 }
 fn authorize_frame(
@@ -974,6 +1035,7 @@ trait HostLane {
     fn resolve(
         options: Self::Options,
         src: NativeMnaSourceDescriptorV1,
+        diode_devices: u64,
         job: &JobBudgetV1,
         p: Self::Progress,
         fail: &mut Self::Slot,
@@ -1035,6 +1097,7 @@ trait HostLane {
         job: &JobBudgetV1,
         p: &mut Self::Progress,
         options: Self::Options,
+        diode_devices: u64,
         writer: &mut dyn Write,
         cancel: &AtomicBool,
         fail: &mut Self::Slot,
@@ -1058,7 +1121,7 @@ impl HostLane for SingleLane {
     const REFINED: bool = false;
     type Progress = Progress;
     type Slot = FailureSlot;
-    type Resolved = ();
+    type Resolved = u64;
     type Receipt = NativePhysicsRunReceiptV1;
     #[inline(always)]
     fn valid(options: Self::Options) -> bool {
@@ -1083,10 +1146,11 @@ impl HostLane for SingleLane {
     fn resolve(
         options: Self::Options,
         src: NativeMnaSourceDescriptorV1,
+        diode_devices: u64,
         job: &JobBudgetV1,
         p: Progress,
         fail: &mut FailureSlot,
-    ) -> SmallRun<()> {
+    ) -> SmallRun<u64> {
         if options.observe >= src.unknowns {
             return Err(fail.simple(
                 p,
@@ -1098,7 +1162,7 @@ impl HostLane for SingleLane {
                 Some(job),
             ));
         }
-        Ok(())
+        Ok(diode_devices)
     }
     #[allow(clippy::too_many_arguments)]
     fn emit_header<T: Carrier>(
@@ -1108,7 +1172,7 @@ impl HostLane for SingleLane {
         structure: &NativeMnaStructureReceiptV1,
         plan: NativeMnaDrivenScheduleDescriptorV1,
         options: NativePhysicsOptionsV1,
-        _resolved: (),
+        resolved: u64,
         gm: GmresPolicyV1,
         policy: NativeMnaNonlinearPolicyV1,
         writer: &mut dyn Write,
@@ -1120,10 +1184,19 @@ impl HostLane for SingleLane {
         } else {
             "A"
         };
-        begin_frame(job, *p, S::OutputHeader, cancel, fail)?;
+        begin_frame(
+            job,
+            *p,
+            S::OutputHeader,
+            header_work(resolved),
+            cancel,
+            fail,
+        )?;
         let mut line = Line::new();
-        header_line::<T>(&mut line, src, structure, plan, options, unit, gm, policy)
-            .map_err(|_| fail.simple(*p, S::OutputHeader, SimpleCause::OutputFormat, Some(job)))?;
+        header_line::<T>(
+            &mut line, src, resolved, structure, plan, options, unit, gm, policy,
+        )
+        .map_err(|_| fail.simple(*p, S::OutputHeader, SimpleCause::OutputFormat, Some(job)))?;
         emit_frame(
             job,
             p,
@@ -1156,18 +1229,18 @@ impl HostLane for SingleLane {
         receipt: &NativeMnaDrivenAcceptanceReceiptV1,
         older: Option<u64>,
         opts: NativePhysicsOptionsV1,
-        _resolved: (),
+        resolved: u64,
         writer: &mut dyn Write,
         cancel: &AtomicBool,
         fail: &mut FailureSlot,
     ) -> SmallRun<()> {
-        begin_frame(job, *p, S::OutputState, cancel, fail)?;
+        begin_frame(job, *p, S::OutputState, state_work(resolved), cancel, fail)?;
         let mut line = Line::new();
         let value = *cursor
             .current_as_slice()
             .get(opts.observe as usize)
             .ok_or_else(|| fail.simple(*p, S::OutputState, SimpleCause::Invariant, Some(job)))?;
-        state_line(&mut line, selection, receipt, older, value)
+        state_line(&mut line, selection, receipt, older, value, resolved)
             .map_err(|_| fail.simple(*p, S::OutputState, SimpleCause::OutputFormat, Some(job)))?;
         emit_frame(job, p, S::OutputState, &line, opts, writer, cancel, fail)?;
         Ok(())
@@ -1178,11 +1251,12 @@ impl HostLane for SingleLane {
         job: &JobBudgetV1,
         p: &mut Progress,
         options: NativePhysicsOptionsV1,
+        diode_devices: u64,
         writer: &mut dyn Write,
         cancel: &AtomicBool,
         fail: &mut FailureSlot,
     ) -> SmallRun<NativePhysicsRunReceiptV1> {
-        begin_frame(job, *p, S::OutputEnd, cancel, fail)?;
+        begin_frame(job, *p, S::OutputEnd, 128, cancel, fail)?;
         let mut line = Line::new();
         let before = job
             .snapshot()
@@ -1195,6 +1269,7 @@ impl HostLane for SingleLane {
             .map_err(|e| fail.ledger(*p, S::OutputEnd, job, e))?;
         write_frame(job, p, S::OutputEnd, &line, writer, fail)?;
         Ok(NativePhysicsRunReceiptV1 {
+            diode_devices,
             accepted_prefix: p.accepted_prefix,
             emitted_prefix: p.emitted_prefix,
             response_bytes: p.response_bytes,
@@ -1321,8 +1396,7 @@ fn run_inner<T: Carrier, L: HostLane, const PROJECTED: bool>(
             cancel,
         )
         .map_err(|e| fail.ingress(e, &job))?;
-    let source = match job.bind_native_mna_wire_source_v1(deck.nodes, &records, &parameters, cancel)
-    {
+    let source = match job.bind_native_mna_source_v1(deck.nodes, &records, &parameters, cancel) {
         Ok(value) => value,
         Err(error) => return Err(fail.source(p, S::Source, error, &job)),
     };
@@ -1372,7 +1446,8 @@ fn run_inner<T: Carrier, L: HostLane, const PROJECTED: bool>(
     if src.devices != deck.devices {
         return Err(fail.simple(p, S::Structure, SimpleCause::Invariant, Some(&job)));
     }
-    let resolved = L::resolve(options, src, &job, p, fail)?;
+    let diode_devices = source.diode_devices();
+    let resolved = L::resolve(options, src, diode_devices, &job, p, fail)?;
     let (gm, mut policy) = policies(src.unknowns);
     if PROJECTED {
         policy.direction_profile =
@@ -1444,7 +1519,7 @@ fn run_inner<T: Carrier, L: HostLane, const PROJECTED: bool>(
         )? {}
     }
     // Keep all genuine retained input owners and cursor live through the footer.
-    L::footer(&job, &mut p, options, writer, cancel, fail)
+    L::footer(&job, &mut p, options, diode_devices, writer, cancel, fail)
 }
 // Distinct, small success envelopes release the actual step receipt at the end
 // of each phase. No retained full pull or initial receipt in run_inner.
@@ -1563,6 +1638,7 @@ const HOST_CARRIERS: usize = 3 * size_of::<PinnedU64V1>()
     + size_of::<NativeMnaStructureV1>()
     + size_of::<NativeMnaDriveProgramV1>();
 const HOST_FIXED: usize = HOST_ARGS
+    + size_of::<u64>() // source diode census retained by host
     + size_of::<DeckHeader>()
     + size_of::<[Section; 8]>()
     + size_of::<NativeMnaStructureReceiptV1>()
@@ -1683,7 +1759,8 @@ const RETAINED_PLAN: usize =
 // initial/pull helper. The Line is owned once by its caller; nested helpers
 // retain only borrowed Line references. Begin is disjoint from Line creation;
 // authorization and write are sequential alternatives, not simultaneous.
-const BEGIN_FRAME_ARGS: usize = size_of::<&JobBudgetV1>()
+const BEGIN_FRAME_ARGS: usize = size_of::<u128>()
+    + size_of::<&JobBudgetV1>()
     + size_of::<Progress>()
     + size_of::<S>()
     + size_of::<&AtomicBool>()
@@ -1723,7 +1800,8 @@ const EMIT_FRAME_ARGS: usize = size_of::<&JobBudgetV1>()
 const EMIT_FRAME_ROLE: usize = EMIT_FRAME_ARGS
     + size_of::<SmallRun<()>>()
     + host_max([AUTHORIZE_FRAME_ROLE, WRITE_FRAME_ROLE]);
-const EMIT_STATE_ARGS: usize = size_of::<&JobBudgetV1>()
+const EMIT_STATE_ARGS: usize = size_of::<u64>()
+    + size_of::<&JobBudgetV1>()
     + size_of::<&mut Progress>()
     + size_of::<&NativeMnaDrivenScheduledTrajectoryV1>()
     + size_of::<&NativeMnaDrivenScheduleSelectionReceiptV1>()
@@ -1734,11 +1812,21 @@ const EMIT_STATE_ARGS: usize = size_of::<&JobBudgetV1>()
     + size_of::<&AtomicBool>()
     + size_of::<&mut FailureSlot>();
 const FORMAT_CALL: usize = size_of::<fmt::Arguments>() + size_of::<fmt::Result>();
+// Optional diode formatter retains only a receipt borrow and scalar values.
+const DIODE_FORMAT_ROLE: usize = size_of::<&mut Line>()
+    + size_of::<&NativeMnaPhysicalReceiptV1>()
+    + size_of::<Option<&NativeMnaDiodeContributionV1>>()
+    + size_of::<u64>()
+    + size_of::<bool>()
+    + size_of::<Option<f64>>()
+    + size_of::<f64>()
+    + FORMAT_CALL;
 const STATE_LINE_ARGS: usize = size_of::<&mut Line>()
     + size_of::<&NativeMnaDrivenScheduleSelectionReceiptV1>()
     + size_of::<&NativeMnaDrivenAcceptanceReceiptV1>()
     + size_of::<Option<u64>>()
-    + size_of::<f64>();
+    + size_of::<f64>()
+    + size_of::<u64>();
 // These are state_line's actual retained ref/label locals before formatting.
 // None owns or copies the acceptance, state, physical, count, or work data.
 const STATE_LINE_LOCALS: usize = size_of::<&NativeMnaInitialAcceptanceReceiptV1>()
@@ -1767,7 +1855,7 @@ const STATE_LINE_ROLE: usize = STATE_LINE_ARGS
                 OPTIONAL_ROLE,
                 FORMAT_CALL + size_of::<u64>(),
             ]),
-        size_of::<&NativeMnaPhysicalReceiptV1>() + ENERGY_ROLE,
+        size_of::<&NativeMnaPhysicalReceiptV1>() + host_max([ENERGY_ROLE, DIODE_FORMAT_ROLE]),
     ]);
 const STATE_OUTPUT_ROLE: usize = size_of::<ContextInner>()
     + EMIT_STATE_ARGS
@@ -1780,6 +1868,7 @@ const STATE_OUTPUT_ROLE: usize = size_of::<ContextInner>()
     ]);
 const HEADER_LINE_ARGS: usize = size_of::<&mut Line>()
     + size_of::<NativeMnaSourceDescriptorV1>()
+    + size_of::<u64>()
     + size_of::<&NativeMnaStructureReceiptV1>()
     + size_of::<NativeMnaDrivenScheduleDescriptorV1>()
     + size_of::<NativePhysicsOptionsV1>()
@@ -1797,7 +1886,8 @@ const HEADER_FRAME_ROLE: usize = size_of::<ContextInner>()
                 EMIT_FRAME_ROLE,
             ]),
     ]);
-const FOOTER_ARGS: usize = size_of::<&JobBudgetV1>()
+const FOOTER_ARGS: usize = size_of::<u64>()
+    + size_of::<&JobBudgetV1>()
     + size_of::<&mut Progress>()
     + size_of::<NativePhysicsOptionsV1>()
     + size_of::<&mut dyn Write>()
@@ -1889,13 +1979,14 @@ const V1_HEADER_ADAPTER_ARGS: usize = size_of::<&JobBudgetV1>()
     + size_of::<&NativeMnaStructureReceiptV1>()
     + size_of::<NativeMnaDrivenScheduleDescriptorV1>()
     + size_of::<NativePhysicsOptionsV1>()
-    + size_of::<()>()
+    + size_of::<u64>()
     + size_of::<GmresPolicyV1>()
     + size_of::<NativeMnaNonlinearPolicyV1>()
     + size_of::<&mut dyn Write>()
     + size_of::<&AtomicBool>()
     + size_of::<&mut FailureSlot>();
-const V1_RESOLVE_ARGS: usize = size_of::<NativePhysicsOptionsV1>()
+const V1_RESOLVE_ARGS: usize = size_of::<u64>()
+    + size_of::<NativePhysicsOptionsV1>()
     + size_of::<NativeMnaSourceDescriptorV1>()
     + size_of::<&JobBudgetV1>()
     + size_of::<Progress>()

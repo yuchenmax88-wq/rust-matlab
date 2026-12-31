@@ -174,6 +174,26 @@ jobs:
           cargo test --release --locked --offline --test native_diode_physical_public_v -- --ignored --nocapture --test-threads=1
           python -B validation/native-diode-physical/verify_wire_boundary.py target/release/ruat --logs "$RUNNER_TEMP/native-diode-wire"
           python -B validation/native-diode-physical/verify_diode_direct_wire_boundary.py target/release/ruat --source . --logs "$RUNNER_TEMP/native-diode-old-wire"
+      - name: Verify actual diode loss wire and live selected projection
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B validation/native-diode-wire/verify_diode_wire.py target/release/ruat --logs "$RUNNER_TEMP/native-diode-wire-v" --scale
+          python -B validation/native-diode-wire-r/verify_no_diode_parent.py target/release/ruat --source . --logs "$RUNNER_TEMP/native-diode-wire-r"
+          node validation/native-diode-wire/verify_viewer_wasm.mjs target/release/ruat target/native-physics-viewer.wasm
+      - name: Upload diode wire actual evidence
+        if: ${{ always() && runner.os == 'Linux' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-diode-wire-actual
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/native-diode-wire-v/*.ndjson
+            ${{ runner.temp }}/native-diode-wire-v/*.stderr
+            ${{ runner.temp }}/native-diode-wire-v/*.status
+            ${{ runner.temp }}/native-diode-wire-v/summary.json
       - name: Record canonical native and size-optimized WASM artifacts
         run: python -I -B validation/check_release_profile_artifacts.py
       - name: Verify explicit sparse quarantine and current native calculation

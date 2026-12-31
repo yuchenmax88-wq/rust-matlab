@@ -69,3 +69,5 @@ freezing. No claim of new raw schema support, adaptive time stepping or
 Matlab equivalence.
 
 R2: the original frozen 100k fixture exposed a genuine conservative cumulative power-balance bound refusal. The independent aggregate Fraction oracle and separate actual 4096-node regression now also cover two-level compensated category totals; no numerical threshold or original fixture changes. The old no-diode raw comparison data are 30 actual parent synthetic streams, with original work/peak/bytes; run verify_diode_direct_wire_boundary.py with candidate CLI, --source repository root and --logs fresh directory. Direct-only stage intentionally blocks diode at wire SourceBind for all hosts.
+
+N2d10: diode-aware truthful raw/selected output is now explicitly admitted. Historical direct-only wire refusal is no longer a current requirement; original no-diode exact checks remain, and the actual diode count/physical fields and acceptance now have their own independent checks.

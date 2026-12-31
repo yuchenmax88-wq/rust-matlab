@@ -1,5 +1,7 @@
 # Shared nonlinear Shockley diode physical acceptance (N2d9 direct native)
 
+**Current extension:** N2d10 adds [truthful diode raw and live selected output](NV-NATIVE-MNA-DIODE-WIRE.md). This document preserves the historical direct-only transport boundary and actual R1/R2 numerical proof.
+
 The canonical tag6 packed diode and existing scaled compensated Shockley
 current/Jacobian now participate in the same native accepted-state physical
 audit, rather than being rejected after nonlinear evaluation. Parameters are

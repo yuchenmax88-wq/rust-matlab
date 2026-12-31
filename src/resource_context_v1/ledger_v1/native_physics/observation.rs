@@ -72,6 +72,7 @@ pub struct NativePhysicsObservationRunErrorV2 {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativePhysicsObservationRunReceiptV2 {
+    pub diode_devices: u64,
     pub progress: NativePhysicsObservationProgressV2,
     pub job: ResourceJobSnapshotV1,
 }
@@ -194,6 +195,7 @@ pub(super) struct Resolved {
     pub(super) start: u64,
     pub(super) count: u64,
     pub(super) nodes: u64,
+    pub(super) diode_devices: u64,
 }
 struct ObservationLane;
 pub(super) fn valid(o: ObsOptions) -> bool {
@@ -490,7 +492,7 @@ fn observation_header<T: Carrier>(
 ) -> fmt::Result {
     write!(
         line,
-        concat!("{{\"schema\":",$schema,",\"kind\":\"header\",\"scope\":\"",$scope,"\",\"format\":\"{}\",\"nodes\":{},\"devices\":{},\"unknowns\":{},\"targets\":{},\"observe_start\":{},\"observe_count\":{},\"selection\":\"{}\"", $header_extra, ",\"source_owner_ids\":"),
+        concat!("{{\"schema\":",$schema,",\"kind\":\"header\",\"scope\":\"",$scope,"\",\"format\":\"{}\",\"nodes\":{},\"devices\":{},\"unknowns\":{},\"targets\":{},\"observe_start\":{},\"observe_count\":{},\"selection\":\"{}\"", $header_extra),
         T::FORMAT,
         src.nodes,
         src.devices,
@@ -503,6 +505,8 @@ fn observation_header<T: Carrier>(
             NativePhysicsObservationSelectionV2::All => "all",
         }
     )?;
+    header_diode(line, src.devices, resolved.diode_devices)?;
+    line.write_str(",\"source_owner_ids\":")?;
     pair(line, src.source_owner_ids)?;
     line.write_str(",\"structure_owner_ids\":")?;
     pair(line, structure.owner_ids)?;
@@ -541,11 +545,6 @@ fn state_begin_line(
     let r = &receipt.acceptance;
     let d = &r.state;
     let physical = &r.physical.physical;
-    // Until a versioned wire loss category exists, no accepted diode
-    // result may be encoded with an incomplete physical receipt.
-    if physical.diode.is_some() {
-        return Err(fmt::Error);
-    }
     let method = match (d.method, physical.energy) {
         (NativeMnaEvaluationMethodV1::Initial, None) => "initial",
         (
@@ -616,6 +615,7 @@ fn state_begin_line(
         physical.inductor_stored_j
     )?;
     energy_line(line, physical.energy)?;
+    physical_diode(line, physical, resolved.diode_devices, method == "initial")?;
     line.write_str("}}\n")
 }
 
@@ -689,6 +689,7 @@ impl HostLane for ObservationLane {
     fn resolve(
         options: ObsOptions,
         src: NativeMnaSourceDescriptorV1,
+        diode_devices: u64,
         job: &JobBudgetV1,
         p: P,
         fail: &mut ObservationFailureSlot,
@@ -718,6 +719,7 @@ impl HostLane for ObservationLane {
             start,
             count,
             nodes: src.nodes,
+            diode_devices,
         })
     }
     #[allow(clippy::too_many_arguments)]
@@ -736,7 +738,14 @@ impl HostLane for ObservationLane {
         fail: &mut ObservationFailureSlot,
     ) -> SmallRun<()> {
         let frame = Frame::Header;
-        begin(job, *p, frame, 128, cancel, fail)?;
+        begin(
+            job,
+            *p,
+            frame,
+            header_work(resolved.diode_devices),
+            cancel,
+            fail,
+        )?;
         let mut line = Line::new();
         observation_header::<T>(&mut line, src, structure, plan, opts, resolved, gm, policy)
             .map_err(|_| fail.frame(*p, frame, SimpleCause::OutputFormat, job))?;
@@ -769,7 +778,14 @@ impl HostLane for ObservationLane {
         let ordinal = selection.ordinal;
         {
             let frame = Frame::StateBegin { ordinal };
-            begin(job, *p, frame, 128, cancel, fail)?;
+            begin(
+                job,
+                *p,
+                frame,
+                state_work(resolved.diode_devices),
+                cancel,
+                fail,
+            )?;
             let mut line = Line::new();
             state_begin_line(&mut line, selection, receipt, older, resolved)
                 .map_err(|_| fail.frame(*p, frame, SimpleCause::OutputFormat, job))?;
@@ -804,6 +820,7 @@ impl HostLane for ObservationLane {
         job: &JobBudgetV1,
         p: &mut P,
         options: ObsOptions,
+        diode_devices: u64,
         writer: &mut dyn Write,
         cancel: &AtomicBool,
         fail: &mut ObservationFailureSlot,
@@ -829,6 +846,7 @@ impl HostLane for ObservationLane {
             .map_err(|e| fail.frame_ledger(*p, frame, e, job))?;
         write(job, p, frame, &line, writer, cancel, fail)?;
         Ok(NativePhysicsObservationRunReceiptV2 {
+            diode_devices,
             progress: *p,
             job: final_job,
         })
@@ -922,11 +940,11 @@ const V2_STATE_ARGS: usize = size_of::<&JobBudgetV1>()
     + size_of::<&mut dyn Write>()
     + size_of::<&AtomicBool>()
     + size_of::<&mut ObservationFailureSlot>();
-const V2_STATE_LINE: usize = STATE_LINE_ARGS - size_of::<f64>()
+const V2_STATE_LINE: usize = STATE_LINE_ARGS - size_of::<f64>() - size_of::<u64>()
     + size_of::<Resolved>()
     + host_max([
         STATE_LINE_LOCALS + host_max([FORMAT_CALL + size_of::<f64>(), OPTIONAL_ROLE, FORMAT_CALL]),
-        size_of::<&NativeMnaPhysicalReceiptV1>() + ENERGY_ROLE,
+        size_of::<&NativeMnaPhysicalReceiptV1>() + host_max([ENERGY_ROLE, DIODE_FORMAT_ROLE]),
     ]);
 const V2_CHUNK_ARGS: usize = size_of::<&JobBudgetV1>()
     + size_of::<&mut P>()
@@ -991,11 +1009,12 @@ const V2_HEADER_ARGS: usize = V1_HEADER_ADAPTER_ARGS
 // Selection label and actual direction-policy label are formatted in
 // separate calls: the same one &str role bounds either return.
 const V2_HEADER_FORMAT: usize =
-    HEADER_LINE_ARGS - size_of::<NativePhysicsOptionsV1>() - size_of::<&str>()
+    HEADER_LINE_ARGS - size_of::<NativePhysicsOptionsV1>() - size_of::<&str>() - size_of::<u64>()
         + size_of::<ObsOptions>()
         + size_of::<Resolved>()
         + host_max([size_of::<&str>() + FORMAT_CALL, PAIR_ROLE]);
-const V2_RESOLVE_ARGS: usize = size_of::<ObsOptions>()
+const V2_RESOLVE_ARGS: usize = size_of::<u64>()
+    + size_of::<ObsOptions>()
     + size_of::<NativeMnaSourceDescriptorV1>()
     + size_of::<&JobBudgetV1>()
     + size_of::<P>()
@@ -1013,7 +1032,8 @@ const V2_HEADER: usize = V2_LOWER
             ]),
         V2_RESOLVE_ARGS + 2 * size_of::<u64>() + size_of::<SmallRun<Resolved>>() + V2_COLD,
     ]);
-const V2_FOOTER_ARGS: usize = size_of::<&JobBudgetV1>()
+const V2_FOOTER_ARGS: usize = size_of::<u64>()
+    + size_of::<&JobBudgetV1>()
     + size_of::<&mut P>()
     + size_of::<ObsOptions>()
     + size_of::<&mut dyn Write>()

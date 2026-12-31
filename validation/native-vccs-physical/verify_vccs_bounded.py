@@ -140,6 +140,14 @@ def run(cli,p,fmt,out,large=False,sel='all'):
  cmd=[str(cli),'native-physics',str(p),'--format',fmt,'--original-defect']+(['--observe-all'] if sel=='all' else ['--observe-range',sel])+(LARGE if large else CAP)
  with out.open('wb') as fo,out.with_suffix('.stderr').open('wb') as fe:q=subprocess.run(cmd,stdout=fo,stderr=fe)
  out.with_suffix('.status').write_text(str(q.returncode)+'\n');return q.returncode,out.with_suffix('.stderr').read_text()
+def score_zero_diode(path):
+ rows=[json.loads(t) for t in path.read_text().splitlines()]
+ assert rows[0]['kind']=='header' and rows[0]['diode_devices']==1
+ states=[row for row in rows if row['kind'] in ('state_begin','accepted')]
+ assert len(states)==1 and states[0]['physical']['diode']==dict(device_count=1,absorbed_w=0.,interval_work_j=None)
+ assert states[0]['physical']['source_delivered_w']==states[0]['physical']['resistor_absorbed_w']==states[0]['physical']['power_balance_w']==0.
+ assert rows[-1]['kind']=='end' and rows[-1]['accepted_prefix']==rows[-1]['emitted_prefix']==1
+ return dict(states=1,diode_devices=1,absorbed_w=0.)
 def main():
  p=argparse.ArgumentParser();p.add_argument('cli',type=Path,nargs='?');p.add_argument('--logs',type=Path,required=True);p.add_argument('--prepare',action='store_true');p.add_argument('--isolation-log',type=Path);p.add_argument('--scale',choices=['none','range','all'],default='none');a=p.parse_args();logs=a.logs.resolve();logs.mkdir(parents=True,exist_ok=True)
  if a.prepare:
@@ -158,7 +166,7 @@ def main():
   for fmt,suffix in [('binary','nvmna'),('text','txt')]:
    p=D/'fixtures'/(name+'.'+suffix);out=logs/(name+'-'+fmt+'.ndjson');st,err=run(cli,p,fmt,out)
    if name=='diode':
-    assert st==2 and ('reason=WireUnsupportedKind' in err or 'code=WireUnsupportedKind' in err) and not out.stat().st_size,err;summary[name+'-'+fmt]=dict(refusal=err)
+    assert st==0 and not err,err;summary[name+'-'+fmt]=score_zero_diode(out)
    elif name=='invalid_sense':
     assert st==2 and ('reason=Sense' in err or 'code=Sense' in err) and not out.stat().st_size,err;summary[name+'-'+fmt]=dict(refusal=err)
    elif name in ('unequal','absorption'):

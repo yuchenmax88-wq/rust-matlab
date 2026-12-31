@@ -349,13 +349,33 @@ fn diode_zero_category_and_typed_loss_failures_no_leak() {
         assert_eq!(live(&c), (0, 0, 0, 0, 0));
     }
 }
-fn wire_cause(cause: &NativePhysicsCauseV1) {
+// The N2d9 direct-only refusal is superseded by truthful wire admission.
+// Preserve the original zero-bias fixture and all hosts.
+fn check_zero_diode_raw(out: &[u8]) {
+    let wire = std::str::from_utf8(out).unwrap();
+    assert!(wire.contains(r#","diode_devices":1,"source_owner_ids":"#));
+    assert!(wire.contains(
+        r#","diode":{"device_count":1,"absorbed_w":0.00000000000000000e0,"interval_work_j":null}"#
+    ));
     assert!(
-        matches!(cause,NativePhysicsCauseV1::Source{error:NativeMnaErrorV1::Input{phase:NativeMnaPhaseV1::SourceBind,stage:NativeMnaStageV1::Validate,operand:NativeMnaOperandV1::Record,code:NativeMnaInputCodeV1::WireUnsupportedKind,index:Some(2),field:Some(0),raw_word:Some(6),work,..}} if work.authorized==48)
+        wire.lines()
+            .last()
+            .unwrap()
+            .contains(r#""accepted_prefix":1,"emitted_prefix":1"#)
+    );
+}
+fn check_zero_diode_series(out: &[u8]) {
+    let wire = std::str::from_utf8(out).unwrap();
+    assert!(wire.contains(r#","diode_devices":1,"physical_scope":"selected-va-only""#));
+    assert!(
+        wire.lines()
+            .last()
+            .unwrap()
+            .contains(r#""complete_prefix":1"#)
     );
 }
 #[test]
-fn wire_diode_is_explicitly_blocked_before_any_output_all_hosts() {
+fn wire_diode_truthful_zero_loss_all_hosts() {
     let native = NativePhysicsObservationOptionsV2 {
         limits: limits(1),
         slots: LedgerSlotsV1 { jobs: 1, ..slots() },
@@ -379,7 +399,6 @@ fn wire_diode_is_explicitly_blocked_before_any_output_all_hosts() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("validation/native-vccs-physical/fixtures");
     for text in [false, true] {
         let p = dir.join(if text { "diode.txt" } else { "diode.nvmna" });
-        let mut out = Vec::new();
         for run in [
             if text {
                 run_native_physics_text_v1
@@ -392,16 +411,19 @@ fn wire_diode_is_explicitly_blocked_before_any_output_all_hosts() {
                 run_native_physics_original_v1
             },
         ] {
-            let e = run(&p, single, &mut out, &NO).unwrap_err();
-            assert_eq!(e.stage, NativePhysicsStageV1::Source);
-            wire_cause(&e.cause);
+            let mut out = Vec::new();
+            let r = run(&p, single, &mut out, &NO).unwrap();
             assert_eq!(
-                (e.accepted_prefix, e.emitted_prefix, e.response_bytes),
-                (0, 0, 0)
+                (
+                    r.diode_devices,
+                    r.accepted_prefix,
+                    r.emitted_prefix,
+                    r.response_bytes
+                ),
+                (1, 1, 1, out.len() as u64)
             );
-            assert!(out.is_empty());
-            let j = e.job.unwrap();
-            assert_eq!((j.pending_bytes, j.live_reservations), (0, 0));
+            check_zero_diode_raw(&out);
+            assert_eq!((r.job.pending_bytes, r.job.live_reservations), (0, 0));
         }
         for run in [
             if text {
@@ -420,16 +442,19 @@ fn wire_diode_is_explicitly_blocked_before_any_output_all_hosts() {
                 run_native_physics_projected_observation_v2
             },
         ] {
-            let e = run(&p, native, &mut out, &NO).unwrap_err();
-            assert_eq!(e.stage, NativePhysicsStageV1::Source);
-            let NativePhysicsObservationCauseV2::Native(c) = &e.cause else {
-                panic!("unexpected wire cause")
-            };
-            wire_cause(c);
-            assert_eq!(e.progress, NativePhysicsObservationProgressV2::default());
-            assert!(out.is_empty() && e.frame.is_none());
-            let j = e.job.unwrap();
-            assert_eq!((j.pending_bytes, j.live_reservations), (0, 0));
+            let mut out = Vec::new();
+            let r = run(&p, native, &mut out, &NO).unwrap();
+            assert_eq!(
+                (
+                    r.diode_devices,
+                    r.progress.accepted_prefix,
+                    r.progress.emitted_prefix,
+                    r.progress.response_bytes
+                ),
+                (1, 1, 1, out.len() as u64)
+            );
+            check_zero_diode_raw(&out);
+            assert_eq!((r.job.pending_bytes, r.job.live_reservations), (0, 0));
         }
         for run in [
             if text {
@@ -448,61 +473,41 @@ fn wire_diode_is_explicitly_blocked_before_any_output_all_hosts() {
                 run_native_physics_projected_refined_observation_v3
             },
         ] {
-            let e = run(&p, native, &mut out, &NO).unwrap_err();
-            assert_eq!(e.stage, NativePhysicsStageV1::Source);
-            let NativePhysicsRefinedObservationCauseV3::Native(c) = &e.cause else {
-                panic!("unexpected refined wire cause")
-            };
-            wire_cause(c);
+            let mut out = Vec::new();
+            let r = run(&p, native, &mut out, &NO).unwrap();
             assert_eq!(
-                e.progress,
-                NativePhysicsRefinedObservationProgressV3::default()
+                (
+                    r.diode_devices,
+                    r.progress.accepted_prefix,
+                    r.progress.emitted_prefix,
+                    r.progress.response_bytes
+                ),
+                (1, 1, 1, out.len() as u64)
             );
-            assert!(out.is_empty() && e.frame.is_none());
-            let j = e.job.unwrap();
-            assert_eq!((j.pending_bytes, j.live_reservations), (0, 0));
+            check_zero_diode_raw(&out);
+            assert_eq!((r.job.pending_bytes, r.job.live_reservations), (0, 0));
         }
+        let mut out = Vec::new();
         let live = if text {
             run_native_physics_text_series_v1
         } else {
             run_native_physics_series_v1
         };
         let result = live(&p, native, series, &mut out, &NO);
-        let e = result.native.unwrap().unwrap_err();
-        assert_eq!(e.stage, NativePhysicsStageV1::Source);
-        let NativePhysicsObservationCauseV2::Native(c) = &e.cause else {
-            panic!("unexpected series wire cause")
-        };
-        wire_cause(c);
-        assert!(out.is_empty() && !result.receipt.end_emitted);
-        assert_eq!(
-            (
-                result.receipt.received_bytes,
-                result.receipt.projected_bytes,
-                result.receipt.projected_complete_prefix
-            ),
-            (0, 0, 0)
-        );
+        assert_eq!(result.native.unwrap().unwrap().diode_devices, 1);
+        assert!(result.receipt.end_emitted);
+        assert_eq!(result.receipt.projected_complete_prefix, 1);
+        check_zero_diode_series(&out);
+        let mut out = Vec::new();
         let live = if text {
             run_native_physics_text_refined_series_v2
         } else {
             run_native_physics_refined_series_v2
         };
         let result = live(&p, native, series, &mut out, &NO);
-        let e = result.native.unwrap().unwrap_err();
-        assert_eq!(e.stage, NativePhysicsStageV1::Source);
-        let NativePhysicsRefinedObservationCauseV3::Native(c) = &e.cause else {
-            panic!("unexpected refined series wire cause")
-        };
-        wire_cause(c);
-        assert!(out.is_empty() && !result.receipt.series.end_emitted);
-        assert_eq!(
-            (
-                result.receipt.series.received_bytes,
-                result.receipt.series.projected_bytes,
-                result.receipt.series.projected_complete_prefix
-            ),
-            (0, 0, 0)
-        );
+        assert_eq!(result.native.unwrap().unwrap().diode_devices, 1);
+        assert!(result.receipt.series.end_emitted);
+        assert_eq!(result.receipt.series.projected_complete_prefix, 1);
+        check_zero_diode_series(&out);
     }
 }

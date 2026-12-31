@@ -237,10 +237,15 @@ def main():
   for flag in ('--projected-defect','--original-defect'):
    r=run(cli,['workbench',mode,str(missing),flag,'--observe-all','--series-index','0','--series-input-bytes','65536','--series-output-bytes','65536',*old.CAP],logs/(mode+flag+'.ndjson'))
    assert r==(2,mode+' cause=InvalidOptions offset=0 received_bytes=0 committed_bytes=0 complete_prefix=0 projected_bytes=0 producer=none\n',b''),r;summary[mode+flag]='InvalidOptions'
- for name,reason in [('diode','WireUnsupportedKind'),('invalid_sense','Sense')]:
+ for name in ('diode','invalid_sense'):
   for fmt in ('binary','text'):
    l=name+'-'+fmt;r=run(cli,commands(root,name,fmt,2,'all'),logs/(l+'.ndjson'))
-   assert r[0]==2 and ('reason='+reason in r[1] or 'code='+reason in r[1]);assert not r[2]
+   if name=='diode':
+    assert r[:2]==(0,'');rows=[json.loads(t) for t in r[2].splitlines()];policy(rows[0],NEW)
+    assert rows[0]['diode_devices']==1 and rows[1]['physical']['diode']==dict(device_count=1,absorbed_w=0.,interval_work_j=None)
+    assert rows[-1]['accepted_prefix']==rows[-1]['emitted_prefix']==1
+   else:
+    assert r[0]==2 and ('reason=Sense' in r[1] or 'code=Sense' in r[1]);assert not r[2]
    summary[l]=rec(*r)
  if a.scale=='range':
   m=old.scalemodel();deck=logs/'wide100k.nvmna';old.write_binary(deck,m);sel='99999:4'

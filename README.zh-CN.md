@@ -49,6 +49,7 @@
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最近GitHub完整验证节点 | [c2c6602](https://github.com/yuchenmax88-wq/rust-matlab/commit/c2c6602959b874d49feeda3efcfda47debb3a4cf)：N2d7统一原生VCVS物理验收；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52936454000)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52936453992)均通过。 |
+| **二极管原始文件与实时输出（N2d10）** | V1/V2/V3真实独立耗散、严格共享解码，208项实际专项、60项逐字节对照、1273/1311本地测试。[证据](docs/NV-NATIVE-MNA-DIODE-WIRE.md#中文说明) |
 | **统一非线性二极管物理审核（N2d9，原生API）** | 耗散独立核算、严格补偿求和，原10万节点拒绝修复，容差不变；1265/1303本地测试通过，文件输出仍明确拒绝。[证据](docs/NV-NATIVE-MNA-DIODE-PHYSICAL.md#中文说明) |
 | **统一原生CCCS/CCVS（N2d8）** | 共用通用MNA真实支路引用与物理审核；51项独立CLI、200004未知量、1250/1288本地测试通过。[证据](docs/NV-NATIVE-MNA-CURRENT-CONTROL.md#中文说明) |
 | **统一原生VCVS（N2d7）** | 共享MNA支路、电压约束、带符号功率及物理审核；固定/不等步RLC真实轨迹、25项独立CLI、200002未知量及1244/1282本地测试通过。[证据](docs/NV-NATIVE-MNA-VCVS.md#中文说明) |
