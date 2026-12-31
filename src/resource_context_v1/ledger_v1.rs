@@ -3175,6 +3175,34 @@ enum TestPoint {
         work: WorkPrepayReceiptV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAdaptiveBeControllerBeforeAction {
+        stage: NativeMnaAdaptiveBeControllerStageV1,
+        index: Option<u64>,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAdaptiveBeControllerAfterAction {
+        stage: NativeMnaAdaptiveBeControllerStageV1,
+        index: Option<u64>,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAdaptiveBeControllerBeforeData {
+        stage: NativeMnaAdaptiveBeControllerStageV1,
+        index: Option<u64>,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAdaptiveBeControllerBeforeSeal {
+        stage: NativeMnaAdaptiveBeControllerStageV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaAdaptiveBeControllerAfterSeal {
+        stage: NativeMnaAdaptiveBeControllerStageV1,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaInitialAcceptanceBeforeAction {
         stage: NativeMnaInitialAcceptanceStageV1,
         cost: u64,
@@ -5455,13 +5483,22 @@ pub(crate) use group_native::{
 pub(crate) use group_native::{MnaPhysicalBindObservationV1, TEST_MNA_PHYSICAL_BIND_PROBE};
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
+    NATIVE_MNA_ADAPTIVE_BE_CONTROLLER_METADATA_ROLES_V1,
+    NATIVE_MNA_ADAPTIVE_BE_CONTROLLER_METADATA_SHELL_BYTES_V1,
     NATIVE_MNA_ADAPTIVE_BE_METADATA_ROLES_V1, NATIVE_MNA_ADAPTIVE_BE_METADATA_SHELL_BYTES_V1,
-    NativeMnaAdaptiveBeCauseV1, NativeMnaAdaptiveBeCodeV1, NativeMnaAdaptiveBeGridV1,
-    NativeMnaAdaptiveBeOutcomeV1, NativeMnaAdaptiveBePermitV1, NativeMnaAdaptiveBeSampleKindV1,
-    NativeMnaAdaptiveBeStageV1, NativeMnaAdaptiveBeStepSummaryV1, NativeMnaAdaptiveBeToleranceV1,
-    NativeMnaAdaptiveBeTrialErrorV1, NativeMnaAdaptiveBeTrialReceiptV1, NativeMnaAdaptiveBeUnitV1,
-    NativeMnaAdaptiveBeWitnessV1, create_native_mna_adaptive_be_context_v1,
-    quote_native_mna_adaptive_be_context_v1,
+    NativeMnaAdaptiveBeCauseV1, NativeMnaAdaptiveBeCodeV1,
+    NativeMnaAdaptiveBeControllerAdvanceReceiptV1, NativeMnaAdaptiveBeControllerCauseV1,
+    NativeMnaAdaptiveBeControllerCodeV1, NativeMnaAdaptiveBeControllerCountersV1,
+    NativeMnaAdaptiveBeControllerErrorV1, NativeMnaAdaptiveBeControllerGridCheckV1,
+    NativeMnaAdaptiveBeControllerOutcomeV1, NativeMnaAdaptiveBeControllerPermitV1,
+    NativeMnaAdaptiveBeControllerPolicyV1, NativeMnaAdaptiveBeControllerStageV1,
+    NativeMnaAdaptiveBeControllerStatusV1, NativeMnaAdaptiveBeControllerV1,
+    NativeMnaAdaptiveBeGridV1, NativeMnaAdaptiveBeOutcomeV1, NativeMnaAdaptiveBePermitV1,
+    NativeMnaAdaptiveBeSampleKindV1, NativeMnaAdaptiveBeStageV1, NativeMnaAdaptiveBeStepSummaryV1,
+    NativeMnaAdaptiveBeToleranceV1, NativeMnaAdaptiveBeTrialErrorV1,
+    NativeMnaAdaptiveBeTrialReceiptV1, NativeMnaAdaptiveBeUnitV1, NativeMnaAdaptiveBeWitnessV1,
+    create_native_mna_adaptive_be_context_v1, create_native_mna_adaptive_be_controller_context_v1,
+    quote_native_mna_adaptive_be_context_v1, quote_native_mna_adaptive_be_controller_context_v1,
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
@@ -5612,3 +5649,8 @@ mod n2d10_diode_wire_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n3a_adaptive_be_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n3b_adaptive_controller_paid_boundary_r;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n3b_adaptive_controller_retained_pair_supplement_r;

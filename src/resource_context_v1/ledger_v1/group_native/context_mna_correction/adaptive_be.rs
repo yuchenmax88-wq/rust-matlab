@@ -1,6 +1,8 @@
 //! One genuine, private step-doubling trial; all lower trajectories use the
 //! existing driven BE acceptance transaction and its immutable current predictor.
 use super::*;
+mod controller;
+pub use controller::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeMnaAdaptiveBeToleranceV1 {
@@ -306,6 +308,46 @@ const PREFLIGHT: u64 = 64;
 const COORDINATE: u64 = 64;
 const PUBLICATION: u64 = 64;
 
+// Shared represented time geometry; N3a retains its prior paid validation
+// order and the exact same error/raw witness. The controller separately pays
+// every proposal it actually evaluates.
+fn grid_geometry(
+    previous_time_bits: u64,
+    target: f64,
+) -> Result<NativeMnaAdaptiveBeGridV1, (Code, Option<u64>)> {
+    let t0 = f64::from_bits(previous_time_bits);
+    if !target.is_finite() {
+        return Err((Code::NonFiniteTarget, Some(target.to_bits())));
+    }
+    if target <= t0 {
+        return Err((Code::NonIncreasingTarget, Some(target.to_bits())));
+    }
+    let h = target - t0;
+    if !h.is_finite() || h <= 0. {
+        return Err((Code::InvalidStep, Some(h.to_bits())));
+    }
+    let mid = t0 + h * 0.5;
+    let left = mid - t0;
+    let right = target - mid;
+    if !mid.is_finite()
+        || mid <= t0
+        || mid >= target
+        || !left.is_finite()
+        || left <= 0.
+        || left != right
+        || !exact_product_equal(left, 2., h)
+    {
+        return Err((Code::UnequalHalfSteps, Some(mid.to_bits())));
+    }
+    Ok(NativeMnaAdaptiveBeGridV1 {
+        previous_time_bits,
+        target_time_bits: target.to_bits(),
+        midpoint_time_bits: mid.to_bits(),
+        full_h_bits: h.to_bits(),
+        half_h_bits: left.to_bits(),
+    })
+}
+
 fn preflight(
     job: &JobBudgetV1,
     permit: &NativeMnaAdaptiveBePermitV1,
@@ -338,30 +380,8 @@ fn preflight(
         }
     }
     let d = &previous.state.descriptor;
-    let t0 = f64::from_bits(d.time_bits);
-    if !target.is_finite() {
-        return Err(bad(Code::NonFiniteTarget, None, Some(target.to_bits())));
-    }
-    if target <= t0 {
-        return Err(bad(Code::NonIncreasingTarget, None, Some(target.to_bits())));
-    }
-    let h = target - t0;
-    if !h.is_finite() || h <= 0. {
-        return Err(bad(Code::InvalidStep, None, Some(h.to_bits())));
-    }
-    let mid = t0 + h * 0.5;
-    let left = mid - t0;
-    let right = target - mid;
-    if !mid.is_finite()
-        || mid <= t0
-        || mid >= target
-        || !left.is_finite()
-        || left <= 0.
-        || left != right
-        || !exact_product_equal(left, 2., h)
-    {
-        return Err(bad(Code::UnequalHalfSteps, None, Some(mid.to_bits())));
-    }
+    let grid =
+        grid_geometry(d.time_bits, target).map_err(|(code, raw_bits)| bad(code, None, raw_bits))?;
     if d.step_index.checked_add(2).is_none() {
         return Err(bad(Code::StepIndexExhausted, None, Some(d.step_index)));
     }
@@ -378,13 +398,6 @@ fn preflight(
             Some(permit.driven.transient.next_lineage),
         ));
     }
-    let grid = NativeMnaAdaptiveBeGridV1 {
-        previous_time_bits: d.time_bits,
-        target_time_bits: target.to_bits(),
-        midpoint_time_bits: mid.to_bits(),
-        full_h_bits: h.to_bits(),
-        half_h_bits: left.to_bits(),
-    };
     let paid = seal(work, cancel, receipt, stage)?;
     receipt.grid = Some(grid);
     receipt.preflight = Some(paid);
@@ -859,6 +872,11 @@ pub fn create_native_mna_adaptive_be_context_v1(
         cancel,
         NATIVE_MNA_ADAPTIVE_BE_METADATA_SHELL_BYTES_V1,
     )?;
+    let permit = adaptive_permit(&context);
+    Ok((context, permit))
+}
+
+fn adaptive_permit(context: &ResourceContextV1) -> NativeMnaAdaptiveBePermitV1 {
     let driven = NativeMnaDrivenPermitV1 {
         transient: NativeMnaTransientPermitV1 {
             nonlinear: NativeMnaNonlinearPermitV1 {
@@ -870,5 +888,5 @@ pub fn create_native_mna_adaptive_be_context_v1(
             context: Arc::clone(&context.inner),
         },
     };
-    Ok((context, NativeMnaAdaptiveBePermitV1 { driven }))
+    NativeMnaAdaptiveBePermitV1 { driven }
 }

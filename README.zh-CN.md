@@ -48,7 +48,8 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最近GitHub完整验证节点 | [17f2231](https://github.com/yuchenmax88-wq/rust-matlab/commit/17f22315a6850d18cd24f026ee20d0a87bef30b5)：N2d9统一非线性二极管物理验收；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52943720292)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52943720329)均通过。 |
+| 最近GitHub完整验证节点 | [dbb0795](https://github.com/yuchenmax88-wq/rust-matlab/commit/dbb0795f9c864db83528c2657df457901d4afdb7)：N2d10原生二极管文件与实时选择投影；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52947649761)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52947649818)均通过。 |
+| **原生驱动BE自适应滚动控制器（N3b）** | 真实缩步、增步和相邻历史；六次尝试达到精确终点，十万节点/二十万坐标、1300/1338本地测试和80项旧记录逐字节通过。[证据](docs/NV-NATIVE-MNA-ADAPTIVE-BE-CONTROLLER.md#中文说明) |
 | **原生驱动BE自适应试算（N3a）** | 三次真实共享BE求解、严格V/A估计、真实相邻历史；8项数值、3项资源、十万节点/二十万坐标优化版实测、1285/1323本地测试与80项旧记录逐字节通过，保留真实零储能率拒绝。[证据](docs/NV-NATIVE-MNA-ADAPTIVE-BE-TRIAL.md#中文说明) |
 | **二极管原始文件与实时输出（N2d10）** | V1/V2/V3真实独立耗散、严格共享解码，208项实际专项、60项逐字节对照、1273/1311本地测试；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52947649761)通过。[证据](docs/NV-NATIVE-MNA-DIODE-WIRE.md#中文说明) |
 | **统一非线性二极管物理审核（N2d9，原生API）** | 耗散独立核算、严格补偿求和，原10万节点拒绝修复，容差不变；1265/1303本地测试通过，文件输出仍明确拒绝。[证据](docs/NV-NATIVE-MNA-DIODE-PHYSICAL.md#中文说明) |
