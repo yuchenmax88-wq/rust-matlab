@@ -549,6 +549,17 @@ struct Choice {
     counters: NativeMnaAdaptiveBeControllerCountersV1,
     outcome: Outcome,
 }
+// Apply the already-sealed actual decision before the crossed private pair
+// is consumed. No admission, numerical work or fallible operation follows.
+#[inline(always)]
+fn apply_choice(cursor: &mut CCursor<'_>, receipt: &mut CReceipt, choice: Choice) {
+    cursor.next_h = choice.next_h;
+    cursor.last_rejected_h = choice.last_rejected_h;
+    cursor.status = choice.status;
+    cursor.counters = choice.counters;
+    receipt.outcome = Some(choice.outcome);
+    receipt.update(cursor);
+}
 // Every persistent counter is checked even though the opaque controller's
 // issued limit and completed-prefix invariants already bound it.
 fn increment_count(count: u64) -> Result<u64, SmallCause> {
@@ -646,7 +657,7 @@ impl JobBudgetV1 {
     }
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
-    fn advance_adaptive_inner<'j, G: GuardPhase>(
+    fn advance_adaptive_inner<'j, G: GuardPhase<'j>>(
         &'j self,
         permit: &mut NativeMnaAdaptiveBeControllerPermitV1,
         structure: &NativeMnaStructureV1<'j>,
@@ -859,23 +870,31 @@ impl JobBudgetV1 {
         })
         .map_err(|e| record_phase(failure, receipt, cursor, e, CCode::DecisionFailure))?;
         receipt.decision = Some(work);
-        if !crossed
-            && let NativeMnaAdaptiveBeOutcomeV1::Accepted {
+        if crossed {
+            apply_choice(cursor, receipt, choice);
+            if let NativeMnaAdaptiveBeOutcomeV1::Accepted {
                 midpoint,
                 final_state,
             } = outcome
+            {
+                // The ordinary phase drops both at the original commit
+                // boundary. Only the dedicated endpoint phase may retain
+                // the genuine already-checked private accepted pair.
+                guard.retain_crossed_pair(midpoint, final_state);
+            }
+            return Ok(());
+        }
+        if let NativeMnaAdaptiveBeOutcomeV1::Accepted {
+            midpoint,
+            final_state,
+        } = outcome
         {
             let old_current = std::mem::replace(&mut cursor.current, final_state);
             let old_older = cursor.older.replace(midpoint);
             drop(old_current);
             drop(old_older);
         }
-        cursor.next_h = choice.next_h;
-        cursor.last_rejected_h = choice.last_rejected_h;
-        cursor.status = choice.status;
-        cursor.counters = choice.counters;
-        receipt.outcome = Some(choice.outcome);
-        receipt.update(cursor);
+        apply_choice(cursor, receipt, choice);
         Ok(())
     }
 }

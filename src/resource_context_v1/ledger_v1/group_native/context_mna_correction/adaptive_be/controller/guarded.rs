@@ -266,7 +266,7 @@ fn read_sample(
     ))
 }
 
-pub(super) trait GuardPhase {
+pub(super) trait GuardPhase<'j> {
     /// Paid localizer planning, only after the one authentic base bind.
     #[inline(always)]
     fn after_auth(
@@ -292,6 +292,13 @@ pub(super) trait GuardPhase {
     ) -> Result<(), PhaseFault> {
         Ok(())
     }
+    /// Only after the actual base Decision64 has succeeded. Default
+    /// disposition is the original ordinary crossed pair destruction.
+    #[inline(always)]
+    fn retain_crossed_pair(&mut self, midpoint: Token<'j>, final_state: Token<'j>) {
+        drop(midpoint);
+        drop(final_state);
+    }
     fn check(
         &mut self,
         job: &JobBudgetV1,
@@ -303,7 +310,7 @@ pub(super) trait GuardPhase {
     ) -> Result<bool, PhaseFault>;
 }
 pub(super) struct NoGuard;
-impl GuardPhase for NoGuard {
+impl<'j> GuardPhase<'j> for NoGuard {
     #[inline(always)]
     fn check(
         &mut self,
@@ -321,7 +328,7 @@ struct GuardedPhase<'a> {
     guard: &'a Guard,
     evidence: &'a mut GuardReceipt,
 }
-impl GuardPhase for GuardedPhase<'_> {
+impl<'j> GuardPhase<'j> for GuardedPhase<'_> {
     #[inline(never)]
     fn check(
         &mut self,

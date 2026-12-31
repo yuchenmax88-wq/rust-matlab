@@ -178,6 +178,138 @@ impl<'j> LocalCursor<'j> {
     }
 }
 
+/// Dedicated opt-in lane; it cannot be converted to a mutable ordinary
+/// localizer or detached Event permit.
+#[derive(Debug)]
+pub struct NativeMnaAdaptiveBeGuardEndpointLocalizerPermitV1 {
+    localizer: LocalPermit,
+}
+type EndpointPermit = NativeMnaAdaptiveBeGuardEndpointLocalizerPermitV1;
+impl EndpointPermit {
+    pub fn adaptive_mut(&mut self) -> &mut NativeMnaAdaptiveBePermitV1 {
+        self.localizer.adaptive_mut()
+    }
+    pub fn drive_pwl(&self) -> &NativeMnaDrivePwlPermitV1 {
+        self.localizer.drive_pwl()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaAdaptiveBeGuardEndpointLocalizerStatusV1 {
+    Ready,
+    Finished,
+    EndpointReady,
+    RefinedIntervalClear,
+    Stopped(CCode),
+}
+type EndpointStatus = NativeMnaAdaptiveBeGuardEndpointLocalizerStatusV1;
+
+/// Both actual adjacent private accepted half-step states, through the
+/// qualifying second-leg crossing. No public accepted-token extraction.
+#[derive(Debug)]
+pub struct NativeMnaAdaptiveBeGuardPendingEndpointV1<'j> {
+    midpoint: Token<'j>,
+    endpoint: Token<'j>,
+}
+type PendingEndpoint<'j> = NativeMnaAdaptiveBeGuardPendingEndpointV1<'j>;
+impl<'j> PendingEndpoint<'j> {
+    pub fn midpoint_descriptor(&self) -> NativeMnaDrivenAcceptedStateDescriptorV1 {
+        self.midpoint.descriptor()
+    }
+    pub fn endpoint_descriptor(&self) -> NativeMnaDrivenAcceptedStateDescriptorV1 {
+        self.endpoint.descriptor()
+    }
+    pub fn midpoint_values(&self) -> &PinnedF64V1<'j> {
+        self.midpoint.values()
+    }
+    pub fn endpoint_values(&self) -> &PinnedF64V1<'j> {
+        self.endpoint.values()
+    }
+    pub fn midpoint_as_slice(&self) -> &[f64] {
+        self.midpoint.as_slice()
+    }
+    pub fn endpoint_as_slice(&self) -> &[f64] {
+        self.endpoint.as_slice()
+    }
+}
+
+#[derive(Debug)]
+pub struct NativeMnaAdaptiveBeGuardEndpointLocalizerV1<'j> {
+    localizer: LocalCursor<'j>,
+    pending: Option<PendingEndpoint<'j>>,
+}
+type EndpointCursor<'j> = NativeMnaAdaptiveBeGuardEndpointLocalizerV1<'j>;
+impl<'j> EndpointCursor<'j> {
+    pub fn current(&self) -> &Token<'j> {
+        self.localizer.current()
+    }
+    pub fn older(&self) -> Option<&Token<'j>> {
+        self.localizer.older()
+    }
+    pub fn counters(&self) -> NativeMnaAdaptiveBeControllerCountersV1 {
+        self.localizer.counters()
+    }
+    pub fn next_h(&self) -> f64 {
+        self.localizer.next_h()
+    }
+    pub fn guard(&self) -> Guard {
+        self.localizer.guard()
+    }
+    pub fn localization_attempts(&self) -> u64 {
+        self.localizer.localization_attempts()
+    }
+    pub fn last_bracket(&self) -> Option<Bracket> {
+        self.localizer.last_bracket()
+    }
+    pub fn ceiling_time_bits(&self) -> Option<u64> {
+        self.localizer.ceiling_time_bits()
+    }
+    pub fn pending_mid_cap_bits(&self) -> Option<u64> {
+        self.localizer.pending_mid_cap_bits()
+    }
+    pub fn status(&self) -> EndpointStatus {
+        match self.localizer.status() {
+            LocalStatus::Ready => EndpointStatus::Ready,
+            LocalStatus::Finished => EndpointStatus::Finished,
+            LocalStatus::Localized if self.pending.is_some() => EndpointStatus::EndpointReady,
+            LocalStatus::Localized => EndpointStatus::Stopped(CCode::Invariant),
+            LocalStatus::RefinedIntervalClear => EndpointStatus::RefinedIntervalClear,
+            LocalStatus::Stopped(code) => EndpointStatus::Stopped(code),
+        }
+    }
+    pub fn pending_endpoint(&self) -> Option<&PendingEndpoint<'j>> {
+        self.pending.as_ref()
+    }
+    pub fn into_parts(self) -> (Token<'j>, Option<Token<'j>>, Option<PendingEndpoint<'j>>) {
+        let (current, older) = self.localizer.into_states();
+        (current, older, self.pending)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaAdaptiveBeGuardEndpointRetentionReceiptV1 {
+    pub midpoint_lineage_id: u64,
+    pub endpoint_lineage_id: u64,
+    pub midpoint_owner_id: ResourceOwnerIdV1,
+    pub endpoint_owner_id: ResourceOwnerIdV1,
+}
+type RetentionReceipt = NativeMnaAdaptiveBeGuardEndpointRetentionReceiptV1;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaAdaptiveBeGuardEndpointLocalizerAdvanceReceiptV1 {
+    pub localizer: LocalAdvanceReceipt,
+    pub status: EndpointStatus,
+    pub retained: Option<RetentionReceipt>,
+}
+type EndpointAdvanceReceipt = NativeMnaAdaptiveBeGuardEndpointLocalizerAdvanceReceiptV1;
+#[derive(Debug, PartialEq)]
+pub struct NativeMnaAdaptiveBeGuardEndpointLocalizerErrorV1 {
+    pub localizer: LocalError,
+    pub status: EndpointStatus,
+}
+type EndpointError = NativeMnaAdaptiveBeGuardEndpointLocalizerErrorV1;
+type EndpointStartResult<'j> =
+    Result<(EndpointCursor<'j>, LocalBeginReceipt), (Token<'j>, LocalError)>;
+type EndpointAdvanceResult = Result<EndpointAdvanceReceipt, EndpointError>;
+
 const LOCALIZER_VALIDATE: u64 = 64;
 const LOCALIZATION_PLAN: u64 = 64;
 const LOCALIZATION_DECISION: u64 = 64;
@@ -424,6 +556,7 @@ fn prepare_decision(
     evidence: &GuardReceipt,
     trial: &Receipt,
     crossed: bool,
+    require_fine_endpoint: bool,
 ) -> Result<DecisionData, SmallCause> {
     let count = local.checked_attempts(cursor.counters.issued)?;
     let inherited_exhausted = cursor.counters.issued >= cursor.policy.max_total_attempts;
@@ -459,7 +592,13 @@ fn prepare_decision(
         {
             return Err(invariant());
         }
-        let status = if f64::from_bits(bracket.width_upper_bits) <= local.policy.time_tolerance {
+        let fine_crossing = !require_fine_endpoint
+            || evidence
+                .crossing
+                .is_some_and(|c| (c.left_sample, c.right_sample) == (1, 2));
+        let status = if fine_crossing
+            && f64::from_bits(bracket.width_upper_bits) <= local.policy.time_tolerance
+        {
             LocalStatus::Localized
         } else if inherited_exhausted {
             LocalStatus::Stopped(CCode::AttemptLimit)
@@ -505,12 +644,54 @@ fn prepare_decision(
     })
 }
 
-struct LocalPhase<'a> {
+// A zero-sized ordinary lane preserves the original role and behavior.
+// Only the opt-in phase can move the actual crossed pair, following the
+// paid shared decision; never return or reconstruct a discarded token.
+trait EndpointRetention<'j> {
+    const REQUIRE_FINE: bool;
+    fn transfer(&mut self, keep: bool, midpoint: Token<'j>, final_state: Token<'j>);
+}
+struct NoEndpoint;
+impl<'j> EndpointRetention<'j> for NoEndpoint {
+    const REQUIRE_FINE: bool = false;
+    #[inline(always)]
+    fn transfer(&mut self, _: bool, midpoint: Token<'j>, final_state: Token<'j>) {
+        drop(midpoint);
+        drop(final_state);
+    }
+}
+struct RetainEndpoint<'a, 'j> {
+    pending: &'a mut Option<PendingEndpoint<'j>>,
+    receipt: &'a mut Option<RetentionReceipt>,
+}
+impl<'j> EndpointRetention<'j> for RetainEndpoint<'_, 'j> {
+    const REQUIRE_FINE: bool = true;
+    #[inline(always)]
+    fn transfer(&mut self, keep: bool, midpoint: Token<'j>, endpoint: Token<'j>) {
+        if keep {
+            // The genuine local decision was sealed and the actual base
+            // Decision64 applied. Only a second-leg qualifying proposal
+            // can get here with keep=true; the pending slot was empty.
+            *self.receipt = Some(RetentionReceipt {
+                midpoint_lineage_id: midpoint.state.descriptor.lineage_id,
+                endpoint_lineage_id: endpoint.state.descriptor.lineage_id,
+                midpoint_owner_id: midpoint.values().owner_id(),
+                endpoint_owner_id: endpoint.values().owner_id(),
+            });
+            *self.pending = Some(PendingEndpoint { midpoint, endpoint });
+        } else {
+            drop(midpoint);
+            drop(endpoint);
+        }
+    }
+}
+struct LocalPhase<'a, T = NoEndpoint> {
     guarded: GuardedPhase<'a>,
     local: &'a mut LocalState,
     progress: &'a mut Progress,
+    retention: T,
 }
-impl GuardPhase for LocalPhase<'_> {
+impl<'j, T: EndpointRetention<'j>> GuardPhase<'j> for LocalPhase<'_, T> {
     #[inline(never)]
     fn after_auth(
         &mut self,
@@ -582,7 +763,16 @@ impl GuardPhase for LocalPhase<'_> {
             CStage::LocalizationDecision,
             None,
             LOCALIZATION_DECISION,
-            || prepare_decision(self.local, cursor, self.guarded.evidence, trial, crossed),
+            || {
+                prepare_decision(
+                    self.local,
+                    cursor,
+                    self.guarded.evidence,
+                    trial,
+                    crossed,
+                    T::REQUIRE_FINE,
+                )
+            },
         )?;
         // Proposed evidence is real after seal, but only the genuine base
         // Decision64 authorizes transfer of localizer persistent state.
@@ -594,6 +784,14 @@ impl GuardPhase for LocalPhase<'_> {
             pending_mid_cap_bits: d.pending_mid_cap_bits,
         });
         Ok(())
+    }
+    #[inline(always)]
+    fn retain_crossed_pair(&mut self, midpoint: Token<'j>, final_state: Token<'j>) {
+        let keep = self
+            .progress
+            .decision
+            .is_some_and(|d| d.proposed_status == LocalStatus::Localized);
+        self.retention.transfer(keep, midpoint, final_state);
     }
 }
 
@@ -650,6 +848,19 @@ impl JobBudgetV1 {
         cursor: &mut LocalCursor<'j>,
         cancel: &AtomicBool,
     ) -> LocalAdvanceResult {
+        self.advance_localizer_inner(permit, structure, program, cursor, cancel, NoEndpoint)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn advance_localizer_inner<'j, T: EndpointRetention<'j>>(
+        &'j self,
+        permit: &mut LocalPermit,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        cursor: &mut LocalCursor<'j>,
+        cancel: &AtomicBool,
+        retention: T,
+    ) -> LocalAdvanceResult {
         let mut receipt = LocalAdvanceReceipt::default();
         receipt
             .guarded
@@ -663,6 +874,7 @@ impl JobBudgetV1 {
             },
             local: &mut cursor.local,
             progress: &mut receipt.localization,
+            retention,
         };
         match self.advance_adaptive_inner(
             &mut permit.guarded.controller,
@@ -700,6 +912,72 @@ impl JobBudgetV1 {
                     receipt.localization,
                 ))
             }
+        }
+    }
+}
+
+impl JobBudgetV1 {
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_native_mna_adaptive_be_guard_endpoint_localizer_v1<'j>(
+        &'j self,
+        permit: &mut EndpointPermit,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: Token<'j>,
+        policy: NativeMnaAdaptiveBeControllerPolicyV1,
+        guard: Guard,
+        localization_policy: LocalPolicy,
+        cancel: &AtomicBool,
+    ) -> EndpointStartResult<'j> {
+        self.begin_native_mna_adaptive_be_guard_localizer_v1(
+            &mut permit.localizer,
+            structure,
+            program,
+            previous,
+            policy,
+            guard,
+            localization_policy,
+            cancel,
+        )
+        .map(|(localizer, receipt)| {
+            (
+                EndpointCursor {
+                    localizer,
+                    pending: None,
+                },
+                receipt,
+            )
+        })
+    }
+
+    pub fn advance_native_mna_adaptive_be_guard_endpoint_localizer_v1<'j>(
+        &'j self,
+        permit: &mut EndpointPermit,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        cursor: &mut EndpointCursor<'j>,
+        cancel: &AtomicBool,
+    ) -> EndpointAdvanceResult {
+        let mut retained = None;
+        let result = self.advance_localizer_inner(
+            &mut permit.localizer,
+            structure,
+            program,
+            &mut cursor.localizer,
+            cancel,
+            RetainEndpoint {
+                pending: &mut cursor.pending,
+                receipt: &mut retained,
+            },
+        );
+        let status = cursor.status();
+        match result {
+            Ok(localizer) => Ok(EndpointAdvanceReceipt {
+                localizer,
+                status,
+                retained,
+            }),
+            Err(localizer) => Err(EndpointError { localizer, status }),
         }
     }
 }
@@ -776,6 +1054,81 @@ pub const NATIVE_MNA_ADAPTIVE_BE_GUARD_LOCALIZER_METADATA_SHELL_BYTES_V1: u64 = 
     assert!(m as u128 <= u64::MAX as u128);
     m as u64
 };
+// Actual opaque pair slot is inline, empty during a new lower trial and
+// populated only at terminal transfer. A terminal call authenticates
+// without another trial. Account for the slot once, not another solver.
+const ENDPOINT_DELTA: usize = size_of::<EndpointCursor>() - size_of::<LocalCursor>()
+    + size_of::<EndpointPermit>()
+    - size_of::<LocalPermit>();
+const ENDPOINT_BEGIN_RETURN_DELTA: usize =
+    size_of::<EndpointStartResult>() - size_of::<LocalStartResult>();
+const ENDPOINT_ARGUMENTS: usize =
+    size_of::<&mut EndpointPermit>() + size_of::<&mut EndpointCursor>();
+const ENDPOINT_PHASE_DELTA: usize =
+    size_of::<LocalPhase<'static, RetainEndpoint<'static, 'static>>>() - size_of::<LocalPhase>();
+const ENDPOINT_RETURN_DELTA: usize =
+    size_of::<EndpointAdvanceResult>() - size_of::<LocalAdvanceResult>();
+const ENDPOINT_STATUS_RECEIPT: usize =
+    size_of::<EndpointStatus>() + size_of::<Option<RetentionReceipt>>();
+const ENDPOINT_ADVANCE: usize =
+    ENDPOINT_DELTA + ENDPOINT_ARGUMENTS + ENDPOINT_PHASE_DELTA + ENDPOINT_STATUS_RECEIPT;
+pub const NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_LOCALIZER_METADATA_ROLES_V1: [usize; 7] = [
+    NATIVE_MNA_ADAPTIVE_BE_GUARD_LOCALIZER_METADATA_ROLES_V1[0] + size_of::<&mut EndpointPermit>(),
+    NATIVE_MNA_ADAPTIVE_BE_GUARD_LOCALIZER_METADATA_ROLES_V1[1] + size_of::<&mut EndpointPermit>(),
+    NATIVE_MNA_ADAPTIVE_BE_GUARD_LOCALIZER_METADATA_ROLES_V1[2]
+        + size_of::<&mut EndpointPermit>()
+        + ENDPOINT_BEGIN_RETURN_DELTA,
+    NATIVE_MNA_ADAPTIVE_BE_GUARD_LOCALIZER_METADATA_ROLES_V1[3] + ENDPOINT_ADVANCE,
+    NATIVE_MNA_ADAPTIVE_BE_GUARD_LOCALIZER_METADATA_ROLES_V1[4] + ENDPOINT_ADVANCE,
+    NATIVE_MNA_ADAPTIVE_BE_GUARD_LOCALIZER_METADATA_ROLES_V1[5]
+        + ENDPOINT_ADVANCE
+        + ENDPOINT_RETURN_DELTA,
+    // Terminal return/cleanup: the pair is already in the priced slot;
+    // no further lower arithmetic, and only one actual pin destructor.
+    size_of::<EndpointCursor>()
+        + size_of::<EndpointPermit>()
+        + ENDPOINT_ARGUMENTS
+        + size_of::<EndpointAdvanceResult>()
+        + size_of::<ContextInner>()
+        + NORMAL_PIN_CLEANUP,
+];
+pub const NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_LOCALIZER_METADATA_SHELL_BYTES_V1: u64 = {
+    let max = max_role(
+        NATIVE_MNA_ADAPTIVE_BE_GUARD_LOCALIZER_METADATA_SHELL_BYTES_V1 as usize,
+        max_roles(NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_LOCALIZER_METADATA_ROLES_V1),
+    );
+    assert!(max as u128 <= u64::MAX as u128);
+    max as u64
+};
+pub fn quote_native_mna_adaptive_be_guard_endpoint_localizer_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> R<ResourceContextQuoteV1> {
+    quote_context_with_shell(
+        request,
+        slots,
+        NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_LOCALIZER_METADATA_SHELL_BYTES_V1,
+    )
+}
+pub fn create_native_mna_adaptive_be_guard_endpoint_localizer_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> R<(ResourceContextV1, EndpointPermit)> {
+    let (context, guarded) = create_guarded_context_with_shell_v1(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_LOCALIZER_METADATA_SHELL_BYTES_V1,
+    )?;
+    Ok((
+        context,
+        EndpointPermit {
+            localizer: LocalPermit { guarded },
+        },
+    ))
+}
+
 pub fn quote_native_mna_adaptive_be_guard_localizer_context_v1(
     request: ResourceRequestV1,
     slots: LedgerSlotsV1,
