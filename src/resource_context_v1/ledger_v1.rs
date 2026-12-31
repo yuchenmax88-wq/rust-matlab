@@ -5437,12 +5437,25 @@ pub use group_native::{
 pub use group_native::{
     NATIVE_MNA_DRIVEN_PHYSICAL_REFINEMENT_METADATA_ROLES_V1,
     NATIVE_MNA_DRIVEN_PHYSICAL_REFINEMENT_METADATA_SHELL_BYTES_V1,
+    NATIVE_MNA_DRIVEN_SCHEDULED_PHYSICAL_REFINEMENT_METADATA_ROLES_V1,
+    NATIVE_MNA_DRIVEN_SCHEDULED_PHYSICAL_REFINEMENT_METADATA_SHELL_BYTES_V1,
+    NATIVE_MNA_DRIVEN_TRAJECTORY_PHYSICAL_REFINEMENT_METADATA_ROLES_V1,
+    NATIVE_MNA_DRIVEN_TRAJECTORY_PHYSICAL_REFINEMENT_METADATA_SHELL_BYTES_V1,
+    NativeMnaDrivenScheduledPhysicalRefinementErrorV1,
+    NativeMnaDrivenScheduledPhysicalRefinementPullV1,
+    NativeMnaDrivenTrajectoryPhysicalRefinementAdvanceV1,
+    NativeMnaDrivenTrajectoryPhysicalRefinementErrorV1,
+    NativeMnaDrivenTrajectoryPhysicalRefinementStepReceiptV1,
     NativeMnaPhysicalRefinementAuditPrefixV1, NativeMnaPhysicalRefinementCauseV1,
     NativeMnaPhysicalRefinementErrorV1, NativeMnaPhysicalRefinementEvidenceV1,
     NativeMnaPhysicalRefinementPermitV1, NativeMnaPhysicalRefinementReceiptV1,
     NativeMnaPhysicalRefinementRefusalV1, NativeMnaStorageLawViolationV1,
     create_native_mna_driven_physical_refinement_context_v1,
+    create_native_mna_driven_scheduled_physical_refinement_context_v1,
+    create_native_mna_driven_trajectory_physical_refinement_context_v1,
     quote_native_mna_driven_physical_refinement_context_v1,
+    quote_native_mna_driven_scheduled_physical_refinement_context_v1,
+    quote_native_mna_driven_trajectory_physical_refinement_context_v1,
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{

@@ -4332,15 +4332,19 @@ impl AcceptanceEnvelope for NativeMnaBdf2AcceptanceReceiptV1 {
 }
 
 trait RepairBindAuthority {
+    const ACTIVE: bool;
     fn local(&self, context: &Arc<ContextInner>) -> bool;
 }
 struct NoRepairAuthority;
+const _: () = assert!(size_of::<NoRepairAuthority>() == 0);
 impl RepairBindAuthority for NoRepairAuthority {
+    const ACTIVE: bool = false;
     fn local(&self, _: &Arc<ContextInner>) -> bool {
         true
     }
 }
 impl RepairBindAuthority for &NativeMnaPhysicalRefinementPermitV1 {
+    const ACTIVE: bool = true;
     fn local(&self, context: &Arc<ContextInner>) -> bool {
         Arc::ptr_eq(context, &self.context)
     }
@@ -6085,6 +6089,106 @@ pub enum NativeMnaDrivenTrajectoryErrorV1 {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NativeMnaDrivenTrajectoryPhysicalRefinementStepReceiptV1 {
+    BackwardEuler(NativeMnaPhysicalRefinementReceiptV1<NativeMnaDrivenAcceptanceReceiptV1>),
+    Bdf2(NativeMnaPhysicalRefinementReceiptV1<NativeMnaDrivenBdf2AcceptanceReceiptV1>),
+}
+
+#[derive(Debug)]
+pub struct NativeMnaDrivenTrajectoryPhysicalRefinementAdvanceV1<'j> {
+    pub receipt: NativeMnaDrivenTrajectoryPhysicalRefinementStepReceiptV1,
+    pub retired: Option<NativeMnaDrivenRetiredStateV1<'j>>,
+}
+
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeMnaDrivenTrajectoryPhysicalRefinementErrorV1 {
+    MissingHistory,
+    Prework {
+        method: NativeMnaDrivenTrajectoryMethodV1,
+        error: NativeMnaDrivenAcceptanceErrorV1,
+    },
+    Lower {
+        method: NativeMnaDrivenTrajectoryMethodV1,
+        error: NativeMnaPhysicalRefinementErrorV1,
+    },
+}
+
+// Shared direct orchestration only. The lower methods perform all numeric work;
+// the ordinary expansion has no repair argument and no forwarding function.
+macro_rules! driven_trajectory_advance {
+    ($self:ident, $permit:ident, $trajectory:ident, $structure:ident, $program:ident,
+     $guess:ident, $method:ident, $target_time:ident, $gmres:ident, $policy:ident,
+     $cancel:ident; $authority:expr; [$($repair:ident)?];
+     $be:ident, $bdf:ident, $receipt:ident, $advance:ident, $error:ident, $prework:ident) => {{
+        use $error as TE;
+        use NativeMnaDrivenTrajectoryMethodV1 as TM;
+        use $receipt as TR;
+        let (next, receipt) = match $method {
+            TM::BackwardEuler => {
+                let guess = $guess.unwrap_or_else(|| $trajectory.current.values());
+                let (next, receipt) = $self
+                    .$be(
+                        &mut $permit.driven,
+                        $($repair,)?
+                        $structure,
+                        guess,
+                        $program,
+                        &$trajectory.current,
+                        $target_time,
+                        $gmres,
+                        $policy,
+                        $cancel,
+                    )
+                    .map_err(|error| TE::Lower { method: $method, error })?;
+                (next, TR::BackwardEuler(receipt))
+            }
+            TM::Bdf2 => {
+                let Some(older) = $trajectory.older.as_ref() else {
+                    $self.authenticate_trajectory_missing_history(
+                        $permit,
+                        &$trajectory.current,
+                        $authority,
+                        $cancel,
+                    )
+                    .map_err(|error| TE::$prework {
+                        method: $method,
+                        error: error.into(),
+                    })?;
+                    return Err(TE::MissingHistory);
+                };
+                let guess = $guess.unwrap_or_else(|| $trajectory.current.values());
+                let (next, receipt) = $self
+                    .$bdf(
+                        &mut $permit.driven,
+                        $($repair,)?
+                        $structure,
+                        guess,
+                        $program,
+                        &$trajectory.current,
+                        older,
+                        $target_time,
+                        $gmres,
+                        $policy,
+                        $cancel,
+                    )
+                    .map_err(|error| TE::Lower { method: $method, error })?;
+                (next, TR::Bdf2(receipt))
+            }
+        };
+        // The lower lineage is now irrevocably committed. Only genuine
+        // ownership moves follow. The old older stays alive in the returned
+        // retired wrapper, never dropped inside this transaction.
+        let previous = std::mem::replace(&mut $trajectory.current, next);
+        let retired = $trajectory
+            .older
+            .replace(previous)
+            .map(|state| NativeMnaDrivenRetiredStateV1 { state });
+        Ok($advance { receipt, retired })
+        }};
+}
+
 impl JobBudgetV1 {
     /// Begin only with a true, independently accepted native Initial state.
     #[allow(clippy::too_many_arguments)]
@@ -6127,10 +6231,11 @@ impl JobBudgetV1 {
     // On the sole branch where no valid lower step exists, preserve actual
     // admission precedence and authenticate the real current pin without
     // reading values, an external guess, a program or a structure.
-    fn authenticate_trajectory_missing_history(
+    fn authenticate_trajectory_missing_history<A: RepairBindAuthority>(
         &self,
         permit: &NativeMnaDrivenTrajectoryPermitV1,
         current: &NativeMnaDrivenAcceptedStateV1<'_>,
+        authority: A,
         cancel: &AtomicBool,
     ) -> IA<()> {
         let completed = NativeMnaInitialAcceptanceCompletedV1::default();
@@ -6138,6 +6243,9 @@ impl JobBudgetV1 {
         let mut guard = self.ctx.admission(cancel).map_err(entry)?;
         guard.job(self.key).map_err(entry)?;
         if !Arc::ptr_eq(&self.ctx, &permit.driven.transient.nonlinear.context) {
+            return Err(completed.fail(AS::Entry, AC::WrongPermitContext, None));
+        }
+        if A::ACTIVE && !authority.local(&self.ctx) {
             return Err(completed.fail(AS::Entry, AC::WrongPermitContext, None));
         }
         let token = &current.state;
@@ -6196,67 +6304,37 @@ impl JobBudgetV1 {
         policy: NativeMnaNonlinearPolicyV1,
         cancel: &AtomicBool,
     ) -> Result<NativeMnaDrivenTrajectoryAdvanceV1<'j>, NativeMnaDrivenTrajectoryErrorV1> {
-        use NativeMnaDrivenTrajectoryErrorV1 as TE;
-        use NativeMnaDrivenTrajectoryMethodV1 as TM;
-        use NativeMnaDrivenTrajectoryStepReceiptV1 as TR;
-        let (next, receipt) = match method {
-            TM::BackwardEuler => {
-                let guess = guess.unwrap_or_else(|| trajectory.current.values());
-                let (next, receipt) = self
-                    .accept_native_mna_driven_be_v1(
-                        &mut permit.driven,
-                        structure,
-                        guess,
-                        program,
-                        &trajectory.current,
-                        target_time,
-                        gmres,
-                        policy,
-                        cancel,
-                    )
-                    .map_err(|error| TE::Lower { method, error })?;
-                (next, TR::BackwardEuler(receipt))
-            }
-            TM::Bdf2 => {
-                let Some(older) = trajectory.older.as_ref() else {
-                    self.authenticate_trajectory_missing_history(
-                        permit,
-                        &trajectory.current,
-                        cancel,
-                    )
-                    .map_err(|error| TE::Lower {
-                        method,
-                        error: error.into(),
-                    })?;
-                    return Err(TE::MissingHistory);
-                };
-                let guess = guess.unwrap_or_else(|| trajectory.current.values());
-                let (next, receipt) = self
-                    .accept_native_mna_driven_bdf2_v1(
-                        &mut permit.driven,
-                        structure,
-                        guess,
-                        program,
-                        &trajectory.current,
-                        older,
-                        target_time,
-                        gmres,
-                        policy,
-                        cancel,
-                    )
-                    .map_err(|error| TE::Lower { method, error })?;
-                (next, TR::Bdf2(receipt))
-            }
-        };
-        // The lower lineage is now irrevocably committed. Only genuine
-        // ownership moves follow. The old older stays alive in the returned
-        // retired wrapper, never dropped inside this transaction.
-        let previous = std::mem::replace(&mut trajectory.current, next);
-        let retired = trajectory
-            .older
-            .replace(previous)
-            .map(|state| NativeMnaDrivenRetiredStateV1 { state });
-        Ok(NativeMnaDrivenTrajectoryAdvanceV1 { receipt, retired })
+        driven_trajectory_advance!(
+            self, permit, trajectory, structure, program, guess, method, target_time, gmres,
+            policy, cancel; NoRepairAuthority; [];
+            accept_native_mna_driven_be_v1, accept_native_mna_driven_bdf2_v1, NativeMnaDrivenTrajectoryStepReceiptV1, NativeMnaDrivenTrajectoryAdvanceV1, NativeMnaDrivenTrajectoryErrorV1, Lower
+        )
+    }
+
+    /// Explicitly opt into genuine post-absolute physical refinement.
+    #[allow(clippy::too_many_arguments)]
+    pub fn advance_native_mna_driven_trajectory_with_physical_refinement_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenTrajectoryPermitV1,
+        repair: &NativeMnaPhysicalRefinementPermitV1,
+        trajectory: &mut NativeMnaDrivenTrajectoryV1<'j>,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        guess: Option<&PinnedF64V1<'j>>,
+        method: NativeMnaDrivenTrajectoryMethodV1,
+        target_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        NativeMnaDrivenTrajectoryPhysicalRefinementAdvanceV1<'j>,
+        NativeMnaDrivenTrajectoryPhysicalRefinementErrorV1,
+    > {
+        driven_trajectory_advance!(
+            self, permit, trajectory, structure, program, guess, method, target_time, gmres,
+            policy, cancel; repair; [repair];
+            accept_native_mna_driven_be_with_physical_refinement_v1, accept_native_mna_driven_bdf2_with_physical_refinement_v1, NativeMnaDrivenTrajectoryPhysicalRefinementStepReceiptV1, NativeMnaDrivenTrajectoryPhysicalRefinementAdvanceV1, NativeMnaDrivenTrajectoryPhysicalRefinementErrorV1, Prework
+        )
     }
 }
 
@@ -6294,6 +6372,56 @@ pub fn create_native_mna_driven_trajectory_context_v1(
         },
     };
     Ok((context, NativeMnaDrivenTrajectoryPermitV1 { driven }))
+}
+
+pub fn quote_native_mna_driven_trajectory_physical_refinement_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> Result<ResourceContextQuoteV1, E> {
+    quote_context_with_shell(
+        request,
+        slots,
+        NATIVE_MNA_DRIVEN_TRAJECTORY_PHYSICAL_REFINEMENT_METADATA_SHELL_BYTES_V1,
+    )
+}
+
+pub fn create_native_mna_driven_trajectory_physical_refinement_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<
+    (
+        ResourceContextV1,
+        NativeMnaDrivenTrajectoryPermitV1,
+        NativeMnaPhysicalRefinementPermitV1,
+    ),
+    E,
+> {
+    let context = create_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_DRIVEN_TRAJECTORY_PHYSICAL_REFINEMENT_METADATA_SHELL_BYTES_V1,
+    )?;
+    let driven = NativeMnaDrivenPermitV1 {
+        transient: NativeMnaTransientPermitV1 {
+            nonlinear: NativeMnaNonlinearPermitV1 {
+                context: Arc::clone(&context.inner),
+            },
+            next_lineage: 1,
+        },
+        pwl: NativeMnaDrivePwlPermitV1 {
+            context: Arc::clone(&context.inner),
+        },
+    };
+    let repair = NativeMnaPhysicalRefinementPermitV1 {
+        context: Arc::clone(&context.inner),
+    };
+    Ok((
+        context,
+        NativeMnaDrivenTrajectoryPermitV1 { driven },
+        repair,
+    ))
 }
 
 /// Dedicated schedule authority, with exactly the genuine rolling permit.
@@ -6468,6 +6596,84 @@ impl From<NativeMnaDrivenScheduleErrorV1> for NativeMnaDrivenScheduledTrajectory
     fn from(error: NativeMnaDrivenScheduleErrorV1) -> Self {
         Self::Schedule { error }
     }
+}
+
+#[derive(Debug)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeMnaDrivenScheduledPhysicalRefinementPullV1<'j> {
+    Advanced {
+        selection: NativeMnaDrivenScheduleSelectionReceiptV1,
+        advance: NativeMnaDrivenTrajectoryPhysicalRefinementAdvanceV1<'j>,
+    },
+    Finished {
+        last_step_index: u64,
+    },
+}
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeMnaDrivenScheduledPhysicalRefinementErrorV1 {
+    Schedule {
+        error: NativeMnaDrivenScheduleErrorV1,
+    },
+    Advance {
+        selection: NativeMnaDrivenScheduleSelectionReceiptV1,
+        error: NativeMnaDrivenTrajectoryPhysicalRefinementErrorV1,
+    },
+}
+impl From<NativeMnaDrivenScheduleErrorV1> for NativeMnaDrivenScheduledPhysicalRefinementErrorV1 {
+    fn from(error: NativeMnaDrivenScheduleErrorV1) -> Self {
+        Self::Schedule { error }
+    }
+}
+
+// Identical selection and infallible return for both public pull lanes.
+// There is no second cursor position or solver call.
+macro_rules! driven_scheduled_pull {
+    ($self:ident, $permit:ident, $cursor:ident, $structure:ident, $program:ident,
+     $guess:ident, $gmres:ident, $policy:ident, $cancel:ident;
+     $authority:expr; [$($repair:ident)?]; $advance:ident, $pull:ident, $error:ident) => {{
+        let Some(ordinal) = $self.scheduled_next($permit, $cursor, $authority, $cancel)? else {
+            return Ok($pull::Finished {
+                last_step_index: $cursor.trajectory.current.state.descriptor.step_index,
+            });
+        };
+        let selection = $self.schedule_select($cursor.schedule, ordinal, $cancel)?;
+        let method = match selection.method_tag {
+            1 => NativeMnaDrivenTrajectoryMethodV1::BackwardEuler,
+            2 => NativeMnaDrivenTrajectoryMethodV1::Bdf2,
+            _ => {
+                return Err(ScheduleProgress {
+                    ordinal: Some(ordinal),
+                    target_time_bits: Some(selection.target_time_bits),
+                    method_tag: Some(selection.method_tag),
+                    metadata_work: None,
+                }
+                .fail(SS::Select, SC::Invariant, Some(selection.work))
+                .into());
+            }
+        };
+        let advance = $self
+            .$advance(
+                &mut $permit.trajectory,
+                $($repair,)?
+                &mut $cursor.trajectory,
+                $structure,
+                $program,
+                $guess,
+                method,
+                f64::from_bits(selection.target_time_bits),
+                $gmres,
+                $policy,
+                $cancel,
+            )
+            .map_err(|error| $error::Advance {
+                selection,
+                error,
+            })?;
+        // The actual lower commit is complete; move the genuine retired
+        // owner and receipt directly to the caller without any further work.
+        Ok($pull::Advanced { selection, advance })
+        }};
 }
 
 use NativeMnaDrivenScheduleCauseV1 as SC;
@@ -6848,13 +7054,17 @@ impl JobBudgetV1 {
     // The actual accepted descriptor is the only mutable position; no time
     // or ordinal cache exists in the schedule-run wrapper. A Done operation
     // genuinely authenticates the live current pin without reading numbers.
-    fn scheduled_next(
+    fn scheduled_next<A: RepairBindAuthority>(
         &self,
         permit: &NativeMnaDrivenScheduledPermitV1,
         cursor: &NativeMnaDrivenScheduledTrajectoryV1<'_, '_, '_>,
+        authority: A,
         cancel: &AtomicBool,
     ) -> SR<Option<u64>> {
         let mut guard = self.schedule_entry(permit, cancel)?;
+        if A::ACTIVE && !authority.local(&self.ctx) {
+            return Err(ScheduleProgress::default().fail(SS::Entry, SC::WrongPermitContext, None));
+        }
         self.authenticate_schedule(cursor.schedule, &mut guard)?;
         let token = &cursor.trajectory.current.state;
         self.schedule_origin(token.origin_job, SO::Current)?;
@@ -6924,46 +7134,33 @@ impl JobBudgetV1 {
         policy: NativeMnaNonlinearPolicyV1,
         cancel: &AtomicBool,
     ) -> Result<NativeMnaDrivenScheduledPullV1<'j>, NativeMnaDrivenScheduledTrajectoryErrorV1> {
-        let Some(ordinal) = self.scheduled_next(permit, cursor, cancel)? else {
-            return Ok(NativeMnaDrivenScheduledPullV1::Finished {
-                last_step_index: cursor.trajectory.current.state.descriptor.step_index,
-            });
-        };
-        let selection = self.schedule_select(cursor.schedule, ordinal, cancel)?;
-        let method = match selection.method_tag {
-            1 => NativeMnaDrivenTrajectoryMethodV1::BackwardEuler,
-            2 => NativeMnaDrivenTrajectoryMethodV1::Bdf2,
-            _ => {
-                return Err(ScheduleProgress {
-                    ordinal: Some(ordinal),
-                    target_time_bits: Some(selection.target_time_bits),
-                    method_tag: Some(selection.method_tag),
-                    metadata_work: None,
-                }
-                .fail(SS::Select, SC::Invariant, Some(selection.work))
-                .into());
-            }
-        };
-        let advance = self
-            .advance_native_mna_driven_trajectory_v1(
-                &mut permit.trajectory,
-                &mut cursor.trajectory,
-                structure,
-                program,
-                guess,
-                method,
-                f64::from_bits(selection.target_time_bits),
-                gmres,
-                policy,
-                cancel,
-            )
-            .map_err(|error| NativeMnaDrivenScheduledTrajectoryErrorV1::Advance {
-                selection,
-                error,
-            })?;
-        // The actual lower commit is complete; move the genuine retired
-        // owner and receipt directly to the caller without any further work.
-        Ok(NativeMnaDrivenScheduledPullV1::Advanced { selection, advance })
+        driven_scheduled_pull!(
+            self, permit, cursor, structure, program, guess, gmres, policy, cancel;
+            NoRepairAuthority; []; advance_native_mna_driven_trajectory_v1, NativeMnaDrivenScheduledPullV1, NativeMnaDrivenScheduledTrajectoryErrorV1
+        )
+    }
+
+    /// Select one genuine endpoint and explicitly permit its physical refinement.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pull_native_mna_driven_scheduled_trajectory_with_physical_refinement_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenScheduledPermitV1,
+        repair: &NativeMnaPhysicalRefinementPermitV1,
+        cursor: &mut NativeMnaDrivenScheduledTrajectoryV1<'_, '_, 'j>,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        guess: Option<&PinnedF64V1<'j>>,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        NativeMnaDrivenScheduledPhysicalRefinementPullV1<'j>,
+        NativeMnaDrivenScheduledPhysicalRefinementErrorV1,
+    > {
+        driven_scheduled_pull!(
+            self, permit, cursor, structure, program, guess, gmres, policy, cancel;
+            repair; [repair]; advance_native_mna_driven_trajectory_with_physical_refinement_v1, NativeMnaDrivenScheduledPhysicalRefinementPullV1, NativeMnaDrivenScheduledPhysicalRefinementErrorV1
+        )
     }
 }
 pub fn quote_native_mna_driven_scheduled_context_v1(
@@ -6987,6 +7184,40 @@ pub fn create_native_mna_driven_scheduled_context_v1(
         cancel,
         NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_SHELL_BYTES_V1,
     )
+}
+pub fn quote_native_mna_driven_scheduled_physical_refinement_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> Result<ResourceContextQuoteV1, E> {
+    quote_context_with_shell(
+        request,
+        slots,
+        NATIVE_MNA_DRIVEN_SCHEDULED_PHYSICAL_REFINEMENT_METADATA_SHELL_BYTES_V1,
+    )
+}
+
+pub fn create_native_mna_driven_scheduled_physical_refinement_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<
+    (
+        ResourceContextV1,
+        NativeMnaDrivenScheduledPermitV1,
+        NativeMnaPhysicalRefinementPermitV1,
+    ),
+    E,
+> {
+    let (context, permit) = create_scheduled_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_DRIVEN_SCHEDULED_PHYSICAL_REFINEMENT_METADATA_SHELL_BYTES_V1,
+    )?;
+    let repair = NativeMnaPhysicalRefinementPermitV1 {
+        context: Arc::clone(&context.inner),
+    };
+    Ok((context, permit, repair))
 }
 pub(crate) fn create_native_physics_scheduled_context_v1(
     request: ResourceRequestV1,
@@ -8181,6 +8412,84 @@ pub const NATIVE_MNA_DRIVEN_TRAJECTORY_METADATA_SHELL_BYTES_V1: u64 = {
     m as u64
 };
 
+// New capability is caller-owned, sharing the same ContextInner as the
+// ordinary permit. During the actual lower repair call it is already in
+// REPAIR_CAPABILITY; the rolling wrapper forwards one additional live ref.
+const TRAJECTORY_REPAIR_OUTER_REF: usize = size_of::<&NativeMnaPhysicalRefinementPermitV1>();
+const TRAJECTORY_REPAIR_STANDALONE: usize = TRAJECTORY_STANDALONE + REPAIR_CAPABILITY;
+// The new borrowed authority lives in missing-history authentication,
+// not in any numerical lower call. Its local() pointer check receives
+// references to that reference and to the same context Arc.
+const REPAIR_AUTH_CALL: usize = size_of::<&NativeMnaPhysicalRefinementPermitV1>()
+    + size_of::<&&NativeMnaPhysicalRefinementPermitV1>()
+    + size_of::<&Arc<ContextInner>>();
+const TRAJECTORY_REPAIR_MISSING: usize =
+    TRAJECTORY_MISSING_BIND + REPAIR_CAPABILITY + REPAIR_AUTH_CALL;
+const TRAJECTORY_REPAIR_LOWER: usize =
+    max_roles(NATIVE_MNA_DRIVEN_PHYSICAL_REFINEMENT_METADATA_ROLES_V1)
+        + TRAJECTORY_ADVANCE_OUTER
+        + TRAJECTORY_REPAIR_OUTER_REF;
+const TRAJECTORY_REPAIR_MOVE: usize = TRAJECTORY_REPAIR_STANDALONE
+    + max_role(
+        size_of::<NativeMnaDrivenAcceptedStateV1>()
+            + size_of::<NativeMnaDrivenTrajectoryPhysicalRefinementStepReceiptV1>(),
+        size_of::<NativeMnaDrivenTrajectoryPhysicalRefinementAdvanceV1>(),
+    );
+const TRAJECTORY_REPAIR_ERROR: usize = TRAJECTORY_REPAIR_STANDALONE
+    + max_roles([
+        size_of::<NativeMnaDrivenTrajectoryPhysicalRefinementErrorV1>(),
+        size_of::<NativeMnaDrivenAcceptanceErrorV1>()
+            + size_of::<&NativeMnaDrivenTrajectoryMethodV1>(),
+        size_of::<NativeMnaPhysicalRefinementErrorV1>()
+            + size_of::<&NativeMnaDrivenTrajectoryMethodV1>(),
+    ]);
+const TRAJECTORY_REPAIR_CREATE: usize = max_role(
+    REPAIR_QUOTE_ARGS
+        + max_role(
+            SHELL_BYTES as usize,
+            size_of::<Result<ResourceContextQuoteV1, E>>(),
+        ),
+    REPAIR_CREATE_ARGS
+        + max_role(
+            SHELL_BYTES as usize,
+            max_role(
+                size_of::<(
+                    ResourceContextV1,
+                    NativeMnaDrivenTrajectoryPermitV1,
+                    NativeMnaPhysicalRefinementPermitV1,
+                )>(),
+                size_of::<
+                    Result<
+                        (
+                            ResourceContextV1,
+                            NativeMnaDrivenTrajectoryPermitV1,
+                            NativeMnaPhysicalRefinementPermitV1,
+                        ),
+                        E,
+                    >,
+                >(),
+            ),
+        ),
+);
+pub const NATIVE_MNA_DRIVEN_TRAJECTORY_PHYSICAL_REFINEMENT_METADATA_ROLES_V1: [usize; 7] = [
+    NATIVE_MNA_DRIVEN_TRAJECTORY_METADATA_ROLES_V1[0]
+        + size_of::<NativeMnaPhysicalRefinementPermitV1>(),
+    TRAJECTORY_REPAIR_MISSING,
+    TRAJECTORY_REPAIR_LOWER,
+    TRAJECTORY_REPAIR_LOWER,
+    TRAJECTORY_REPAIR_MOVE,
+    TRAJECTORY_REPAIR_ERROR,
+    TRAJECTORY_REPAIR_CREATE,
+];
+pub const NATIVE_MNA_DRIVEN_TRAJECTORY_PHYSICAL_REFINEMENT_METADATA_SHELL_BYTES_V1: u64 = {
+    let m = max_role(
+        SHELL_BYTES as usize,
+        max_roles(NATIVE_MNA_DRIVEN_TRAJECTORY_PHYSICAL_REFINEMENT_METADATA_ROLES_V1),
+    );
+    assert!(m as u128 <= u64::MAX as u128);
+    m as u64
+};
+
 // Actual schedule-plan authentication/scan roles. Pin numeric owners are
 // already tracked by the ledger; only short pin/owner refs, scalar progress
 // and the genuine operation-local work pool live here.
@@ -8295,6 +8604,84 @@ pub const NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_SHELL_BYTES_V1: u64 = {
     let m = max_role(
         SHELL_BYTES as usize,
         max_roles(NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_ROLES_V1),
+    );
+    assert!(m as u128 <= u64::MAX as u128);
+    m as u64
+};
+
+// Entry auth and selector are sequential: the capability-call reborrow
+// is never held during the paid selector. Underlying numeric permits and
+// context are already priced in the trajectory/lower table.
+const SCHEDULED_REPAIR_SELECTOR: usize = REPAIR_CAPABILITY
+    + SCHEDULED_CALLER
+    + max_role(
+        SCHEDULED_PIN_BIND
+            + SCHEDULED_CURRENT_AUTH
+            + size_of::<NativeMnaDrivenScheduleErrorV1>()
+            + REPAIR_AUTH_CALL,
+        TRANSIENT_METER
+            + size_of::<ScheduleProgress>()
+            + size_of::<u64>() * 3
+            + size_of::<usize>()
+            + max_role(
+                size_of::<NativeMnaDrivenScheduleErrorV1>(),
+                size_of::<NativeMnaDrivenScheduleSelectionReceiptV1>(),
+            ),
+    );
+const SCHEDULED_REPAIR_DONE: usize = SCHEDULED_DONE_AUTH + REPAIR_CAPABILITY + REPAIR_AUTH_CALL;
+const SCHEDULED_REPAIR_LOWER: usize = TRAJECTORY_REPAIR_LOWER
+    + SCHEDULED_PULL_EXTRA
+    + size_of::<&NativeMnaPhysicalRefinementPermitV1>();
+const SCHEDULED_REPAIR_RESULT: usize = SCHEDULED_CALLER
+    + size_of::<ContextInner>()
+    + REPAIR_CAPABILITY
+    + max_roles([
+        size_of::<NativeMnaDrivenScheduledPhysicalRefinementPullV1>(),
+        size_of::<NativeMnaDrivenScheduledPhysicalRefinementErrorV1>(),
+        size_of::<NativeMnaDrivenTrajectoryPhysicalRefinementAdvanceV1>()
+            + size_of::<NativeMnaDrivenScheduleSelectionReceiptV1>(),
+        size_of::<NativeMnaDrivenTrajectoryPhysicalRefinementErrorV1>()
+            + size_of::<NativeMnaDrivenScheduleSelectionReceiptV1>()
+            + size_of::<&NativeMnaDrivenScheduleSelectionReceiptV1>(),
+        size_of::<NativeMnaDrivenScheduleErrorV1>(),
+    ]);
+const SCHEDULED_REPAIR_CREATE: usize = max_role(
+    REPAIR_QUOTE_ARGS
+        + max_role(
+            SHELL_BYTES as usize,
+            size_of::<Result<ResourceContextQuoteV1, E>>(),
+        ),
+    REPAIR_CREATE_ARGS
+        + max_roles([
+            SHELL_BYTES as usize + REPAIR_CREATE_ARGS + size_of::<u64>(),
+            size_of::<Result<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1), E>>(),
+            size_of::<
+                Result<
+                    (
+                        ResourceContextV1,
+                        NativeMnaDrivenScheduledPermitV1,
+                        NativeMnaPhysicalRefinementPermitV1,
+                    ),
+                    E,
+                >,
+            >(),
+        ]),
+);
+pub const NATIVE_MNA_DRIVEN_SCHEDULED_PHYSICAL_REFINEMENT_METADATA_ROLES_V1: [usize; 9] = [
+    NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_ROLES_V1[0],
+    NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_ROLES_V1[1],
+    SCHEDULED_REPAIR_SELECTOR,
+    SCHEDULED_REPAIR_DONE,
+    NATIVE_MNA_DRIVEN_TRAJECTORY_PHYSICAL_REFINEMENT_METADATA_ROLES_V1[0] + SCHEDULED_START_EXTRA,
+    SCHEDULED_REPAIR_LOWER,
+    SCHEDULED_REPAIR_LOWER,
+    max_role(SCHEDULED_RESULT, SCHEDULED_REPAIR_RESULT),
+    SCHEDULED_REPAIR_CREATE,
+];
+pub const NATIVE_MNA_DRIVEN_SCHEDULED_PHYSICAL_REFINEMENT_METADATA_SHELL_BYTES_V1: u64 = {
+    let m = max_role(
+        SHELL_BYTES as usize,
+        max_roles(NATIVE_MNA_DRIVEN_SCHEDULED_PHYSICAL_REFINEMENT_METADATA_ROLES_V1),
     );
     assert!(m as u128 <= u64::MAX as u128);
     m as u64

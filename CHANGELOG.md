@@ -8,6 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N2d5b：统一真实滚动双历史及时间计划接入同一原生有界物理修正；实际RC两条路径18步，真实连通10万节点/20万未知量平衡各5步及大规模近零纠偏通过。逐步实际工作量对账及零资源残留；CI显式执行三项规模用例。CLI及记录格式未变。[说明](docs/NV-NATIVE-MNA-SCHEDULED-PHYSICAL-REFINEMENT.md)。
 - N2d5a：显式直连驱动BE/BDF2近零储能方程有界修正；同一原生MNA控制器、真实原方程/严格下降/完整物理审核，一次全步长额外尝试独立计费，失败不消耗真实历史。真实RC第8步与固定BDF2小储能率通过，原有CLI及失败记录不改。[说明](docs/NV-NATIVE-MNA-PHYSICAL-REFINEMENT.md)。
 - N2d4c：独立离线本地记录查看器HTML/WASM，共用规范帧解码器，真实记录数据状态、范围、首末极值点和配置预算；不会调用求解器或信任记录来源。Rust/WASM及独立验收通过，真实Chrome图形V18项、资源R11组通过，公开真实截图；标准Linux/Windows及30组扩展CI均通过。[说明](docs/NV-NATIVE-PHYSICS-VIEWER.md)。
 - N2d4b：共享Rust原生V2规范帧解码器与工作台选定序列实时服务；真实状态组、容量/取消/部分输出事务、真实原生回执与终端传输失败分离。真实十万节点全量流逐帧验证并提取单通道，无第二求解器。[说明](docs/NV-NATIVE-PHYSICS-SERIES.md)。

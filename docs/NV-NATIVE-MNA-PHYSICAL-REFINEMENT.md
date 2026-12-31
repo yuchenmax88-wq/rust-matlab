@@ -86,7 +86,7 @@ Clean Linux: default 1,216 tests passed / 0 failed / 37 ignored;
 expanded 1,254 tests passed / 0 failed / 37 ignored. Strict fmt and
 default/no-default/expanded Clippy passed; 49 numerical acceptance
 cases passed. The six public regression tests are integrated into
-the ordinary and expanded gates. GitHub CI reruns on publication.
+the ordinary and expanded gates. [Standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52873565435) and [all 30 opt-in jobs](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52873565425) completed successfully on code commit 6f1d21f.
 
 The near-zero example tests a genuinely representable defect; it does
 not imply that all near-cancellation cases have representable solutions.
