@@ -1,0 +1,23 @@
+NVMNATEXT2 1 3 4 1 3 2
+[topology]
+R 0 gnd
+C 0 gnd
+I gnd 0
+[parameters]
+0 1.0 ohm
+1 1.0 F 1.0 V
+2 99.0 A
+[driven]
+2
+[knots]
+-1.0 s
+-0.0 s
+1.0 s
+[amplitudes]
+1.0 A
+1.0 A
+1.0 A
+[guess]
+1.0 V
+-0.0 A
+[end]

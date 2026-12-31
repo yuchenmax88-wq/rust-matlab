@@ -44,3 +44,14 @@ pub use crate::resource_context_v1::ledger_v1::{
     quote_native_physics_adaptive_observation_context_v1,
     run_native_physics_adaptive_observation_v1,
 };
+
+pub use crate::resource_context_v1::ledger_v1::{
+    NATIVE_PHYSICS_ADAPTIVE_FILE_METADATA_ROLES_V1,
+    NATIVE_PHYSICS_ADAPTIVE_FILE_METADATA_SHELL_BYTES_V1,
+    NATIVE_PHYSICS_TEXT_ADAPTIVE_FILE_METADATA_ROLES_V1,
+    NATIVE_PHYSICS_TEXT_ADAPTIVE_FILE_METADATA_SHELL_BYTES_V1, NativePhysicsAdaptiveFileOptionsV1,
+    NativePhysicsAdaptiveFilePolicyV1, NativePhysicsAdaptiveFileRunErrorV1,
+    quote_native_physics_adaptive_file_context_v1,
+    quote_native_physics_text_adaptive_file_context_v1, run_native_physics_adaptive_file_v1,
+    run_native_physics_text_adaptive_file_v1,
+};

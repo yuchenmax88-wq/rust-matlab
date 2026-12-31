@@ -49,7 +49,8 @@
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最近GitHub完整验证节点 | [f4a37d2](https://github.com/yuchenmax88-wq/rust-matlab/commit/f4a37d2a1ea7151d44a70712f54164f2ccc5f8ff)：N3a原生自适应BE离散试算；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52951787618)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52951787637)均通过。 |
-| **原生自适应真实轨迹输出（N3d）** | schema4真实初始、试算、半步与终点；提交/输出前缀分离，十万节点/60万观测有界输出，修复标准调试栈；1331/1369本地测试和80组旧输出逐字节通过。[证据](docs/NV-NATIVE-PHYSICS-ADAPTIVE-HOST.md#中文说明) |
+| **原生自适应文件与命令行（N3e）** | 明确 `native-physics-adaptive`、六段二进制/文本载体，共用原生控制与输出服务；82组真实CLI（含双载体十万节点）、7组资源验收、1338/1376本地测试、80组旧输出逐字节通过。[实际示例与格式](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md#中文说明) |
+| **原生自适应真实轨迹输出（N3d）** | schema4真实初始、试算、半步与终点；提交/输出前缀分离，十万节点/60万观测有界输出，修复标准调试栈；1331/1369本地测试和80组旧输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52963014937)成功，opt-in取消。[证据](docs/NV-NATIVE-PHYSICS-ADAPTIVE-HOST.md#中文说明) |
 | **真实自适应驱动节点对齐（N3c）** | 实测短脉冲不再漏过；共享按实际读取计费的二分节点查询、十万时间节点及严格边界/取消；1316/1354本地测试，80组旧输出逐字节一致；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52957965745)通过。[证据](docs/NV-NATIVE-MNA-ADAPTIVE-KNOT.md#中文说明) |
 | **原生驱动BE自适应滚动控制器（N3b）** | 真实缩步、增步和相邻历史；六次尝试达到精确终点，十万节点/二十万坐标、1300/1338本地测试和80项旧记录逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52955036536)通过，扩展CI被取消。[证据](docs/NV-NATIVE-MNA-ADAPTIVE-BE-CONTROLLER.md#中文说明) |
 | **原生驱动BE自适应试算（N3a）** | 三次真实共享BE求解、严格V/A估计、真实相邻历史；8项数值、3项资源、十万节点/二十万坐标优化版实测、1285/1323本地测试与80项旧记录逐字节通过，保留真实零储能率拒绝。[证据](docs/NV-NATIVE-MNA-ADAPTIVE-BE-TRIAL.md#中文说明) |
@@ -283,6 +284,8 @@ cargo run --locked --offline --example offline
 ```
 
 Windows 原生命令行为 `target\release\ruat.exe`。也可参照[公开 RLC 电路演示](docs/demo/README.md#2-复算串联-rlc)。
+
+**直接运行原生自适应电路：**[二进制/文本命令、示例及显式控制策略](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md#中文说明)。复用真实驱动节点对齐控制器和 schema4 输出，不生成固定时间计划。
 
 **Rust 直接嵌入原生求解：**[库宿主架构及真实低栈验证](docs/NV-NATIVE-PHYSICS-DIRECT-HOST.md#中文说明)。调用者自己的线程、输出对象，统一数值内核。
 

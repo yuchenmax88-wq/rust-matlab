@@ -1,0 +1,2784 @@
+{
+  "pulse": {
+    "events": [
+      {
+        "kind": "initial",
+        "ordinal": 0,
+        "time": "0",
+        "values": [
+          "1",
+          "-2",
+          "1"
+        ],
+        "lineage": 1,
+        "step_index": 0,
+        "physical": {
+          "source_delivered_w": "2",
+          "resistor_absorbed_w": "1",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "1",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "1/2",
+          "energy": null
+        }
+      },
+      {
+        "kind": "attempt",
+        "attempt": 1,
+        "start": "0",
+        "target": "1/2",
+        "cap": "1/2",
+        "mid": "1/4",
+        "h": "1/2",
+        "coarse": [
+          "5",
+          "-17/2",
+          "7/2"
+        ],
+        "midpoint": [
+          "3",
+          "-19/4",
+          "7/4"
+        ],
+        "final": [
+          "5",
+          "-8",
+          "3"
+        ],
+        "difference": [
+          0,
+          "1/2",
+          "1/2"
+        ],
+        "ratio": "2/3",
+        "accepted": true,
+        "coarse_lineage": 2,
+        "mid_lineage": 3,
+        "fine_lineage": 4,
+        "prior": 1,
+        "status": "Ready",
+        "next_h": "1/2",
+        "trial_physical": [
+          {
+            "source_delivered_w": "85/2",
+            "resistor_absorbed_w": "25",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "35/2",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "49/8",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "85/4",
+              "resistor_work_j": "25/2",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "45/8",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "25/8"
+            }
+          },
+          {
+            "source_delivered_w": "57/4",
+            "resistor_absorbed_w": "9",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "21/4",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "49/32",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "57/16",
+              "resistor_work_j": "9/4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "33/32",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "9/32"
+            }
+          },
+          {
+            "source_delivered_w": "40",
+            "resistor_absorbed_w": "25",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "15",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "9/2",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "10",
+              "resistor_work_j": "25/4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "95/32",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "25/32"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "macro": 1,
+        "role": "midpoint",
+        "ordinal": 1,
+        "time": "1/4",
+        "values": [
+          "3",
+          "-19/4",
+          "7/4"
+        ],
+        "lineage": 3,
+        "predecessor": 1,
+        "step_index": 1,
+        "physical": {
+          "source_delivered_w": "57/4",
+          "resistor_absorbed_w": "9",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "21/4",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "49/32",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "57/16",
+            "resistor_work_j": "9/4",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "33/32",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "9/32"
+          }
+        }
+      },
+      {
+        "kind": "state",
+        "macro": 1,
+        "role": "final",
+        "ordinal": 2,
+        "time": "1/2",
+        "values": [
+          "5",
+          "-8",
+          "3"
+        ],
+        "lineage": 4,
+        "predecessor": 3,
+        "step_index": 2,
+        "physical": {
+          "source_delivered_w": "40",
+          "resistor_absorbed_w": "25",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "15",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "9/2",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "10",
+            "resistor_work_j": "25/4",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "95/32",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "25/32"
+          }
+        }
+      },
+      {
+        "kind": "attempt",
+        "attempt": 2,
+        "start": "1/2",
+        "target": "1",
+        "cap": "1",
+        "mid": "3/4",
+        "h": "1/2",
+        "coarse": [
+          "1",
+          "-9/2",
+          "7/2"
+        ],
+        "midpoint": [
+          "3",
+          "-27/4",
+          "15/4"
+        ],
+        "final": [
+          "1",
+          "-5",
+          "4"
+        ],
+        "difference": [
+          0,
+          "1/2",
+          "1/2"
+        ],
+        "ratio": "2/3",
+        "accepted": true,
+        "coarse_lineage": 5,
+        "mid_lineage": 6,
+        "fine_lineage": 7,
+        "prior": 4,
+        "status": "Ready",
+        "next_h": "1/2",
+        "trial_physical": [
+          {
+            "source_delivered_w": "9/2",
+            "resistor_absorbed_w": "1",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "7/2",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "49/8",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "9/4",
+              "resistor_work_j": "1/2",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "13/8",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1/8"
+            }
+          },
+          {
+            "source_delivered_w": "81/4",
+            "resistor_absorbed_w": "9",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "45/4",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "225/32",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "81/16",
+              "resistor_work_j": "9/4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "81/32",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "9/32"
+            }
+          },
+          {
+            "source_delivered_w": "5",
+            "resistor_absorbed_w": "1",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "4",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "8",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "5/4",
+              "resistor_work_j": "1/4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "31/32",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1/32"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "macro": 2,
+        "role": "midpoint",
+        "ordinal": 3,
+        "time": "3/4",
+        "values": [
+          "3",
+          "-27/4",
+          "15/4"
+        ],
+        "lineage": 6,
+        "predecessor": 4,
+        "step_index": 3,
+        "physical": {
+          "source_delivered_w": "81/4",
+          "resistor_absorbed_w": "9",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "45/4",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "225/32",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "81/16",
+            "resistor_work_j": "9/4",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "81/32",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "9/32"
+          }
+        }
+      },
+      {
+        "kind": "state",
+        "macro": 2,
+        "role": "final",
+        "ordinal": 4,
+        "time": "1",
+        "values": [
+          "1",
+          "-5",
+          "4"
+        ],
+        "lineage": 7,
+        "predecessor": 6,
+        "step_index": 4,
+        "physical": {
+          "source_delivered_w": "5",
+          "resistor_absorbed_w": "1",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "4",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "8",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "5/4",
+            "resistor_work_j": "1/4",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "31/32",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "1/32"
+          }
+        }
+      },
+      {
+        "kind": "attempt",
+        "attempt": 3,
+        "start": "1",
+        "target": "3/2",
+        "cap": "2",
+        "mid": "5/4",
+        "h": "1/2",
+        "coarse": [
+          "1",
+          "-11/2",
+          "9/2"
+        ],
+        "midpoint": [
+          "1",
+          "-21/4",
+          "17/4"
+        ],
+        "final": [
+          "1",
+          "-11/2",
+          "9/2"
+        ],
+        "difference": [
+          0,
+          "0",
+          "0"
+        ],
+        "ratio": "0",
+        "accepted": true,
+        "coarse_lineage": 8,
+        "mid_lineage": 9,
+        "fine_lineage": 10,
+        "prior": 7,
+        "status": "Ready",
+        "next_h": "1",
+        "trial_physical": [
+          {
+            "source_delivered_w": "11/2",
+            "resistor_absorbed_w": "1",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "9/2",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "81/8",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "11/4",
+              "resistor_work_j": "1/2",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "17/8",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1/8"
+            }
+          },
+          {
+            "source_delivered_w": "21/4",
+            "resistor_absorbed_w": "1",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "17/4",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "289/32",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "21/16",
+              "resistor_work_j": "1/4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "33/32",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1/32"
+            }
+          },
+          {
+            "source_delivered_w": "11/2",
+            "resistor_absorbed_w": "1",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "9/2",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "81/8",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "11/8",
+              "resistor_work_j": "1/4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "35/32",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1/32"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "macro": 3,
+        "role": "midpoint",
+        "ordinal": 5,
+        "time": "5/4",
+        "values": [
+          "1",
+          "-21/4",
+          "17/4"
+        ],
+        "lineage": 9,
+        "predecessor": 7,
+        "step_index": 5,
+        "physical": {
+          "source_delivered_w": "21/4",
+          "resistor_absorbed_w": "1",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "17/4",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "289/32",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "21/16",
+            "resistor_work_j": "1/4",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "33/32",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "1/32"
+          }
+        }
+      },
+      {
+        "kind": "state",
+        "macro": 3,
+        "role": "final",
+        "ordinal": 6,
+        "time": "3/2",
+        "values": [
+          "1",
+          "-11/2",
+          "9/2"
+        ],
+        "lineage": 10,
+        "predecessor": 9,
+        "step_index": 6,
+        "physical": {
+          "source_delivered_w": "11/2",
+          "resistor_absorbed_w": "1",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "9/2",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "81/8",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "11/8",
+            "resistor_work_j": "1/4",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "35/32",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "1/32"
+          }
+        }
+      },
+      {
+        "kind": "attempt",
+        "attempt": 4,
+        "start": "3/2",
+        "target": "2",
+        "cap": "2",
+        "mid": "7/4",
+        "h": "1/2",
+        "coarse": [
+          "1",
+          "-6",
+          "5"
+        ],
+        "midpoint": [
+          "1",
+          "-23/4",
+          "19/4"
+        ],
+        "final": [
+          "1",
+          "-6",
+          "5"
+        ],
+        "difference": [
+          0,
+          "0",
+          "0"
+        ],
+        "ratio": "0",
+        "accepted": true,
+        "coarse_lineage": 11,
+        "mid_lineage": 12,
+        "fine_lineage": 13,
+        "prior": 10,
+        "status": "Finished",
+        "next_h": "1",
+        "trial_physical": [
+          {
+            "source_delivered_w": "6",
+            "resistor_absorbed_w": "1",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "5",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "25/2",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "3",
+              "resistor_work_j": "1/2",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "19/8",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1/8"
+            }
+          },
+          {
+            "source_delivered_w": "23/4",
+            "resistor_absorbed_w": "1",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "19/4",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "361/32",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "23/16",
+              "resistor_work_j": "1/4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "37/32",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1/32"
+            }
+          },
+          {
+            "source_delivered_w": "6",
+            "resistor_absorbed_w": "1",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "5",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "25/2",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "3/2",
+              "resistor_work_j": "1/4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "39/32",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1/32"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "macro": 4,
+        "role": "midpoint",
+        "ordinal": 7,
+        "time": "7/4",
+        "values": [
+          "1",
+          "-23/4",
+          "19/4"
+        ],
+        "lineage": 12,
+        "predecessor": 10,
+        "step_index": 7,
+        "physical": {
+          "source_delivered_w": "23/4",
+          "resistor_absorbed_w": "1",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "19/4",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "361/32",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "23/16",
+            "resistor_work_j": "1/4",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "37/32",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "1/32"
+          }
+        }
+      },
+      {
+        "kind": "state",
+        "macro": 4,
+        "role": "final",
+        "ordinal": 8,
+        "time": "2",
+        "values": [
+          "1",
+          "-6",
+          "5"
+        ],
+        "lineage": 13,
+        "predecessor": 12,
+        "step_index": 8,
+        "physical": {
+          "source_delivered_w": "6",
+          "resistor_absorbed_w": "1",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "5",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "25/2",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "3/2",
+            "resistor_work_j": "1/4",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "39/32",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "1/32"
+          }
+        }
+      }
+    ],
+    "status": "Finished",
+    "issued": 4,
+    "accepted": 4,
+    "rejected": 0,
+    "states": 9,
+    "final_time": "2",
+    "final_values": [
+      "1",
+      "-6",
+      "5"
+    ]
+  },
+  "ramp_reject": {
+    "events": [
+      {
+        "kind": "initial",
+        "ordinal": 0,
+        "time": "0",
+        "values": [
+          "1",
+          "-2",
+          "1"
+        ],
+        "lineage": 1,
+        "step_index": 0,
+        "physical": {
+          "source_delivered_w": "2",
+          "resistor_absorbed_w": "1",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "1",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "1/2",
+          "energy": null
+        }
+      },
+      {
+        "kind": "attempt",
+        "attempt": 1,
+        "start": "0",
+        "target": "1",
+        "cap": "1",
+        "mid": "1/2",
+        "h": "1",
+        "coarse": [
+          "5",
+          "-11",
+          "6"
+        ],
+        "midpoint": [
+          "3",
+          "-11/2",
+          "5/2"
+        ],
+        "final": [
+          "5",
+          "-10",
+          "5"
+        ],
+        "difference": [
+          0,
+          "1",
+          "1"
+        ],
+        "ratio": "2",
+        "accepted": false,
+        "coarse_lineage": 2,
+        "mid_lineage": 3,
+        "fine_lineage": 4,
+        "prior": 1,
+        "status": "Ready",
+        "next_h": "1/2",
+        "trial_physical": [
+          {
+            "source_delivered_w": "55",
+            "resistor_absorbed_w": "25",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "30",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "18",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "55",
+              "resistor_work_j": "25",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "35/2",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "25/2"
+            }
+          },
+          {
+            "source_delivered_w": "33/2",
+            "resistor_absorbed_w": "9",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "15/2",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "25/8",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "33/4",
+              "resistor_work_j": "9/2",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "21/8",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "9/8"
+            }
+          },
+          {
+            "source_delivered_w": "50",
+            "resistor_absorbed_w": "25",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "25",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "25/2",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "25",
+              "resistor_work_j": "25/2",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "75/8",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "25/8"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "attempt",
+        "attempt": 2,
+        "start": "0",
+        "target": "1/2",
+        "cap": "1",
+        "mid": "1/4",
+        "h": "1/2",
+        "coarse": [
+          "3",
+          "-11/2",
+          "5/2"
+        ],
+        "midpoint": [
+          "2",
+          "-7/2",
+          "3/2"
+        ],
+        "final": [
+          "3",
+          "-21/4",
+          "9/4"
+        ],
+        "difference": [
+          0,
+          "1/4",
+          "1/4"
+        ],
+        "ratio": "1/2",
+        "accepted": true,
+        "coarse_lineage": 5,
+        "mid_lineage": 6,
+        "fine_lineage": 7,
+        "prior": 1,
+        "status": "Ready",
+        "next_h": "1/2",
+        "trial_physical": [
+          {
+            "source_delivered_w": "33/2",
+            "resistor_absorbed_w": "9",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "15/2",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "25/8",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "33/4",
+              "resistor_work_j": "9/2",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "21/8",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "9/8"
+            }
+          },
+          {
+            "source_delivered_w": "7",
+            "resistor_absorbed_w": "4",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "3",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "9/8",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "7/4",
+              "resistor_work_j": "1",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "5/8",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1/8"
+            }
+          },
+          {
+            "source_delivered_w": "63/4",
+            "resistor_absorbed_w": "9",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "27/4",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "81/32",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "63/16",
+              "resistor_work_j": "9/4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "45/32",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "9/32"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "macro": 1,
+        "role": "midpoint",
+        "ordinal": 1,
+        "time": "1/4",
+        "values": [
+          "2",
+          "-7/2",
+          "3/2"
+        ],
+        "lineage": 6,
+        "predecessor": 1,
+        "step_index": 1,
+        "physical": {
+          "source_delivered_w": "7",
+          "resistor_absorbed_w": "4",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "3",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "9/8",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "7/4",
+            "resistor_work_j": "1",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "5/8",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "1/8"
+          }
+        }
+      },
+      {
+        "kind": "state",
+        "macro": 1,
+        "role": "final",
+        "ordinal": 2,
+        "time": "1/2",
+        "values": [
+          "3",
+          "-21/4",
+          "9/4"
+        ],
+        "lineage": 7,
+        "predecessor": 6,
+        "step_index": 2,
+        "physical": {
+          "source_delivered_w": "63/4",
+          "resistor_absorbed_w": "9",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "27/4",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "81/32",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "63/16",
+            "resistor_work_j": "9/4",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "45/32",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "9/32"
+          }
+        }
+      },
+      {
+        "kind": "attempt",
+        "attempt": 3,
+        "start": "1/2",
+        "target": "1",
+        "cap": "1",
+        "mid": "3/4",
+        "h": "1/2",
+        "coarse": [
+          "5",
+          "-39/4",
+          "19/4"
+        ],
+        "midpoint": [
+          "4",
+          "-29/4",
+          "13/4"
+        ],
+        "final": [
+          "5",
+          "-19/2",
+          "9/2"
+        ],
+        "difference": [
+          0,
+          "1/4",
+          "1/4"
+        ],
+        "ratio": "1/2",
+        "accepted": true,
+        "coarse_lineage": 8,
+        "mid_lineage": 9,
+        "fine_lineage": 10,
+        "prior": 7,
+        "status": "Ready",
+        "next_h": "1/2",
+        "trial_physical": [
+          {
+            "source_delivered_w": "195/4",
+            "resistor_absorbed_w": "25",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "95/4",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "361/32",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "195/8",
+              "resistor_work_j": "25/2",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "35/4",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "25/8"
+            }
+          },
+          {
+            "source_delivered_w": "29",
+            "resistor_absorbed_w": "16",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "13",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "169/32",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "29/4",
+              "resistor_work_j": "4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "11/4",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1/2"
+            }
+          },
+          {
+            "source_delivered_w": "95/2",
+            "resistor_absorbed_w": "25",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "45/2",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "81/8",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "95/8",
+              "resistor_work_j": "25/4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "155/32",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "25/32"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "macro": 2,
+        "role": "midpoint",
+        "ordinal": 3,
+        "time": "3/4",
+        "values": [
+          "4",
+          "-29/4",
+          "13/4"
+        ],
+        "lineage": 9,
+        "predecessor": 7,
+        "step_index": 3,
+        "physical": {
+          "source_delivered_w": "29",
+          "resistor_absorbed_w": "16",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "13",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "169/32",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "29/4",
+            "resistor_work_j": "4",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "11/4",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "1/2"
+          }
+        }
+      },
+      {
+        "kind": "state",
+        "macro": 2,
+        "role": "final",
+        "ordinal": 4,
+        "time": "1",
+        "values": [
+          "5",
+          "-19/2",
+          "9/2"
+        ],
+        "lineage": 10,
+        "predecessor": 9,
+        "step_index": 4,
+        "physical": {
+          "source_delivered_w": "95/2",
+          "resistor_absorbed_w": "25",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "45/2",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "81/8",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "95/8",
+            "resistor_work_j": "25/4",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "155/32",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "25/32"
+          }
+        }
+      },
+      {
+        "kind": "attempt",
+        "attempt": 4,
+        "start": "1",
+        "target": "3/2",
+        "cap": "3",
+        "mid": "5/4",
+        "h": "1/2",
+        "coarse": [
+          "41/8",
+          "-195/16",
+          "113/16"
+        ],
+        "midpoint": [
+          "81/16",
+          "-693/64",
+          "369/64"
+        ],
+        "final": [
+          "41/8",
+          "-779/64",
+          "451/64"
+        ],
+        "difference": [
+          0,
+          "1/64",
+          "1/64"
+        ],
+        "ratio": "1/32",
+        "accepted": true,
+        "coarse_lineage": 11,
+        "mid_lineage": 12,
+        "fine_lineage": 13,
+        "prior": 10,
+        "status": "Ready",
+        "next_h": "1",
+        "trial_physical": [
+          {
+            "source_delivered_w": "7995/128",
+            "resistor_absorbed_w": "1681/64",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "4633/128",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "12769/512",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "7995/256",
+              "resistor_work_j": "1681/128",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "7585/512",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1681/512"
+            }
+          },
+          {
+            "source_delivered_w": "56133/1024",
+            "resistor_absorbed_w": "6561/256",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "29889/1024",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "136161/8192",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "56133/4096",
+              "resistor_work_j": "6561/1024",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "53217/8192",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "6561/8192"
+            }
+          },
+          {
+            "source_delivered_w": "31939/512",
+            "resistor_absorbed_w": "1681/64",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "18491/512",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "203401/8192",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "31939/2048",
+              "resistor_work_j": "1681/256",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "8405/1024",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1681/2048"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "macro": 3,
+        "role": "midpoint",
+        "ordinal": 5,
+        "time": "5/4",
+        "values": [
+          "81/16",
+          "-693/64",
+          "369/64"
+        ],
+        "lineage": 12,
+        "predecessor": 10,
+        "step_index": 5,
+        "physical": {
+          "source_delivered_w": "56133/1024",
+          "resistor_absorbed_w": "6561/256",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "29889/1024",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "136161/8192",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "56133/4096",
+            "resistor_work_j": "6561/1024",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "53217/8192",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "6561/8192"
+          }
+        }
+      },
+      {
+        "kind": "state",
+        "macro": 3,
+        "role": "final",
+        "ordinal": 6,
+        "time": "3/2",
+        "values": [
+          "41/8",
+          "-779/64",
+          "451/64"
+        ],
+        "lineage": 13,
+        "predecessor": 12,
+        "step_index": 6,
+        "physical": {
+          "source_delivered_w": "31939/512",
+          "resistor_absorbed_w": "1681/64",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "18491/512",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "203401/8192",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "31939/2048",
+            "resistor_work_j": "1681/256",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "8405/1024",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "1681/2048"
+          }
+        }
+      },
+      {
+        "kind": "attempt",
+        "attempt": 5,
+        "start": "3/2",
+        "target": "5/2",
+        "cap": "3",
+        "mid": "2",
+        "h": "1",
+        "coarse": [
+          "43/8",
+          "-1139/64",
+          "795/64"
+        ],
+        "midpoint": [
+          "21/4",
+          "-955/64",
+          "619/64"
+        ],
+        "final": [
+          "43/8",
+          "-1135/64",
+          "791/64"
+        ],
+        "difference": [
+          0,
+          "1/16",
+          "1/16"
+        ],
+        "ratio": "1/8",
+        "accepted": true,
+        "coarse_lineage": 14,
+        "mid_lineage": 15,
+        "fine_lineage": 16,
+        "prior": 13,
+        "status": "Ready",
+        "next_h": "1",
+        "trial_physical": [
+          {
+            "source_delivered_w": "48977/512",
+            "resistor_absorbed_w": "1849/64",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "34185/512",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "632025/8192",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "48977/512",
+              "resistor_work_j": "1849/64",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "26789/512",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1849/128"
+            }
+          },
+          {
+            "source_delivered_w": "20055/256",
+            "resistor_absorbed_w": "441/16",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "12999/256",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "383161/8192",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "20055/512",
+              "resistor_work_j": "441/32",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "11235/512",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "441/128"
+            }
+          },
+          {
+            "source_delivered_w": "48805/512",
+            "resistor_absorbed_w": "1849/64",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "34013/512",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "625681/8192",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "48805/1024",
+              "resistor_work_j": "1849/128",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "30315/1024",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1849/512"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "macro": 4,
+        "role": "midpoint",
+        "ordinal": 7,
+        "time": "2",
+        "values": [
+          "21/4",
+          "-955/64",
+          "619/64"
+        ],
+        "lineage": 15,
+        "predecessor": 13,
+        "step_index": 7,
+        "physical": {
+          "source_delivered_w": "20055/256",
+          "resistor_absorbed_w": "441/16",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "12999/256",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "383161/8192",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "20055/512",
+            "resistor_work_j": "441/32",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "11235/512",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "441/128"
+          }
+        }
+      },
+      {
+        "kind": "state",
+        "macro": 4,
+        "role": "final",
+        "ordinal": 8,
+        "time": "5/2",
+        "values": [
+          "43/8",
+          "-1135/64",
+          "791/64"
+        ],
+        "lineage": 16,
+        "predecessor": 15,
+        "step_index": 8,
+        "physical": {
+          "source_delivered_w": "48805/512",
+          "resistor_absorbed_w": "1849/64",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "34013/512",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "625681/8192",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "48805/1024",
+            "resistor_work_j": "1849/128",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "30315/1024",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "1849/512"
+          }
+        }
+      },
+      {
+        "kind": "attempt",
+        "attempt": 6,
+        "start": "5/2",
+        "target": "3",
+        "cap": "3",
+        "mid": "11/4",
+        "h": "1/2",
+        "coarse": [
+          "11/2",
+          "-1319/64",
+          "967/64"
+        ],
+        "midpoint": [
+          "87/16",
+          "-613/32",
+          "439/32"
+        ],
+        "final": [
+          "11/2",
+          "-659/32",
+          "483/32"
+        ],
+        "difference": [
+          0,
+          "1/64",
+          "1/64"
+        ],
+        "ratio": "1/32",
+        "accepted": true,
+        "coarse_lineage": 17,
+        "mid_lineage": 18,
+        "fine_lineage": 19,
+        "prior": 16,
+        "status": "Finished",
+        "next_h": "1",
+        "trial_physical": [
+          {
+            "source_delivered_w": "14509/128",
+            "resistor_absorbed_w": "121/4",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "10637/128",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "935089/8192",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "14509/256",
+              "resistor_work_j": "121/8",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "9669/256",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "121/32"
+            }
+          },
+          {
+            "source_delivered_w": "53331/512",
+            "resistor_absorbed_w": "7569/256",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "38193/512",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "192721/2048",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "53331/2048",
+              "resistor_work_j": "7569/1024",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "145203/8192",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "7569/8192"
+            }
+          },
+          {
+            "source_delivered_w": "7249/64",
+            "resistor_absorbed_w": "121/4",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "5313/64",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "233289/2048",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "7249/256",
+              "resistor_work_j": "121/16",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "5071/256",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "121/128"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "macro": 5,
+        "role": "midpoint",
+        "ordinal": 9,
+        "time": "11/4",
+        "values": [
+          "87/16",
+          "-613/32",
+          "439/32"
+        ],
+        "lineage": 18,
+        "predecessor": 16,
+        "step_index": 9,
+        "physical": {
+          "source_delivered_w": "53331/512",
+          "resistor_absorbed_w": "7569/256",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "38193/512",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "192721/2048",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "53331/2048",
+            "resistor_work_j": "7569/1024",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "145203/8192",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "7569/8192"
+          }
+        }
+      },
+      {
+        "kind": "state",
+        "macro": 5,
+        "role": "final",
+        "ordinal": 10,
+        "time": "3",
+        "values": [
+          "11/2",
+          "-659/32",
+          "483/32"
+        ],
+        "lineage": 19,
+        "predecessor": 18,
+        "step_index": 10,
+        "physical": {
+          "source_delivered_w": "7249/64",
+          "resistor_absorbed_w": "121/4",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "5313/64",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "233289/2048",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "7249/256",
+            "resistor_work_j": "121/16",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "5071/256",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "121/128"
+          }
+        }
+      }
+    ],
+    "status": "Finished",
+    "issued": 6,
+    "accepted": 5,
+    "rejected": 1,
+    "states": 11,
+    "final_time": "3",
+    "final_values": [
+      "11/2",
+      "-659/32",
+      "483/32"
+    ]
+  },
+  "prefix_estimator_minstep": {
+    "events": [
+      {
+        "kind": "initial",
+        "ordinal": 0,
+        "time": "0",
+        "values": [
+          "1",
+          "-2",
+          "1"
+        ],
+        "lineage": 1,
+        "step_index": 0,
+        "physical": {
+          "source_delivered_w": "2",
+          "resistor_absorbed_w": "1",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "1",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "1/2",
+          "energy": null
+        }
+      },
+      {
+        "kind": "attempt",
+        "attempt": 1,
+        "start": "0",
+        "target": "1/2",
+        "cap": "1/2",
+        "mid": "1/4",
+        "h": "1/2",
+        "coarse": [
+          "1",
+          "-5/2",
+          "3/2"
+        ],
+        "midpoint": [
+          "1",
+          "-9/4",
+          "5/4"
+        ],
+        "final": [
+          "1",
+          "-5/2",
+          "3/2"
+        ],
+        "difference": [
+          0,
+          "0",
+          "0"
+        ],
+        "ratio": "0",
+        "accepted": true,
+        "coarse_lineage": 2,
+        "mid_lineage": 3,
+        "fine_lineage": 4,
+        "prior": 1,
+        "status": "Ready",
+        "next_h": "1/2",
+        "trial_physical": [
+          {
+            "source_delivered_w": "5/2",
+            "resistor_absorbed_w": "1",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "3/2",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "9/8",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "5/4",
+              "resistor_work_j": "1/2",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "5/8",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1/8"
+            }
+          },
+          {
+            "source_delivered_w": "9/4",
+            "resistor_absorbed_w": "1",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "5/4",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "25/32",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "9/16",
+              "resistor_work_j": "1/4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "9/32",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1/32"
+            }
+          },
+          {
+            "source_delivered_w": "5/2",
+            "resistor_absorbed_w": "1",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "3/2",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "9/8",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "5/8",
+              "resistor_work_j": "1/4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "11/32",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1/32"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "macro": 1,
+        "role": "midpoint",
+        "ordinal": 1,
+        "time": "1/4",
+        "values": [
+          "1",
+          "-9/4",
+          "5/4"
+        ],
+        "lineage": 3,
+        "predecessor": 1,
+        "step_index": 1,
+        "physical": {
+          "source_delivered_w": "9/4",
+          "resistor_absorbed_w": "1",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "5/4",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "25/32",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "9/16",
+            "resistor_work_j": "1/4",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "9/32",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "1/32"
+          }
+        }
+      },
+      {
+        "kind": "state",
+        "macro": 1,
+        "role": "final",
+        "ordinal": 2,
+        "time": "1/2",
+        "values": [
+          "1",
+          "-5/2",
+          "3/2"
+        ],
+        "lineage": 4,
+        "predecessor": 3,
+        "step_index": 2,
+        "physical": {
+          "source_delivered_w": "5/2",
+          "resistor_absorbed_w": "1",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "3/2",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "9/8",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "5/8",
+            "resistor_work_j": "1/4",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "11/32",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "1/32"
+          }
+        }
+      },
+      {
+        "kind": "attempt",
+        "attempt": 2,
+        "start": "1/2",
+        "target": "1",
+        "cap": "1",
+        "mid": "3/4",
+        "h": "1/2",
+        "coarse": [
+          "5",
+          "-9",
+          "4"
+        ],
+        "midpoint": [
+          "3",
+          "-21/4",
+          "9/4"
+        ],
+        "final": [
+          "5",
+          "-17/2",
+          "7/2"
+        ],
+        "difference": [
+          0,
+          "1/2",
+          "1/2"
+        ],
+        "ratio": "2",
+        "accepted": false,
+        "coarse_lineage": 5,
+        "mid_lineage": 6,
+        "fine_lineage": 7,
+        "prior": 4,
+        "status": "MinStep",
+        "next_h": "1/2",
+        "trial_physical": [
+          {
+            "source_delivered_w": "45",
+            "resistor_absorbed_w": "25",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "20",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "8",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "45/2",
+              "resistor_work_j": "25/2",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "55/8",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "25/8"
+            }
+          },
+          {
+            "source_delivered_w": "63/4",
+            "resistor_absorbed_w": "9",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "27/4",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "81/32",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "63/16",
+              "resistor_work_j": "9/4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "45/32",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "9/32"
+            }
+          },
+          {
+            "source_delivered_w": "85/2",
+            "resistor_absorbed_w": "25",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "35/2",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "49/8",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "85/8",
+              "resistor_work_j": "25/4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "115/32",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "25/32"
+            }
+          }
+        ]
+      }
+    ],
+    "status": "MinStep",
+    "issued": 2,
+    "accepted": 1,
+    "rejected": 1,
+    "states": 3,
+    "final_time": "1/2",
+    "final_values": [
+      "1",
+      "-5/2",
+      "3/2"
+    ]
+  },
+  "prefix_short_knot": {
+    "events": [
+      {
+        "kind": "initial",
+        "ordinal": 0,
+        "time": "0",
+        "values": [
+          "1",
+          "-2",
+          "1"
+        ],
+        "lineage": 1,
+        "step_index": 0,
+        "physical": {
+          "source_delivered_w": "2",
+          "resistor_absorbed_w": "1",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "1",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "1/2",
+          "energy": null
+        }
+      },
+      {
+        "kind": "attempt",
+        "attempt": 1,
+        "start": "0",
+        "target": "1/2",
+        "cap": "1/2",
+        "mid": "1/4",
+        "h": "1/2",
+        "coarse": [
+          "1",
+          "-5/2",
+          "3/2"
+        ],
+        "midpoint": [
+          "1",
+          "-9/4",
+          "5/4"
+        ],
+        "final": [
+          "1",
+          "-5/2",
+          "3/2"
+        ],
+        "difference": [
+          0,
+          "0",
+          "0"
+        ],
+        "ratio": "0",
+        "accepted": true,
+        "coarse_lineage": 2,
+        "mid_lineage": 3,
+        "fine_lineage": 4,
+        "prior": 1,
+        "status": "Ready",
+        "next_h": "1",
+        "trial_physical": [
+          {
+            "source_delivered_w": "5/2",
+            "resistor_absorbed_w": "1",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "3/2",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "9/8",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "5/4",
+              "resistor_work_j": "1/2",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "5/8",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1/8"
+            }
+          },
+          {
+            "source_delivered_w": "9/4",
+            "resistor_absorbed_w": "1",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "5/4",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "25/32",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "9/16",
+              "resistor_work_j": "1/4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "9/32",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1/32"
+            }
+          },
+          {
+            "source_delivered_w": "5/2",
+            "resistor_absorbed_w": "1",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "3/2",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "9/8",
+            "energy": {
+              "kind": "be",
+              "source_work_j": "5/8",
+              "resistor_work_j": "1/4",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "11/32",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "1/32"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "macro": 1,
+        "role": "midpoint",
+        "ordinal": 1,
+        "time": "1/4",
+        "values": [
+          "1",
+          "-9/4",
+          "5/4"
+        ],
+        "lineage": 3,
+        "predecessor": 1,
+        "step_index": 1,
+        "physical": {
+          "source_delivered_w": "9/4",
+          "resistor_absorbed_w": "1",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "5/4",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "25/32",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "9/16",
+            "resistor_work_j": "1/4",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "9/32",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "1/32"
+          }
+        }
+      },
+      {
+        "kind": "state",
+        "macro": 1,
+        "role": "final",
+        "ordinal": 2,
+        "time": "1/2",
+        "values": [
+          "1",
+          "-5/2",
+          "3/2"
+        ],
+        "lineage": 4,
+        "predecessor": 3,
+        "step_index": 2,
+        "physical": {
+          "source_delivered_w": "5/2",
+          "resistor_absorbed_w": "1",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "3/2",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "9/8",
+          "energy": {
+            "kind": "be",
+            "source_work_j": "5/8",
+            "resistor_work_j": "1/4",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "11/32",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "1/32"
+          }
+        }
+      },
+      {
+        "kind": "terminal",
+        "status": "MinStep",
+        "time": "1/2",
+        "cap": "9/16",
+        "issued": 1
+      }
+    ],
+    "status": "MinStep",
+    "issued": 1,
+    "accepted": 1,
+    "rejected": 0,
+    "states": 3,
+    "final_time": "1/2",
+    "final_values": [
+      "1",
+      "-5/2",
+      "3/2"
+    ]
+  },
+  "diode_pulse": {
+    "events": [
+      {
+        "kind": "initial",
+        "ordinal": 0,
+        "time": "0",
+        "values": [
+          "0.25",
+          "-1.26775158854298384275458878550390227864601755408009144307609420605451298536670237517208165121497209805635392698435498046",
+          "1"
+        ],
+        "lineage": 1,
+        "step_index": 0,
+        "physical": {
+          "source_delivered_w": "0.316937897135745960688647196375975569661504388520022860769023551513628246341675593793020412803743024514088481746088745115",
+          "resistor_absorbed_w": "0.0625",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "0.25",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "0.5",
+          "diode": {
+            "device_count": 1,
+            "absorbed_w": "0.00443789713574596068864719637597556966150438852002286076902355151362824634167559379302041280374302451408848174608874511422",
+            "interval_work_j": null
+          },
+          "energy": null
+        }
+      },
+      {
+        "kind": "attempt",
+        "attempt": 1,
+        "start": "0",
+        "target": "1/2",
+        "cap": "1/2",
+        "mid": "1/4",
+        "h": "1/2",
+        "coarse": [
+          "0.5",
+          "-1.79054507941875800917804067423838522322836100629438425072344245697754131382463847553954853250352291518767916485976923731",
+          "1.25"
+        ],
+        "midpoint": [
+          "0.375",
+          "-1.49718696341363758350336210574921990677167762631027598007470258301150887214495574202103688471195652831059860321922678127",
+          "1.09375"
+        ],
+        "final": [
+          "0.5",
+          "-1.75929507941875800917804067423838522322836100629438425072344245697754131382463847553954853250352291518767916485976923731",
+          "1.21875"
+        ],
+        "difference": [
+          0,
+          "1/32",
+          "1/32"
+        ],
+        "ratio": "1/2",
+        "accepted": true,
+        "coarse_lineage": 2,
+        "mid_lineage": 3,
+        "fine_lineage": 4,
+        "prior": 1,
+        "status": "Ready",
+        "next_h": "1/2",
+        "trial_physical": [
+          {
+            "source_delivered_w": "0.895272539709379004589020337119192611614180503147192125361721228488770656912319237769774266251761457593839582429884618655",
+            "resistor_absorbed_w": "0.25",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "0.625",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "0.78125",
+            "diode": {
+              "device_count": 1,
+              "absorbed_w": "0.0202725397093790045890203371191926116141805031471921253617212284887706569123192377697742662517614575938395824298846186562",
+              "interval_work_j": "0.0101362698546895022945101685595963058070902515735960626808606142443853284561596188848871331258807287969197912149423093281"
+            },
+            "energy": {
+              "kind": "be",
+              "source_work_j": "0.447636269854689502294510168559596305807090251573596062680860614244385328456159618884887133125880728796919791214942309328",
+              "resistor_work_j": "0.125",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "0.28125",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "0.03125"
+            }
+          },
+          {
+            "source_delivered_w": "0.561445111280114093813760789655957465039379109866353492528013468629315827054358403257888831766983698116474476207210042976",
+            "resistor_absorbed_w": "0.140625",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "0.41015625",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "0.59814453125",
+            "diode": {
+              "device_count": 1,
+              "absorbed_w": "0.0106638612801140938137607896559574650393791098663534925280134686293158270543584032578888317669836981164744762072100429746",
+              "interval_work_j": "0.00266596532002852345344019741398936625984477746658837313200336715732895676358960081447220794174592452911861905180251074365"
+            },
+            "energy": {
+              "kind": "be",
+              "source_work_j": "0.140361277820028523453440197413989366259844777466588373132003367157328956763589600814472207941745924529118619051802510744",
+              "resistor_work_j": "0.03515625",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "0.09814453125",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "0.00439453125"
+            }
+          },
+          {
+            "source_delivered_w": "0.879647539709379004589020337119192611614180503147192125361721228488770656912319237769774266251761457593839582429884618655",
+            "resistor_absorbed_w": "0.25",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "0.609375",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "0.74267578125",
+            "diode": {
+              "device_count": 1,
+              "absorbed_w": "0.0202725397093790045890203371191926116141805031471921253617212284887706569123192377697742662517614575938395824298846186562",
+              "interval_work_j": "0.00506813492734475114725508427979815290354512578679803134043030712219266422807980944244356656294036439845989560747115466405"
+            },
+            "energy": {
+              "kind": "be",
+              "source_work_j": "0.219911884927344751147255084279798152903545125786798031340430307122192664228079809442443566562940364398459895607471154664",
+              "resistor_work_j": "0.0625",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "0.1445312500",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "0.0078125000"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "macro": 1,
+        "role": "midpoint",
+        "ordinal": 1,
+        "time": "1/4",
+        "values": [
+          "0.375",
+          "-1.49718696341363758350336210574921990677167762631027598007470258301150887214495574202103688471195652831059860321922678127",
+          "1.09375"
+        ],
+        "lineage": 3,
+        "predecessor": 1,
+        "step_index": 1,
+        "physical": {
+          "source_delivered_w": "0.561445111280114093813760789655957465039379109866353492528013468629315827054358403257888831766983698116474476207210042976",
+          "resistor_absorbed_w": "0.140625",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "0.41015625",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "0.59814453125",
+          "diode": {
+            "device_count": 1,
+            "absorbed_w": "0.0106638612801140938137607896559574650393791098663534925280134686293158270543584032578888317669836981164744762072100429746",
+            "interval_work_j": "0.00266596532002852345344019741398936625984477746658837313200336715732895676358960081447220794174592452911861905180251074365"
+          },
+          "energy": {
+            "kind": "be",
+            "source_work_j": "0.140361277820028523453440197413989366259844777466588373132003367157328956763589600814472207941745924529118619051802510744",
+            "resistor_work_j": "0.03515625",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "0.09814453125",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "0.00439453125"
+          }
+        }
+      },
+      {
+        "kind": "state",
+        "macro": 1,
+        "role": "final",
+        "ordinal": 2,
+        "time": "1/2",
+        "values": [
+          "0.5",
+          "-1.75929507941875800917804067423838522322836100629438425072344245697754131382463847553954853250352291518767916485976923731",
+          "1.21875"
+        ],
+        "lineage": 4,
+        "predecessor": 3,
+        "step_index": 2,
+        "physical": {
+          "source_delivered_w": "0.879647539709379004589020337119192611614180503147192125361721228488770656912319237769774266251761457593839582429884618655",
+          "resistor_absorbed_w": "0.25",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "0.609375",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "0.74267578125",
+          "diode": {
+            "device_count": 1,
+            "absorbed_w": "0.0202725397093790045890203371191926116141805031471921253617212284887706569123192377697742662517614575938395824298846186562",
+            "interval_work_j": "0.00506813492734475114725508427979815290354512578679803134043030712219266422807980944244356656294036439845989560747115466405"
+          },
+          "energy": {
+            "kind": "be",
+            "source_work_j": "0.219911884927344751147255084279798152903545125786798031340430307122192664228079809442443566562940364398459895607471154664",
+            "resistor_work_j": "0.0625",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "0.1445312500",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "0.0078125000"
+          }
+        }
+      },
+      {
+        "kind": "attempt",
+        "attempt": 2,
+        "start": "1/2",
+        "target": "1",
+        "cap": "1",
+        "mid": "3/4",
+        "h": "1/2",
+        "coarse": [
+          "0.25",
+          "-1.61150158854298384275458878550390227864601755408009144307609420605451298536670237517208165121497209805635392698435498046",
+          "1.34375"
+        ],
+        "midpoint": [
+          "0.375",
+          "-1.71593696341363758350336210574921990677167762631027598007470258301150887214495574202103688471195652831059860321922678127",
+          "1.3125"
+        ],
+        "final": [
+          "0.25",
+          "-1.64275158854298384275458878550390227864601755408009144307609420605451298536670237517208165121497209805635392698435498046",
+          "1.375"
+        ],
+        "difference": [
+          0,
+          "1/32",
+          "1/32"
+        ],
+        "ratio": "1/2",
+        "accepted": true,
+        "coarse_lineage": 5,
+        "mid_lineage": 6,
+        "fine_lineage": 7,
+        "prior": 4,
+        "status": "Ready",
+        "next_h": "1/2",
+        "trial_physical": [
+          {
+            "source_delivered_w": "0.402875397135745960688647196375975569661504388520022860769023551513628246341675593793020412803743024514088481746088745115",
+            "resistor_absorbed_w": "0.0625",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "0.3359375",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "0.90283203125",
+            "diode": {
+              "device_count": 1,
+              "absorbed_w": "0.00443789713574596068864719637597556966150438852002286076902355151362824634167559379302041280374302451408848174608874511422",
+              "interval_work_j": "0.00221894856787298034432359818798778483075219426001143038451177575681412317083779689651020640187151225704424087304437255711"
+            },
+            "energy": {
+              "kind": "be",
+              "source_work_j": "0.201437698567872980344323598187987784830752194260011430384511775756814123170837796896510206401871512257044240873044372558",
+              "resistor_work_j": "0.03125",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "0.1601562500",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "0.0078125000"
+            }
+          },
+          {
+            "source_delivered_w": "0.643476361280114093813760789655957465039379109866353492528013468629315827054358403257888831766983698116474476207210042976",
+            "resistor_absorbed_w": "0.140625",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "0.4921875",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "0.861328125",
+            "diode": {
+              "device_count": 1,
+              "absorbed_w": "0.0106638612801140938137607896559574650393791098663534925280134686293158270543584032578888317669836981164744762072100429746",
+              "interval_work_j": "0.00266596532002852345344019741398936625984477746658837313200336715732895676358960081447220794174592452911861905180251074365"
+            },
+            "energy": {
+              "kind": "be",
+              "source_work_j": "0.160869090320028523453440197413989366259844777466588373132003367157328956763589600814472207941745924529118619051802510744",
+              "resistor_work_j": "0.03515625",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "0.11865234375",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "0.00439453125"
+            }
+          },
+          {
+            "source_delivered_w": "0.410687897135745960688647196375975569661504388520022860769023551513628246341675593793020412803743024514088481746088745115",
+            "resistor_absorbed_w": "0.0625",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "0.34375",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "0.9453125",
+            "diode": {
+              "device_count": 1,
+              "absorbed_w": "0.00443789713574596068864719637597556966150438852002286076902355151362824634167559379302041280374302451408848174608874511422",
+              "interval_work_j": "0.00110947428393649017216179909399389241537609713000571519225588787840706158541889844825510320093575612852212043652218627856"
+            },
+            "energy": {
+              "kind": "be",
+              "source_work_j": "0.102671974283936490172161799093993892415376097130005715192255887878407061585418898448255103200935756128522120436522186279",
+              "resistor_work_j": "0.015625",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "0.083984375",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "0.001953125"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "macro": 2,
+        "role": "midpoint",
+        "ordinal": 3,
+        "time": "3/4",
+        "values": [
+          "0.375",
+          "-1.71593696341363758350336210574921990677167762631027598007470258301150887214495574202103688471195652831059860321922678127",
+          "1.3125"
+        ],
+        "lineage": 6,
+        "predecessor": 4,
+        "step_index": 3,
+        "physical": {
+          "source_delivered_w": "0.643476361280114093813760789655957465039379109866353492528013468629315827054358403257888831766983698116474476207210042976",
+          "resistor_absorbed_w": "0.140625",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "0.4921875",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "0.861328125",
+          "diode": {
+            "device_count": 1,
+            "absorbed_w": "0.0106638612801140938137607896559574650393791098663534925280134686293158270543584032578888317669836981164744762072100429746",
+            "interval_work_j": "0.00266596532002852345344019741398936625984477746658837313200336715732895676358960081447220794174592452911861905180251074365"
+          },
+          "energy": {
+            "kind": "be",
+            "source_work_j": "0.160869090320028523453440197413989366259844777466588373132003367157328956763589600814472207941745924529118619051802510744",
+            "resistor_work_j": "0.03515625",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "0.11865234375",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "0.00439453125"
+          }
+        }
+      },
+      {
+        "kind": "state",
+        "macro": 2,
+        "role": "final",
+        "ordinal": 4,
+        "time": "1",
+        "values": [
+          "0.25",
+          "-1.64275158854298384275458878550390227864601755408009144307609420605451298536670237517208165121497209805635392698435498046",
+          "1.375"
+        ],
+        "lineage": 7,
+        "predecessor": 6,
+        "step_index": 4,
+        "physical": {
+          "source_delivered_w": "0.410687897135745960688647196375975569661504388520022860769023551513628246341675593793020412803743024514088481746088745115",
+          "resistor_absorbed_w": "0.0625",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "0.34375",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "0.9453125",
+          "diode": {
+            "device_count": 1,
+            "absorbed_w": "0.00443789713574596068864719637597556966150438852002286076902355151362824634167559379302041280374302451408848174608874511422",
+            "interval_work_j": "0.00110947428393649017216179909399389241537609713000571519225588787840706158541889844825510320093575612852212043652218627856"
+          },
+          "energy": {
+            "kind": "be",
+            "source_work_j": "0.102671974283936490172161799093993892415376097130005715192255887878407061585418898448255103200935756128522120436522186279",
+            "resistor_work_j": "0.015625",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "0.083984375",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "0.001953125"
+          }
+        }
+      },
+      {
+        "kind": "attempt",
+        "attempt": 3,
+        "start": "1",
+        "target": "3/2",
+        "cap": "2",
+        "mid": "5/4",
+        "h": "1/2",
+        "coarse": [
+          "0.25",
+          "-1.76775158854298384275458878550390227864601755408009144307609420605451298536670237517208165121497209805635392698435498046",
+          "1.5"
+        ],
+        "midpoint": [
+          "0.25",
+          "-1.70525158854298384275458878550390227864601755408009144307609420605451298536670237517208165121497209805635392698435498046",
+          "1.4375"
+        ],
+        "final": [
+          "0.25",
+          "-1.76775158854298384275458878550390227864601755408009144307609420605451298536670237517208165121497209805635392698435498046",
+          "1.5"
+        ],
+        "difference": [
+          0,
+          "0",
+          "0"
+        ],
+        "ratio": "0",
+        "accepted": true,
+        "coarse_lineage": 8,
+        "mid_lineage": 9,
+        "fine_lineage": 10,
+        "prior": 7,
+        "status": "Ready",
+        "next_h": "1",
+        "trial_physical": [
+          {
+            "source_delivered_w": "0.441937897135745960688647196375975569661504388520022860769023551513628246341675593793020412803743024514088481746088745115",
+            "resistor_absorbed_w": "0.0625",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "0.375",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "1.125",
+            "diode": {
+              "device_count": 1,
+              "absorbed_w": "0.00443789713574596068864719637597556966150438852002286076902355151362824634167559379302041280374302451408848174608874511422",
+              "interval_work_j": "0.00221894856787298034432359818798778483075219426001143038451177575681412317083779689651020640187151225704424087304437255711"
+            },
+            "energy": {
+              "kind": "be",
+              "source_work_j": "0.220968948567872980344323598187987784830752194260011430384511775756814123170837796896510206401871512257044240873044372558",
+              "resistor_work_j": "0.03125",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "0.1796875",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "0.0078125"
+            }
+          },
+          {
+            "source_delivered_w": "0.426312897135745960688647196375975569661504388520022860769023551513628246341675593793020412803743024514088481746088745115",
+            "resistor_absorbed_w": "0.0625",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "0.359375",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "1.033203125",
+            "diode": {
+              "device_count": 1,
+              "absorbed_w": "0.00443789713574596068864719637597556966150438852002286076902355151362824634167559379302041280374302451408848174608874511422",
+              "interval_work_j": "0.00110947428393649017216179909399389241537609713000571519225588787840706158541889844825510320093575612852212043652218627856"
+            },
+            "energy": {
+              "kind": "be",
+              "source_work_j": "0.106578224283936490172161799093993892415376097130005715192255887878407061585418898448255103200935756128522120436522186279",
+              "resistor_work_j": "0.015625",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "0.087890625",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "0.001953125"
+            }
+          },
+          {
+            "source_delivered_w": "0.441937897135745960688647196375975569661504388520022860769023551513628246341675593793020412803743024514088481746088745115",
+            "resistor_absorbed_w": "0.0625",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "0.375",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "1.125",
+            "diode": {
+              "device_count": 1,
+              "absorbed_w": "0.00443789713574596068864719637597556966150438852002286076902355151362824634167559379302041280374302451408848174608874511422",
+              "interval_work_j": "0.00110947428393649017216179909399389241537609713000571519225588787840706158541889844825510320093575612852212043652218627856"
+            },
+            "energy": {
+              "kind": "be",
+              "source_work_j": "0.110484474283936490172161799093993892415376097130005715192255887878407061585418898448255103200935756128522120436522186279",
+              "resistor_work_j": "0.015625",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "0.091796875",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "0.001953125"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "macro": 3,
+        "role": "midpoint",
+        "ordinal": 5,
+        "time": "5/4",
+        "values": [
+          "0.25",
+          "-1.70525158854298384275458878550390227864601755408009144307609420605451298536670237517208165121497209805635392698435498046",
+          "1.4375"
+        ],
+        "lineage": 9,
+        "predecessor": 7,
+        "step_index": 5,
+        "physical": {
+          "source_delivered_w": "0.426312897135745960688647196375975569661504388520022860769023551513628246341675593793020412803743024514088481746088745115",
+          "resistor_absorbed_w": "0.0625",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "0.359375",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "1.033203125",
+          "diode": {
+            "device_count": 1,
+            "absorbed_w": "0.00443789713574596068864719637597556966150438852002286076902355151362824634167559379302041280374302451408848174608874511422",
+            "interval_work_j": "0.00110947428393649017216179909399389241537609713000571519225588787840706158541889844825510320093575612852212043652218627856"
+          },
+          "energy": {
+            "kind": "be",
+            "source_work_j": "0.106578224283936490172161799093993892415376097130005715192255887878407061585418898448255103200935756128522120436522186279",
+            "resistor_work_j": "0.015625",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "0.087890625",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "0.001953125"
+          }
+        }
+      },
+      {
+        "kind": "state",
+        "macro": 3,
+        "role": "final",
+        "ordinal": 6,
+        "time": "3/2",
+        "values": [
+          "0.25",
+          "-1.76775158854298384275458878550390227864601755408009144307609420605451298536670237517208165121497209805635392698435498046",
+          "1.5"
+        ],
+        "lineage": 10,
+        "predecessor": 9,
+        "step_index": 6,
+        "physical": {
+          "source_delivered_w": "0.441937897135745960688647196375975569661504388520022860769023551513628246341675593793020412803743024514088481746088745115",
+          "resistor_absorbed_w": "0.0625",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "0.375",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "1.125",
+          "diode": {
+            "device_count": 1,
+            "absorbed_w": "0.00443789713574596068864719637597556966150438852002286076902355151362824634167559379302041280374302451408848174608874511422",
+            "interval_work_j": "0.00110947428393649017216179909399389241537609713000571519225588787840706158541889844825510320093575612852212043652218627856"
+          },
+          "energy": {
+            "kind": "be",
+            "source_work_j": "0.110484474283936490172161799093993892415376097130005715192255887878407061585418898448255103200935756128522120436522186279",
+            "resistor_work_j": "0.015625",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "0.091796875",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "0.001953125"
+          }
+        }
+      },
+      {
+        "kind": "attempt",
+        "attempt": 4,
+        "start": "3/2",
+        "target": "2",
+        "cap": "2",
+        "mid": "7/4",
+        "h": "1/2",
+        "coarse": [
+          "0.25",
+          "-1.89275158854298384275458878550390227864601755408009144307609420605451298536670237517208165121497209805635392698435498046",
+          "1.625"
+        ],
+        "midpoint": [
+          "0.25",
+          "-1.83025158854298384275458878550390227864601755408009144307609420605451298536670237517208165121497209805635392698435498046",
+          "1.5625"
+        ],
+        "final": [
+          "0.25",
+          "-1.89275158854298384275458878550390227864601755408009144307609420605451298536670237517208165121497209805635392698435498046",
+          "1.625"
+        ],
+        "difference": [
+          0,
+          "0",
+          "0"
+        ],
+        "ratio": "0",
+        "accepted": true,
+        "coarse_lineage": 11,
+        "mid_lineage": 12,
+        "fine_lineage": 13,
+        "prior": 10,
+        "status": "Finished",
+        "next_h": "1",
+        "trial_physical": [
+          {
+            "source_delivered_w": "0.473187897135745960688647196375975569661504388520022860769023551513628246341675593793020412803743024514088481746088745115",
+            "resistor_absorbed_w": "0.0625",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "0.40625",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "1.3203125",
+            "diode": {
+              "device_count": 1,
+              "absorbed_w": "0.00443789713574596068864719637597556966150438852002286076902355151362824634167559379302041280374302451408848174608874511422",
+              "interval_work_j": "0.00221894856787298034432359818798778483075219426001143038451177575681412317083779689651020640187151225704424087304437255711"
+            },
+            "energy": {
+              "kind": "be",
+              "source_work_j": "0.236593948567872980344323598187987784830752194260011430384511775756814123170837796896510206401871512257044240873044372558",
+              "resistor_work_j": "0.03125",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "0.1953125",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "0.0078125"
+            }
+          },
+          {
+            "source_delivered_w": "0.457562897135745960688647196375975569661504388520022860769023551513628246341675593793020412803743024514088481746088745115",
+            "resistor_absorbed_w": "0.0625",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "0.390625",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "1.220703125",
+            "diode": {
+              "device_count": 1,
+              "absorbed_w": "0.00443789713574596068864719637597556966150438852002286076902355151362824634167559379302041280374302451408848174608874511422",
+              "interval_work_j": "0.00110947428393649017216179909399389241537609713000571519225588787840706158541889844825510320093575612852212043652218627856"
+            },
+            "energy": {
+              "kind": "be",
+              "source_work_j": "0.114390724283936490172161799093993892415376097130005715192255887878407061585418898448255103200935756128522120436522186279",
+              "resistor_work_j": "0.015625",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "0.095703125",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "0.001953125"
+            }
+          },
+          {
+            "source_delivered_w": "0.473187897135745960688647196375975569661504388520022860769023551513628246341675593793020412803743024514088481746088745115",
+            "resistor_absorbed_w": "0.0625",
+            "capacitor_absorbed_w": 0,
+            "inductor_absorbed_w": "0.40625",
+            "capacitor_stored_j": 0,
+            "inductor_stored_j": "1.3203125",
+            "diode": {
+              "device_count": 1,
+              "absorbed_w": "0.00443789713574596068864719637597556966150438852002286076902355151362824634167559379302041280374302451408848174608874511422",
+              "interval_work_j": "0.00110947428393649017216179909399389241537609713000571519225588787840706158541889844825510320093575612852212043652218627856"
+            },
+            "energy": {
+              "kind": "be",
+              "source_work_j": "0.118296974283936490172161799093993892415376097130005715192255887878407061585418898448255103200935756128522120436522186279",
+              "resistor_work_j": "0.015625",
+              "capacitor_change_j": 0,
+              "inductor_change_j": "0.099609375",
+              "capacitor_be_damping_j": 0,
+              "inductor_be_damping_j": "0.001953125"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "macro": 4,
+        "role": "midpoint",
+        "ordinal": 7,
+        "time": "7/4",
+        "values": [
+          "0.25",
+          "-1.83025158854298384275458878550390227864601755408009144307609420605451298536670237517208165121497209805635392698435498046",
+          "1.5625"
+        ],
+        "lineage": 12,
+        "predecessor": 10,
+        "step_index": 7,
+        "physical": {
+          "source_delivered_w": "0.457562897135745960688647196375975569661504388520022860769023551513628246341675593793020412803743024514088481746088745115",
+          "resistor_absorbed_w": "0.0625",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "0.390625",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "1.220703125",
+          "diode": {
+            "device_count": 1,
+            "absorbed_w": "0.00443789713574596068864719637597556966150438852002286076902355151362824634167559379302041280374302451408848174608874511422",
+            "interval_work_j": "0.00110947428393649017216179909399389241537609713000571519225588787840706158541889844825510320093575612852212043652218627856"
+          },
+          "energy": {
+            "kind": "be",
+            "source_work_j": "0.114390724283936490172161799093993892415376097130005715192255887878407061585418898448255103200935756128522120436522186279",
+            "resistor_work_j": "0.015625",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "0.095703125",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "0.001953125"
+          }
+        }
+      },
+      {
+        "kind": "state",
+        "macro": 4,
+        "role": "final",
+        "ordinal": 8,
+        "time": "2",
+        "values": [
+          "0.25",
+          "-1.89275158854298384275458878550390227864601755408009144307609420605451298536670237517208165121497209805635392698435498046",
+          "1.625"
+        ],
+        "lineage": 13,
+        "predecessor": 12,
+        "step_index": 8,
+        "physical": {
+          "source_delivered_w": "0.473187897135745960688647196375975569661504388520022860769023551513628246341675593793020412803743024514088481746088745115",
+          "resistor_absorbed_w": "0.0625",
+          "capacitor_absorbed_w": 0,
+          "inductor_absorbed_w": "0.40625",
+          "capacitor_stored_j": 0,
+          "inductor_stored_j": "1.3203125",
+          "diode": {
+            "device_count": 1,
+            "absorbed_w": "0.00443789713574596068864719637597556966150438852002286076902355151362824634167559379302041280374302451408848174608874511422",
+            "interval_work_j": "0.00110947428393649017216179909399389241537609713000571519225588787840706158541889844825510320093575612852212043652218627856"
+          },
+          "energy": {
+            "kind": "be",
+            "source_work_j": "0.118296974283936490172161799093993892415376097130005715192255887878407061585418898448255103200935756128522120436522186279",
+            "resistor_work_j": "0.015625",
+            "capacitor_change_j": 0,
+            "inductor_change_j": "0.099609375",
+            "capacitor_be_damping_j": 0,
+            "inductor_be_damping_j": "0.001953125"
+          }
+        }
+      }
+    ],
+    "status": "Finished",
+    "issued": 4,
+    "accepted": 4,
+    "rejected": 0,
+    "states": 9,
+    "final_time": "2",
+    "final_values": [
+      "0.25",
+      "-1.89275158854298384275458878550390227864601755408009144307609420605451298536670237517208165121497209805635392698435498046",
+      "1.625"
+    ]
+  }
+}

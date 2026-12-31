@@ -5696,3 +5696,5 @@ mod n3c_knot_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n3d_adaptive_output_paid_boundary_r;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n3e_adaptive_file_paid_boundary_r;

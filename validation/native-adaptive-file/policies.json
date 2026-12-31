@@ -1,0 +1,74 @@
+{
+  "pulse": {
+    "initial_time": 0,
+    "end_time": 2,
+    "minimum_h": 0.125,
+    "initial_h": 2,
+    "maximum_h": 2,
+    "absolute_v": 0.125,
+    "absolute_a": 0.75,
+    "relative": 0,
+    "max_total_attempts": 100,
+    "max_consecutive_rejections": 8
+  },
+  "ramp_reject": {
+    "initial_time": 0,
+    "end_time": 3,
+    "minimum_h": 0.125,
+    "initial_h": 1,
+    "maximum_h": 1,
+    "absolute_v": 0.125,
+    "absolute_a": 0.5,
+    "relative": 0,
+    "max_total_attempts": 100,
+    "max_consecutive_rejections": 8
+  },
+  "prefix_estimator_minstep": {
+    "initial_time": 0,
+    "end_time": 1,
+    "minimum_h": 0.5,
+    "initial_h": 0.5,
+    "maximum_h": 0.5,
+    "absolute_v": 0.125,
+    "absolute_a": 0.25,
+    "relative": 0,
+    "max_total_attempts": 100,
+    "max_consecutive_rejections": 8
+  },
+  "prefix_short_knot": {
+    "initial_time": 0,
+    "end_time": 1,
+    "minimum_h": 0.125,
+    "initial_h": 0.5,
+    "maximum_h": 1,
+    "absolute_v": 0.125,
+    "absolute_a": 0.25,
+    "relative": 0,
+    "max_total_attempts": 100,
+    "max_consecutive_rejections": 8
+  },
+  "diode_pulse": {
+    "initial_time": 0,
+    "end_time": 2,
+    "minimum_h": 0.125,
+    "initial_h": 2,
+    "maximum_h": 2,
+    "absolute_v": 0.125,
+    "absolute_a": 0.0625,
+    "relative": 0,
+    "max_total_attempts": 100,
+    "max_consecutive_rejections": 8
+  },
+  "lower_rc": {
+    "initial_time": 0,
+    "end_time": 1,
+    "minimum_h": 0.125,
+    "initial_h": 1,
+    "maximum_h": 1,
+    "absolute_v": 2,
+    "absolute_a": 2,
+    "relative": 0,
+    "max_total_attempts": 100,
+    "max_consecutive_rejections": 8
+  }
+}

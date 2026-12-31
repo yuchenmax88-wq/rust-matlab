@@ -141,7 +141,23 @@ enum ASimple {
     OutputFormat,
     Invariant,
 }
+#[derive(Clone, Copy)]
+pub(super) enum AdaptiveInputFormat {
+    AuthenticatedNative,
+    Binary,
+    Text,
+}
+impl AdaptiveInputFormat {
+    fn label(self) -> &'static str {
+        match self {
+            Self::AuthenticatedNative => "authenticated-native",
+            Self::Binary => "NVMNA002",
+            Self::Text => "NVMNATEXT2",
+        }
+    }
+}
 struct Host<'j, 'w> {
+    format: AdaptiveInputFormat,
     job: &'j JobBudgetV1,
     options: AOptions,
     resolved: Resolved,
@@ -625,6 +641,7 @@ fn knot_line(line: &mut Line, k: Option<&NativeMnaDriveNextKnotReceiptV1>) -> fm
     work(line, &k.lookup_work)?;
     line.write_str("}")
 }
+#[allow(clippy::too_many_arguments)]
 fn header(
     line: &mut Line,
     structure: &NativeMnaStructureReceiptV1,
@@ -633,11 +650,13 @@ fn header(
     policy: Policy,
     opts: AOptions,
     resolved: Resolved,
+    format: AdaptiveInputFormat,
 ) -> fmt::Result {
     let src = &structure.source;
     write!(
         line,
-        "{{\"schema\":4,\"kind\":\"header\",\"scope\":\"{SCOPE}\",\"format\":\"authenticated-native\",\"nodes\":{},\"devices\":{},\"unknowns\":{},\"observe_start\":{},\"observe_count\":{},\"selection\":\"{}\"",
+        "{{\"schema\":4,\"kind\":\"header\",\"scope\":\"{SCOPE}\",\"format\":\"{}\",\"nodes\":{},\"devices\":{},\"unknowns\":{},\"observe_start\":{},\"observe_count\":{},\"selection\":\"{}\"",
+        format.label(),
         src.nodes,
         src.devices,
         src.unknowns,
@@ -1176,8 +1195,18 @@ fn run_inner_adaptive<'j>(
         let pd = program.descriptor();
         let opts = host.options;
         let res = host.resolved;
+        let format = host.format;
         host.line(Frame::Header, header_work(res.diode_devices), |line| {
-            header(line, &sr, &pd, meta.state.time_bits, policy, opts, res)
+            header(
+                line,
+                &sr,
+                &pd,
+                meta.state.time_bits,
+                policy,
+                opts,
+                res,
+                format,
+            )
         })?;
         emit_state(host, None, cursor.current(), &meta)?;
         cursor
@@ -1242,6 +1271,34 @@ pub fn run_native_physics_adaptive_observation_v1<'j>(
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> ARun {
+    run_adaptive_observation_with_format(
+        job,
+        permit,
+        structure,
+        program,
+        guess,
+        initial_time,
+        policy,
+        options,
+        writer,
+        cancel,
+        AdaptiveInputFormat::AuthenticatedNative,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_adaptive_observation_with_format<'j>(
+    job: &'j JobBudgetV1,
+    permit: &mut NativePhysicsAdaptiveObservationPermitV1,
+    structure: &NativeMnaStructureV1<'j>,
+    program: &NativeMnaDriveProgramV1<'_, 'j>,
+    guess: &PinnedF64V1<'j>,
+    initial_time: f64,
+    policy: Policy,
+    options: AOptions,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+    format: AdaptiveInputFormat,
+) -> ARun {
     let src = structure.receipt().source;
     let (start, count) = match options.selection {
         NativePhysicsObservationSelectionV2::Range { start, count } => (start, count),
@@ -1255,6 +1312,7 @@ pub fn run_native_physics_adaptive_observation_v1<'j>(
         return Err(observe_range_error(job, start, count, src.unknowns));
     }
     let mut host = Host {
+        format,
         job,
         options,
         resolved: Resolved {
@@ -1348,7 +1406,8 @@ const HOST_FRAME: usize = size_of::<Frame>()
     + size_of::<&[f64]>()
     + size_of::<[usize; 6]>()
     + host_max(HOST_LEDGER, size_of::<ContextInner>() + HOST_ERROR);
-const HEADER_DATA: usize = size_of::<NativeMnaStructureReceiptV1>()
+const HEADER_DATA: usize = size_of::<AdaptiveInputFormat>()
+    + size_of::<NativeMnaStructureReceiptV1>()
     + size_of::<NativeMnaDriveProgramDescriptorV1>()
     + size_of::<Policy>()
     + size_of::<AOptions>()
@@ -1429,12 +1488,25 @@ pub fn create_native_physics_adaptive_observation_context_v1(
     slots: LedgerSlotsV1,
     cancel: &AtomicBool,
 ) -> Result<(ResourceContextV1, NativePhysicsAdaptiveObservationPermitV1), E> {
+    create_adaptive_observation_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_PHYSICS_ADAPTIVE_OBSERVATION_METADATA_SHELL_BYTES_V1,
+    )
+}
+pub(super) fn create_adaptive_observation_context_with_shell(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+    shell: u64,
+) -> Result<(ResourceContextV1, NativePhysicsAdaptiveObservationPermitV1), E> {
     let (ctx, controller) =
         group_native::create_native_mna_adaptive_be_controller_context_with_shell_v1(
             request,
             slots,
             cancel,
-            NATIVE_PHYSICS_ADAPTIVE_OBSERVATION_METADATA_SHELL_BYTES_V1,
+            shell.max(NATIVE_PHYSICS_ADAPTIVE_OBSERVATION_METADATA_SHELL_BYTES_V1),
         )?;
     Ok((ctx, NativePhysicsAdaptiveObservationPermitV1 { controller }))
 }

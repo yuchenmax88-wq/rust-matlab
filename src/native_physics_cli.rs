@@ -423,19 +423,239 @@ fn refined_observation_diagnostic(e: &NativePhysicsRefinedObservationRunErrorV3)
     }
     s
 }
+
+fn adaptive_pwl_reason(error: &NativeMnaDrivePwlErrorV1) -> String {
+    match error {
+        NativeMnaDrivePwlErrorV1::Drive(e) => drive_reason(e),
+        NativeMnaDrivePwlErrorV1::WrongPermitContext => "WrongPermitContext".into(),
+        NativeMnaDrivePwlErrorV1::Interpolation(e) => match &e.cause {
+            NativeMnaDrivePwlCauseV1::Ledger { error } => format!("{:?}", error.code),
+            NativeMnaDrivePwlCauseV1::Erasure { .. } => "Erasure".into(),
+            NativeMnaDrivePwlCauseV1::AboveRange { .. } => "AboveRange".into(),
+            NativeMnaDrivePwlCauseV1::Invariant => "Invariant".into(),
+        },
+    }
+}
+fn adaptive_controller_fields(s: &mut String, e: &NativeMnaAdaptiveBeControllerErrorV1) {
+    use NativeMnaAdaptiveBeCauseV1 as T;
+    use NativeMnaAdaptiveBeControllerCauseV1 as C;
+    match &e.cause {
+        C::Input { code, raw_bits } => {
+            let _ = write!(s, " reason={code:?} controller_stage={:?}", e.stage);
+            if let Some(bits) = raw_bits {
+                let _ = write!(s, " raw_bits={bits:016x}");
+            }
+        }
+        C::Ledger { error } => {
+            let _ = write!(s, " reason={:?} controller_stage={:?}", error.code, e.stage);
+        }
+        C::Drive { error } => {
+            let _ = write!(
+                s,
+                " reason={} controller_stage={:?}",
+                adaptive_pwl_reason(error),
+                e.stage
+            );
+            if let NativeMnaDrivePwlErrorV1::Drive(error) = error {
+                let _ = write!(s, " drive_stage={:?}", error.stage);
+                if let NativeMnaDriveCauseV1::Input {
+                    index, raw_word, ..
+                } = &error.cause
+                {
+                    if let Some(i) = index {
+                        let _ = write!(s, " index={i}");
+                    }
+                    if let Some(bits) = raw_word {
+                        let _ = write!(s, " raw_bits={bits:016x}");
+                    }
+                }
+            }
+        }
+        C::Trial { error } => {
+            let reason = match &error.cause {
+                T::Input { code, .. } => format!("{code:?}"),
+                T::Ledger { error } => format!("{:?}", error.code),
+                T::Lower { error } => acceptance_reason(error),
+            };
+            let _ = write!(
+                s,
+                " reason={reason} controller_stage={:?} trial_stage={:?}",
+                e.stage, error.stage
+            );
+            if let T::Input {
+                index, raw_bits, ..
+            } = &error.cause
+            {
+                if let Some(i) = index {
+                    let _ = write!(s, " index={i}");
+                }
+                if let Some(bits) = raw_bits {
+                    let _ = write!(s, " raw_bits={bits:016x}");
+                }
+            }
+        }
+    }
+}
+fn adaptive_host_diagnostic(e: &NativePhysicsAdaptiveObservationRunErrorV1) -> String {
+    use NativePhysicsAdaptiveObservationCauseV1 as C;
+    use NativePhysicsAdaptiveObservationFrameV1 as F;
+    let p = e.progress;
+    let name = match &e.cause {
+        C::ObserveRange { .. } => "ObserveRange",
+        C::Ledger { .. } => "Ledger",
+        C::Initial { .. } => "Initial",
+        C::Controller { .. } => "Controller",
+        C::ResponseLimit { .. } => "ResponseLimit",
+        C::OutputIo => "OutputIo",
+        C::OutputFormat => "OutputFormat",
+        C::Invariant => "Invariant",
+    };
+    let c = p.controller_counters;
+    let mut s = format!(
+        "native-physics-adaptive stage={:?} cause={name} accepted_prefix={} emitted_prefix={} response_bytes={} flushed_bytes={} completed_rounds={} emitted_rounds={} issued={} completed={} accepted={} rejected={} consecutive_rejections={} status={:?}",
+        e.stage,
+        p.accepted_prefix,
+        p.emitted_prefix,
+        p.response_bytes,
+        p.flushed_bytes,
+        p.completed_rounds,
+        p.emitted_rounds,
+        c.issued,
+        c.completed,
+        c.accepted,
+        c.rejected,
+        c.consecutive_rejections,
+        p.status
+    );
+    match &e.cause {
+        C::ObserveRange {
+            start,
+            count,
+            unknowns,
+        } => {
+            let _ = write!(s, " start={start} count={count} unknowns={unknowns}");
+        }
+        C::Ledger { error } => {
+            let _ = write!(s, " reason={:?}", error.code);
+        }
+        C::Initial { error } => {
+            let _ = write!(s, " reason={}", acceptance_reason(error));
+        }
+        C::Controller { error } => adaptive_controller_fields(&mut s, error),
+        C::ResponseLimit { need, cap } => {
+            let _ = write!(s, " need={need} cap={cap}");
+        }
+        _ => {}
+    }
+    s.push_str(" active_round=");
+    optional_stderr(&mut s, p.active_round);
+    let _ = write!(
+        s,
+        " round_begin_emitted={} trial_steps_emitted={} active_ordinal=",
+        p.round_begin_emitted, p.trial_steps_emitted
+    );
+    optional_stderr(&mut s, p.active_ordinal);
+    let _ = write!(
+        s,
+        " state_begin_emitted={} observations_emitted={}",
+        p.state_begin_emitted, p.observations_emitted
+    );
+    match e.frame {
+        None => s.push_str(" frame=none"),
+        Some(F::Header) => s.push_str(" frame=header"),
+        Some(F::RoundBegin { round }) => {
+            let _ = write!(s, " frame=round_begin frame_round={round}");
+        }
+        Some(F::TrialStep { round, step }) => {
+            let _ = write!(s, " frame=trial_step frame_round={round} frame_step={step}");
+        }
+        Some(F::RoundEnd { round }) => {
+            let _ = write!(s, " frame=round_end frame_round={round}");
+        }
+        Some(F::StateBegin { ordinal }) => {
+            let _ = write!(s, " frame=state_begin frame_ordinal={ordinal}");
+        }
+        Some(F::Observations {
+            ordinal,
+            start,
+            count,
+        }) => {
+            let _ = write!(
+                s,
+                " frame=observations frame_ordinal={ordinal} frame_start={start} frame_count={count}"
+            );
+        }
+        Some(F::StateEnd { ordinal }) => {
+            let _ = write!(s, " frame=state_end frame_ordinal={ordinal}");
+        }
+        Some(F::End) => s.push_str(" frame=end"),
+    }
+    s
+}
+fn adaptive_file_diagnostic(error: &NativePhysicsAdaptiveFileRunErrorV1) -> String {
+    match error {
+        NativePhysicsAdaptiveFileRunErrorV1::Ingress { stage, cause, .. } => diagnostic_native(
+            *stage, cause, 0, 0, 0,
+        )
+        .replacen("native-physics", "native-physics-adaptive", 1),
+        NativePhysicsAdaptiveFileRunErrorV1::Host { error } => adaptive_host_diagnostic(error),
+    }
+}
+fn finite_decimal(raw: &str) -> Option<f64> {
+    let b = raw.as_bytes();
+    let mut i = usize::from(b.first().is_some_and(|x| matches!(x, b'+' | b'-')));
+    let mut any = false;
+    let mut dot = false;
+    let mut nonzero = false;
+    while let Some(&c) = b.get(i) {
+        if c.is_ascii_digit() {
+            any = true;
+            nonzero |= c != b'0';
+        } else if c == b'.' && !dot {
+            dot = true;
+        } else {
+            break;
+        }
+        i += 1;
+    }
+    if !any {
+        return None;
+    }
+    if b.get(i).is_some_and(|c| matches!(c, b'e' | b'E')) {
+        i += 1;
+        if b.get(i).is_some_and(|c| matches!(c, b'+' | b'-')) {
+            i += 1;
+        }
+        let first = i;
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == first {
+            return None;
+        }
+    }
+    if i != b.len() {
+        return None;
+    }
+    let value = raw.parse::<f64>().ok()?;
+    (value.is_finite() && (!nonzero || value != 0.)).then_some(value)
+}
+
 #[derive(Clone, Copy)]
 enum Mode {
     Native,
+    Adaptive,
     StrictSeries,
     RefinedSeries,
 }
 impl Mode {
     fn is_series(self) -> bool {
-        !matches!(self, Self::Native)
+        matches!(self, Self::StrictSeries | Self::RefinedSeries)
     }
     fn prefix(self) -> &'static str {
         match self {
             Self::Native => "native-physics",
+            Self::Adaptive => "native-physics-adaptive",
             Self::StrictSeries => "native-physics-series",
             Self::RefinedSeries => "native-physics-refined-series",
         }
@@ -443,6 +663,7 @@ impl Mode {
 }
 #[derive(Clone, Copy)]
 enum ParsedOptions {
+    Adaptive(NativePhysicsAdaptiveFileOptionsV1),
     Single(NativePhysicsOptionsV1, bool),
     Observation(NativePhysicsObservationOptionsV2, bool),
     RefinedObservation(NativePhysicsObservationOptionsV2, bool),
@@ -457,6 +678,7 @@ enum ParsedOptions {
 }
 fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     let series_mode = mode.is_series();
+    let adaptive_mode = matches!(mode, Mode::Adaptive);
     if args.is_empty() {
         return None;
     }
@@ -480,6 +702,8 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     };
     let mut values = [None; 9];
     let mut series_values = [None; 3];
+    let mut adaptive_floats = [None; 8];
+    let mut adaptive_counts = [None; 2];
     let mut selection = None;
     let mut single = None;
     let mut physical_refinement = false;
@@ -489,22 +713,54 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     while i < args.len() {
         let flag = args[i].to_str()?;
         i += 1;
+        let adaptive_float = match flag {
+            "--initial-time" => Some(0),
+            "--end-time" => Some(1),
+            "--minimum-h" => Some(2),
+            "--initial-h" => Some(3),
+            "--maximum-h" => Some(4),
+            "--absolute-v" => Some(5),
+            "--absolute-a" => Some(6),
+            "--relative" => Some(7),
+            _ => None,
+        };
+        if let Some(k) = adaptive_float {
+            if !adaptive_mode || adaptive_floats[k].is_some() {
+                return None;
+            }
+            adaptive_floats[k] = Some(finite_decimal(args.get(i)?.to_str()?)?);
+            i += 1;
+            continue;
+        }
+        let adaptive_count = match flag {
+            "--max-total-attempts" => Some(0),
+            "--max-consecutive-rejections" => Some(1),
+            _ => None,
+        };
+        if let Some(k) = adaptive_count {
+            if !adaptive_mode || adaptive_counts[k].is_some() {
+                return None;
+            }
+            adaptive_counts[k] = Some(u64::try_from(numeric(args.get(i)?.to_str()?)?).ok()?);
+            i += 1;
+            continue;
+        }
         if flag == "--projected-defect" {
-            if series_mode || projected_defect || original_defect {
+            if series_mode || adaptive_mode || projected_defect || original_defect {
                 return None;
             }
             projected_defect = true;
             continue;
         }
         if flag == "--original-defect" {
-            if series_mode || original_defect || projected_defect {
+            if series_mode || adaptive_mode || original_defect || projected_defect {
                 return None;
             }
             original_defect = true;
             continue;
         }
         if flag == "--physical-refinement" {
-            if series_mode || physical_refinement {
+            if series_mode || adaptive_mode || physical_refinement {
                 return None;
             }
             physical_refinement = true;
@@ -535,7 +791,7 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
             }
             match flag {
                 "--observe" => {
-                    if series_mode {
+                    if series_mode || adaptive_mode {
                         return None;
                     }
                     single = Some(u64::try_from(numeric(args.get(i)?.to_str()?)?).ok()?);
@@ -591,6 +847,32 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     };
     let input_bytes = u64v(7)?;
     let response_bytes = u64v(8)?;
+    if adaptive_mode {
+        return Some((
+            ParsedOptions::Adaptive(NativePhysicsAdaptiveFileOptionsV1 {
+                limits,
+                slots,
+                input_bytes,
+                response_bytes,
+                selection: selection?,
+                initial_time: adaptive_floats[0]?,
+                policy: NativePhysicsAdaptiveFilePolicyV1 {
+                    end_time: adaptive_floats[1]?,
+                    minimum_h: adaptive_floats[2]?,
+                    initial_h: adaptive_floats[3]?,
+                    maximum_h: adaptive_floats[4]?,
+                    tolerance: NativeMnaAdaptiveBeToleranceV1 {
+                        absolute_v: adaptive_floats[5]?,
+                        absolute_a: adaptive_floats[6]?,
+                        relative: adaptive_floats[7]?,
+                    },
+                    max_total_attempts: adaptive_counts[0]?,
+                    max_consecutive_rejections: adaptive_counts[1]?,
+                },
+            }),
+            text,
+        ));
+    }
     let options = if let Some(observe) = single {
         if physical_refinement || projected_defect {
             return None;
@@ -638,6 +920,9 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
 pub(crate) fn execute(args: &[OsString]) -> u8 {
     execute_mode(args, Mode::Native)
 }
+pub(crate) fn execute_adaptive(args: &[OsString]) -> u8 {
+    execute_mode(args, Mode::Adaptive)
+}
 pub(crate) fn execute_series(args: &[OsString]) -> u8 {
     execute_mode(args, Mode::StrictSeries)
 }
@@ -655,7 +940,7 @@ fn execute_mode(args: &[OsString], mode: Mode) -> u8 {
             return 2;
         }
         eprintln!(
-            "native-physics stage=Options cause=InvalidOptions accepted_prefix=0 emitted_prefix=0 response_bytes=0"
+            "{prefix} stage=Options cause=InvalidOptions accepted_prefix=0 emitted_prefix=0 response_bytes=0"
         );
         return 2;
     };
@@ -670,25 +955,15 @@ fn execute_mode(args: &[OsString], mode: Mode) -> u8 {
             .spawn_scoped(scope, || execute_native(Path::new(&args[0]), options, text));
         match worker {
             Err(_) => {
-                if series_mode {
-                    eprintln!(
-                        "{prefix} stage=HostWorker cause=WorkerSpawn accepted_prefix=0 emitted_prefix=0 response_bytes=0"
-                    );
-                } else {
-                    eprintln!(
-                        "native-physics stage=HostWorker cause=WorkerSpawn accepted_prefix=0 emitted_prefix=0 response_bytes=0"
-                    );
-                }
+                eprintln!(
+                    "{prefix} stage=HostWorker cause=WorkerSpawn accepted_prefix=0 emitted_prefix=0 response_bytes=0"
+                );
                 2
             }
             Ok(worker) => match worker.join() {
                 Ok(code) => code,
                 Err(_) => {
-                    if series_mode {
-                        eprintln!("{prefix} stage=HostWorker cause=WorkerPanic");
-                    } else {
-                        eprintln!("native-physics stage=HostWorker cause=WorkerPanic");
-                    }
+                    eprintln!("{prefix} stage=HostWorker cause=WorkerPanic");
                     2
                 }
             },
@@ -721,6 +996,49 @@ fn execute_native(path: &Path, options: ParsedOptions, text: bool) -> u8 {
     let stdout = std::io::stdout();
     let mut writer = stdout.lock();
     match options {
+        ParsedOptions::Adaptive(options) => {
+            let result = if text {
+                run_native_physics_text_adaptive_file_v1(path, options, &mut writer, &cancel)
+            } else {
+                run_native_physics_adaptive_file_v1(path, options, &mut writer, &cancel)
+            };
+            match result {
+                Ok(receipt) => {
+                    let p = receipt.progress;
+                    if !p.footer_emitted
+                        || p.accepted_prefix != p.emitted_prefix
+                        || p.completed_rounds != p.emitted_rounds
+                    {
+                        eprintln!(
+                            "native-physics-adaptive stage=Output cause=Invariant accepted_prefix={} emitted_prefix={} response_bytes={}",
+                            p.accepted_prefix, p.emitted_prefix, p.response_bytes
+                        );
+                        return 2;
+                    }
+                    match p.status {
+                        NativeMnaAdaptiveBeControllerStatusV1::Finished => 0,
+                        NativeMnaAdaptiveBeControllerStatusV1::Stopped(code) => {
+                            eprintln!(
+                                "native-physics-adaptive status=Stopped reason={code:?} accepted_prefix={} emitted_prefix={} response_bytes={}",
+                                p.accepted_prefix, p.emitted_prefix, p.response_bytes
+                            );
+                            3
+                        }
+                        NativeMnaAdaptiveBeControllerStatusV1::Ready => {
+                            eprintln!(
+                                "native-physics-adaptive stage=Output cause=Invariant accepted_prefix={} emitted_prefix={} response_bytes={}",
+                                p.accepted_prefix, p.emitted_prefix, p.response_bytes
+                            );
+                            2
+                        }
+                    }
+                }
+                Err(error) => {
+                    eprintln!("{}", adaptive_file_diagnostic(&error));
+                    2
+                }
+            }
+        }
         ParsedOptions::Single(options, original) => {
             let result = if original {
                 if text {

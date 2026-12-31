@@ -629,6 +629,7 @@ fn failed(stage: S, cause: TextError) -> IngressFailure {
 }
 impl Carrier for TextCursor {
     const FORMAT: &'static str = "NVMNATEXT1";
+    const ADAPTIVE_FORMAT: AdaptiveInputFormat = AdaptiveInputFormat::Text;
     fn context(
         options: NativePhysicsOptionsV1,
         cancel: &AtomicBool,
@@ -651,15 +652,32 @@ impl Carrier for TextCursor {
             comment: false,
         }
     }
-    fn header(&mut self, job: &JobBudgetV1, cancel: &AtomicBool) -> IngressRun<DeckHeader> {
-        self.marker(job, S::Header, b"NVMNATEXT1", cancel)
+    fn header(
+        &mut self,
+        job: &JobBudgetV1,
+        cancel: &AtomicBool,
+        layout: DeckLayout,
+    ) -> IngressRun<DeckHeader> {
+        let marker = match layout {
+            DeckLayout::Scheduled => b"NVMNATEXT1",
+            DeckLayout::Adaptive => b"NVMNATEXT2",
+        };
+        self.marker(job, S::Header, marker, cancel)
             .map_err(|e| failed(S::Header, e))?;
         let parsed = (|| {
             let mut counts = [0u64; 7];
             let mut offsets = [0u64; 7];
-            for i in 0..7 {
+            let authored_counts = if layout == DeckLayout::Adaptive { 6 } else { 7 };
+            for i in 0..authored_counts {
                 (counts[i], offsets[i]) =
                     self.unsigned(job, S::Extent, TokenRole::Count, cancel)?;
+            }
+            // Only six authored adaptive counts. Slots 5/6 of the shared
+            // private geometry are absent; no target/method marker read.
+            if layout == DeckLayout::Adaptive {
+                counts[6] = counts[5];
+                offsets[6] = offsets[5];
+                counts[5] = 0;
             }
             let [nodes, devices, params, driven, knots, targets, guess] = counts;
             let bad = |i: usize| TextError::TextCount { offset: offsets[i] };

@@ -1,10 +1,15 @@
 //! File/stream adapter for the single authenticated native scheduled engine.
 #![allow(clippy::result_large_err)]
 use super::*;
+mod adaptive_file;
 mod adaptive_observation;
 mod observation;
 mod refined_observation;
 mod text;
+#[cfg(test)]
+pub(super) use adaptive_file::TEST_NATIVE_PHYSICS_ADAPTIVE_FILE_CONTEXT_PROBE;
+pub use adaptive_file::*;
+use adaptive_observation::AdaptiveInputFormat;
 pub use adaptive_observation::*;
 pub use observation::*;
 #[cfg(test)]
@@ -337,8 +342,21 @@ struct DeckHeader {
     devices: u64,
     sections: [Section; 8],
 }
-fn parse_header(raw: &[u8; 64], actual: u64) -> Result<DeckHeader, SimpleCause> {
-    if &raw[..8] != b"NVMNA001" {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeckLayout {
+    Scheduled,
+    Adaptive,
+}
+fn parse_header(
+    raw: &[u8; 64],
+    actual: u64,
+    layout: DeckLayout,
+) -> Result<DeckHeader, SimpleCause> {
+    let magic = match layout {
+        DeckLayout::Scheduled => b"NVMNA001",
+        DeckLayout::Adaptive => b"NVMNA002",
+    };
+    if &raw[..8] != magic {
         return Err(SimpleCause::FileFormat { offset: 0 });
     }
     let word = |at: usize| u64::from_le_bytes(raw[at..at + 8].try_into().expect("header word"));
@@ -351,6 +369,9 @@ fn parse_header(raw: &[u8; 64], actual: u64) -> Result<DeckHeader, SimpleCause> 
     let driven = word(32);
     let knots = word(40);
     let targets = word(48);
+    if layout == DeckLayout::Adaptive && targets != 0 {
+        return Err(SimpleCause::FileFormat { offset: 48 });
+    }
     let guess = word(56);
     let records = devices
         .checked_mul(5)
@@ -406,8 +427,10 @@ fn read_header(file: &mut File, job: &JobBudgetV1, cancel: &AtomicBool) -> Ingre
     while at < raw.len() {
         check_cancel(cancel)
             .map_err(|e| ingress_failure(S::Header, SimpleCause::Ledger { error: e }))?;
-        let n = file
-            .read(&mut raw[at..])
+        let read = file.read(&mut raw[at..]);
+        check_cancel(cancel)
+            .map_err(|e| ingress_failure(S::Header, SimpleCause::Ledger { error: e }))?;
+        let n = read
             .map_err(|_| ingress_failure(S::Header, SimpleCause::FileIo { offset: at as u64 }))?;
         if n == 0 {
             return Err(ingress_failure(
@@ -416,8 +439,6 @@ fn read_header(file: &mut File, job: &JobBudgetV1, cancel: &AtomicBool) -> Ingre
             ));
         }
         at += n;
-        check_cancel(cancel)
-            .map_err(|e| ingress_failure(S::Header, SimpleCause::Ledger { error: e }))?;
     }
     Ok(raw)
 }
@@ -457,12 +478,18 @@ fn ingest_u64<'j>(
 
 trait Carrier: Sized {
     const FORMAT: &'static str;
+    const ADAPTIVE_FORMAT: AdaptiveInputFormat;
     fn context(
         options: NativePhysicsOptionsV1,
         cancel: &AtomicBool,
     ) -> R<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1)>;
     fn new(file: File, actual: u64) -> Self;
-    fn header(&mut self, job: &JobBudgetV1, cancel: &AtomicBool) -> IngressRun<DeckHeader>;
+    fn header(
+        &mut self,
+        job: &JobBudgetV1,
+        cancel: &AtomicBool,
+        layout: DeckLayout,
+    ) -> IngressRun<DeckHeader>;
     fn u64s<'j>(
         &mut self,
         job: &'j JobBudgetV1,
@@ -483,12 +510,36 @@ trait Carrier: Sized {
         cancel: &AtomicBool,
     ) -> IngressRun<PinnedF64V1<'j>>;
 }
+// Shared stable nonregular input refusal and actual handle/extent check.
+fn open_carrier<T: Carrier>(path: &Path, input_cap: u64) -> IngressRun<T> {
+    let fail = |cause| ingress_failure(S::Open, cause);
+    let preflight = std::fs::metadata(path).map_err(|_| fail(SimpleCause::FileIo { offset: 0 }))?;
+    if !preflight.is_file() {
+        return Err(fail(SimpleCause::FileFormat { offset: 0 }));
+    }
+    let file = File::open(path).map_err(|_| fail(SimpleCause::FileIo { offset: 0 }))?;
+    let info = file
+        .metadata()
+        .map_err(|_| fail(SimpleCause::FileIo { offset: 0 }))?;
+    if !info.is_file() {
+        return Err(fail(SimpleCause::FileFormat { offset: 0 }));
+    }
+    let actual = info.len();
+    if actual > input_cap {
+        return Err(fail(SimpleCause::InputLimit {
+            need: actual,
+            cap: input_cap,
+        }));
+    }
+    Ok(T::new(file, actual))
+}
 struct BinaryCarrier {
     file: File,
     actual: u64,
 }
 impl Carrier for BinaryCarrier {
     const FORMAT: &'static str = "NVMNA001";
+    const ADAPTIVE_FORMAT: AdaptiveInputFormat = AdaptiveInputFormat::Binary;
     fn context(
         options: NativePhysicsOptionsV1,
         cancel: &AtomicBool,
@@ -502,9 +553,14 @@ impl Carrier for BinaryCarrier {
     fn new(file: File, actual: u64) -> Self {
         Self { file, actual }
     }
-    fn header(&mut self, job: &JobBudgetV1, cancel: &AtomicBool) -> IngressRun<DeckHeader> {
+    fn header(
+        &mut self,
+        job: &JobBudgetV1,
+        cancel: &AtomicBool,
+        layout: DeckLayout,
+    ) -> IngressRun<DeckHeader> {
         let raw = read_header(&mut self.file, job, cancel)?;
-        parse_header(&raw, self.actual).map_err(|cause| {
+        parse_header(&raw, self.actual, layout).map_err(|cause| {
             let stage = match cause {
                 SimpleCause::Extent { .. } | SimpleCause::FileFormat { offset: 8..=56 } => {
                     S::Extent
@@ -1390,45 +1446,10 @@ fn run_inner<T: Carrier, L: HostLane, const PROJECTED: bool>(
     let job = ctx
         .open_job(L::limits(options), cancel)
         .map_err(|error| fail.simple(p, S::Context, SimpleCause::Ledger { error }, None))?;
-    // Stable nonregular input is rejected before opening; recheck actual handle.
-    let preflight = std::fs::metadata(path)
-        .map_err(|_| fail.simple(p, S::Open, SimpleCause::FileIo { offset: 0 }, Some(&job)))?;
-    if !preflight.is_file() {
-        return Err(fail.simple(
-            p,
-            S::Open,
-            SimpleCause::FileFormat { offset: 0 },
-            Some(&job),
-        ));
-    }
-    let file = File::open(path)
-        .map_err(|_| fail.simple(p, S::Open, SimpleCause::FileIo { offset: 0 }, Some(&job)))?;
-    let info = file
-        .metadata()
-        .map_err(|_| fail.simple(p, S::Open, SimpleCause::FileIo { offset: 0 }, Some(&job)))?;
-    if !info.is_file() {
-        return Err(fail.simple(
-            p,
-            S::Open,
-            SimpleCause::FileFormat { offset: 0 },
-            Some(&job),
-        ));
-    }
-    let actual = info.len();
-    if actual > L::input_cap(options) {
-        return Err(fail.simple(
-            p,
-            S::Open,
-            SimpleCause::InputLimit {
-                need: actual,
-                cap: L::input_cap(options),
-            },
-            Some(&job),
-        ));
-    }
-    let mut carrier = T::new(file, actual);
+    let mut carrier =
+        open_carrier::<T>(path, L::input_cap(options)).map_err(|e| fail.ingress(e, &job))?;
     let deck = carrier
-        .header(&job, cancel)
+        .header(&job, cancel, DeckLayout::Scheduled)
         .map_err(|e| fail.ingress(e, &job))?;
     let sec = deck.sections;
     let records = carrier

@@ -79,15 +79,13 @@ impl<T: FileWord, const FINAL: bool, const OBSERVED: bool> NativeInitializer
             while at < limit {
                 check_cancel(cancel).map_err(Self::ledger)?;
                 let off = self.offset + i * 8 + at as u64;
-                let got = self
-                    .file
-                    .read(&mut raw[at..limit])
-                    .map_err(|_| FileF64Error::Io(off))?;
+                let read = self.file.read(&mut raw[at..limit]);
+                check_cancel(cancel).map_err(Self::ledger)?;
+                let got = read.map_err(|_| FileF64Error::Io(off))?;
                 if got == 0 {
                     return Err(FileF64Error::Format(off));
                 }
                 at += got;
-                check_cancel(cancel).map_err(Self::ledger)?;
                 // Consume only complete words from the paid chunk after each
                 // read, so a preceding nonfinite word is diagnosed even if a
                 // concurrent truncation stops a subsequent partial read.
@@ -112,11 +110,10 @@ impl<T: FileWord, const FINAL: bool, const OBSERVED: bool> NativeInitializer
         if OBSERVED {
             checkpoint(TestPoint::NativePhysicsBeforeFileEof { offset });
         }
-        let got = self
-            .file
-            .read(&mut [0u8; 1])
-            .map_err(|_| FileF64Error::Io(offset))?;
         check_cancel(cancel).map_err(Self::ledger)?;
+        let read = self.file.read(&mut [0u8; 1]);
+        check_cancel(cancel).map_err(Self::ledger)?;
+        let got = read.map_err(|_| FileF64Error::Io(offset))?;
         if got != 0 {
             return Err(FileF64Error::Format(offset));
         }

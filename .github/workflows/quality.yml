@@ -229,6 +229,26 @@ jobs:
           cargo test --release --locked --offline --test native_physics_adaptive_resource_public -- --nocapture --test-threads=1
           cargo test --release --locked --offline --test native_physics_adaptive_large_stream_r -- --nocapture --test-threads=1
           cargo test --release --locked --offline --test native_physics_adaptive_large_stream_r -- --ignored --nocapture --test-threads=1
+      - name: Verify real adaptive native file carriers and connected scale
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked --offline --test native_physics_adaptive_file_resource_public -- --nocapture --test-threads=1
+          cargo test --release --locked --offline --lib n3e_ -- --nocapture --test-threads=1
+          python -B validation/native-adaptive-file/verify_adaptive_cli.py target/release/ruat --logs "$RUNNER_TEMP/native-adaptive-file" --scale
+      - name: Upload adaptive native file actual evidence
+        if: ${{ always() && runner.os == 'Linux' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-adaptive-file-actual
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/native-adaptive-file/*.ndjson
+            ${{ runner.temp }}/native-adaptive-file/*.stderr
+            ${{ runner.temp }}/native-adaptive-file/*.status
+            ${{ runner.temp }}/native-adaptive-file/summary.json
       - name: Record canonical native and size-optimized WASM artifacts
         run: python -I -B validation/check_release_profile_artifacts.py
       - name: Verify explicit sparse quarantine and current native calculation
