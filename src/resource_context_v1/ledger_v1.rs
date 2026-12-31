@@ -5806,6 +5806,15 @@ pub use group_native::{
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
+    NATIVE_MNA_DRIVEN_TIMED_EVENT_METADATA_ROLES_V1,
+    NATIVE_MNA_DRIVEN_TIMED_EVENT_METADATA_SHELL_BYTES_V1, NativeMnaDrivenTimedEventErrorV1,
+    NativeMnaDrivenTimedEventInputCodeV1, NativeMnaDrivenTimedEventPermitV1,
+    NativeMnaDrivenTimedEventPullV1, NativeMnaDrivenTimedEventTrajectoryV1,
+    create_native_mna_driven_timed_event_context_v1,
+    quote_native_mna_driven_timed_event_context_v1,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
     NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1, NativeMnaDiodeContributionV1,
     NativeMnaDiodePhysicalLawCodeV1, NativeMnaPhysicalAuditCauseV1, NativeMnaPhysicalAuditErrorV1,
     NativeMnaPhysicalAuditReceiptV1, NativeMnaPhysicalAuditRoleV1, NativeMnaPhysicalAuditStageV1,
@@ -5930,3 +5939,6 @@ mod n5a1_conductance_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n5a2_g_drive_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5a3a_timed_event_paid_boundary_r;

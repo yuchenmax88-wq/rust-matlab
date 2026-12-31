@@ -8,6 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N5a3a：原生不可变精确时间计划schema 2，与统一真实Event/BE/BDF2共享求解，严格同刻与真实历史，不相容事件保持前态；实际跨上下文同描述结构拒绝；十万实际计划行及初始真实步进、1524/1562零失败、旧173组及长记录完全一致。[接口证据](docs/NV-NATIVE-MNA-TIMED-EVENT.md)。
 - N5a2：不可变V2正电导驱动与真实同刻Event，实际精确/PWL和V/I/G共享物理求解，真实十万连通节点35万设备/15万未知量，同刻源47.5万W、储能2.5万J保持；1510/1548零失败及173历史原始和长记录一致，旧载体不扩展，无G0。 [接口证据](docs/NV-NATIVE-MNA-CONDUCTANCE-DRIVE.md)。
 - N5a1：共享MNA正有限直接电导G10与既有R0/主动无源/动态模式共用同一残差、雅可比与物理审计，真实十万连通节点30万设备/稀疏非零、30万W无源功率，1497/1535本地测试及173历史生产者输出和长事件记录通过。恒定G非开关；旧载体和G0拒绝。[接口与证据](docs/NV-NATIVE-MNA-CONDUCTANCE.md)。
 - N4d3d：统一Rust/WASM事件结果离线波形查看，三类真实状态独立标记与有界采样，24次实际Event/Begin及73状态组；1485/1523本地测试、32项真实WASM接口、173组历史原始输出及长记录回放通过；[真实Chromium专项](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53047426219)16项和独立资源测试通过，真实截图及证据入库，无新求解器或MATLAB性能结论。[界面与证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-VIEWER.md)。

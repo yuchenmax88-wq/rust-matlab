@@ -12,12 +12,14 @@ use super::context_mna_solve::accumulate_row_max;
 use super::context_mna_structure::{NativeMnaEvaluationParts, NativeMnaEvaluationView, RowUnits};
 use super::*;
 mod adaptive_be;
+mod timed_event_schedule;
 use crate::physics::normalized_value;
 use crate::value_foundation::{
     Shape,
     views::{NativeBinaryF64, StridedLayout},
 };
 pub use adaptive_be::*;
+pub use timed_event_schedule::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeMnaCorrectionToleranceV1 {
@@ -6799,6 +6801,7 @@ pub enum NativeMnaDrivenScheduleCodeV1 {
     NotIncreasing,
     InvalidMethodTag,
     InvalidMethodPhase,
+    EventTimeMismatch,
 }
 #[derive(Debug, PartialEq)]
 pub enum NativeMnaDrivenScheduleCauseV1 {
@@ -7165,6 +7168,18 @@ impl JobBudgetV1 {
         NativeMnaDrivenScheduleV1<'a, 'j>,
         NativeMnaDrivenScheduleBindReceiptV1,
     )> {
+        self.bind_driven_schedule_profile::<false>(permit, times, methods, cancel)
+    }
+    fn bind_driven_schedule_profile<'a, 'j, const TIMED: bool>(
+        &'j self,
+        permit: &NativeMnaDrivenScheduledPermitV1,
+        times: &'a PinnedF64V1<'j>,
+        methods: &'a PinnedU64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> SR<(
+        NativeMnaDrivenScheduleV1<'a, 'j>,
+        NativeMnaDrivenScheduleBindReceiptV1,
+    )> {
         let mut guard = self.schedule_entry(permit, cancel)?;
         let (nt, nm) = self.schedule_bind_pins(times, methods, &mut guard)?;
         drop(guard);
@@ -7195,6 +7210,13 @@ impl JobBudgetV1 {
             ..p
         };
         for ordinal in 0..count {
+            // The timed profile uses the preceding already-paid raw pair;
+            // the ordinary profile retains its exact original validation.
+            let preceding = if TIMED {
+                last.target_time_bits.zip(last.method_tag)
+            } else {
+                None
+            };
             last = schedule_read_pair(
                 times,
                 methods,
@@ -7204,7 +7226,16 @@ impl JobBudgetV1 {
                 &mut scan,
                 cancel,
             )?;
-            schedule_validate_pair(last, prior, SS::Scan, scan.receipt())?;
+            if TIMED {
+                timed_event_schedule::validate_timed_pair(
+                    last,
+                    preceding,
+                    SS::Scan,
+                    scan.receipt(),
+                )?;
+            } else {
+                schedule_validate_pair(last, prior, SS::Scan, scan.receipt())?;
+            }
             if ordinal == 0 {
                 first_time_bits = last.target_time_bits;
             }
@@ -7217,7 +7248,7 @@ impl JobBudgetV1 {
             .ok_or_else(|| last.fail(SS::Scan, SC::Invariant, Some(scan.receipt())))?;
         let scan_work = schedule_seal(SS::Scan, last, scan)?;
         let descriptor = NativeMnaDrivenScheduleDescriptorV1 {
-            schema_version: 1,
+            schema_version: if TIMED { 2 } else { 1 },
             owner_ids,
             capacity_bytes,
             count,
@@ -7243,10 +7274,17 @@ impl JobBudgetV1 {
         schedule: &NativeMnaDrivenScheduleV1<'_, '_>,
         guard: &mut LedgerState,
     ) -> SR<()> {
+        self.authenticate_schedule_profile::<false>(schedule, guard)
+    }
+    fn authenticate_schedule_profile<const TIMED: bool>(
+        &self,
+        schedule: &NativeMnaDrivenScheduleV1<'_, '_>,
+        guard: &mut LedgerState,
+    ) -> SR<()> {
         self.schedule_origin(schedule.origin_job, SO::Schedule)?;
         let (nt, nm) = self.schedule_bind_pins(schedule.times, schedule.methods, guard)?;
         let d = &schedule.descriptor;
-        if d.schema_version != 1
+        if d.schema_version != if TIMED { 2 } else { 1 }
             || d.count == 0
             || nt as u128 != u128::from(d.count)
             || nt != nm
@@ -7267,6 +7305,15 @@ impl JobBudgetV1 {
         ordinal: u64,
         cancel: &AtomicBool,
     ) -> SR<NativeMnaDrivenScheduleSelectionReceiptV1> {
+        self.schedule_select_profile::<false>(schedule, ordinal, None, cancel)
+    }
+    fn schedule_select_profile<const TIMED: bool>(
+        &self,
+        schedule: &NativeMnaDrivenScheduleV1<'_, '_>,
+        ordinal: u64,
+        preceding: Option<(u64, u64)>,
+        cancel: &AtomicBool,
+    ) -> SR<NativeMnaDrivenScheduleSelectionReceiptV1> {
         let mut meter = WorkPrepayV1::with_ceiling(self, cancel, 16);
         let p = schedule_read_pair(
             schedule.times,
@@ -7277,7 +7324,11 @@ impl JobBudgetV1 {
             &mut meter,
             cancel,
         )?;
-        schedule_validate_pair(p, None, SS::Select, meter.receipt())?;
+        if TIMED {
+            timed_event_schedule::validate_timed_pair(p, preceding, SS::Select, meter.receipt())?;
+        } else {
+            schedule_validate_pair(p, None, SS::Select, meter.receipt())?;
+        }
         let target_time_bits = p
             .target_time_bits
             .ok_or_else(|| p.fail(SS::Select, SC::Invariant, Some(meter.receipt())))?;

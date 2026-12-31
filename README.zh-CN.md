@@ -82,6 +82,7 @@ cargo build --locked --offline --release --bin ruat
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最新完整远端CI检查点 | [6fd4759](https://github.com/yuchenmax88-wq/rust-matlab/commit/6fd47591448ec76e16e03cb51643022be5fe24b3)：N4b 原生离散守卫定位器；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665794)与[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665729)均通过。 |
+| **精确时间事件计划（N5a3a）** | 原生不可变计划schema 2，真实单次选择与统一Event/BE/BDF2；储能连续、真实历史和跨上下文认证。实际扫描十万计划行（执行前几次真实步进，不是十万步仿真）。1,524/1,562项本地测试零失败。[接口及证据](docs/NV-NATIVE-MNA-TIMED-EVENT.md#简体中文) |
 | **正电导驱动与真实同刻Event（N5a2）** | 不可变V/I/G驱动V2、已有精确/PWL采样、真实右程序认证，复用MNA及物理Event/BE/BDF2；真实十万连通节点/35万器件/15万未知量，同刻源47.5万W、储能2.5万J保持。1,510/1,548项本地测试，173组历史原始结果及长记录，离线产物不变。[驱动接口与证据](docs/NV-NATIVE-MNA-CONDUCTANCE-DRIVE.md#简体中文) |
 | **统一原生直接电导（N5a1）** | 正有限G10共用实际MNA残差、雅可比、Initial/BE/BDF2/Event、物理功率/能量审计；真实十万连通节点、30万器件和稀疏非零项，源/无源30万W平衡。1,497/1,535项本地测试及173组历史生产输出/长事件记录通过，当前电导恒定非开关；[Linux/Windows标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53051003973)均通过。[原生接口与证据](docs/NV-NATIVE-MNA-CONDUCTANCE.md#简体中文) |
 | **事件计划波形查看器（N4d3d）** | 统一 Rust/WASM 离线查看器显式支持 schema5，已提交、保留候选、事件独立标记与精确序号检查；实测24次交替事件、73状态组、十万零三个数学采样压力点；1,485/1,523项本地测试、32项真实WASM接口、173组旧生产输出和长记录回放通过；[真实离线Chromium专项](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53047426219)通过，完整Linux/Windows标准CI均成功。[查看器与证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-VIEWER.md#简体中文) |
