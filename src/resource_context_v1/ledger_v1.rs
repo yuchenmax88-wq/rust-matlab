@@ -5909,3 +5909,6 @@ mod n4d2_roster_paid_boundary_r;
 mod n4d3a_text_event_plan_paid_boundary_r;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n4d3b_event_plan_output_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5a1_conductance_paid_boundary_r;

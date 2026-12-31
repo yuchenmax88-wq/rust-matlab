@@ -777,6 +777,17 @@ pub(super) fn static_topology(
     r: &[u64],
     linear_only: bool,
 ) -> Result<NativeMnaDeviceKind, StaticSourceIssue> {
+    static_topology_profile::<false>(nodes, r, linear_only)
+}
+
+// Legacy raw and V1 source bindings retain the historical catalog. The
+// V2 binding and genuine authenticated native physical path share this
+// exact validation, adding only the direct passive conductance kind.
+pub(super) fn static_topology_profile<const ALLOW_G: bool>(
+    nodes: u64,
+    r: &[u64],
+    linear_only: bool,
+) -> Result<NativeMnaDeviceKind, StaticSourceIssue> {
     let issue = |operand, code, field, word, need, cap| StaticSourceIssue {
         operand,
         code,
@@ -787,6 +798,7 @@ pub(super) fn static_topology(
     };
     let rec = |code, field, word, need, cap| issue(Op::Record, code, Some(field), word, need, cap);
     let kind = NativeMnaDeviceKind::from_tag(r[0])
+        .filter(|&k| ALLOW_G || k != NativeMnaDeviceKind::Conductance)
         .filter(|k| {
             !linear_only
                 || (!k.is_storage()

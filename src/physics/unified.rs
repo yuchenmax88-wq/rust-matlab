@@ -36,6 +36,8 @@ const AUDIT_HEADER: &str = "time_s,kind,label,a,b,c,voltage_V,voltage_b_V,curren
 #[derive(Clone, Copy, Debug)]
 enum Device {
     Resistor(f64),
+    #[cfg_attr(not(feature = "runtime-scalable-value-experimental"), allow(dead_code))]
+    Conductance(f64),
     Voltage(f64),
     Current(f64),
     Sine(Sinusoid),
@@ -79,6 +81,7 @@ impl Device {
     fn kind(self) -> &'static str {
         match self {
             Self::Resistor(_) => "resistor",
+            Self::Conductance(_) => "conductance",
             Self::Voltage(_) => "dc_voltage_source",
             Self::Current(_) => "dc_current_source",
             Self::Sine(_) => "sine_voltage_source",
@@ -1601,35 +1604,74 @@ fn linear_stamp(
     let [p, q, _] = slot.ports;
     let drop = || voltage_difference(x, p, q, ground, "unified branch voltage");
     match slot.device {
-        Device::Resistor(r) => {
-            let g = finite(r.recip(), "unified resistor conductance").map_err(|message| {
-                LinearStampFault {
-                    kind: LinearStampFaultKind::CoefficientOverflow,
-                    message,
+        Device::Resistor(parameter) | Device::Conductance(parameter) => {
+            // Both are one passive two-terminal stamp. The direct conductance
+            // never constructs an inverse resistance; retain the historical
+            // reciprocal and low-limb arithmetic verbatim for resistance.
+            let g = if matches!(slot.device, Device::Resistor(_)) {
+                let g = finite(parameter.recip(), "unified resistor conductance").map_err(
+                    |message| LinearStampFault {
+                        kind: LinearStampFaultKind::CoefficientOverflow,
+                        message,
+                    },
+                )?;
+                if g == 0. {
+                    return Err(LinearStampFault {
+                        kind: LinearStampFaultKind::CoefficientErasure,
+                        message: "P_NUMERIC resistor conductance underflows".into(),
+                    });
                 }
-            })?;
-            if g == 0. {
-                return Err(LinearStampFault {
-                    kind: LinearStampFaultKind::CoefficientErasure,
-                    message: "P_NUMERIC resistor conductance underflows".into(),
-                });
-            }
+                g
+            } else {
+                parameter
+            };
             let dv = drop()?;
-            let current = mul(dv, g, "unified resistor current")?;
+            let current = mul(
+                dv,
+                g,
+                if matches!(slot.device, Device::Resistor(_)) {
+                    "unified resistor current"
+                } else {
+                    "unified conductance current"
+                },
+            )?;
             if p != ground {
-                stamp_sum(&mut residual[p], current, "unified resistor KCL")?;
+                stamp_sum(
+                    &mut residual[p],
+                    current,
+                    if matches!(slot.device, Device::Resistor(_)) {
+                        "unified resistor KCL"
+                    } else {
+                        "unified conductance KCL"
+                    },
+                )?;
             }
             if q != ground {
-                stamp_sum(&mut residual[q], -current, "unified resistor KCL")?;
+                stamp_sum(
+                    &mut residual[q],
+                    -current,
+                    if matches!(slot.device, Device::Resistor(_)) {
+                        "unified resistor KCL"
+                    } else {
+                        "unified conductance KCL"
+                    },
+                )?;
             }
             if matches!(ctx.method, ResidualMethod::Implicit(_)) {
-                // Correct the rounded voltage subtraction and the product by
-                // rounded reciprocal to (vp-vq)/r at the given stored state.
+                // Correct rounded voltage subtraction and the product, using
+                // the actual represented parameter of the passive device.
                 let a = voltage_at(x, p, ground);
                 let b = -voltage_at(x, q, ground);
                 let (hi, lo) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
                 let rem = lo - (dv - hi);
-                let tail = finite(((-current).fused_add(r, dv) + rem) / r, "BE resistor low")?;
+                let tail = if matches!(slot.device, Device::Resistor(_)) {
+                    finite(
+                        ((-current).fused_add(parameter, dv) + rem) / parameter,
+                        "BE resistor low",
+                    )?
+                } else {
+                    finite(dv.fused_add(g, -current) + rem * g, "BE conductance low")?
+                };
                 for (node, sign) in [(p, 1.), (q, -1.)] {
                     if node != ground {
                         residual[node].signed_tail =
@@ -1637,7 +1679,19 @@ fn linear_stamp(
                     }
                 }
             }
-            stamp_conductance(jac, n, ground, p, q, g, "unified resistor Jacobian")?;
+            stamp_conductance(
+                jac,
+                n,
+                ground,
+                p,
+                q,
+                g,
+                if matches!(slot.device, Device::Resistor(_)) {
+                    "unified resistor Jacobian"
+                } else {
+                    "unified conductance Jacobian"
+                },
+            )?;
         }
         Device::Voltage(value) => {
             let col = slot
@@ -2032,6 +2086,7 @@ pub(crate) enum NativeMnaDeviceKind {
     Vcvs,
     Cccs,
     Ccvs,
+    Conductance,
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 impl NativeMnaDeviceKind {
@@ -2047,6 +2102,7 @@ impl NativeMnaDeviceKind {
             7 => Self::Vcvs,
             8 => Self::Cccs,
             9 => Self::Ccvs,
+            10 => Self::Conductance,
             _ => return None,
         })
     }
@@ -2082,7 +2138,7 @@ impl NativeMnaDeviceKind {
         mut visit: impl FnMut(usize, usize) -> std::result::Result<(), E>,
     ) -> std::result::Result<(), E> {
         match self {
-            Self::Resistor | Self::Diode => {
+            Self::Resistor | Self::Diode | Self::Conductance => {
                 cross_contacts(terminals, terminals, ground, |row, col, _| visit(row, col))
             }
             Self::Current => Ok(()),
@@ -2339,6 +2395,46 @@ pub(crate) const NATIVE_DIODE_ROLE_BYTES: usize = std::mem::size_of::<[f64; 16]>
     + std::mem::size_of::<[u64; 8]>()
     + std::mem::size_of::<NativeDiodeLawError>()
     + std::mem::size_of::<[usize; 8]>();
+// G10 adds only a scalar payload; the widest pre-existing Device payload
+// is Sinusoid's five binary64 fields, with a small enum discriminant.
+// Use actual Rust layout/alignment rather than a target-specific byte count.
+#[cfg(feature = "runtime-scalable-value-experimental")]
+const _: () = {
+    use std::mem::size_of;
+    assert!(size_of::<Device>() == size_of::<(Sinusoid, u8)>());
+    assert!(size_of::<Slot<'static>>() == size_of::<(&str, [usize; 3], Device, Option<usize>)>());
+
+    // Common passive stamp owns one actual Slot at the native call boundary;
+    // the rest of its arguments are borrowed values and two scalar indices.
+    // The supplied Jacobian implementation is Sized, hence its reference
+    // is thin. The voltage-drop closure captures four borrows and is dead
+    // before the implicit-tail arithmetic. These are disjoint maxima.
+    let base = size_of::<Slot<'static>>()
+        + size_of::<&Slot<'static>>()
+        + size_of::<&ResidualEvaluation<'static>>()
+        + size_of::<&[f64]>()
+        + size_of::<&mut [Stamp]>()
+        + size_of::<&mut ()>()
+        + size_of::<[usize; 4]>(); // n, ground, actual p/q
+    let drop = base
+        + size_of::<[&usize; 3]>()
+        + size_of::<&&[f64]>()
+        + size_of::<[f64; 3]>() // parameter, coefficient, difference
+        + size_of::<&str>()
+        + size_of::<Result<f64>>();
+    let tail = base
+        + size_of::<[f64; 12]>() // parameter,g,dv,current,a,b,hi,lo,rem,tail,two products
+        + size_of::<&str>()
+        + size_of::<std::result::Result<(), LinearStampFault>>();
+    let tail_write = base
+        + size_of::<[f64; 6]>() // coefficient,current,tail,sign and sum intermediates
+        + size_of::<std::array::IntoIter<(usize, f64), 2>>()
+        + size_of::<&str>()
+        + size_of::<std::result::Result<(), LinearStampFault>>();
+    assert!(drop <= NATIVE_DIODE_ROLE_BYTES);
+    assert!(tail <= NATIVE_DIODE_ROLE_BYTES);
+    assert!(tail_write <= NATIVE_DIODE_ROLE_BYTES);
+};
 #[cfg(feature = "runtime-scalable-value-experimental")]
 fn native_linear_slot(
     kind: u64,
@@ -2351,6 +2447,7 @@ fn native_linear_slot(
 ) -> Result<Slot<'static>> {
     let device = match (NativeMnaDeviceKind::from_tag(kind), kind, initial) {
         (Some(NativeMnaDeviceKind::Resistor), _, None) => Device::Resistor(parameter),
+        (Some(NativeMnaDeviceKind::Conductance), _, None) => Device::Conductance(parameter),
         (Some(NativeMnaDeviceKind::Voltage), _, None) => Device::Voltage(parameter),
         (Some(NativeMnaDeviceKind::Current), _, None) => Device::Current(parameter),
         (Some(NativeMnaDeviceKind::Vccs), _, None) => Device::Vccs {
@@ -2456,6 +2553,11 @@ fn linear_reading(
         Device::Resistor(r) => {
             let i = finite(dv / r, "unified measured resistor current")?;
             let p = mul(dv, i, "unified measured resistor power")?;
+            (i, p, LinearPowerClass::Resistor)
+        }
+        Device::Conductance(g) => {
+            let i = mul(dv, g, "unified measured conductance current")?;
+            let p = mul(dv, i, "unified measured conductance power")?;
             (i, p, LinearPowerClass::Resistor)
         }
         Device::Voltage(_) | Device::Sine(_) => {
@@ -2711,6 +2813,50 @@ pub(crate) const NATIVE_CONTROLLED_READING_ROLE_BYTES: usize = {
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub(crate) const NATIVE_VCVS_READING_ROLE_BYTES: usize =
     NATIVE_CONTROLLED_READING_ROLE_BYTES + std::mem::size_of::<Option<usize>>();
+// Direct passive reading is one existing native_rlc_reading call followed
+// by the shared physical-device KCL/power/energy path. Its argument and
+// construction/reading/output phases fit the previously charged VCVS
+// reading maximum; no additional scope, field, or tariff is needed.
+#[cfg(feature = "runtime-scalable-value-experimental")]
+const _: () = {
+    use std::mem::size_of;
+    let args = size_of::<u64>()
+        + 3 * size_of::<usize>()
+        + 2 * size_of::<f64>()
+        + size_of::<Option<usize>>()
+        + size_of::<&[f64]>();
+    let construct = size_of::<u64>()
+        + 2 * size_of::<usize>()
+        + size_of::<[usize; 2]>()
+        + size_of::<f64>()
+        + size_of::<Option<f64>>()
+        + size_of::<Option<usize>>()
+        + size_of::<Result<Slot<'static>>>()
+        + size_of::<Device>();
+    let drop = size_of::<Slot<'static>>()
+        + size_of::<&[f64]>()
+        + 3 * size_of::<usize>()
+        + size_of::<&str>()
+        + size_of::<Result<f64>>()
+        + 2 * size_of::<f64>();
+    let arithmetic = size_of::<Slot<'static>>()
+        + size_of::<f64>() // outer voltage
+        + size_of::<&Slot<'static>>()
+        + size_of::<&[f64]>()
+        + size_of::<usize>()
+        + size_of::<[f64; 4]>() // dv,g,i,p in linear_reading
+        + size_of::<&str>()
+        + size_of::<Result<f64>>()
+        + size_of::<Result<(f64, f64, LinearPowerClass)>>();
+    let output = size_of::<Slot<'static>>()
+        + size_of::<f64>()
+        + size_of::<(f64, f64, LinearPowerClass)>()
+        + size_of::<Result<NativeRlcReading>>();
+    assert!(args + construct <= NATIVE_VCVS_READING_ROLE_BYTES);
+    assert!(args + drop <= NATIVE_VCVS_READING_ROLE_BYTES);
+    assert!(args + arithmetic <= NATIVE_VCVS_READING_ROLE_BYTES);
+    assert!(args + output <= NATIVE_VCVS_READING_ROLE_BYTES);
+};
 // Actual current-controlled reading: call carries one measured-column
 // usize instead of the voltage-sense pair; no intermediate Slot or
 // voltage-sense difference is constructed, so the existing VCVS role
@@ -3526,6 +3672,7 @@ impl<'a> Circuit<'a> {
             let drop = || voltage_difference(x, p, q, ground, "unified branch voltage");
             match slot.device {
                 Device::Resistor(_)
+                | Device::Conductance(_)
                 | Device::Voltage(_)
                 | Device::Current(_)
                 | Device::Vccs { .. }
@@ -4227,6 +4374,7 @@ impl<'a> Circuit<'a> {
             let dv = voltage_difference(x, p, q, n, "unified measured branch voltage")?;
             let (current, power, ideal) = match slot.device {
                 Device::Resistor(_)
+                | Device::Conductance(_)
                 | Device::Voltage(_)
                 | Device::Sine(_)
                 | Device::Current(_)

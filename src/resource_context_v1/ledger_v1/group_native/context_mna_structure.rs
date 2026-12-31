@@ -2,7 +2,7 @@
 //! No numeric residual/iterate, factorization, rank or numerical matrix.
 #![allow(clippy::result_large_err)]
 use super::super::work_prepay::{WorkPrepayReceiptV1, WorkPrepayV1};
-use super::context_mna_compile::{StaticSourceIssue, sort_paid, static_topology};
+use super::context_mna_compile::{StaticSourceIssue, sort_paid, static_topology_profile};
 use super::*;
 use crate::physics::{NativeMnaDeviceKind, native_measured_branch_column};
 
@@ -73,6 +73,7 @@ pub enum NativeMnaInputCodeV1 {
     Reciprocal,
     CoefficientOverflow,
     CoefficientErasure,
+    NonPositiveConductance,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaInvariantCodeV1 {
@@ -451,6 +452,29 @@ impl JobBudgetV1 {
         parameters: &'j PinnedF64V1<'j>,
         cancel: &AtomicBool,
     ) -> A<NativeMnaSourceV1<'j>> {
+        self.bind_native_mna_source_profile::<false>(nodes, records, parameters, cancel)
+    }
+
+    /// Opt in to the native shared catalog including positive finite
+    /// two-terminal conductance (tag 10, one parameter in siemens).
+    /// Zero and negative conductance are not supported by this profile.
+    pub fn bind_native_mna_source_v2<'j>(
+        &'j self,
+        nodes: u64,
+        records: &'j PinnedU64V1<'j>,
+        parameters: &'j PinnedF64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> A<NativeMnaSourceV1<'j>> {
+        self.bind_native_mna_source_profile::<true>(nodes, records, parameters, cancel)
+    }
+
+    fn bind_native_mna_source_profile<'j, const ALLOW_G: bool>(
+        &'j self,
+        nodes: u64,
+        records: &'j PinnedU64V1<'j>,
+        parameters: &'j PinnedF64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> A<NativeMnaSourceV1<'j>> {
         let mut m = Meter {
             phase: P::SourceBind,
             stage: S::Entry,
@@ -522,7 +546,7 @@ impl JobBudgetV1 {
                 m.pay(Some(index), 16)?;
                 check_cancel(cancel).map_err(|e| m.ledger(Some(index), e))?;
             }
-            let kind = static_topology(nodes, &rec[i..i + 5], false)
+            let kind = static_topology_profile::<ALLOW_G>(nodes, &rec[i..i + 5], false)
                 .map_err(|e| m.issue(e, Some(index)))?;
             if kind == NativeMnaDeviceKind::Diode {
                 diode_devices = diode_devices
@@ -562,6 +586,8 @@ impl JobBudgetV1 {
                     Some(Code::NonFiniteParameter)
                 } else if kind == NativeMnaDeviceKind::Resistor && word <= 0. {
                     Some(Code::NonPositiveResistance)
+                } else if kind == NativeMnaDeviceKind::Conductance && word <= 0. {
+                    Some(Code::NonPositiveConductance)
                 } else if kind.is_storage() && ordinal == 0 && word <= 0. {
                     Some(Code::NonPositiveStorage)
                 } else if kind == NativeMnaDeviceKind::Diode && word <= 0. {

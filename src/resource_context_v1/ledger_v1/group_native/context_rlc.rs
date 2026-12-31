@@ -2876,7 +2876,7 @@ fn physical_device<M: PhysicalFaultMapper, S: PhysicalSense>(
         upward(powers.scale, power.abs(), F::Power, "power scale"),
         idx
     );
-    if kind == 0 {
+    if matches!(kind, 0 | 10) {
         if power < 0. {
             return Err(m.phys(
                 F::Power,
@@ -3129,7 +3129,7 @@ fn physical_device<M: PhysicalFaultMapper, S: PhysicalSense>(
         }
     } else if let PhysicalPhase::Interval((h, _, _, _)) = phase {
         let work = math!(energy_mul(h, power, "branch work"), idx);
-        if kind == 0 {
+        if matches!(kind, 0 | 10) {
             math!(
                 add_stamp(
                     &mut energies.resistor,
@@ -4168,9 +4168,10 @@ impl JobBudgetV1 {
                     check_cancel(cancel).map_err(|error| m.fail(Some(k), PC::Ledger { error }))?;
                 }
                 let r = &records[5 * k as usize..5 * k as usize + 5];
-                let kind = super::context_mna_compile::static_topology(p as u64, r, false)
-                    .map_err(|_| m.fail(Some(k), PC::Invariant))?;
-                if !matches!(r[0], 0..=9) {
+                let kind =
+                    super::context_mna_compile::static_topology_profile::<true>(p as u64, r, false)
+                        .map_err(|_| m.fail(Some(k), PC::Invariant))?;
+                if !matches!(r[0], 0..=10) {
                     return Err(m.fail(Some(k), PC::UnsupportedKind { tag: r[0] }));
                 }
                 has_diode |= kind == NativeMnaDeviceKind::Diode;

@@ -8,6 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N5a1：共享MNA正有限直接电导G10与既有R0/主动无源/动态模式共用同一残差、雅可比与物理审计，真实十万连通节点30万设备/稀疏非零、30万W无源功率，1497/1535本地测试及173历史生产者输出和长事件记录通过。恒定G非开关；旧载体和G0拒绝。[接口与证据](docs/NV-NATIVE-MNA-CONDUCTANCE.md)。
 - N4d3d：统一Rust/WASM事件结果离线波形查看，三类真实状态独立标记与有界采样，24次实际Event/Begin及73状态组；1485/1523本地测试、32项真实WASM接口、173组历史原始输出及长记录回放通过；[真实Chromium专项](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53047426219)16项和独立资源测试通过，真实截图及证据入库，无新求解器或MATLAB性能结论。[界面与证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-VIEWER.md)。
 - N4d3c：统一Rust有界schema5记录读取器与8实际记录/全部观察坐标、16项独立验证、完整组与交付分离；1474/1512项测试和162+11项生产器输出逐字节通过。[接口与证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-RECORDED.md)。
 - N4d3b：可编辑事件工程原生 CLI/schema5，真实提交/候选/输出分离，双事件、96未知量分块、真实资源和取消；1458/1496项测试、162组旧输出逐字节通过。[命令行和证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-CLI.md)。

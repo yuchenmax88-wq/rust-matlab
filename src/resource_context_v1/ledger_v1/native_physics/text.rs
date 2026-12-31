@@ -428,14 +428,16 @@ fn tag(
         .as_slice()
         .get(index)
         .ok_or(TextError::TextCount { offset })?;
-    Kind::from_tag(raw).ok_or(TextError::TextCount { offset })
+    Kind::from_tag(raw)
+        .filter(|&kind| kind != Kind::Conductance)
+        .ok_or(TextError::TextCount { offset })
 }
 fn parameter_units(kind: Kind) -> (&'static str, Option<&'static str>) {
     match kind {
         Kind::Resistor => ("ohm", None),
         Kind::Voltage => ("V", None),
         Kind::Current => ("A", None),
-        Kind::Vccs => ("S", None),
+        Kind::Vccs | Kind::Conductance => ("S", None),
         Kind::Vcvs | Kind::Cccs => ("1", None),
         Kind::Ccvs => ("ohm", None),
         Kind::Capacitor => ("F", Some("V")),
