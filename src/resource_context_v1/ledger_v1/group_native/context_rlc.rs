@@ -2712,6 +2712,13 @@ fn physical_reciprocal_bound(h: f64, c: ImplicitDiscretization) -> Math<f64> {
         .map(Interval::abs_upper)
 }
 type PhysicalHistory<'a> = (f64, ImplicitDiscretization, &'a [f64], Option<&'a [f64]>);
+#[derive(Clone, Copy)]
+enum PhysicalPhase<'a> {
+    Initial,
+    Event(&'a [f64]),
+    Interval(PhysicalHistory<'a>),
+}
+
 // The ordinary/legacy route constructs no sense pair or controlled call.
 trait PhysicalSense {
     const CONTROLLED: bool;
@@ -2821,7 +2828,7 @@ fn physical_device<M: PhysicalFaultMapper, S: PhysicalSense>(
     initial: f64,
     col: Option<usize>,
     x: &[f64],
-    history: Option<PhysicalHistory<'_>>,
+    phase: PhysicalPhase<'_>,
     fixed_grid: bool,
     delta_h: f64,
     kcl: &mut [Stamp],
@@ -2933,7 +2940,7 @@ fn physical_device<M: PhysicalFaultMapper, S: PhysicalSense>(
                 math!(interval_voltage(x, f, t, p, F::StorageLaw), idx),
             )
         };
-        if let Some((h, c, old, older)) = history {
+        if let PhysicalPhase::Interval((h, c, old, older)) = phase {
             let StorageLawWitness {
                 oldy,
                 oldi,
@@ -3084,6 +3091,26 @@ fn physical_device<M: PhysicalFaultMapper, S: PhysicalSense>(
                 ),
                 idx
             );
+        } else if let PhysicalPhase::Event(old) = phase {
+            let oldi = if kind == 4 {
+                math!(interval_voltage(old, f, t, p, F::StorageLaw), idx)
+            } else {
+                Interval::point(old[branch])
+            };
+            let defect = math!(yi.minus(oldi, F::StorageLaw), idx).abs_upper();
+            let local_scale = math!(
+                upward(
+                    yi.abs_upper(),
+                    oldi.abs_upper(),
+                    F::StorageLaw,
+                    "event storage scale"
+                ),
+                idx
+            );
+            *max_storage = (*max_storage).max(math!(
+                guard_relative(defect, local_scale, F::StorageLaw, "event storage law"),
+                idx
+            ));
         } else {
             let defect = math!(yi.minus(Interval::point(initial), F::StorageLaw), idx).abs_upper();
             let local_scale = math!(
@@ -3100,7 +3127,7 @@ fn physical_device<M: PhysicalFaultMapper, S: PhysicalSense>(
                 idx
             ));
         }
-    } else if let Some((h, _, _, _)) = history {
+    } else if let PhysicalPhase::Interval((h, _, _, _)) = phase {
         let work = math!(energy_mul(h, power, "branch work"), idx);
         if kind == 0 {
             math!(
@@ -3534,7 +3561,7 @@ fn audit(
             initial,
             col,
             x,
-            history,
+            history.map_or(PhysicalPhase::Initial, PhysicalPhase::Interval),
             fixed_grid,
             delta_h,
             kcl,
@@ -4080,6 +4107,12 @@ impl JobBudgetV1 {
                 ));
             }
             Mode::Initial => (None, false, false),
+            Mode::Event => {
+                if previous.is_none() || older.is_some() || descriptor.discretization.is_some() {
+                    return Err(invalid());
+                }
+                (None, false, false)
+            }
             Mode::BackwardEuler | Mode::Bdf2 => {
                 let d = descriptor.discretization.ok_or_else(invalid)?;
                 let c = ImplicitDiscretization {
@@ -4105,7 +4138,7 @@ impl JobBudgetV1 {
             640
         } else if bdf2 {
             512
-        } else if history.is_some() {
+        } else if history.is_some() || descriptor.mode == Mode::Event {
             320
         } else {
             256
@@ -4131,6 +4164,9 @@ impl JobBudgetV1 {
             let mut branch = 0usize;
             for k in 0..devices {
                 m.pay(Some(k), None, 16)?;
+                if descriptor.mode == Mode::Event {
+                    check_cancel(cancel).map_err(|error| m.fail(Some(k), PC::Ledger { error }))?;
+                }
                 let r = &records[5 * k as usize..5 * k as usize + 5];
                 let kind = super::context_mna_compile::static_topology(p as u64, r, false)
                     .map_err(|_| m.fail(Some(k), PC::Invariant))?;
@@ -4254,6 +4290,9 @@ impl JobBudgetV1 {
         for k in 0..devices {
             m.pay(Some(k), None, tariff)?;
             let idx = Some(k);
+            if descriptor.mode == Mode::Event {
+                check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
+            }
             if has_diode {
                 m.pay(idx, None, COMPENSATED_CATEGORY_DEVICE_COST)?;
                 check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
@@ -4360,6 +4399,9 @@ impl JobBudgetV1 {
                             max_voltage = max_voltage.max(relative);
                         }
                     }
+                    if descriptor.mode == Mode::Event {
+                        check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
+                    }
                     if kind == 6 {
                         physical_diode_device(
                             &m,
@@ -4389,7 +4431,11 @@ impl JobBudgetV1 {
                             initial,
                             col,
                             x,
-                            history,
+                            if descriptor.mode == Mode::Event {
+                                PhysicalPhase::Event(previous.expect("actual bound event history"))
+                            } else {
+                                history.map_or(PhysicalPhase::Initial, PhysicalPhase::Interval)
+                            },
                             fixed_grid,
                             delta_h,
                             kcl,
@@ -4447,12 +4493,19 @@ impl JobBudgetV1 {
         let mut max_kcl_relative = 0_f64;
         for i in 0..p {
             m.pay(Some(i as u64), None, 1)?;
+            if descriptor.mode == Mode::Event {
+                check_cancel(cancel)
+                    .map_err(|error| m.fail(Some(i as u64), PC::Ledger { error }))?;
+            }
             let (a, r) = physical_kcl(&m, Some(i as u64), i, kcl, scale)?;
             max_kcl = max_kcl.max(a);
             max_kcl_relative = max_kcl_relative.max(r);
         }
         m.stage = PS::Balance;
         m.pay(None, None, 1)?;
+        if descriptor.mode == Mode::Event {
+            check_cancel(cancel).map_err(|error| m.fail(None, PC::Ledger { error }))?;
+        }
         if has_diode {
             m.pay(None, None, COMPENSATED_CATEGORY_FINAL_COST)?;
             check_cancel(cancel).map_err(|error| m.fail(None, PC::Ledger { error }))?;
@@ -4684,6 +4737,18 @@ const PHYSICAL_PAID_BYTES: usize = PHYSICAL_LOOP_BYTES
     + 2 * size_of::<JobEntry>()
     + 2 * size_of::<E>()
     + size_of::<[u128; 12]>();
+// Event continuity has two outward intervals plus the signed difference;
+// unlike the existing implicit witness it carries no older state or energy data.
+const EVENT_STORAGE_ARITHMETIC_BYTES: usize = size_of::<PhysicalPhase>()
+    + RLC_RAW_VOLTAGE_DELTA_BYTES
+    + 4 * size_of::<Interval>()
+    + size_of::<[f64; 4]>();
+const _: () = assert!(
+    EVENT_STORAGE_ARITHMETIC_BYTES
+        <= RLC_RAW_VOLTAGE_DELTA_BYTES
+            + size_of::<StorageLawWitness>()
+            + 16 * size_of::<Interval>()
+);
 const PHYSICAL_ARITHMETIC_BYTES: usize = PHYSICAL_LOOP_BYTES
     + max_role(
         RLC_RAW_VOLTAGE_DELTA_BYTES + size_of::<StorageLawWitness>() + 16 * size_of::<Interval>(),

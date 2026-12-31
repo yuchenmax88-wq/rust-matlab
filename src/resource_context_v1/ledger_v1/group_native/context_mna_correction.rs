@@ -1342,7 +1342,9 @@ fn mode_matches<D: DriveLane>(
         (NativeMnaEvaluationModeV1::Static, None) => {
             desc.source.family == NativeMnaStructureFamilyV1::Static && coeff.is_none()
         }
-        (NativeMnaEvaluationModeV1::Initial, None) => coeff.is_none(),
+        (NativeMnaEvaluationModeV1::Initial | NativeMnaEvaluationModeV1::Event { .. }, None) => {
+            coeff.is_none()
+        }
         (NativeMnaEvaluationModeV1::BackwardEuler { h, .. }, Some(d)) => {
             h.is_finite()
                 && h > 0.
@@ -4256,6 +4258,7 @@ pub enum NativeMnaInitialAcceptanceOperandV1 {
     StepSize,
     StepIndex,
     OlderState,
+    RightProgram,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaInitialAcceptanceCodeV1 {
@@ -4270,6 +4273,7 @@ pub enum NativeMnaInitialAcceptanceCodeV1 {
     StepIndexExhausted,
     InvalidHistoryPhase,
     WrongPredecessor,
+    SameProgram,
 }
 #[derive(Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)] // actual typed lower result, no untracked heap
@@ -4390,12 +4394,17 @@ enum AcceptanceRequest<'a, 'j> {
         older: &'a NativeMnaAcceptedStateV1<'j>,
         target_time: f64,
     },
+    Event {
+        previous: &'a NativeMnaAcceptedStateV1<'j>,
+    },
 }
 impl<'a, 'j> AcceptanceRequest<'a, 'j> {
     fn histories(self) -> [Option<&'a NativeMnaAcceptedStateV1<'j>>; 2] {
         match self {
             Self::Initial { .. } => [None, None],
-            Self::BackwardEuler { previous, .. } => [Some(previous), None],
+            Self::BackwardEuler { previous, .. } | Self::Event { previous } => {
+                [Some(previous), None]
+            }
             Self::Bdf2 {
                 previous, older, ..
             } => [Some(previous), Some(older)],
@@ -4733,6 +4742,12 @@ impl JobBudgetV1 {
             NativeMnaEvaluationMethodV1::Initial => {
                 d.step_index == 0 && d.h_bits.is_none() && d.predecessor_lineage_id.is_none()
             }
+            NativeMnaEvaluationMethodV1::Event => {
+                d.step_index >= 1
+                    && d.h_bits.is_none()
+                    && d.predecessor_lineage_id
+                        .is_some_and(|lineage| lineage > 0 && lineage < d.lineage_id)
+            }
             NativeMnaEvaluationMethodV1::BackwardEuler | NativeMnaEvaluationMethodV1::Bdf2 => {
                 let min_step = if d.method == NativeMnaEvaluationMethodV1::Bdf2 {
                     2
@@ -4883,7 +4898,10 @@ impl JobBudgetV1 {
         {
             let p = &previous.descriptor;
             let o = &older.descriptor;
-            if p.method == NativeMnaEvaluationMethodV1::Initial {
+            if matches!(
+                p.method,
+                NativeMnaEvaluationMethodV1::Initial | NativeMnaEvaluationMethodV1::Event
+            ) {
                 return Err(completed
                     .fail(
                         AS::Bind,
@@ -4919,6 +4937,15 @@ impl JobBudgetV1 {
                 }
                 AcceptanceRequest::BackwardEuler { previous, .. } => {
                     checkpoint(TestPoint::MnaBeAcceptanceAfterBind {
+                        guess_owner_id: guess.owner_id(),
+                        structure_owner_ids: sr.owner_ids,
+                        branch_kind_owner_id: sr.branch_kind_owner_id,
+                        previous_lineage_id: previous.descriptor.lineage_id,
+                        previous_owner_id: previous.x.owner_id(),
+                    })
+                }
+                AcceptanceRequest::Event { previous } => {
+                    checkpoint(TestPoint::MnaEventAcceptanceAfterBind {
                         guess_owner_id: guess.owner_id(),
                         structure_owner_ids: sr.owner_ids,
                         branch_kind_owner_id: sr.branch_kind_owner_id,
@@ -4962,6 +4989,46 @@ impl JobBudgetV1 {
                     time_bits: time.to_bits(),
                     step_index: 0,
                     predecessor_lineage_id: None,
+                    older_lineage_id: None,
+                }
+            }
+            AcceptanceRequest::Event { previous } => {
+                check_cancel(cancel).map_err(|error| {
+                    completed.fail(
+                        AS::ValidateTime,
+                        AC::Ledger { error },
+                        Some(time_work.receipt()),
+                    )
+                })?;
+                let time_bits = previous.descriptor.time_bits;
+                if !f64::from_bits(time_bits).is_finite() {
+                    return Err(completed
+                        .fail(AS::ValidateTime, AC::Invariant, Some(time_work.receipt()))
+                        .into());
+                }
+                let step_index =
+                    previous
+                        .descriptor
+                        .step_index
+                        .checked_add(1)
+                        .ok_or_else(|| {
+                            completed.fail(
+                                AS::ValidateTime,
+                                initial_input(
+                                    AO::StepIndex,
+                                    ACode::StepIndexExhausted,
+                                    Some(previous.descriptor.step_index),
+                                ),
+                                Some(time_work.receipt()),
+                            )
+                        })?;
+                AcceptanceTime {
+                    mode: NativeMnaEvaluationModeV1::Event {
+                        previous: &previous.x,
+                    },
+                    time_bits,
+                    step_index,
+                    predecessor_lineage_id: Some(previous.descriptor.lineage_id),
                     older_lineage_id: None,
                 }
             }
@@ -5070,7 +5137,13 @@ impl JobBudgetV1 {
                 )
                 .into());
         }
-        completed.time_validation = Some(acceptance_seal(time_work, AS::ValidateTime, &completed)?);
+        let sealed = acceptance_seal(time_work, AS::ValidateTime, &completed)?;
+        if time.mode.method() == NativeMnaEvaluationMethodV1::Event {
+            check_cancel(cancel).map_err(|error| {
+                completed.fail(AS::ValidateTime, AC::Ledger { error }, Some(sealed))
+            })?;
+        }
+        completed.time_validation = Some(sealed);
 
         Ok((time, completed))
     }
@@ -5258,6 +5331,11 @@ impl JobBudgetV1 {
         } = time;
         let sr = structure.receipt_ref();
         let work = acceptance_paid(self, cancel, AS::Publish, &completed)?;
+        if mode.method() == NativeMnaEvaluationMethodV1::Event {
+            check_cancel(cancel).map_err(|error| {
+                completed.fail(AS::Publish, AC::Ledger { error }, Some(work.receipt()))
+            })?;
+        }
         let final_desc = &completed
             .physical
             .as_ref()
@@ -5298,7 +5376,10 @@ impl JobBudgetV1 {
                     .energy
                     .as_ref(),
             ) {
-                (NativeMnaEvaluationModeV1::Initial, None)
+                (
+                    NativeMnaEvaluationModeV1::Initial | NativeMnaEvaluationModeV1::Event { .. },
+                    None,
+                )
                 | (
                     NativeMnaEvaluationModeV1::BackwardEuler { .. },
                     Some(NativeRlcIntervalEnergyV1::BackwardEuler(_)),
@@ -5390,6 +5471,17 @@ impl std::fmt::Debug for NativeMnaDrivenPermitV1 {
             .finish_non_exhaustive()
     }
 }
+/// Dedicated direct Event scope. The ordinary driven operations borrow the
+/// exact same lineage authority and PWL permit; there is no second solver.
+#[derive(Debug)]
+pub struct NativeMnaDrivenEventPermitV1 {
+    driven: NativeMnaDrivenPermitV1,
+}
+impl NativeMnaDrivenEventPermitV1 {
+    pub fn driven_mut(&mut self) -> &mut NativeMnaDrivenPermitV1 {
+        &mut self.driven
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeMnaDrivenAcceptedStateDescriptorV1 {
     pub state: NativeMnaAcceptedStateDescriptorV1,
@@ -5419,6 +5511,13 @@ pub struct NativeMnaDrivenAcceptanceReceiptV1 {
     pub acceptance: NativeMnaTransientAcceptanceReceiptV1,
     pub program: NativeMnaDriveProgramDescriptorV1,
     pub sample: NativeMnaDrivePwlReceiptV1,
+}
+/// Direct same-time Event evidence. The right descriptor is carried once in
+/// the full genuine driven acceptance receipt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaDrivenEventAcceptanceReceiptV1 {
+    pub previous_program: NativeMnaDriveProgramDescriptorV1,
+    pub acceptance: NativeMnaDrivenAcceptanceReceiptV1,
 }
 /// Accepted driven BDF2 evidence includes the two genuine lineage keys,
 /// even when their immutable numerical owners alias.
@@ -5451,7 +5550,9 @@ impl DrivenAcceptanceEnvelope for NativeMnaDrivenAcceptanceReceiptV1 {
             || acceptance.state.predecessor_lineage_id != previous
             || match acceptance.state.method {
                 NativeMnaEvaluationMethodV1::Initial => previous.is_some(),
-                NativeMnaEvaluationMethodV1::BackwardEuler => previous.is_none(),
+                NativeMnaEvaluationMethodV1::BackwardEuler | NativeMnaEvaluationMethodV1::Event => {
+                    previous.is_none()
+                }
                 _ => true,
             }
         {
@@ -5517,6 +5618,36 @@ pub enum NativeMnaDrivenAcceptanceErrorV1 {
         error: NativeMnaDrivePwlErrorV1,
     },
 }
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeMnaDrivenEventAcceptanceErrorV1 {
+    OldProgram {
+        error: NativeMnaDriveErrorV1,
+    },
+    RightProgram {
+        error: NativeMnaDriveErrorV1,
+    },
+    Lower {
+        error: NativeMnaDrivenAcceptanceErrorV1,
+    },
+}
+impl From<NativeMnaInitialAcceptanceErrorV1> for NativeMnaDrivenEventAcceptanceErrorV1 {
+    fn from(error: NativeMnaInitialAcceptanceErrorV1) -> Self {
+        Self::Lower {
+            error: error.into(),
+        }
+    }
+}
+impl NativeMnaDrivenEventAcceptanceErrorV1 {
+    pub fn stage(&self) -> NativeMnaDrivenAcceptanceStageV1 {
+        match self {
+            Self::OldProgram { .. } | Self::RightProgram { .. } => {
+                NativeMnaDrivenAcceptanceStageV1::Bind
+            }
+            Self::Lower { error } => error.stage(),
+        }
+    }
+}
 impl From<NativeMnaInitialAcceptanceErrorV1> for NativeMnaDrivenAcceptanceErrorV1 {
     fn from(error: NativeMnaInitialAcceptanceErrorV1) -> Self {
         Self::Acceptance {
@@ -5545,6 +5676,101 @@ impl NativeMnaDrivenAcceptanceErrorV1 {
     }
 }
 impl JobBudgetV1 {
+    /// Explicit same-time right-program change with genuine C/L continuity.
+    /// No topology/reset/impulse or root-location semantics are implied.
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_native_mna_driven_event_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenEventPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        old_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        right_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaDrivenAcceptedStateV1<'j>,
+            NativeMnaDrivenEventAcceptanceReceiptV1,
+        ),
+        NativeMnaDrivenEventAcceptanceErrorV1,
+    > {
+        use NativeMnaDrivenEventAcceptanceErrorV1 as EE;
+        let (time, completed) = self.bind_mna_acceptance::<EE, _, _, _>(
+            &permit.driven.transient,
+            structure,
+            guess,
+            AcceptanceRequest::Event {
+                previous: &previous.state,
+            },
+            NoRepairAuthority,
+            cancel,
+            |guard| {
+                self.authenticate_driven_program(structure, old_program, guard)
+                    .map_err(|error| EE::OldProgram { error })?;
+                if &previous.program != old_program.descriptor_ref() {
+                    return Err(NativeMnaInitialAcceptanceCompletedV1::default()
+                        .fail(
+                            AS::Bind,
+                            initial_input(AO::PreviousState, ACode::WrongSource, None),
+                            None,
+                        )
+                        .into());
+                }
+                self.authenticate_driven_program(structure, right_program, guard)
+                    .map_err(|error| EE::RightProgram { error })?;
+                if old_program.descriptor_ref().drive_owner_ids
+                    == right_program.descriptor_ref().drive_owner_ids
+                {
+                    return Err(NativeMnaInitialAcceptanceCompletedV1::default()
+                        .fail(
+                            AS::Bind,
+                            initial_input(AO::RightProgram, ACode::SameProgram, None),
+                            None,
+                        )
+                        .into());
+                }
+                Ok(())
+            },
+            |_sr| {
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaDrivenEventAcceptanceAfterBind {
+                    old_program_owner_ids: old_program.descriptor_ref().drive_owner_ids,
+                    right_program_owner_ids: right_program.descriptor_ref().drive_owner_ids,
+                    structure_owner_ids: _sr.owner_ids,
+                    branch_kind_owner_id: _sr.branch_kind_owner_id,
+                    guess_owner_id: guess.owner_id(),
+                    previous_lineage_id: previous.state.descriptor.lineage_id,
+                    previous_owner_id: previous.state.x.owner_id(),
+                });
+                true
+            },
+        )?;
+        let previous_program = old_program.descriptor();
+        let (state, acceptance) = self
+            .finish_driven_acceptance::<NativeMnaDrivenAcceptanceReceiptV1>(
+                &mut permit.driven,
+                structure,
+                guess,
+                right_program,
+                time,
+                completed,
+                gmres,
+                policy,
+                cancel,
+            )
+            .map_err(|error| EE::Lower { error })?;
+        Ok((
+            state,
+            NativeMnaDrivenEventAcceptanceReceiptV1 {
+                previous_program,
+                acceptance,
+            },
+        ))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn accept_native_mna_driven_initial_v1<'j>(
         &'j self,
@@ -7340,6 +7566,41 @@ fn create_scheduled_context_with_shell(
     ))
 }
 
+pub fn quote_native_mna_driven_event_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> Result<ResourceContextQuoteV1, E> {
+    quote_context_with_shell(
+        request,
+        slots,
+        NATIVE_MNA_DRIVEN_EVENT_METADATA_SHELL_BYTES_V1,
+    )
+}
+pub fn create_native_mna_driven_event_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<(ResourceContextV1, NativeMnaDrivenEventPermitV1), E> {
+    let context = create_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_DRIVEN_EVENT_METADATA_SHELL_BYTES_V1,
+    )?;
+    let driven = NativeMnaDrivenPermitV1 {
+        transient: NativeMnaTransientPermitV1 {
+            nonlinear: NativeMnaNonlinearPermitV1 {
+                context: Arc::clone(&context.inner),
+            },
+            next_lineage: 1,
+        },
+        pwl: NativeMnaDrivePwlPermitV1 {
+            context: Arc::clone(&context.inner),
+        },
+    };
+    Ok((context, NativeMnaDrivenEventPermitV1 { driven }))
+}
+
 pub fn quote_native_mna_driven_context_v1(
     request: ResourceRequestV1,
     slots: LedgerSlotsV1,
@@ -8043,6 +8304,40 @@ pub const NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1: u64 = {
     );
     assert!(m as u128 <= u64::MAX as u128);
     m as u64
+};
+// The right program and active lower receipt are already accounted by the
+// eight genuine driven roles. Retain only the dedicated outer references,
+// the authenticated left descriptor, and actual wrapper deltas.
+const EVENT_OUTER: usize =
+    size_of::<&mut NativeMnaDrivenEventPermitV1>() + size_of::<&NativeMnaDriveProgramV1>();
+const EVENT_BIND: usize = 2 * size_of::<&NativeMnaDriveProgramDescriptorV1>();
+const EVENT_PREVIOUS_DESCRIPTOR: usize = size_of::<NativeMnaDriveProgramDescriptorV1>();
+const EVENT_ERROR_DELTA: usize = size_of::<NativeMnaDrivenEventAcceptanceErrorV1>()
+    - size_of::<NativeMnaDrivenAcceptanceErrorV1>();
+const EVENT_WRAP_DELTA: usize = size_of::<NativeMnaDrivenEventAcceptanceReceiptV1>()
+    - size_of::<NativeMnaDrivenAcceptanceReceiptV1>();
+pub const NATIVE_MNA_DRIVEN_EVENT_METADATA_ROLES_V1: [usize; 8] = [
+    NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[0] + EVENT_OUTER + EVENT_BIND + EVENT_ERROR_DELTA,
+    NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[1] + EVENT_OUTER + EVENT_PREVIOUS_DESCRIPTOR,
+    NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[2] + EVENT_OUTER + EVENT_PREVIOUS_DESCRIPTOR,
+    NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[3] + EVENT_OUTER + EVENT_PREVIOUS_DESCRIPTOR,
+    NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[4] + EVENT_OUTER + EVENT_PREVIOUS_DESCRIPTOR,
+    NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[5] + EVENT_OUTER + EVENT_PREVIOUS_DESCRIPTOR,
+    NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[6]
+        + EVENT_OUTER
+        + max_role(EVENT_PREVIOUS_DESCRIPTOR, EVENT_WRAP_DELTA),
+    NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[7]
+        + EVENT_OUTER
+        + EVENT_PREVIOUS_DESCRIPTOR
+        + EVENT_ERROR_DELTA,
+];
+pub const NATIVE_MNA_DRIVEN_EVENT_METADATA_SHELL_BYTES_V1: u64 = {
+    let max = max_role(
+        NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1 as usize,
+        max_roles(NATIVE_MNA_DRIVEN_EVENT_METADATA_ROLES_V1),
+    );
+    assert!(max as u128 <= u64::MAX as u128);
+    max as u64
 };
 const _: () = {
     assert!(size_of::<NoTerminalGate>() == 0);

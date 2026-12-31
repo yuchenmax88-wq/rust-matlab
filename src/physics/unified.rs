@@ -262,6 +262,13 @@ impl<'a> ResidualEvaluation<'a> {
             ..Self::native_static()
         }
     }
+    pub(crate) fn native_event(old: &'a [f64]) -> Self {
+        Self {
+            method: ResidualMethod::Event,
+            old: Some(old),
+            ..Self::native_static()
+        }
+    }
     pub(crate) fn native_implicit(
         c: ImplicitDiscretization,
         old: &'a [f64],

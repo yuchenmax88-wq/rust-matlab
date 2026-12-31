@@ -49,7 +49,8 @@
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最新完整远端CI检查点 | [8ae4e75](https://github.com/yuchenmax88-wq/rust-matlab/commit/8ae4e7521e537e8e5ed8141961b8405c2bbe6d42)：N4a 原生自适应状态守卫；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52972609971)与[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52972610001)均通过。 |
-| **原生离散守卫定位器（N4b）** | 基于真实保留历史重新缩步试算，提供受限实际样本区间及细化窗口清除状态；10组独立数值（含真实十万节点）、7组资源、1373/1411项本地测试、162组输出逐字节通过；不插值伪造连续根或接受事件重置。[Rust接口、精确案例与限制](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD-LOCALIZER.md#中文说明) |
+| **原生直接驱动事件（N4c1）** | 同一已接受时刻切换真实驱动程序，保持电容差分电压和电感电流连续；共享MNA求解与独立瞬时物理审计，真实BE/BDF2重启，拒绝不相容理想源/储能约束；十万真实连通节点/25万未知量、1380/1418项测试、162组旧输出逐字节通过。[Rust接口、精确案例与限制](docs/NV-NATIVE-MNA-DRIVEN-EVENT.md#中文说明) |
+| **原生离散守卫定位器（N4b）** | 基于真实保留历史重新缩步试算，提供受限实际样本区间及细化窗口清除状态；10组独立数值（含真实十万节点）、7组资源、1373/1411项本地测试、162组输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665794)通过；不插值伪造连续根或接受事件重置。[Rust接口、精确案例与限制](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD-LOCALIZER.md#中文说明) |
 | **原生自适应状态守卫（N4a）** | 真实私有中间/终点执行一个电压或电流方向性阈值检查；首次离散跨越在游标提交前停止，保留真实历史；13组数值（含真实十万节点）、7组资源、1357/1395项本地测试和162组旧输出逐字节通过。[Rust接口与独立案例](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD.md#中文说明) |
 | **原生自适应文件与命令行（N3e）** | 明确 `native-physics-adaptive`、六段二进制/文本载体，共用原生控制与输出服务；82组真实CLI（含双载体十万节点）、7组资源验收、1338/1376本地测试、80组旧输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52968849471)通过。[实际示例与格式](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md#中文说明) |
 | **原生自适应真实轨迹输出（N3d）** | schema4真实初始、试算、半步与终点；提交/输出前缀分离，十万节点/60万观测有界输出，修复标准调试栈；1331/1369本地测试和80组旧输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52963014937)成功，opt-in取消。[证据](docs/NV-NATIVE-PHYSICS-ADAPTIVE-HOST.md#中文说明) |
@@ -286,6 +287,8 @@ cargo run --locked --offline --example offline
 ```
 
 Windows 原生命令行为 `target\release\ruat.exe`。也可参照[公开 RLC 电路演示](docs/demo/README.md#2-复算串联-rlc)。
+
+**Rust 原生同一时刻驱动切换：**[直接事件连续性事务与真实重启证据](docs/NV-NATIVE-MNA-DRIVEN-EVENT.md#中文说明)。不伪造连续根、储能重置、经过时间或命令行事件。
 
 **Rust 原生自适应阈值检测：**[状态守卫接口与真实离散跨越证据](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD.md#中文说明)。复用同一求解器和回滚边界，不插值虚构事件状态。
 

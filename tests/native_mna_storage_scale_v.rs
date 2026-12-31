@@ -183,7 +183,7 @@ fn public_native_mna_storage_100k_nodes_shared_modes() {
                 assert_eq!(z.an_bits, (if bdf { 1.5f64 } else { 1f64 }).to_bits());
                 assert_eq!(z.ap_bits, (if bdf { -0.5f64 } else { 0f64 }).to_bits());
             }
-            M::Static => unreachable!(),
+            M::Static | M::Event => unreachable!(),
         }
         assert_eq!(
             er.distinct_input_bytes,

@@ -58,6 +58,7 @@ pub enum NativeMnaEvaluationMethodV1 {
     Initial,
     BackwardEuler,
     Bdf2,
+    Event,
 }
 #[derive(Clone, Copy)]
 pub enum NativeMnaEvaluationModeV1<'j> {
@@ -73,6 +74,9 @@ pub enum NativeMnaEvaluationModeV1<'j> {
         previous: &'j PinnedF64V1<'j>,
         older: &'j PinnedF64V1<'j>,
     },
+    Event {
+        previous: &'j PinnedF64V1<'j>,
+    },
 }
 impl<'j> NativeMnaEvaluationModeV1<'j> {
     pub(crate) fn method(self) -> NativeMnaEvaluationMethodV1 {
@@ -81,12 +85,15 @@ impl<'j> NativeMnaEvaluationModeV1<'j> {
             Self::Initial => NativeMnaEvaluationMethodV1::Initial,
             Self::BackwardEuler { .. } => NativeMnaEvaluationMethodV1::BackwardEuler,
             Self::Bdf2 { .. } => NativeMnaEvaluationMethodV1::Bdf2,
+            Self::Event { .. } => NativeMnaEvaluationMethodV1::Event,
         }
     }
     pub(crate) fn history(self) -> [Option<&'j PinnedF64V1<'j>>; 2] {
         match self {
             Self::Static | Self::Initial => [None, None],
-            Self::BackwardEuler { previous, .. } => [Some(previous), None],
+            Self::BackwardEuler { previous, .. } | Self::Event { previous } => {
+                [Some(previous), None]
+            }
             Self::Bdf2 {
                 previous, older, ..
             } => [Some(previous), Some(older)],
@@ -273,8 +280,12 @@ impl RowUnits<'_> {
         let kind = *self.branch_kinds.get((row - self.nodes) as usize)?;
         match (kind, self.method) {
             (1 | 7 | 9, _) => Some(U::Volt),
-            (4, NativeMnaEvaluationMethodV1::Initial) => Some(U::Volt),
-            (5, NativeMnaEvaluationMethodV1::Initial) => Some(U::Ampere),
+            (4, NativeMnaEvaluationMethodV1::Initial | NativeMnaEvaluationMethodV1::Event) => {
+                Some(U::Volt)
+            }
+            (5, NativeMnaEvaluationMethodV1::Initial | NativeMnaEvaluationMethodV1::Event) => {
+                Some(U::Ampere)
+            }
             (4, NativeMnaEvaluationMethodV1::BackwardEuler | NativeMnaEvaluationMethodV1::Bdf2) => {
                 Some(U::Ampere)
             }
@@ -712,6 +723,9 @@ fn stamp_devices<D: DriveLane>(
                     previous_owner_id: src.history_owner_ids[0],
                     older_owner_id: src.history_owner_ids[1],
                 });
+                if matches!(src.evaluation.method, crate::physics::ResidualMethod::Event) {
+                    check_cancel(cancel).map_err(|e| m.ledger(Some(index), e))?;
+                }
                 TEST_MNA_STORAGE_STAMP_PROBE.with(|p| {
                     if let Some(probe) = p.borrow_mut().as_mut() {
                         probe(MnaStorageStampObservationV1 {
@@ -724,6 +738,9 @@ fn stamp_devices<D: DriveLane>(
                         });
                     }
                 });
+            }
+            if matches!(src.evaluation.method, crate::physics::ResidualMethod::Event) {
+                check_cancel(cancel).map_err(|e| m.ledger(Some(index), e))?;
             }
         }
         let measured = if kind.has_branch_sense() {
@@ -1198,10 +1215,12 @@ impl JobBudgetV1 {
                 )
             } else {
                 (
-                    if mode.method() == NativeMnaEvaluationMethodV1::Static {
-                        ResidualEvaluation::native_static()
-                    } else {
-                        ResidualEvaluation::native_initial()
+                    match mode.method() {
+                        NativeMnaEvaluationMethodV1::Static => ResidualEvaluation::native_static(),
+                        NativeMnaEvaluationMethodV1::Event => ResidualEvaluation::native_event(
+                            previous.expect("actual bound event history"),
+                        ),
+                        _ => ResidualEvaluation::native_initial(),
                     },
                     None,
                 )

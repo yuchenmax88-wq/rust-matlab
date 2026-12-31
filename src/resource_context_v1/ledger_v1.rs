@@ -3115,6 +3115,16 @@ enum TestPoint {
         older_owner_id: ResourceOwnerIdV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaDrivenEventAcceptanceAfterBind {
+        old_program_owner_ids: [ResourceOwnerIdV1; 3],
+        right_program_owner_ids: [ResourceOwnerIdV1; 3],
+        structure_owner_ids: [ResourceOwnerIdV1; 2],
+        branch_kind_owner_id: Option<ResourceOwnerIdV1>,
+        guess_owner_id: ResourceOwnerIdV1,
+        previous_lineage_id: u64,
+        previous_owner_id: ResourceOwnerIdV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaDrivenBeAcceptanceAfterBind {
         program_owner_ids: [ResourceOwnerIdV1; 3],
         structure_owner_ids: [ResourceOwnerIdV1; 2],
@@ -3162,6 +3172,14 @@ enum TestPoint {
         guess_owner_id: ResourceOwnerIdV1,
         structure_owner_ids: [ResourceOwnerIdV1; 2],
         branch_kind_owner_id: Option<ResourceOwnerIdV1>,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaEventAcceptanceAfterBind {
+        guess_owner_id: ResourceOwnerIdV1,
+        structure_owner_ids: [ResourceOwnerIdV1; 2],
+        branch_kind_owner_id: Option<ResourceOwnerIdV1>,
+        previous_lineage_id: u64,
+        previous_owner_id: ResourceOwnerIdV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaBeAcceptanceAfterBind {
@@ -5576,6 +5594,7 @@ pub use group_native::{
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
     NATIVE_MNA_DRIVEN_BDF2_METADATA_ROLES_V1, NATIVE_MNA_DRIVEN_BE_METADATA_ROLES_V1,
+    NATIVE_MNA_DRIVEN_EVENT_METADATA_ROLES_V1, NATIVE_MNA_DRIVEN_EVENT_METADATA_SHELL_BYTES_V1,
     NATIVE_MNA_DRIVEN_METADATA_ROLES_V1, NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1,
     NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_ROLES_V1,
     NATIVE_MNA_DRIVEN_SCHEDULED_METADATA_SHELL_BYTES_V1,
@@ -5583,21 +5602,23 @@ pub use group_native::{
     NATIVE_MNA_DRIVEN_TRAJECTORY_METADATA_SHELL_BYTES_V1, NativeMnaDrivenAcceptanceErrorV1,
     NativeMnaDrivenAcceptanceReceiptV1, NativeMnaDrivenAcceptanceStageV1,
     NativeMnaDrivenAcceptedStateDescriptorV1, NativeMnaDrivenAcceptedStateV1,
-    NativeMnaDrivenBdf2AcceptanceReceiptV1, NativeMnaDrivenCursorPhaseV1, NativeMnaDrivenPermitV1,
-    NativeMnaDrivenRetiredStateV1, NativeMnaDrivenScheduleBindReceiptV1,
-    NativeMnaDrivenScheduleCauseV1, NativeMnaDrivenScheduleCodeV1,
-    NativeMnaDrivenScheduleDescriptorV1, NativeMnaDrivenScheduleErrorV1,
-    NativeMnaDrivenScheduleOperandV1, NativeMnaDrivenScheduleSelectionReceiptV1,
-    NativeMnaDrivenScheduleStageV1, NativeMnaDrivenScheduleV1,
-    NativeMnaDrivenScheduledInitialReceiptV1, NativeMnaDrivenScheduledPermitV1,
-    NativeMnaDrivenScheduledPullV1, NativeMnaDrivenScheduledTrajectoryErrorV1,
-    NativeMnaDrivenScheduledTrajectoryV1, NativeMnaDrivenTrajectoryAdvanceV1,
-    NativeMnaDrivenTrajectoryErrorV1, NativeMnaDrivenTrajectoryMethodV1,
-    NativeMnaDrivenTrajectoryPermitV1, NativeMnaDrivenTrajectoryStepReceiptV1,
-    NativeMnaDrivenTrajectoryV1, create_native_mna_driven_context_v1,
+    NativeMnaDrivenBdf2AcceptanceReceiptV1, NativeMnaDrivenCursorPhaseV1,
+    NativeMnaDrivenEventAcceptanceErrorV1, NativeMnaDrivenEventAcceptanceReceiptV1,
+    NativeMnaDrivenEventPermitV1, NativeMnaDrivenPermitV1, NativeMnaDrivenRetiredStateV1,
+    NativeMnaDrivenScheduleBindReceiptV1, NativeMnaDrivenScheduleCauseV1,
+    NativeMnaDrivenScheduleCodeV1, NativeMnaDrivenScheduleDescriptorV1,
+    NativeMnaDrivenScheduleErrorV1, NativeMnaDrivenScheduleOperandV1,
+    NativeMnaDrivenScheduleSelectionReceiptV1, NativeMnaDrivenScheduleStageV1,
+    NativeMnaDrivenScheduleV1, NativeMnaDrivenScheduledInitialReceiptV1,
+    NativeMnaDrivenScheduledPermitV1, NativeMnaDrivenScheduledPullV1,
+    NativeMnaDrivenScheduledTrajectoryErrorV1, NativeMnaDrivenScheduledTrajectoryV1,
+    NativeMnaDrivenTrajectoryAdvanceV1, NativeMnaDrivenTrajectoryErrorV1,
+    NativeMnaDrivenTrajectoryMethodV1, NativeMnaDrivenTrajectoryPermitV1,
+    NativeMnaDrivenTrajectoryStepReceiptV1, NativeMnaDrivenTrajectoryV1,
+    create_native_mna_driven_context_v1, create_native_mna_driven_event_context_v1,
     create_native_mna_driven_scheduled_context_v1, create_native_mna_driven_trajectory_context_v1,
-    quote_native_mna_driven_context_v1, quote_native_mna_driven_scheduled_context_v1,
-    quote_native_mna_driven_trajectory_context_v1,
+    quote_native_mna_driven_context_v1, quote_native_mna_driven_event_context_v1,
+    quote_native_mna_driven_scheduled_context_v1, quote_native_mna_driven_trajectory_context_v1,
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
@@ -5721,3 +5742,5 @@ mod n3e_adaptive_file_paid_boundary_r;
 mod n4a_guard_paid_boundary_r;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n4b_localizer_paid_boundary_r;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n4c1_event_paid_boundary_r;

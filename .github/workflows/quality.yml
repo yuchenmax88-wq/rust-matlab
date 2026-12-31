@@ -267,6 +267,15 @@ jobs:
           cargo test --release --locked --offline --test native_adaptive_guard_localizer_public_v -- --ignored --nocapture --test-threads=1
           cargo test --release --locked --offline --test native_mna_adaptive_be_guard_localizer_resource_public -- --nocapture --test-threads=1
           cargo test --release --locked --offline --lib n4b_ -- --nocapture --test-threads=1
+      - name: Verify actual same-time native driven Event continuity
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked --offline --test native_mna_driven_event_public_v -- --nocapture --test-threads=1
+          cargo test --release --locked --offline --test native_mna_driven_event_resource_public -- --nocapture --test-threads=1
+          cargo test --release --locked --offline --test native_mna_driven_event_scale_public_v -- --ignored --nocapture --test-threads=1
+          cargo test --release --locked --offline --lib n4c1_ -- --nocapture --test-threads=1
       - name: Record canonical native and size-optimized WASM artifacts
         run: python -I -B validation/check_release_profile_artifacts.py
       - name: Verify explicit sparse quarantine and current native calculation
