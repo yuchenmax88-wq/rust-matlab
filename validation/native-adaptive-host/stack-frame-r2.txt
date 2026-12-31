@@ -1,0 +1,259 @@
+actual binary: source/target/debug/build/ruat/232466dd8efaa540/out/native_adaptive_host_public_v-232466dd8efaa540
+mtime=2026-12-31 20:53:27.601184481 +0900 bytes=5919744
+d406d92e21bb62e20f97eb664e232fe0fc4b3fd31cbbbcf9e585d12d5e69c100  source/target/debug/build/ruat/232466dd8efaa540/out/native_adaptive_host_public_v-232466dd8efaa540
+    Build ID: 11616bc4fe412418f84d29509b8edfc484b039bd
+ 307000 bytes    299.8 KiB 0x2d6e30 <ruat::resource_context_v1::ledger_v1::JobBudgetV1>::trial_native_mna_adaptive_be_v1
+  2d6e30:	49 89 e3             	mov    %rsp,%r11
+  2d6e33:	49 81 eb 00 a0 04 00 	sub    $0x4a000,%r11
+  2d6e3a:	48 81 ec 00 10 00 00 	sub    $0x1000,%rsp
+  2d6e41:	48 c7 04 24 00 00 00 	movq   $0x0,(%rsp)
+  2d6e48:	00
+  2d6e49:	4c 39 dc             	cmp    %r11,%rsp
+  2d6e4c:	75 ec                	jne    2d6e3a <_RNvMs0_NtNtNtNtNtCs66ck1Ul6t0C_4ruat19resource_context_v19ledger_v112group_native22context_mna_correction11adaptive_beNtBb_11JobBudgetV131trial_native_mna_adaptive_be_v1+0xa>
+  2d6e4e:	48 81 ec 38 0f 00 00 	sub    $0xf38,%rsp
+  2d6e55:	f2 0f 11 84 24 e0 01 	movsd  %xmm0,0x1e0(%rsp)
+  2d6e5c:	00 00
+  2d6e5e:	4c 89 8c 24 40 02 00 	mov    %r9,0x240(%rsp)
+  2d6e65:	00
+  2d6e66:	4c 89 84 24 38 02 00 	mov    %r8,0x238(%rsp)
+  2d6e6d:	00
+  2d6e6e:	48 89 8c 24 30 02 00 	mov    %rcx,0x230(%rsp)
+  2d6e75:	00
+  91416 bytes     89.3 KiB 0x1c69f0 ruat::resource_context_v1::ledger_v1::native_physics::adaptive_observation::run_native_physics_adaptive_observation_v1
+  1c69f0:	49 89 e3             	mov    %rsp,%r11
+  1c69f3:	49 81 eb 00 60 01 00 	sub    $0x16000,%r11
+  1c69fa:	48 81 ec 00 10 00 00 	sub    $0x1000,%rsp
+  1c6a01:	48 c7 04 24 00 00 00 	movq   $0x0,(%rsp)
+  1c6a08:	00
+  1c6a09:	4c 39 dc             	cmp    %r11,%rsp
+  1c6a0c:	75 ec                	jne    1c69fa <_RNvNtNtNtNtCs66ck1Ul6t0C_4ruat19resource_context_v19ledger_v114native_physics20adaptive_observation42run_native_physics_adaptive_observation_v1+0xa>
+  1c6a0e:	48 81 ec 18 05 00 00 	sub    $0x518,%rsp
+  1c6a15:	f2 0f 11 44 24 70    	movsd  %xmm0,0x70(%rsp)
+  1c6a1b:	4c 89 4c 24 78       	mov    %r9,0x78(%rsp)
+  1c6a20:	4c 89 84 24 80 00 00 	mov    %r8,0x80(%rsp)
+  1c6a27:	00
+  1c6a28:	48 89 8c 24 90 00 00 	mov    %rcx,0x90(%rsp)
+  1c6a2f:	00
+  1c6a30:	48 89 94 24 88 00 00 	mov    %rdx,0x88(%rsp)
+  1c6a37:	00
+  91360 bytes     89.2 KiB 0x1cac20 ruat::resource_context_v1::ledger_v1::group_native::context_mna_correction::adaptive_be::lower_step
+  1cac20:	53                   	push   %rbx
+  1cac21:	49 89 e3             	mov    %rsp,%r11
+  1cac24:	49 81 eb 00 60 01 00 	sub    $0x16000,%r11
+  1cac2b:	48 81 ec 00 10 00 00 	sub    $0x1000,%rsp
+  1cac32:	48 c7 04 24 00 00 00 	movq   $0x0,(%rsp)
+  1cac39:	00
+  1cac3a:	4c 39 dc             	cmp    %r11,%rsp
+  1cac3d:	75 ec                	jne    1cac2b <_RNvNtNtNtNtNtCs66ck1Ul6t0C_4ruat19resource_context_v19ledger_v112group_native22context_mna_correction11adaptive_be10lower_step+0xb>
+  1cac3f:	48 81 ec e0 04 00 00 	sub    $0x4e0,%rsp
+  1cac46:	f2 0f 11 84 24 c8 00 	movsd  %xmm0,0xc8(%rsp)
+  1cac4d:	00 00
+  1cac4f:	4c 89 8c 24 a0 00 00 	mov    %r9,0xa0(%rsp)
+  1cac56:	00
+  1cac57:	4c 89 84 24 c0 00 00 	mov    %r8,0xc0(%rsp)
+  1cac5e:	00
+  1cac5f:	48 89 8c 24 b8 00 00 	mov    %rcx,0xb8(%rsp)
+  75064 bytes     73.3 KiB 0x1c5660 ruat::resource_context_v1::ledger_v1::native_physics::adaptive_observation::initial_and_begin
+  1c5660:	49 89 e3             	mov    %rsp,%r11
+  1c5663:	49 81 eb 00 20 01 00 	sub    $0x12000,%r11
+  1c566a:	48 81 ec 00 10 00 00 	sub    $0x1000,%rsp
+  1c5671:	48 c7 04 24 00 00 00 	movq   $0x0,(%rsp)
+  1c5678:	00
+  1c5679:	4c 39 dc             	cmp    %r11,%rsp
+  1c567c:	75 ec                	jne    1c566a <_RNvNtNtNtNtCs66ck1Ul6t0C_4ruat19resource_context_v19ledger_v114native_physics20adaptive_observation17initial_and_begin+0xa>
+  1c567e:	48 81 ec 38 05 00 00 	sub    $0x538,%rsp
+  1c5685:	f2 0f 11 84 24 e0 00 	movsd  %xmm0,0xe0(%rsp)
+  1c568c:	00 00
+  1c568e:	4c 89 8c 24 d0 00 00 	mov    %r9,0xd0(%rsp)
+  1c5695:	00
+  1c5696:	4c 89 84 24 d8 00 00 	mov    %r8,0xd8(%rsp)
+  1c569d:	00
+  1c569e:	48 89 8c 24 c8 00 00 	mov    %rcx,0xc8(%rsp)
+  1c56a5:	00
+  58904 bytes     57.5 KiB 0x1c3e00 ruat::resource_context_v1::ledger_v1::native_physics::adaptive_observation::advance_and_emit
+  1c3e00:	49 89 e3             	mov    %rsp,%r11
+  1c3e03:	49 81 eb 00 e0 00 00 	sub    $0xe000,%r11
+  1c3e0a:	48 81 ec 00 10 00 00 	sub    $0x1000,%rsp
+  1c3e11:	48 c7 04 24 00 00 00 	movq   $0x0,(%rsp)
+  1c3e18:	00
+  1c3e19:	4c 39 dc             	cmp    %r11,%rsp
+  1c3e1c:	75 ec                	jne    1c3e0a <_RNvNtNtNtNtCs66ck1Ul6t0C_4ruat19resource_context_v19ledger_v114native_physics20adaptive_observation16advance_and_emit+0xa>
+  1c3e1e:	48 81 ec 18 06 00 00 	sub    $0x618,%rsp
+  1c3e25:	4d 89 c1             	mov    %r8,%r9
+  1c3e28:	49 89 c8             	mov    %rcx,%r8
+  1c3e2b:	48 89 d1             	mov    %rdx,%rcx
+  1c3e2e:	48 89 f2             	mov    %rsi,%rdx
+  1c3e31:	48 89 7c 24 70       	mov    %rdi,0x70(%rsp)
+  1c3e36:	4c 89 44 24 78       	mov    %r8,0x78(%rsp)
+  1c3e3b:	4c 89 8c 24 80 00 00 	mov    %r9,0x80(%rsp)
+  1c3e42:	00
+  58424 bytes     57.1 KiB 0x2dc790 <ruat::resource_context_v1::ledger_v1::JobBudgetV1>::advance_adaptive_inner
+  2dc790:	49 89 e3             	mov    %rsp,%r11
+  2dc793:	49 81 eb 00 e0 00 00 	sub    $0xe000,%r11
+  2dc79a:	48 81 ec 00 10 00 00 	sub    $0x1000,%rsp
+  2dc7a1:	48 c7 04 24 00 00 00 	movq   $0x0,(%rsp)
+  2dc7a8:	00
+  2dc7a9:	4c 39 dc             	cmp    %r11,%rsp
+  2dc7ac:	75 ec                	jne    2dc79a <_RNvMs3_NtNtNtNtNtNtCs66ck1Ul6t0C_4ruat19resource_context_v19ledger_v112group_native22context_mna_correction11adaptive_be10controllerNtBd_11JobBudgetV122advance_adaptive_inner+0xa>
+  2dc7ae:	48 81 ec 38 04 00 00 	sub    $0x438,%rsp
+  2dc7b5:	4d 89 ca             	mov    %r9,%r10
+  2dc7b8:	4c 89 94 24 38 01 00 	mov    %r10,0x138(%rsp)
+  2dc7bf:	00
+  2dc7c0:	4d 89 c1             	mov    %r8,%r9
+  2dc7c3:	4c 89 8c 24 40 01 00 	mov    %r9,0x140(%rsp)
+  2dc7ca:	00
+  2dc7cb:	49 89 c8             	mov    %rcx,%r8
+  2dc7ce:	4c 89 84 24 48 01 00 	mov    %r8,0x148(%rsp)
+  42552 bytes     41.6 KiB 0x2de070 <ruat::resource_context_v1::ledger_v1::JobBudgetV1>::advance_native_mna_adaptive_be_controller_v1
+  2de070:	49 89 e3             	mov    %rsp,%r11
+  2de073:	49 81 eb 00 a0 00 00 	sub    $0xa000,%r11
+  2de07a:	48 81 ec 00 10 00 00 	sub    $0x1000,%rsp
+  2de081:	48 c7 04 24 00 00 00 	movq   $0x0,(%rsp)
+  2de088:	00
+  2de089:	4c 39 dc             	cmp    %r11,%rsp
+  2de08c:	75 ec                	jne    2de07a <_RNvMs3_NtNtNtNtNtNtCs66ck1Ul6t0C_4ruat19resource_context_v19ledger_v112group_native22context_mna_correction11adaptive_be10controllerNtBd_11JobBudgetV144advance_native_mna_adaptive_be_controller_v1+0xa>
+  2de08e:	48 81 ec 38 06 00 00 	sub    $0x638,%rsp
+  2de095:	4c 89 4c 24 68       	mov    %r9,0x68(%rsp)
+  2de09a:	4c 89 44 24 60       	mov    %r8,0x60(%rsp)
+  2de09f:	48 89 4c 24 58       	mov    %rcx,0x58(%rsp)
+  2de0a4:	48 89 54 24 50       	mov    %rdx,0x50(%rsp)
+  2de0a9:	48 89 74 24 48       	mov    %rsi,0x48(%rsp)
+  2de0ae:	48 89 7c 24 30       	mov    %rdi,0x30(%rsp)
+  2de0b3:	48 89 7c 24 38       	mov    %rdi,0x38(%rsp)
+  2de0b8:	48 8b 84 24 40 a6 00 	mov    0xa640(%rsp),%rax
+  16536 bytes     16.1 KiB 0x1c5de0 ruat::resource_context_v1::ledger_v1::native_physics::adaptive_observation::run_inner_adaptive
+  1c5de0:	48 81 ec 00 10 00 00 	sub    $0x1000,%rsp
+  1c5de7:	48 c7 04 24 00 00 00 	movq   $0x0,(%rsp)
+  1c5dee:	00
+  1c5def:	48 81 ec 00 10 00 00 	sub    $0x1000,%rsp
+  1c5df6:	48 c7 04 24 00 00 00 	movq   $0x0,(%rsp)
+  1c5dfd:	00
+  1c5dfe:	48 81 ec 00 10 00 00 	sub    $0x1000,%rsp
+  1c5e05:	48 c7 04 24 00 00 00 	movq   $0x0,(%rsp)
+  1c5e0c:	00
+  1c5e0d:	48 81 ec 00 10 00 00 	sub    $0x1000,%rsp
+  1c5e14:	48 c7 04 24 00 00 00 	movq   $0x0,(%rsp)
+  1c5e1b:	00
+  1c5e1c:	48 81 ec 98 00 00 00 	sub    $0x98,%rsp
+  1c5e23:	f2 0f 11 84 24 b8 00 	movsd  %xmm0,0xb8(%rsp)
+  1c5e2a:	00 00
+  1c5e2c:	4c 89 8c 24 b0 00 00 	mov    %r9,0xb0(%rsp)
+   7544 bytes      7.4 KiB 0x1d1290 ruat::resource_context_v1::ledger_v1::group_native::context_mna_correction::adaptive_be::controller::paid::<ruat::resource_context_v1::ledger_v1::group_native::context_mna_correction::adaptive_be::controller::Choice, <ruat::resource_context_v1::ledger_v1::JobBudgetV1>::advance_adaptive_inner::{closure#9}>
+  1d1290:	48 81 ec 00 10 00 00 	sub    $0x1000,%rsp
+  1d1297:	48 c7 04 24 00 00 00 	movq   $0x0,(%rsp)
+  1d129e:	00
+  1d129f:	48 81 ec 78 0d 00 00 	sub    $0xd78,%rsp
+  1d12a6:	48 89 54 24 08       	mov    %rdx,0x8(%rsp)
+  1d12ab:	48 89 74 24 10       	mov    %rsi,0x10(%rsp)
+  1d12b0:	48 89 7c 24 18       	mov    %rdi,0x18(%rsp)
+  1d12b5:	48 89 7c 24 20       	mov    %rdi,0x20(%rsp)
+  1d12ba:	48 8b 84 24 88 1d 00 	mov    0x1d88(%rsp),%rax
+  1d12c1:	00
+  1d12c2:	48 89 44 24 28       	mov    %rax,0x28(%rsp)
+  1d12c7:	48 8b 84 24 80 1d 00 	mov    0x1d80(%rsp),%rax
+  1d12ce:	00
+  1d12cf:	48 89 44 24 30       	mov    %rax,0x30(%rsp)
+  1d12d4:	88 4c 24 4f          	mov    %cl,0x4f(%rsp)
+  1d12d8:	c6 84 24 cf 17 00 00 	movb   $0x0,0x17cf(%rsp)
+   7400 bytes      7.2 KiB 0x1d0b90 ruat::resource_context_v1::ledger_v1::group_native::context_mna_correction::adaptive_be::controller::paid::<core::result::Result<ruat::resource_context_v1::ledger_v1::group_native::context_mna_correction::adaptive_be::NativeMnaAdaptiveBeGridV1, ruat::resource_context_v1::ledger_v1::group_native::context_mna_correction::adaptive_be::controller::NativeMnaAdaptiveBeControllerCodeV1>, <ruat::resource_context_v1::ledger_v1::JobBudgetV1>::advance_adaptive_inner::{closure#5}>
+  1d0b90:	48 81 ec 00 10 00 00 	sub    $0x1000,%rsp
+  1d0b97:	48 c7 04 24 00 00 00 	movq   $0x0,(%rsp)
+  1d0b9e:	00
+  1d0b9f:	48 81 ec e8 0c 00 00 	sub    $0xce8,%rsp
+  1d0ba6:	48 89 14 24          	mov    %rdx,(%rsp)
+  1d0baa:	48 89 74 24 08       	mov    %rsi,0x8(%rsp)
+  1d0baf:	48 89 7c 24 10       	mov    %rdi,0x10(%rsp)
+  1d0bb4:	48 89 7c 24 18       	mov    %rdi,0x18(%rsp)
+  1d0bb9:	48 8b 84 24 00 1d 00 	mov    0x1d00(%rsp),%rax
+  1d0bc0:	00
+  1d0bc1:	48 89 44 24 20       	mov    %rax,0x20(%rsp)
+  1d0bc6:	48 8b 84 24 f8 1c 00 	mov    0x1cf8(%rsp),%rax
+  1d0bcd:	00
+  1d0bce:	48 89 44 24 28       	mov    %rax,0x28(%rsp)
+  1d0bd3:	48 8b 84 24 f0 1c 00 	mov    0x1cf0(%rsp),%rax
+  1d0bda:	00
+   7320 bytes      7.1 KiB 0x1d1a00 ruat::resource_context_v1::ledger_v1::group_native::context_mna_correction::adaptive_be::controller::paid::<(f64, ruat::resource_context_v1::ledger_v1::group_native::context_mna_correction::adaptive_be::controller::TargetPlan), <ruat::resource_context_v1::ledger_v1::JobBudgetV1>::advance_adaptive_inner::{closure#2}>
+  1d1a00:	48 81 ec 00 10 00 00 	sub    $0x1000,%rsp
+  1d1a07:	48 c7 04 24 00 00 00 	movq   $0x0,(%rsp)
+  1d1a0e:	00
+  1d1a0f:	48 81 ec 98 0c 00 00 	sub    $0xc98,%rsp
+  1d1a16:	48 89 14 24          	mov    %rdx,(%rsp)
+  1d1a1a:	48 89 74 24 08       	mov    %rsi,0x8(%rsp)
+  1d1a1f:	48 89 7c 24 10       	mov    %rdi,0x10(%rsp)
+  1d1a24:	48 89 7c 24 18       	mov    %rdi,0x18(%rsp)
+  1d1a29:	48 8b 84 24 b0 1c 00 	mov    0x1cb0(%rsp),%rax
+  1d1a30:	00
+  1d1a31:	48 89 44 24 20       	mov    %rax,0x20(%rsp)
+  1d1a36:	48 8b 84 24 a8 1c 00 	mov    0x1ca8(%rsp),%rax
+  1d1a3d:	00
+  1d1a3e:	48 89 44 24 28       	mov    %rax,0x28(%rsp)
+  1d1a43:	48 8b 84 24 a0 1c 00 	mov    0x1ca0(%rsp),%rax
+  1d1a4a:	00
+   7240 bytes      7.1 KiB 0x1d2150 ruat::resource_context_v1::ledger_v1::group_native::context_mna_correction::adaptive_be::controller::paid::<(), <ruat::resource_context_v1::ledger_v1::JobBudgetV1>::begin_native_mna_adaptive_be_controller_v1::{closure#0}>
+  1d2150:	48 81 ec 00 10 00 00 	sub    $0x1000,%rsp
+  1d2157:	48 c7 04 24 00 00 00 	movq   $0x0,(%rsp)
+  1d215e:	00
+  1d215f:	48 81 ec 48 0c 00 00 	sub    $0xc48,%rsp
+  1d2166:	48 89 54 24 08       	mov    %rdx,0x8(%rsp)
+  1d216b:	48 89 74 24 10       	mov    %rsi,0x10(%rsp)
+  1d2170:	48 89 7c 24 18       	mov    %rdi,0x18(%rsp)
+  1d2175:	48 89 7c 24 20       	mov    %rdi,0x20(%rsp)
+  1d217a:	48 8b 84 24 58 1c 00 	mov    0x1c58(%rsp),%rax
+  1d2181:	00
+  1d2182:	48 89 44 24 28       	mov    %rax,0x28(%rsp)
+  1d2187:	48 8b 84 24 50 1c 00 	mov    0x1c50(%rsp),%rax
+  1d218e:	00
+  1d218f:	48 89 44 24 30       	mov    %rax,0x30(%rsp)
+  1d2194:	88 4c 24 4f          	mov    %cl,0x4f(%rsp)
+  1d2198:	c6 84 24 9f 16 00 00 	movb   $0x0,0x169f(%rsp)
+   5048 bytes      4.9 KiB 0x1c0d10 ruat::resource_context_v1::ledger_v1::native_physics::adaptive_observation::emit_state
+  1c0d10:	48 81 ec 00 10 00 00 	sub    $0x1000,%rsp
+  1c0d17:	48 c7 04 24 00 00 00 	movq   $0x0,(%rsp)
+  1c0d1e:	00
+  1c0d1f:	48 81 ec b8 03 00 00 	sub    $0x3b8,%rsp
+  1c0d26:	48 89 bc 24 88 00 00 	mov    %rdi,0x88(%rsp)
+  1c0d2d:	00
+  1c0d2e:	48 89 8c 24 90 00 00 	mov    %rcx,0x90(%rsp)
+  1c0d35:	00
+  1c0d36:	4c 89 84 24 98 00 00 	mov    %r8,0x98(%rsp)
+  1c0d3d:	00
+  1c0d3e:	48 89 b4 24 a0 00 00 	mov    %rsi,0xa0(%rsp)
+  1c0d45:	00
+  1c0d46:	48 89 94 24 a8 00 00 	mov    %rdx,0xa8(%rsp)
+  1c0d4d:	00
+  1c0d4e:	49 8b 80 f8 00 00 00 	mov    0xf8(%r8),%rax
+  1c0d55:	48 89 84 24 b8 00 00 	mov    %rax,0xb8(%rsp)
+   2696 bytes      2.6 KiB 0x1da5e0 ruat::resource_context_v1::ledger_v1::group_native::context_mna_correction::adaptive_be::controller::decide
+  1da5e0:	48 81 ec 88 0a 00 00 	sub    $0xa88,%rsp
+  1da5e7:	48 89 4c 24 40       	mov    %rcx,0x40(%rsp)
+  1da5ec:	48 89 54 24 48       	mov    %rdx,0x48(%rsp)
+  1da5f1:	48 89 74 24 60       	mov    %rsi,0x60(%rsp)
+  1da5f6:	48 89 7c 24 50       	mov    %rdi,0x50(%rsp)
+  1da5fb:	44 88 c0             	mov    %r8b,%al
+  1da5fe:	88 44 24 77          	mov    %al,0x77(%rsp)
+  1da602:	48 89 7c 24 58       	mov    %rdi,0x58(%rsp)
+  1da607:	48 8b 7a 18          	mov    0x18(%rdx),%rdi
+  1da60b:	e8 80 b7 0a 00       	call   285d90 <_RNvMNtCsiNekjdl96nZ_4core3f64d9from_bitsCs66ck1Ul6t0C_4ruat>
+  1da610:	48 8b 74 24 60       	mov    0x60(%rsp),%rsi
+  1da615:	f2 0f 11 44 24 68    	movsd  %xmm0,0x68(%rsp)
+  1da61b:	48 81 c6 18 05 00 00 	add    $0x518,%rsi
+  1da622:	48 8d 7c 24 78       	lea    0x78(%rsp),%rdi
+  1da627:	ba 28 00 00 00       	mov    $0x28,%edx
+  1da62c:	e8 ef b6 1c 00       	call   3a5d20 <memcpy@plt>
+   1784 bytes      1.7 KiB 0x1d9c40 ruat::resource_context_v1::ledger_v1::group_native::context_mna_correction::adaptive_be::controller::validate_start
+  1d9c40:	48 81 ec f8 06 00 00 	sub    $0x6f8,%rsp
+  1d9c47:	48 89 8c 24 80 00 00 	mov    %rcx,0x80(%rsp)
+  1d9c4e:	00
+  1d9c4f:	48 89 94 24 88 00 00 	mov    %rdx,0x88(%rsp)
+  1d9c56:	00
+  1d9c57:	48 89 b4 24 90 00 00 	mov    %rsi,0x90(%rsp)
+  1d9c5e:	00
+  1d9c5f:	48 89 bc 24 98 00 00 	mov    %rdi,0x98(%rsp)
+  1d9c66:	00
+  1d9c67:	48 89 bc 24 a0 00 00 	mov    %rdi,0xa0(%rsp)
+  1d9c6e:	00
+  1d9c6f:	f2 0f 10 11          	movsd  (%rcx),%xmm2
+  1d9c73:	f2 0f 10 49 08       	movsd  0x8(%rcx),%xmm1
+  1d9c78:	f2 0f 10 41 10       	movsd  0x10(%rcx),%xmm0
+  1d9c7d:	f2 0f 11 94 24 d0 00 	movsd  %xmm2,0xd0(%rsp)
+  1d9c84:	00 00

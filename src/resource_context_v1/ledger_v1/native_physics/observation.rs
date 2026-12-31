@@ -443,8 +443,8 @@ fn observe_chunk(
         .current_as_slice()
         .get(a..b)
         .ok_or_else(|| invariant(fail))?;
-    write!(&mut line,concat!("{{\"schema\":",$schema,",\"kind\":\"observations\",\"ordinal\":{},\"first_index\":{},\"count\":{},\"values\":["),ordinal,start,count)
-        .map_err(|_|fail.frame(*p,frame,SimpleCause::OutputFormat,job))?;
+    observation_prefix(&mut line, if $schema == "2" { 2 } else { 3 }, ordinal, start, count)
+        .map_err(|_| fail.frame(*p, frame, SimpleCause::OutputFormat, job))?;
     // 32*(20-digit index + unit + 16-hex bits + finite 25-char decimal
     // and punctuation <108 bytes) + fixed prefix fits the checked 4096 Line.
     for i in 0..count {
@@ -458,21 +458,8 @@ fn observe_chunk(
             bits: value.to_bits(),
         });
         check_cancel(cancel).map_err(|e| fail.frame_ledger(*p, frame, e, job))?;
-        if !value.is_finite() {
-            return Err(fail.frame(*p, frame, SimpleCause::OutputFormat, job));
-        }
-        if i != 0 {
-            line.write_str(",")
-                .map_err(|_| fail.frame(*p, frame, SimpleCause::OutputFormat, job))?;
-        }
-        let unit = if index < resolved.nodes { "V" } else { "A" };
-        write!(
-            &mut line,
-            "{{\"index\":{index},\"unit\":\"{unit}\",\"bits\":\"{:016x}\",\"value\":{:.17e}}}",
-            value.to_bits(),
-            value
-        )
-        .map_err(|_| fail.frame(*p, frame, SimpleCause::OutputFormat, job))?;
+        observation_value(&mut line, index, resolved.nodes, value, i == 0)
+            .map_err(|_| fail.frame(*p, frame, SimpleCause::OutputFormat, job))?;
     }
     line.write_str("]}\n")
         .map_err(|_| fail.frame(*p, frame, SimpleCause::OutputFormat, job))?;
@@ -589,7 +576,7 @@ fn state_begin_line(
     )?;
     $(write!(line, ",\"repair_expected\":{}", $expected)?;)?
     write!(line,
-        ",\"nonlinear\":{{\"directions_issued\":{},\"directions_completed\":{},\"trials_issued\":{},\"trials_completed\":{},\"accepted_iterations\":{},\"rejected_trials\":{}}},\"selection\":{{\"prepaid\":{},\"authorized\":{},\"unused\":{},\"actions\":{},\"refills\":{},\"barriers\":{}}},\"physical\":{{\"max_kcl_a\":{:.17e},\"max_kcl_relative\":{:.17e},\"max_voltage_source_relative\":{:.17e},\"max_storage_relative\":{:.17e},\"source_delivered_w\":{:.17e},\"resistor_absorbed_w\":{:.17e},\"capacitor_absorbed_w\":{:.17e},\"inductor_absorbed_w\":{:.17e},\"power_balance_w\":{:.17e},\"capacitor_stored_j\":{:.17e},\"inductor_stored_j\":{:.17e},\"energy\":",
+        ",\"nonlinear\":{{\"directions_issued\":{},\"directions_completed\":{},\"trials_issued\":{},\"trials_completed\":{},\"accepted_iterations\":{},\"rejected_trials\":{}}},\"selection\":{{\"prepaid\":{},\"authorized\":{},\"unused\":{},\"actions\":{},\"refills\":{},\"barriers\":{}}},\"physical\":",
         n.directions_issued,
         n.directions_completed,
         n.trials_issued,
@@ -602,21 +589,9 @@ fn state_begin_line(
         w.actions,
         w.refills,
         w.barriers,
-        physical.max_kcl_a,
-        physical.max_kcl_relative,
-        physical.max_voltage_source_relative,
-        physical.max_storage_relative,
-        physical.source_delivered_w,
-        physical.resistor_absorbed_w,
-        physical.capacitor_absorbed_w,
-        physical.inductor_absorbed_w,
-        physical.power_balance_w,
-        physical.capacitor_stored_j,
-        physical.inductor_stored_j
     )?;
-    energy_line(line, physical.energy)?;
-    physical_diode(line, physical, resolved.diode_devices, method == "initial")?;
-    line.write_str("}}\n")
+    physical_object(line, physical, resolved.diode_devices, method == "initial")?;
+    line.write_str("}\n")
 }
 
 fn observation_end_line(

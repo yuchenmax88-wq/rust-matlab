@@ -47,6 +47,8 @@ pub struct NativeMnaAdaptiveBeStepSummaryV1 {
     pub power_balance_w: f64,
     pub energy_balance_j: f64,
     pub physical_authorized: u128,
+    /// Actual full endpoint audit, copied from the same accepted lower receipt.
+    pub physical: NativeMnaPhysicalReceiptV1,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeMnaAdaptiveBeWitnessV1 {
@@ -443,6 +445,7 @@ fn summarize(r: &NativeMnaDrivenAcceptanceReceiptV1) -> Option<NativeMnaAdaptive
         power_balance_w: p.power_balance_w,
         energy_balance_j: e.energy_balance_j,
         physical_authorized: r.acceptance.physical.work.authorized,
+        physical: *p,
     })
 }
 

@@ -1,9 +1,11 @@
 //! File/stream adapter for the single authenticated native scheduled engine.
 #![allow(clippy::result_large_err)]
 use super::*;
+mod adaptive_observation;
 mod observation;
 mod refined_observation;
 mod text;
+pub use adaptive_observation::*;
 pub use observation::*;
 #[cfg(test)]
 pub(super) use refined_observation::TEST_NATIVE_PHYSICS_REFINED_CONTEXT_PROBE;
@@ -697,6 +699,65 @@ fn physical_diode(
     line.write_str("}")
 }
 
+fn physical_object(
+    line: &mut Line,
+    physical: &NativeMnaPhysicalReceiptV1,
+    diode_devices: u64,
+    initial: bool,
+) -> fmt::Result {
+    write!(
+        line,
+        "{{\"max_kcl_a\":{:.17e},\"max_kcl_relative\":{:.17e},\"max_voltage_source_relative\":{:.17e},\"max_storage_relative\":{:.17e},\"source_delivered_w\":{:.17e},\"resistor_absorbed_w\":{:.17e},\"capacitor_absorbed_w\":{:.17e},\"inductor_absorbed_w\":{:.17e},\"power_balance_w\":{:.17e},\"capacitor_stored_j\":{:.17e},\"inductor_stored_j\":{:.17e},\"energy\":",
+        physical.max_kcl_a,
+        physical.max_kcl_relative,
+        physical.max_voltage_source_relative,
+        physical.max_storage_relative,
+        physical.source_delivered_w,
+        physical.resistor_absorbed_w,
+        physical.capacitor_absorbed_w,
+        physical.inductor_absorbed_w,
+        physical.power_balance_w,
+        physical.capacitor_stored_j,
+        physical.inductor_stored_j
+    )?;
+    energy_line(line, physical.energy)?;
+    physical_diode(line, physical, diode_devices, initial)?;
+    line.write_str("}")
+}
+fn observation_prefix(
+    line: &mut Line,
+    schema: u8,
+    ordinal: u64,
+    start: u64,
+    count: u64,
+) -> fmt::Result {
+    write!(
+        line,
+        "{{\"schema\":{schema},\"kind\":\"observations\",\"ordinal\":{ordinal},\"first_index\":{start},\"count\":{count},\"values\":["
+    )
+}
+fn observation_value(
+    line: &mut Line,
+    index: u64,
+    nodes: u64,
+    value: f64,
+    first: bool,
+) -> fmt::Result {
+    if !value.is_finite() {
+        return Err(fmt::Error);
+    }
+    if !first {
+        line.write_str(",")?;
+    }
+    let unit = if index < nodes { "V" } else { "A" };
+    write!(
+        line,
+        "{{\"index\":{index},\"unit\":\"{unit}\",\"bits\":\"{:016x}\",\"value\":{:.17e}}}",
+        value.to_bits(),
+        value
+    )
+}
+
 #[allow(clippy::too_many_arguments)] // Explicit actual descriptors and chosen policies.
 fn header_line<T: Carrier>(
     line: &mut Line,
@@ -863,7 +924,7 @@ fn state_line(
     optional(line, older)?;
     write!(
         line,
-        ",\"value_bits\":\"{:016x}\",\"value\":{:.17e},\"sample\":\"{}\",\"disposition\":\"{}\",\"nonlinear\":{{\"directions_issued\":{},\"directions_completed\":{},\"trials_issued\":{},\"trials_completed\":{},\"accepted_iterations\":{},\"rejected_trials\":{}}},\"selection\":{{\"prepaid\":{},\"authorized\":{},\"unused\":{},\"actions\":{},\"refills\":{},\"barriers\":{}}},\"physical\":{{\"max_kcl_a\":{:.17e},\"max_kcl_relative\":{:.17e},\"max_voltage_source_relative\":{:.17e},\"max_storage_relative\":{:.17e},\"source_delivered_w\":{:.17e},\"resistor_absorbed_w\":{:.17e},\"capacitor_absorbed_w\":{:.17e},\"inductor_absorbed_w\":{:.17e},\"power_balance_w\":{:.17e},\"capacitor_stored_j\":{:.17e},\"inductor_stored_j\":{:.17e},\"energy\":",
+        ",\"value_bits\":\"{:016x}\",\"value\":{:.17e},\"sample\":\"{}\",\"disposition\":\"{}\",\"nonlinear\":{{\"directions_issued\":{},\"directions_completed\":{},\"trials_issued\":{},\"trials_completed\":{},\"accepted_iterations\":{},\"rejected_trials\":{}}},\"selection\":{{\"prepaid\":{},\"authorized\":{},\"unused\":{},\"actions\":{},\"refills\":{},\"barriers\":{}}},\"physical\":",
         value.to_bits(),
         value,
         sample,
@@ -880,21 +941,9 @@ fn state_line(
         w.actions,
         w.refills,
         w.barriers,
-        physical.max_kcl_a,
-        physical.max_kcl_relative,
-        physical.max_voltage_source_relative,
-        physical.max_storage_relative,
-        physical.source_delivered_w,
-        physical.resistor_absorbed_w,
-        physical.capacitor_absorbed_w,
-        physical.inductor_absorbed_w,
-        physical.power_balance_w,
-        physical.capacitor_stored_j,
-        physical.inductor_stored_j
     )?;
-    energy_line(line, physical.energy)?;
-    physical_diode(line, physical, diode_devices, method == "initial")?;
-    line.write_str("}}\n")
+    physical_object(line, physical, diode_devices, method == "initial")?;
+    line.write_str("}\n")
 }
 fn end_line(
     line: &mut Line,
