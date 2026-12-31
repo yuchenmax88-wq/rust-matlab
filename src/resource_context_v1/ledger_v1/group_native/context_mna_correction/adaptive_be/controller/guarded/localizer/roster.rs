@@ -300,26 +300,66 @@ impl JobBudgetV1 {
         guess: Option<&PinnedF64V1<'j>>,
         cancel: &AtomicBool,
     ) -> StepResult<'r, 'a, 'j> {
-        // Pure origin check first; lower real auth on ordinary paths;
-        // explicit metadata auth before guess error or terminal response.
+        let mut slot = Some(runner);
+        let mut error_slot = None;
+        let result = self.step_roster_slot(permit, &mut slot, guess, cancel, &mut error_slot);
+        Self::finish_roster_step(&mut slot, &mut error_slot, result)
+    }
+
+    // The file session and the public consuming adapter enter the same
+    // actual action core. A Ready step borrows its one real cursor;
+    // Event/Restart move it only as required by their real transactions.
+    // The actual returned runner is restored before any receipt/error.
+    #[inline(never)]
+    pub(in crate::resource_context_v1::ledger_v1) fn step_roster_slot<'r, 'a, 'j>(
+        &'j self,
+        permit: &mut RosterPermit,
+        slot: &mut Option<Runner<'r, 'a, 'j>>,
+        guess: Option<&PinnedF64V1<'j>>,
+        cancel: &AtomicBool,
+        error_slot: &mut Option<StepError>,
+    ) -> Result<StepReceipt, ()> {
+        let runner = slot.as_ref().expect("actual live runner");
         let status = runner.status();
-        if let Err(cause) = self.roster_step_preflight(permit, &runner, guess, cancel) {
-            return Self::roster_fail(runner, None, None, cause);
+        if let Err(cause) = self.roster_step_preflight(permit, runner, guess, cancel) {
+            return Self::roster_fail_slot(runner, None, None, cause, error_slot);
         }
         match status {
-            Status::SegmentReady => self.roster_step_segment(permit, runner, cancel),
+            Status::SegmentReady => self.roster_step_segment(
+                permit,
+                slot.as_mut().expect("actual live segment"),
+                cancel,
+                error_slot,
+            ),
             Status::EndpointReady => self.roster_step_event(
                 permit,
-                runner,
+                slot,
                 guess.expect("preflight required guess"),
                 cancel,
+                error_slot,
             ),
-            Status::RestartPending => self.roster_step_restart(permit, runner, cancel),
+            Status::RestartPending => self.roster_step_restart(permit, slot, cancel, error_slot),
             Status::Complete | Status::Stopped(_) => {
-                Self::roster_ok(runner, None, Outcome::Terminal, false)
+                Ok(Self::roster_receipt(runner, None, Outcome::Terminal, false))
             }
         }
     }
+
+    // The public owning result is made only after all actual lower frames
+    // unwind; the scoped file API needs no such owning return wrapper.
+    #[inline(never)]
+    fn finish_roster_step<'r, 'a, 'j>(
+        slot: &mut Option<Runner<'r, 'a, 'j>>,
+        error_slot: &mut Option<StepError>,
+        result: Result<StepReceipt, ()>,
+    ) -> StepResult<'r, 'a, 'j> {
+        let runner = slot.take().expect("actual returned runner");
+        match result {
+            Ok(receipt) => Ok((runner, receipt)),
+            Err(()) => Err((runner, error_slot.take().expect("actual step error"))),
+        }
+    }
+
     #[inline(never)]
     fn roster_step_preflight<'r, 'a, 'j>(
         &'j self,
@@ -364,9 +404,10 @@ impl JobBudgetV1 {
     fn roster_step_segment<'r, 'a, 'j>(
         &'j self,
         permit: &mut RosterPermit,
-        mut runner: Runner<'r, 'a, 'j>,
+        runner: &mut Runner<'r, 'a, 'j>,
         cancel: &AtomicBool,
-    ) -> StepResult<'r, 'a, 'j> {
+        error_slot: &mut Option<StepError>,
+    ) -> Result<StepReceipt, ()> {
         let Phase::Segment {
             cursor,
             active_program,
@@ -382,26 +423,36 @@ impl JobBudgetV1 {
             cancel,
         );
         match result {
-            Ok(receipt) => Self::roster_ok(runner, None, Outcome::Segment { receipt }, false),
-            Err(error) => Self::roster_fail(runner, None, None, StepCause::Segment { error }),
+            Ok(receipt) => Ok(Self::roster_receipt(
+                runner,
+                None,
+                Outcome::Segment { receipt },
+                false,
+            )),
+            Err(error) => {
+                Self::roster_fail_slot(runner, None, None, StepCause::Segment { error }, error_slot)
+            }
         }
     }
     #[inline(never)]
     fn roster_step_event<'r, 'a, 'j>(
         &'j self,
         permit: &mut RosterPermit,
-        runner: Runner<'r, 'a, 'j>,
+        slot: &mut Option<Runner<'r, 'a, 'j>>,
         guess: &PinnedF64V1<'j>,
         cancel: &AtomicBool,
-    ) -> StepResult<'r, 'a, 'j> {
-        let (row, selection) = match self.roster_select(&runner, cancel) {
+        error_slot: &mut Option<StepError>,
+    ) -> Result<StepReceipt, ()> {
+        let runner = slot.as_ref().expect("actual endpoint runner");
+        let (row, selection) = match self.roster_select(runner, cancel) {
             Ok(selected) => selected,
             Err((cause, active_work)) => {
-                return Self::roster_fail(
+                return Self::roster_fail_slot(
                     runner,
                     None,
                     active_work,
                     StepCause::Selection { cause },
+                    error_slot,
                 );
             }
         };
@@ -409,7 +460,7 @@ impl JobBudgetV1 {
             roster,
             next_ordinal,
             phase,
-        } = runner;
+        } = slot.take().expect("actual selected runner");
         let Phase::Segment {
             cursor,
             active_program,
@@ -417,6 +468,8 @@ impl JobBudgetV1 {
         else {
             unreachable!()
         };
+        // Preserve the original N4d1 transaction. Only its genuine returned
+        // cursor or pending Event enters the same one owning slot.
         match self.transition_native_mna_adaptive_be_guard_endpoint_event_v1(
             permit.transition_mut(),
             roster.structure,
@@ -427,59 +480,71 @@ impl JobBudgetV1 {
             row.plan,
             cancel,
         ) {
-            Ok((cursor, receipt)) => Self::roster_ok(
-                Runner {
+            Ok((cursor, receipt)) => {
+                *slot = Some(Runner {
                     roster,
                     next_ordinal: next_ordinal + 1,
                     phase: Phase::Segment {
                         cursor,
                         active_program: row.right_program,
                     },
-                },
-                Some(selection),
-                Outcome::Transition { receipt },
-                true,
-            ),
-            Err(TransitionFailure::EventFailed { cursor, error }) => Self::roster_fail(
-                Runner {
+                });
+                Ok(Self::roster_receipt(
+                    slot.as_ref().expect("actual complete transition"),
+                    Some(selection),
+                    Outcome::Transition { receipt },
+                    true,
+                ))
+            }
+            Err(TransitionFailure::EventFailed { cursor, error }) => {
+                *slot = Some(Runner {
                     roster,
                     next_ordinal,
                     phase: Phase::Segment {
                         cursor,
                         active_program,
                     },
-                },
-                Some(selection),
-                None,
-                StepCause::Event { error },
-            ),
-            Err(TransitionFailure::RestartFailed { pending, error }) => Self::roster_fail(
-                Runner {
+                });
+                Self::roster_fail_slot(
+                    slot.as_ref().expect("actual preserved endpoint"),
+                    Some(selection),
+                    None,
+                    StepCause::Event { error },
+                    error_slot,
+                )
+            }
+            Err(TransitionFailure::RestartFailed { pending, error }) => {
+                *slot = Some(Runner {
                     roster,
                     next_ordinal,
                     phase: Phase::RestartPending {
                         pending,
                         right_program: row.right_program,
                     },
-                },
-                Some(selection),
-                None,
-                StepCause::Restart { error },
-            ),
+                });
+                Self::roster_fail_slot(
+                    slot.as_ref().expect("actual pending Event"),
+                    Some(selection),
+                    None,
+                    StepCause::Restart { error },
+                    error_slot,
+                )
+            }
         }
     }
     #[inline(never)]
     fn roster_step_restart<'r, 'a, 'j>(
         &'j self,
         permit: &mut RosterPermit,
-        runner: Runner<'r, 'a, 'j>,
+        slot: &mut Option<Runner<'r, 'a, 'j>>,
         cancel: &AtomicBool,
-    ) -> StepResult<'r, 'a, 'j> {
+        error_slot: &mut Option<StepError>,
+    ) -> Result<StepReceipt, ()> {
         let Runner {
             roster,
             next_ordinal,
             phase,
-        } = runner;
+        } = slot.take().expect("actual pending runner");
         let Phase::RestartPending {
             pending,
             right_program,
@@ -494,65 +559,72 @@ impl JobBudgetV1 {
             pending,
             cancel,
         ) {
-            Ok((cursor, receipt)) => Self::roster_ok(
-                Runner {
+            Ok((cursor, receipt)) => {
+                *slot = Some(Runner {
                     roster,
                     next_ordinal: next_ordinal + 1,
                     phase: Phase::Segment {
                         cursor,
                         active_program: right_program,
                     },
-                },
-                None,
-                Outcome::Restart { receipt },
-                true,
-            ),
-            Err((pending, error)) => Self::roster_fail(
-                Runner {
+                });
+                Ok(Self::roster_receipt(
+                    slot.as_ref().expect("actual restarted segment"),
+                    None,
+                    Outcome::Restart { receipt },
+                    true,
+                ))
+            }
+            Err((pending, error)) => {
+                *slot = Some(Runner {
                     roster,
                     next_ordinal,
                     phase: Phase::RestartPending {
                         pending,
                         right_program,
                     },
-                },
-                None,
-                None,
-                StepCause::Restart { error },
-            ),
+                });
+                Self::roster_fail_slot(
+                    slot.as_ref().expect("actual preserved Event"),
+                    None,
+                    None,
+                    StepCause::Restart { error },
+                    error_slot,
+                )
+            }
         }
     }
     #[inline(never)]
-    fn roster_ok<'r, 'a, 'j>(
-        runner: Runner<'r, 'a, 'j>,
+    fn roster_receipt(
+        runner: &Runner<'_, '_, '_>,
         selection: Option<WorkPrepayReceiptV1>,
         outcome: Outcome,
         incremented: bool,
-    ) -> StepResult<'r, 'a, 'j> {
-        let receipt = StepReceipt {
+    ) -> StepReceipt {
+        StepReceipt {
             ordinal_before: runner.next_ordinal - u64::from(incremented),
             ordinal_after: runner.next_ordinal,
             status: runner.status(),
             selection,
             outcome,
-        };
-        Ok((runner, receipt))
+        }
     }
     #[inline(never)]
-    fn roster_fail<'r, 'a, 'j>(
-        runner: Runner<'r, 'a, 'j>,
+    fn roster_fail_slot(
+        runner: &Runner<'_, '_, '_>,
         selection: Option<WorkPrepayReceiptV1>,
         active_selection_work: Option<WorkPrepayReceiptV1>,
         cause: StepCause,
-    ) -> StepResult<'r, 'a, 'j> {
-        let error = StepError {
+        error_slot: &mut Option<StepError>,
+    ) -> Result<StepReceipt, ()> {
+        *error_slot = Some(StepError {
             ordinal: runner.next_ordinal,
             status: runner.status(),
             selection,
             active_selection_work,
             cause,
-        };
-        Err((runner, error))
+        });
+        Err(())
     }
 }
 
@@ -861,16 +933,22 @@ const BIND_SCAN: usize = BIND_REFS
     + size_of::<&RosterRow>();
 const ROSTER_OVERLAY: usize =
     size_of::<&Roster>() + size_of::<&Program>() + size_of::<u64>() + size_of::<Status>();
+const RUNNER_SLOT: usize = size_of::<Option<Runner>>() + size_of::<Option<StepError>>();
+const RUNNER_SLOT_REFS: usize =
+    size_of::<&mut Option<Runner>>() + size_of::<&mut Option<StepError>>();
 const RUNNER_SELECTOR: usize = ROSTER_REFS
-    + size_of::<Runner>()
+    + RUNNER_SLOT
+    + RUNNER_SLOT_REFS
     + size_of::<RosterRow>()
     + BIND_METER
     + size_of::<SelectionResult>();
 const RUNNER_ARGS: usize =
     ROSTER_REFS + ROSTER_OVERLAY + size_of::<Option<&PinnedF64V1>>() + size_of::<&Runner>();
+const CORE_ARGS: usize = RUNNER_ARGS + RUNNER_SLOT + RUNNER_SLOT_REFS;
+const CORE_RETURN: usize = size_of::<Result<StepReceipt, ()>>();
 const RUNNER_RETURN: usize =
     size_of::<StepResult>() + size_of::<ContextInner>() + NORMAL_PIN_CLEANUP;
-pub const NATIVE_MNA_ADAPTIVE_BE_GUARD_TRANSITION_ROSTER_METADATA_ROLES_V1: [usize; 9] = [
+pub const NATIVE_MNA_ADAPTIVE_BE_GUARD_TRANSITION_ROSTER_METADATA_ROLES_V1: [usize; 11] = [
     NATIVE_MNA_ADAPTIVE_BE_GUARD_TRANSITION_METADATA_SHELL_BYTES_V1 as usize
         + size_of::<RosterPermit>()
         - size_of::<TransitionPermit>(),
@@ -878,17 +956,19 @@ pub const NATIVE_MNA_ADAPTIVE_BE_GUARD_TRANSITION_ROSTER_METADATA_ROLES_V1: [usi
     BIND_SCAN + size_of::<BindResult>(),
     C_AUTH + RUNNER_ARGS + size_of::<Runner>() + size_of::<CReceipt>(),
     RUNNER_SELECTOR,
+    CORE_ARGS + C_AUTH + size_of::<CReceipt>() + size_of::<StepCause>(),
     max_roles(NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_LOCALIZER_METADATA_ROLES_V1)
-        + RUNNER_ARGS
+        + CORE_ARGS
         + size_of::<EndpointAdvanceResult>(),
     max_roles(NATIVE_MNA_ADAPTIVE_BE_GUARD_TRANSITION_METADATA_ROLES_V1)
-        + RUNNER_ARGS
+        + CORE_ARGS
         + size_of::<RosterRow>()
         + size_of::<WorkPrepayReceiptV1>(),
-    max_roles(NATIVE_MNA_ADAPTIVE_BE_GUARD_TRANSITION_METADATA_ROLES_V1) + RUNNER_ARGS,
+    max_roles(NATIVE_MNA_ADAPTIVE_BE_GUARD_TRANSITION_METADATA_ROLES_V1) + CORE_ARGS,
+    CORE_ARGS + CORE_RETURN + size_of::<StepCause>() + size_of::<Outcome>(),
     RUNNER_ARGS
         + max_role(
-            RUNNER_RETURN,
+            RUNNER_RETURN + RUNNER_SLOT + RUNNER_SLOT_REFS + CORE_RETURN,
             size_of::<BeginResult>() + size_of::<ContextInner>() + NORMAL_PIN_CLEANUP,
         ),
 ];
@@ -912,11 +992,24 @@ pub fn create_native_mna_adaptive_be_guard_transition_roster_context_v1(
     slots: LedgerSlotsV1,
     cancel: &AtomicBool,
 ) -> R<(ResourceContextV1, RosterPermit)> {
-    let (context, guarded) = create_guarded_context_with_shell_v1(
+    create_native_mna_adaptive_be_guard_transition_roster_context_with_shell_v1(
         request,
         slots,
         cancel,
         NATIVE_MNA_ADAPTIVE_BE_GUARD_TRANSITION_ROSTER_METADATA_SHELL_BYTES_V1,
+    )
+}
+pub(in crate::resource_context_v1::ledger_v1) fn create_native_mna_adaptive_be_guard_transition_roster_context_with_shell_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+    shell: u64,
+) -> R<(ResourceContextV1, RosterPermit)> {
+    let (context, guarded) = create_guarded_context_with_shell_v1(
+        request,
+        slots,
+        cancel,
+        shell.max(NATIVE_MNA_ADAPTIVE_BE_GUARD_TRANSITION_ROSTER_METADATA_SHELL_BYTES_V1),
     )?;
     Ok((
         context,

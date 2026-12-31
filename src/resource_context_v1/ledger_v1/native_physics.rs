@@ -21,6 +21,9 @@ use std::{
     io::{Read, Write},
     path::Path,
 };
+#[cfg(test)]
+pub(super) use text::TEST_NATIVE_PHYSICS_EVENT_PLAN_CONTEXT_PROBE;
+pub use text::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativePhysicsOptionsV1 {

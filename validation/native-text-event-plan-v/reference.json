@@ -1,0 +1,114 @@
+[
+  {
+    "t": "0",
+    "side": "L",
+    "x": [
+      "2",
+      "1",
+      "2",
+      "1",
+      "0",
+      "0"
+    ],
+    "source_w": "10",
+    "resistor_w": "10",
+    "capacitor_1j": "1",
+    "capacitor_power": "0"
+  },
+  {
+    "t": "1/16",
+    "side": "L",
+    "x": [
+      "5/2",
+      "3/2",
+      "5/2",
+      "3/2",
+      "0",
+      "0"
+    ],
+    "source_w": "17",
+    "resistor_w": "17",
+    "capacitor_1j": "1",
+    "capacitor_power": "0"
+  },
+  {
+    "t": "1/8",
+    "side": "L",
+    "x": [
+      "3",
+      "2",
+      "3",
+      "2",
+      "0",
+      "0"
+    ],
+    "source_w": "26",
+    "resistor_w": "26",
+    "capacitor_1j": "1",
+    "capacitor_power": "0"
+  },
+  {
+    "t": "1/8",
+    "side": "R",
+    "x": [
+      "4",
+      "3",
+      "4",
+      "3",
+      "0",
+      "0"
+    ],
+    "source_w": "50",
+    "resistor_w": "50",
+    "capacitor_1j": "1",
+    "capacitor_power": "0"
+  },
+  {
+    "t": "3/16",
+    "side": "R",
+    "x": [
+      "9/2",
+      "7/2",
+      "9/2",
+      "7/2",
+      "0",
+      "0"
+    ],
+    "source_w": "65",
+    "resistor_w": "65",
+    "capacitor_1j": "1",
+    "capacitor_power": "0"
+  },
+  {
+    "t": "1/4",
+    "side": "R",
+    "x": [
+      "5",
+      "4",
+      "5",
+      "4",
+      "0",
+      "0"
+    ],
+    "source_w": "82",
+    "resistor_w": "82",
+    "capacitor_1j": "1",
+    "capacitor_power": "0"
+  },
+  {
+    "t": "1/4",
+    "side": "L",
+    "x": [
+      "4",
+      "3",
+      "4",
+      "3",
+      "0",
+      "0"
+    ],
+    "source_w": "50",
+    "resistor_w": "50",
+    "capacitor_1j": "1",
+    "capacitor_power": "0"
+  }
+]

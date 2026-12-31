@@ -181,6 +181,7 @@ src/resource_context_v1/ledger_v1/group_native/d1-cases.rs
 src/resource_context_v1/ledger_v1/group_native/d1_resource_r.rs
 src/resource_context_v1/ledger_v1/group_native/dc2-case-table.rs
 src/resource_context_v1/ledger_v1/group_native/dc2_resource_r.rs
+src/resource_context_v1/ledger_v1/group_native/event_plan_rows.rs
 src/resource_context_v1/ledger_v1/group_native/gmres-case-table.rs
 src/resource_context_v1/ledger_v1/group_native/gmres_resource_r.rs
 src/resource_context_v1/ledger_v1/group_native/symbolic_group_reference_tests.rs
@@ -203,12 +204,14 @@ src/resource_context_v1/ledger_v1/n4c2b_endpoint_event_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n4c2c_post_event_restart_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n4d1_transition_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n4d2_roster_paid_boundary_r.rs
+src/resource_context_v1/ledger_v1/n4d3a_text_event_plan_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/native_physics.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_file.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_observation.rs
 src/resource_context_v1/ledger_v1/native_physics/observation.rs
 src/resource_context_v1/ledger_v1/native_physics/refined_observation.rs
 src/resource_context_v1/ledger_v1/native_physics/text.rs
+src/resource_context_v1/ledger_v1/native_physics/text/event_plan.rs
 src/resource_context_v1/ledger_v1/plan_native.rs
 src/resource_context_v1/ledger_v1/plan_native/plan_reference_tests.rs
 src/resource_context_v1/ledger_v1/plan_resource.rs

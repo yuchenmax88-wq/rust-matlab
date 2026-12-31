@@ -1,6 +1,10 @@
 //! Bounded single-pass authored text ingress into the actual native owners.
 use super::*;
+mod event_plan;
 use crate::{physics::NativeMnaDeviceKind as Kind, units::ordinary_atom_scale};
+#[cfg(test)]
+pub(in crate::resource_context_v1::ledger_v1) use event_plan::TEST_NATIVE_PHYSICS_EVENT_PLAN_CONTEXT_PROBE;
+pub use event_plan::*;
 
 // Parsing and owner initialization use only the errors they can actually
 // produce. Do not carry an unrelated, large trajectory error on every token
@@ -522,14 +526,14 @@ impl NativeInitializer for U64Initializer<'_> {
         Ok(())
     }
 }
-struct F64Initializer<'a, 'j> {
+struct F64Initializer<'a, 'j, const END: bool = true> {
     cursor: &'a mut TextCursor,
     stage: S,
     nodes: u64,
     records: Option<&'a PinnedU64V1<'j>>,
     ordinals: Option<&'a PinnedU64V1<'j>>,
 }
-impl NativeInitializer for F64Initializer<'_, '_> {
+impl<const END: bool> NativeInitializer for F64Initializer<'_, '_, END> {
     type Element = f64;
     type Failure = TextError;
     fn ledger(e: E) -> TextError {
@@ -605,7 +609,7 @@ impl NativeInitializer for F64Initializer<'_, '_> {
         if out.len() as u64 != n {
             return Err(TextError::Invariant);
         }
-        if self.stage == S::Guess {
+        if END && self.stage == S::Guess {
             c.eof(job, cancel)?;
         }
         Ok(())
@@ -761,14 +765,39 @@ impl Carrier for TextCursor {
         ordinals: Option<&PinnedU64V1<'j>>,
         cancel: &AtomicBool,
     ) -> IngressRun<PinnedF64V1<'j>> {
-        self.marker(job, stage, mark(stage), cancel)
+        self.f64s_named::<true>(
+            job,
+            sec,
+            stage,
+            mark(stage),
+            nodes,
+            records,
+            ordinals,
+            cancel,
+        )
+    }
+}
+impl TextCursor {
+    #[allow(clippy::too_many_arguments)] // Explicit authentic section context and job.
+    fn f64s_named<'j, const END: bool>(
+        &mut self,
+        job: &'j JobBudgetV1,
+        sec: Section,
+        stage: S,
+        marker: &[u8],
+        nodes: u64,
+        records: Option<&PinnedU64V1<'j>>,
+        ordinals: Option<&PinnedU64V1<'j>>,
+        cancel: &AtomicBool,
+    ) -> IngressRun<PinnedF64V1<'j>> {
+        self.marker(job, stage, marker, cancel)
             .map_err(|e| failed(stage, e))?;
         let out = job
             .allocate_transaction(
                 sec.words,
                 sec.words * 8,
                 u128::from(sec.words),
-                F64Initializer {
+                F64Initializer::<END> {
                     cursor: self,
                     stage,
                     nodes,

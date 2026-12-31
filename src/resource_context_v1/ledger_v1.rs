@@ -3062,6 +3062,39 @@ enum TestPoint {
         emitted_prefix: u64,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsEventPlanRowsBeforeAdmit {
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsEventPlanRowsBeforeNative {
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsEventPlanRowsAfterNative {
+        requested_bytes: u64,
+        actual_capacity_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsEventPlanRowsAfterActual {
+        actual_capacity_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsEventPlanRowsBeforePush {
+        index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsEventPlanRowsAfterPush {
+        index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsEventPlanRowsAfterVecDrop {
+        actual_capacity_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsEventPlanRowsAfterRelease {
+        actual_capacity_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     NativePhysicsTextBeforeRefill {
         stage: NativePhysicsStageV1,
         offset: u64,
@@ -5836,3 +5869,6 @@ mod n4d1_transition_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n4d2_roster_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n4d3a_text_event_plan_paid_boundary_r;
