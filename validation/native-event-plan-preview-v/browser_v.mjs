@@ -30,7 +30,7 @@ async function fields(c){
  await page.locator('#viewport-cap').fill('1048576');
 }
 async function sample(c,i){
- const q=c.point_meta[i];const box=page.locator('#sample-index');
+ const q=c.point_meta[i];activeSample={slot:i,expected:q};const box=page.locator('#sample-index');
  await box.fill(String(i));await box.press('Enter');await box.blur();
  const detail=page.locator('#sample-detail');
  await page.waitForFunction(({o,v})=>{const d=document.getElementById('sample-detail');return d.dataset.ordinal===o&&d.dataset.valueBits===v;},{o:String(q.ordinal),v:q.bits});
@@ -44,10 +44,29 @@ async function sample(c,i){
  // Preserve exact raw lineage and side; do not conflate wire ordinal and retained position.
  assert.match(shown,new RegExp('(?:lineage|血缘|谱系)[^0-9]*'+q.lineage+'(?:[^0-9]|$)','i'));
 }
+let selectedPath=null;
+let activeCase=null,activeSample=null;
 async function load(c){
+ activeCase={name:c.name,index:c.index,budget:c.budget};activeSample=null;
  const file=path.join(fixtures,c.name+'.ndjson');
  assert.equal(crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'),c.sha256);
- await fields(c);await page.locator('#file-input').setInputFiles(file);await wait(label[c.status]);
+ await fields(c);
+ // A chooser reselect of the same local file may not dispatch change. Use the
+ // viewer's real documented Load/replay control when only index/budget changes.
+ await page.evaluate(()=>{window.__vPreviousGeneration=generation;});
+ if(selectedPath===file)await page.locator('#load-button').click();
+ else await page.locator('#file-input').setInputFiles(file);
+ selectedPath=file;
+ await page.waitForFunction(()=>generation!==window.__vPreviousGeneration);
+ await wait(label[c.status]);
+ // Prevent a prior successful recording from satisfying a new case's wait.
+ const md=page.locator('#metadata'),p=page.locator('#progress');
+ assert.equal(await md.getAttribute('data-index'),String(c.index));
+ const attrs={received:0,validated:1,frames:2,complete:3,completeAccepted:4,completeRetained:5,retained:13,binShift:15,mode:16,deliveredOrdinary:17,deliveredCandidate:18,deliveredEvent:19,sampledOrdinary:20,sampledCandidate:21,sampledEvent:22,endDecoded:23,finished:24};
+ for(const [key,i] of Object.entries(attrs)){
+   const attr='data-'+key.replace(/[A-Z]/g,x=>'-'+x.toLowerCase());
+   assert.equal(await p.getAttribute(attr),c.progress[i],c.name+' '+key);
+ }
  for(let i=0;i<c.point_meta.length;i++)await sample(c,i);
  const summary=await page.locator('#event-summary').innerText();
  const progress=await page.locator('#progress').innerText();
@@ -99,4 +118,14 @@ try{
  assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);
  fs.writeFileSync(path.join(logs,'actual-event-plan-browser-evidence.json'),JSON.stringify({version:browser.version(),checks:evidence,externalRequests:requests,pageErrors:errors},null,2)+'\n');
  console.log('actual offline Chromium event-plan matrix',evidence.length,'passed');
-}finally{await browser.close();}
+ }catch(error){
+ const actual=await page.evaluate(()=>{
+   const out={file:document.getElementById('file-input').files[0]?.name||null,index:document.getElementById('selected-index').value,budget:document.getElementById('point-budget').value};
+   for(const id of ['status','progress','metadata','event-summary','sample-detail','plot-note']){const e=document.getElementById(id);out[id]={text:e.innerText,data:{...e.dataset}};}
+   if(typeof engine!=='undefined'&&engine?.nv_view_event_status){const raw=x=>BigInt.asUintN(64,x).toString();const n=engine.nv_view_event_point_count()>>>0;out.abi={status:engine.nv_view_event_status(),pointCount:n,header:Array.from({length:12},(_,i)=>raw(engine.nv_view_event_header_field(i))),progress:Array.from({length:30},(_,i)=>raw(engine.nv_view_event_progress_field(i))),points:Array.from({length:Math.min(n,128)},(_,i)=>Array.from({length:19},(_,j)=>raw(engine.nv_view_event_point_field(i,j))))};}
+   return out;
+ }).catch(e=>({diagnosticError:String(e)}));
+ const diagnosis={case:activeCase,sample:activeSample,error:String(error),actual};
+ fs.writeFileSync(path.join(logs,'event-plan-browser-failure.json'),JSON.stringify(diagnosis,null,2)+'\n');
+ console.error(JSON.stringify(diagnosis));throw error;
+ }finally{await browser.close();}

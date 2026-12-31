@@ -36,7 +36,9 @@ try{
  const opts=async(index,size,budget,viewport)=>{for(const [id,v] of [['selected-index',index],['input-cap',size],['point-budget',budget],['viewport-cap',viewport]])await page.locator('#'+id).fill(String(v));};
  const choose=path=>page.locator('#file-input').setInputFiles(path);
  const replay=()=>page.locator('#load-button').click();
- const wait=async s=>page.waitForFunction(s=>document.getElementById('status').dataset.status===s,s,{timeout:180000});
+ const wait=async s=>{try{await page.waitForFunction(s=>document.getElementById('status').dataset.status===s,s,{timeout:180000});}catch(error){
+  console.error('Actual browser status timeout',s,await page.locator('#status').innerText(),await page.locator('#progress').innerText(),await page.locator('#metadata').innerText());throw error;
+ }};
  const clear=()=>page.evaluate(()=>{window.rCalls=[];window.rPeak=window.rActive;});
  const data=()=>page.evaluate(()=>{const e=window.rExports;const u=x=>BigInt.asUintN(64,x).toString();return{
   eventStatus:e.nv_view_event_status(),eventError:e.nv_view_event_error_code(),eventOffset:u(e.nv_view_event_error_offset()),
@@ -75,7 +77,10 @@ try{
  assert.equal(a.p[2],'1');assert.equal(a.p[11],'0');assert.equal(a.p[13],'0');assert.equal(a.p[14],'0');assert.equal(a.header,1);record.viewport_short=a;
  a=await load(multi,95);assert.equal(a.p[3],'7');assert.equal(a.p[4],'3');assert.equal(a.p[5],'4');assert.equal(await readAll(multi),2);record.multichunk=a;
  a=await load(range,64);assert.equal(a.p[3],'7');assert.deepEqual(a.points.map(p=>p[2]),Array(7).fill('64'));assert.deepEqual(a.points.map(p=>p[3]),Array(7).fill('1'));
- a=await load(range,0,12,1048576,'invalid');assert.equal(a.eventError,6);assert.equal(a.p[14],'0');
+ // The same FileChooser path may not emit a second change event. Use the
+ // actual explicit replay control after changing the coordinate.
+ await opts(0,statSync(range).size,12,1048576);await clear();await replay();await wait('invalid');a=await data();
+ assert.equal(a.eventStatus,5);assert.equal(a.eventError,6);assert.equal(a.p[14],'0');assert.equal(a.p[13],'0');assert.equal(await readAll(range),1);
  a=await load(pending,0,12,1048576,'error-recorded');assert.equal(a.eventStatus,3);assert.deepEqual(a.p.slice(3,11),['4','2','2','2','1','0','0','3']);assert.equal(a.endFields[0],'2');assert.equal(a.endFields[1],'0');record.pending=a;
  await page.screenshot({path:join(out,'actual-pending-event.png'),fullPage:true,animations:'disabled'});
  a=await load(stopped,0,12,1048576,'stopped-recorded');assert.equal(a.eventStatus,2);assert.equal(a.endFields[0],'1');assert.equal(a.p[29],'1');
