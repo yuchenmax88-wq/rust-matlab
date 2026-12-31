@@ -36,7 +36,7 @@ Numveris 的目标是用 Rust 建设统一的离线科学计算与工程仿真�
 | 数值计算 | 原生类型化脚本与 REPL、列主序多维数组、零复制视图、写时复制索引赋值、结构化控制流、用户函数。[运行示例](docs/TYPED-CALC.md#中文说明) |
 | 可扩展数值内核 | 原生稀疏 CSC 运算、可复用分解、GMRES、显式普通 F64 与可选快速矩阵后端。已实测千万元素计算及文件往返；并非所有算法均达到此规模。[规模验证](docs/NV-RES-NATIVE-STREAM-GEMM.md) |
 | 工程仿真 | 共用 MNA 残差、雅可比、求解器与物理审计；支持已验收的 RLC、受控源和二极管场景、BE/BDF2、自适应试步及驱动节点对齐。[可编辑电路及命令](docs/NV-NATIVE-PHYSICS-ADAPTIVE-FILE.md#中文说明) |
-| 混合事件基础 | 实际离散阈值检测、缩步定位、真实细步终点保留、同一已接受时刻切换驱动程序并保持储能连续。十万连通节点、25 万未知量的真实案例已核验。[事件验证](docs/NV-NATIVE-MNA-DRIVEN-EVENT.md#中文说明) |
+| 混合事件基础 | 实际离散阈值检测、缩步定位、真实细步终点接续同刻驱动事件并保持储能连续。十万连通节点、404,054个元件及四次真实校正已核验。[事件验证](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD-ENDPOINT-EVENT.md#中文说明) |
 | 工作台与数据 | 真实离线波形查看器、工程记录与单位、来源、审核信息；独立文件转换边界。新内核与全部桌面工作流仍在集成。[查看器](docs/NV-NATIVE-PHYSICS-VIEWER.md#中文说明) |
 
 **快速体验当前开发源码：**
@@ -72,7 +72,8 @@ cargo build --locked --offline --release --bin ruat
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最新完整远端CI检查点 | [6fd4759](https://github.com/yuchenmax88-wq/rust-matlab/commit/6fd47591448ec76e16e03cb51643022be5fe24b3)：N4b 原生离散守卫定位器；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665794)与[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665729)均通过。 |
-| **原生真实细步越阈终点保留（N4c2a）** | 同一真实求解、误差估计和守卫边界，仅保留实际通过宏步误差审计且满足区间宽度的第二段越阈中点/细步终点；第一段窄跨越必须真实重算，旧跨越可消失。十万连通节点、404,054真实元件、15万未知量及三次真实校正，真实物理/所有权验收；1,389/1,427项本地测试、162组旧输出逐字节一致。[Rust接口与独立证据](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD-ENDPOINT.md#中文说明) |
+| **原生真实细步终点接续事件（N4c2b）** | 真实保留细步状态接续同刻共享 MNA Event，失败完整返回原游标、成功后显式 BE/BDF2 重启。十万连通节点、404,054个器件、15万未知量、四次真实校正与严格物理及所有权审计；1,396/1,434项本地测试、162组旧输出逐字节通过。[Rust接口及独立证据](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD-ENDPOINT-EVENT.md#中文说明) |
+| **原生真实细步越阈终点保留（N4c2a）** | 同一真实求解、误差估计和守卫边界，仅保留实际通过宏步误差审计且满足区间宽度的第二段越阈中点/细步终点；第一段窄跨越必须真实重算，旧跨越可消失。十万连通节点、404,054真实元件、15万未知量及三次真实校正，真实物理/所有权验收；1,389/1,427项本地测试、162组旧输出逐字节一致；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52996506589)通过，扩展CI取消。[Rust接口与独立证据](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD-ENDPOINT.md#中文说明) |
 | **原生直接驱动事件（N4c1）** | 同一已接受时刻切换真实驱动程序，保持电容差分电压和电感电流连续；共享MNA求解与独立瞬时物理审计，真实BE/BDF2重启，拒绝不相容理想源/储能约束；十万真实连通节点/25万未知量、1380/1418项测试、162组旧输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52992402953)通过。[Rust接口、精确案例与限制](docs/NV-NATIVE-MNA-DRIVEN-EVENT.md#中文说明) |
 | **原生离散守卫定位器（N4b）** | 基于真实保留历史重新缩步试算，提供受限实际样本区间及细化窗口清除状态；10组独立数值（含真实十万节点）、7组资源、1373/1411项本地测试、162组输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665794)通过；不插值伪造连续根或接受事件重置。[Rust接口、精确案例与限制](docs/NV-NATIVE-MNA-ADAPTIVE-GUARD-LOCALIZER.md#中文说明) |
 

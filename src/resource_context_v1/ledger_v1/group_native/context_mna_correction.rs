@@ -5697,9 +5697,52 @@ impl JobBudgetV1 {
         ),
         NativeMnaDrivenEventAcceptanceErrorV1,
     > {
+        self.accept_driven_event_inner(
+            &mut permit.driven,
+            structure,
+            guess,
+            old_program,
+            right_program,
+            previous,
+            gmres,
+            policy,
+            cancel,
+            |_, _| Ok(()),
+        )
+    }
+
+    // One shared Event transaction. The direct public API has a zero-sized
+    // extra bind; the endpoint handoff authenticates its auxiliary real
+    // held pins here, before the sole right program sample.
+    #[allow(clippy::too_many_arguments)]
+    fn accept_driven_event_inner<'j, B>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        old_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        right_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+        bind_extra: B,
+    ) -> Result<
+        (
+            NativeMnaDrivenAcceptedStateV1<'j>,
+            NativeMnaDrivenEventAcceptanceReceiptV1,
+        ),
+        NativeMnaDrivenEventAcceptanceErrorV1,
+    >
+    where
+        B: FnOnce(
+            &mut LedgerState,
+            &NativeMnaStructureReceiptV1,
+        ) -> Result<(), NativeMnaDrivenEventAcceptanceErrorV1>,
+    {
         use NativeMnaDrivenEventAcceptanceErrorV1 as EE;
         let (time, completed) = self.bind_mna_acceptance::<EE, _, _, _>(
-            &permit.driven.transient,
+            &permit.transient,
             structure,
             guess,
             AcceptanceRequest::Event {
@@ -5719,6 +5762,7 @@ impl JobBudgetV1 {
                         )
                         .into());
                 }
+                bind_extra(guard, structure.receipt_ref())?;
                 self.authenticate_driven_program(structure, right_program, guard)
                     .map_err(|error| EE::RightProgram { error })?;
                 if old_program.descriptor_ref().drive_owner_ids
@@ -5751,7 +5795,7 @@ impl JobBudgetV1 {
         let previous_program = old_program.descriptor();
         let (state, acceptance) = self
             .finish_driven_acceptance::<NativeMnaDrivenAcceptanceReceiptV1>(
-                &mut permit.driven,
+                permit,
                 structure,
                 guess,
                 right_program,

@@ -5538,6 +5538,8 @@ pub(crate) use group_native::{MnaPhysicalBindObservationV1, TEST_MNA_PHYSICAL_BI
 pub use group_native::{
     NATIVE_MNA_ADAPTIVE_BE_CONTROLLER_METADATA_ROLES_V1,
     NATIVE_MNA_ADAPTIVE_BE_CONTROLLER_METADATA_SHELL_BYTES_V1,
+    NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_EVENT_METADATA_ROLES_V1,
+    NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_EVENT_METADATA_SHELL_BYTES_V1,
     NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_LOCALIZER_METADATA_ROLES_V1,
     NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_LOCALIZER_METADATA_SHELL_BYTES_V1,
     NATIVE_MNA_ADAPTIVE_BE_GUARD_LOCALIZER_METADATA_ROLES_V1,
@@ -5553,7 +5555,9 @@ pub use group_native::{
     NativeMnaAdaptiveBeControllerPolicyV1, NativeMnaAdaptiveBeControllerStageV1,
     NativeMnaAdaptiveBeControllerStatusV1, NativeMnaAdaptiveBeControllerV1,
     NativeMnaAdaptiveBeGridV1, NativeMnaAdaptiveBeGuardCrossingV1,
-    NativeMnaAdaptiveBeGuardDirectionV1, NativeMnaAdaptiveBeGuardEndpointLocalizerAdvanceReceiptV1,
+    NativeMnaAdaptiveBeGuardDirectionV1, NativeMnaAdaptiveBeGuardEndpointEventErrorV1,
+    NativeMnaAdaptiveBeGuardEndpointEventPermitV1, NativeMnaAdaptiveBeGuardEndpointEventReceiptV1,
+    NativeMnaAdaptiveBeGuardEndpointLocalizerAdvanceReceiptV1,
     NativeMnaAdaptiveBeGuardEndpointLocalizerErrorV1,
     NativeMnaAdaptiveBeGuardEndpointLocalizerPermitV1,
     NativeMnaAdaptiveBeGuardEndpointLocalizerStatusV1, NativeMnaAdaptiveBeGuardEndpointLocalizerV1,
@@ -5574,10 +5578,12 @@ pub use group_native::{
     NativeMnaAdaptiveBeTrialErrorV1, NativeMnaAdaptiveBeTrialReceiptV1, NativeMnaAdaptiveBeUnitV1,
     NativeMnaAdaptiveBeWitnessV1, create_native_mna_adaptive_be_context_v1,
     create_native_mna_adaptive_be_controller_context_v1,
+    create_native_mna_adaptive_be_guard_endpoint_event_context_v1,
     create_native_mna_adaptive_be_guard_endpoint_localizer_context_v1,
     create_native_mna_adaptive_be_guard_localizer_context_v1,
     create_native_mna_adaptive_be_guarded_controller_context_v1,
     quote_native_mna_adaptive_be_context_v1, quote_native_mna_adaptive_be_controller_context_v1,
+    quote_native_mna_adaptive_be_guard_endpoint_event_context_v1,
     quote_native_mna_adaptive_be_guard_endpoint_localizer_context_v1,
     quote_native_mna_adaptive_be_guard_localizer_context_v1,
     quote_native_mna_adaptive_be_guarded_controller_context_v1,
@@ -5757,3 +5763,6 @@ mod n4c1_event_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n4c2a_endpoint_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n4c2b_endpoint_event_paid_boundary_r;

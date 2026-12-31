@@ -310,6 +310,45 @@ type EndpointStartResult<'j> =
     Result<(EndpointCursor<'j>, LocalBeginReceipt), (Token<'j>, LocalError)>;
 type EndpointAdvanceResult = Result<EndpointAdvanceReceipt, EndpointError>;
 
+/// A single genuine endpoint-localizer authority, with a dedicated quote
+/// for the possible subsequent consuming direct Event. No detached permit.
+#[derive(Debug)]
+pub struct NativeMnaAdaptiveBeGuardEndpointEventPermitV1 {
+    endpoint: EndpointPermit,
+}
+type EndpointEventPermit = NativeMnaAdaptiveBeGuardEndpointEventPermitV1;
+impl EndpointEventPermit {
+    pub fn endpoint_mut(&mut self) -> &mut EndpointPermit {
+        &mut self.endpoint
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaAdaptiveBeGuardEndpointEventReceiptV1 {
+    pub bracket: Bracket,
+    pub event: NativeMnaDrivenEventAcceptanceReceiptV1,
+}
+type EndpointEventReceipt = NativeMnaAdaptiveBeGuardEndpointEventReceiptV1;
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeMnaAdaptiveBeGuardEndpointEventErrorV1 {
+    Preflight {
+        error: CError,
+    },
+    NotEndpointReady {
+        status: EndpointStatus,
+    },
+    Invariant,
+    Event {
+        error: NativeMnaDrivenEventAcceptanceErrorV1,
+    },
+}
+type EndpointEventError = NativeMnaAdaptiveBeGuardEndpointEventErrorV1;
+type EndpointEventResult<'j> =
+    Result<(Token<'j>, EndpointEventReceipt), (EndpointCursor<'j>, EndpointEventError)>;
+// One real borrowed outcome slot, not a second owning cursor or heap box.
+// The public owning wrapper does not hold a separate large lower Result.
+type HandoffOutcome<'j> = Result<(Token<'j>, EndpointEventReceipt), EndpointEventError>;
+
 const LOCALIZER_VALIDATE: u64 = 64;
 const LOCALIZATION_PLAN: u64 = 64;
 const LOCALIZATION_DECISION: u64 = 64;
@@ -982,6 +1021,321 @@ impl JobBudgetV1 {
     }
 }
 
+// All of this evidence is private, sealed N4c2a metadata. No numerical
+// sample or extra solver is asked to reconstruct a discarded state.
+fn sample_matches_token(sample: &GuardSample, token: &Token<'_>) -> bool {
+    let d = &token.state.descriptor;
+    sample.lineage_id == d.lineage_id
+        && sample.predecessor_lineage_id == d.predecessor_lineage_id
+        && sample.step_index == d.step_index
+        && sample.time_bits == d.time_bits
+        && sample.x_owner_id == d.x_owner_id
+        && d.x_owner_id == token.values().owner_id()
+}
+fn same_endpoint_source(token: &Token<'_>, current: &Token<'_>) -> bool {
+    let d = &token.state.descriptor;
+    let c = &current.state.descriptor;
+    token.program == current.program
+        && std::ptr::eq(token.state.origin_job, current.state.origin_job)
+        && d.source == c.source
+        && d.structure_owner_ids == c.structure_owner_ids
+        && d.branch_kind_owner_id == c.branch_kind_owner_id
+        && d.x_owner_id == token.values().owner_id()
+}
+fn adjacent_endpoint_tokens(previous: &Token<'_>, next: &Token<'_>) -> bool {
+    let p = &previous.state.descriptor;
+    let n = &next.state.descriptor;
+    n.predecessor_lineage_id == Some(p.lineage_id)
+        && p.step_index.checked_add(1) == Some(n.step_index)
+        && p.lineage_id < n.lineage_id
+        && f64::from_bits(p.time_bits) < f64::from_bits(n.time_bits)
+}
+fn endpoint_event_bracket(
+    cursor: &EndpointCursor<'_>,
+    pending: &PendingEndpoint<'_>,
+) -> Option<Bracket> {
+    let local = &cursor.localizer.local;
+    let base = &cursor.localizer.guarded.controller;
+    let bracket = local.last_bracket?;
+    let current = &base.current;
+    let m = &pending.midpoint;
+    let f = &pending.endpoint;
+    let md = &m.state.descriptor;
+    let fd = &f.state.descriptor;
+    let first = local.first_crossing_issued?;
+    let width = f64::from_bits(bracket.width_upper_bits);
+    let t0 = f64::from_bits(current.state.descriptor.time_bits);
+    let tm = f64::from_bits(md.time_bits);
+    let tf = f64::from_bits(fd.time_bits);
+    let hm = tm - t0;
+    let hf = tf - tm;
+    let guard = cursor.guard();
+    let left = f64::from_bits(bracket.left.value_bits);
+    let right = f64::from_bits(bracket.right.value_bits);
+    let crossed = match guard.direction {
+        NativeMnaAdaptiveBeGuardDirectionV1::Rising => {
+            left < guard.threshold && right >= guard.threshold
+        }
+        NativeMnaAdaptiveBeGuardDirectionV1::Falling => {
+            left > guard.threshold && right <= guard.threshold
+        }
+    };
+    if local.status != LocalStatus::Localized
+        || base.status != Status::Stopped(CCode::GuardCrossing)
+        || local.pending_mid_cap_bits.is_some()
+        || local.ceiling_time_bits != Some(bracket.right.time_bits)
+        || first == 0
+        || first > base.counters.issued
+        || !width.is_finite()
+        || width <= 0.
+        || width > local.policy.time_tolerance
+        || directed_add(tf, -tm, true).map(f64::to_bits) != Some(bracket.width_upper_bits)
+        || !guard.threshold.is_finite()
+        || !left.is_finite()
+        || !right.is_finite()
+        || !crossed
+        || md.method != NativeMnaEvaluationMethodV1::BackwardEuler
+        || fd.method != NativeMnaEvaluationMethodV1::BackwardEuler
+        || !t0.is_finite()
+        || !tm.is_finite()
+        || !tf.is_finite()
+        || !hm.is_finite()
+        || !hf.is_finite()
+        || hm <= 0.
+        || hf != hm
+        || md.h_bits != Some(hm.to_bits())
+        || fd.h_bits != Some(hf.to_bits())
+        || bracket.left.time_bits != bracket.trial_midpoint_time_bits
+        || bracket.right.time_bits != bracket.trial_target_time_bits
+        || !same_endpoint_source(m, current)
+        || !same_endpoint_source(f, current)
+        || !adjacent_endpoint_tokens(current, m)
+        || !adjacent_endpoint_tokens(m, f)
+        || !sample_matches_token(&bracket.left, m)
+        || !sample_matches_token(&bracket.right, f)
+        || base.older.as_ref().is_some_and(|o| {
+            !same_endpoint_source(o, current) || !adjacent_endpoint_tokens(o, current)
+        })
+    {
+        return None;
+    }
+    Some(bracket)
+}
+
+// Keep large error/receipt construction in cold/final frames, after a
+// real lower has returned. The same single inline outcome slot is reused.
+#[cold]
+#[inline(never)]
+fn handoff_preflight_error(slot: &mut HandoffOutcome<'_>, error: CError) {
+    *slot = Err(EndpointEventError::Preflight { error });
+}
+#[cold]
+#[inline(never)]
+fn handoff_event_error(
+    slot: &mut HandoffOutcome<'_>,
+    error: NativeMnaDrivenEventAcceptanceErrorV1,
+) {
+    *slot = Err(EndpointEventError::Event { error });
+}
+#[inline(never)]
+fn handoff_success<'j>(
+    slot: &mut HandoffOutcome<'j>,
+    state: Token<'j>,
+    bracket: Bracket,
+    event: NativeMnaDrivenEventAcceptanceReceiptV1,
+) {
+    *slot = Ok((state, EndpointEventReceipt { bracket, event }));
+}
+#[inline(never)]
+fn finish_endpoint_handoff<'j>(
+    cursor: EndpointCursor<'j>,
+    slot: &mut HandoffOutcome<'j>,
+) -> EndpointEventResult<'j> {
+    // No lower arithmetic is still active. The actual outcome is moved
+    // from the single slot, and only genuine success consumes old pins.
+    match std::mem::replace(slot, Err(EndpointEventError::Invariant)) {
+        Ok((state, receipt)) => {
+            drop(cursor);
+            Ok((state, receipt))
+        }
+        Err(error) => Err((cursor, error)),
+    }
+}
+impl JobBudgetV1 {
+    /// Consume only a genuine already-retained macro fine endpoint for
+    /// a direct same-time Event. All errors return the original cursor.
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_native_mna_adaptive_be_guard_endpoint_event_v1<'j>(
+        &'j self,
+        permit: &mut EndpointEventPermit,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        old_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        right_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        cursor: EndpointCursor<'j>,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> EndpointEventResult<'j> {
+        let mut outcome = Err(EndpointEventError::Invariant);
+        self.endpoint_event_inner(
+            permit,
+            structure,
+            guess,
+            old_program,
+            right_program,
+            &cursor,
+            gmres,
+            policy,
+            cancel,
+            &mut outcome,
+        );
+        finish_endpoint_handoff(cursor, &mut outcome)
+    }
+
+    // Preflight and genuine lower are deliberately separate frames.
+    // Neither can consume, clone, or mutate the borrowed original cursor.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn endpoint_event_preflight<'j>(
+        &'j self,
+        controller: &NativeMnaAdaptiveBeControllerPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        old_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        cursor: &EndpointCursor<'j>,
+        cancel: &AtomicBool,
+        outcome: &mut HandoffOutcome<'j>,
+    ) -> Option<Bracket> {
+        use EndpointEventError as HE;
+        // Authenticate even ineligible terminals before reporting status.
+        if let Err(error) = cauthenticate(
+            self,
+            controller,
+            structure,
+            old_program,
+            cursor.current(),
+            cancel,
+            &CReceipt::default(),
+        ) {
+            handoff_preflight_error(outcome, error);
+            return None;
+        }
+        let status = cursor.status();
+        if status != EndpointStatus::EndpointReady {
+            *outcome = Err(HE::NotEndpointReady { status });
+            return None;
+        }
+        let Some(pending) = cursor.pending.as_ref() else {
+            *outcome = Err(HE::Invariant);
+            return None;
+        };
+        let Some(bracket) = endpoint_event_bracket(cursor, pending) else {
+            *outcome = Err(HE::Invariant);
+            return None;
+        };
+        Some(bracket)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn endpoint_event_inner<'j>(
+        &'j self,
+        permit: &mut EndpointEventPermit,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        old_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        right_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        cursor: &EndpointCursor<'j>,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+        outcome: &mut HandoffOutcome<'j>,
+    ) {
+        let controller = &mut permit.endpoint.localizer.guarded.controller;
+        let Some(bracket) = self.endpoint_event_preflight(
+            controller,
+            structure,
+            old_program,
+            cursor,
+            cancel,
+            outcome,
+        ) else {
+            return;
+        };
+        self.endpoint_event_execute(
+            controller,
+            structure,
+            guess,
+            old_program,
+            right_program,
+            cursor,
+            bracket,
+            gmres,
+            policy,
+            cancel,
+            outcome,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn endpoint_event_execute<'j>(
+        &'j self,
+        controller: &mut NativeMnaAdaptiveBeControllerPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        old_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        right_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        cursor: &EndpointCursor<'j>,
+        bracket: Bracket,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+        outcome: &mut HandoffOutcome<'j>,
+    ) {
+        // Already authenticated in the pure relation phase; no cursor
+        // mutation occurs before the genuine Event acceptance transaction.
+        let Some(pending) = cursor.pending.as_ref() else {
+            *outcome = Err(EndpointEventError::Invariant);
+            return;
+        };
+        let next_lineage = controller.adaptive.driven.transient.next_lineage;
+        match self.accept_driven_event_inner(
+            &mut controller.adaptive.driven,
+            structure,
+            guess,
+            old_program,
+            right_program,
+            &pending.endpoint,
+            gmres,
+            policy,
+            cancel,
+            |guard, sr| {
+                let completed = NativeMnaInitialAcceptanceCompletedV1::default();
+                // Fine is authenticated by genuine Event previous bind;
+                // two auxiliary actual pins authenticate sequentially.
+                for token in [Some(&pending.midpoint), cursor.older()]
+                    .into_iter()
+                    .flatten()
+                {
+                    self.authenticate_accepted_history(
+                        guard,
+                        sr,
+                        &token.state,
+                        AO::OlderState,
+                        next_lineage,
+                        &completed,
+                    )?;
+                }
+                Ok(())
+            },
+        ) {
+            Ok((state, event)) => handoff_success(outcome, state, bracket, event),
+            Err(error) => handoff_event_error(outcome, error),
+        }
+    }
+}
+
 // Phase-separated real inline lifetime roles. The nested guard roles already
 // account for their ContextInner, retained base tokens and private pair;
 // layer only the localizer delta, immutable policy and bounded progress.
@@ -1125,6 +1479,115 @@ pub fn create_native_mna_adaptive_be_guard_endpoint_localizer_context_v1(
         context,
         EndpointPermit {
             localizer: LocalPermit { guarded },
+        },
+    ))
+}
+
+// Only the terminal cursor and the actual one Event transaction coexist.
+// The prior endpoint-localizer arithmetic does not run during this handoff.
+const HANDOFF_PERMIT_DELTA: usize = size_of::<EndpointEventPermit>() - size_of::<EndpointPermit>();
+const HANDOFF_ARGUMENTS: usize = size_of::<&JobBudgetV1>()
+    + size_of::<&mut EndpointEventPermit>()
+    + size_of::<&NativeMnaStructureV1>()
+    + size_of::<&PinnedF64V1>()
+    + 2 * size_of::<&NativeMnaDriveProgramV1>()
+    + size_of::<GmresPolicyV1>()
+    + size_of::<NativeMnaNonlinearPolicyV1>()
+    + size_of::<&AtomicBool>();
+const HANDOFF_CURSOR: usize = size_of::<EndpointCursor>()
+    + HANDOFF_ARGUMENTS
+    + size_of::<HandoffOutcome>()
+    + size_of::<&mut HandoffOutcome>()
+    + size_of::<&EndpointCursor>();
+// The metadata-only relation returns the copied bracket as an Option;
+// ContextInner/ledger admission lives in the separate preflight/bind
+// roles, not in this pure comparison.
+const HANDOFF_RELATION: usize = size_of::<&EndpointCursor>()
+    + size_of::<&PendingEndpoint>()
+    + size_of::<Bracket>()
+    + size_of::<Option<Bracket>>()
+    + size_of::<&LocalState>()
+    + size_of::<&CCursor>()
+    + 2 * size_of::<&NativeMnaAcceptedStateDescriptorV1>()
+    + 3 * size_of::<&Token>()
+    + size_of::<[f64; 9]>()
+    + size_of::<Guard>()
+    + size_of::<u64>()
+    + size_of::<bool>();
+const HANDOFF_BIND: usize = size_of::<&PendingEndpoint>()
+    + size_of::<&EndpointCursor>()
+    + size_of::<&JobBudgetV1>()
+    + size_of::<[Option<&Token>; 2]>()
+    + size_of::<std::array::IntoIter<Option<&Token>, 2>>()
+    + size_of::<&Token>()
+    + size_of::<u64>()
+    + size_of::<NativeMnaInitialAcceptanceCompletedV1>()
+    + size_of::<&mut LedgerState>()
+    + size_of::<&NativeMnaStructureReceiptV1>();
+const HANDOFF_EVENT_OUTER: usize =
+    HANDOFF_CURSOR + size_of::<Bracket>() + size_of::<&PendingEndpoint>();
+const HANDOFF_PREFLIGHT_ERROR_DELTA: usize = size_of::<EndpointEventError>() - size_of::<CError>();
+const HANDOFF_EVENT_ERROR_DELTA: usize =
+    size_of::<EndpointEventError>() - size_of::<NativeMnaDrivenEventAcceptanceErrorV1>();
+pub const NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_EVENT_METADATA_ROLES_V1: [usize; 12] = [
+    NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_LOCALIZER_METADATA_SHELL_BYTES_V1 as usize
+        + HANDOFF_PERMIT_DELTA,
+    HANDOFF_CURSOR + size_of::<CReceipt>() + C_AUTH + HANDOFF_PREFLIGHT_ERROR_DELTA,
+    HANDOFF_CURSOR + HANDOFF_RELATION,
+    NATIVE_MNA_DRIVEN_EVENT_METADATA_ROLES_V1[0] + HANDOFF_EVENT_OUTER + HANDOFF_BIND,
+    NATIVE_MNA_DRIVEN_EVENT_METADATA_ROLES_V1[1] + HANDOFF_EVENT_OUTER,
+    NATIVE_MNA_DRIVEN_EVENT_METADATA_ROLES_V1[2] + HANDOFF_EVENT_OUTER,
+    NATIVE_MNA_DRIVEN_EVENT_METADATA_ROLES_V1[3] + HANDOFF_EVENT_OUTER,
+    NATIVE_MNA_DRIVEN_EVENT_METADATA_ROLES_V1[4] + HANDOFF_EVENT_OUTER,
+    NATIVE_MNA_DRIVEN_EVENT_METADATA_ROLES_V1[5] + HANDOFF_EVENT_OUTER,
+    NATIVE_MNA_DRIVEN_EVENT_METADATA_ROLES_V1[6] + HANDOFF_EVENT_OUTER,
+    NATIVE_MNA_DRIVEN_EVENT_METADATA_ROLES_V1[7] + HANDOFF_EVENT_OUTER + HANDOFF_EVENT_ERROR_DELTA,
+    HANDOFF_ARGUMENTS
+        + size_of::<&mut HandoffOutcome>()
+        + size_of::<HandoffOutcome>()
+        + max_role(
+            size_of::<(Token, EndpointEventReceipt)>()
+                + size_of::<EndpointCursor>()
+                + size_of::<ContextInner>()
+                + NORMAL_PIN_CLEANUP,
+            size_of::<EndpointEventResult>(),
+        ),
+];
+pub const NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_EVENT_METADATA_SHELL_BYTES_V1: u64 = {
+    let max = max_role(
+        NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_LOCALIZER_METADATA_SHELL_BYTES_V1 as usize,
+        max_roles(NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_EVENT_METADATA_ROLES_V1),
+    );
+    assert!(max as u128 <= u64::MAX as u128);
+    max as u64
+};
+pub fn quote_native_mna_adaptive_be_guard_endpoint_event_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> R<ResourceContextQuoteV1> {
+    quote_context_with_shell(
+        request,
+        slots,
+        NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_EVENT_METADATA_SHELL_BYTES_V1,
+    )
+}
+pub fn create_native_mna_adaptive_be_guard_endpoint_event_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> R<(ResourceContextV1, EndpointEventPermit)> {
+    let (context, guarded) = create_guarded_context_with_shell_v1(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_ADAPTIVE_BE_GUARD_ENDPOINT_EVENT_METADATA_SHELL_BYTES_V1,
+    )?;
+    Ok((
+        context,
+        EndpointEventPermit {
+            endpoint: EndpointPermit {
+                localizer: LocalPermit { guarded },
+            },
         },
     ))
 }
