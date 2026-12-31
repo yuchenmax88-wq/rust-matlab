@@ -553,7 +553,21 @@ pub fn run_native_physics_text_v1(
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> Run<NativePhysicsRunReceiptV1> {
-    run_carrier::<text::TextCursor>(path, options, writer, cancel)
+    run_carrier::<text::TextCursor, true>(path, options, writer, cancel)
+}
+
+fn direction_profile_label(
+    profile: NativeMnaDirectionProfileV1,
+) -> std::result::Result<&'static str, fmt::Error> {
+    match profile {
+        NativeMnaDirectionProfileV1::ExactOriginalDefectRefinement => {
+            Ok("exact-original-defect-refinement")
+        }
+        NativeMnaDirectionProfileV1::ExactOriginalProjectedDefectRefinement => {
+            Ok("exact-original-projected-defect-refinement")
+        }
+        _ => Err(fmt::Error),
+    }
 }
 
 fn policies(unknowns: u64) -> (GmresPolicyV1, NativeMnaNonlinearPolicyV1) {
@@ -660,7 +674,8 @@ fn header_line<T: Carrier>(
     pair(line, plan.owner_ids)?;
     writeln!(
         line,
-        ",\"policy\":{{\"direction_profile\":\"exact-original-defect-refinement\",\"restart\":{},\"max_iterations\":{},\"relative_tolerance\":{:.17e},\"absolute_tolerance\":{:.17e},\"orthogonality_tolerance\":{:.17e},\"breakdown_tolerance\":{:.17e},\"pivot_tolerance\":{:.17e},\"absolute_a\":{:.17e},\"absolute_v\":{:.17e},\"scale_a\":{:.17e},\"scale_v\":{:.17e},\"initial_damping\":{:.17e},\"minimum_damping\":{:.17e},\"max_accepted_iterations\":{},\"max_backtracks_per_direction\":{}}}}}",
+        ",\"policy\":{{\"direction_profile\":\"{}\",\"restart\":{},\"max_iterations\":{},\"relative_tolerance\":{:.17e},\"absolute_tolerance\":{:.17e},\"orthogonality_tolerance\":{:.17e},\"breakdown_tolerance\":{:.17e},\"pivot_tolerance\":{:.17e},\"absolute_a\":{:.17e},\"absolute_v\":{:.17e},\"scale_a\":{:.17e},\"scale_v\":{:.17e},\"initial_damping\":{:.17e},\"minimum_damping\":{:.17e},\"max_accepted_iterations\":{},\"max_backtracks_per_direction\":{}}}}}",
+        direction_profile_label(policy.direction_profile)?,
         gm.restart,
         gm.max_iterations,
         gm.relative_tolerance,
@@ -1193,16 +1208,34 @@ pub fn run_native_physics_v1(
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> Run<NativePhysicsRunReceiptV1> {
-    run_carrier::<BinaryCarrier>(path, options, writer, cancel)
+    run_carrier::<BinaryCarrier, true>(path, options, writer, cancel)
 }
-fn run_carrier<T: Carrier>(
+/// Explicit diagnostic comparator for the original defect profile; no fallback.
+pub fn run_native_physics_original_v1(
+    path: &Path,
+    options: NativePhysicsOptionsV1,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+) -> Run<NativePhysicsRunReceiptV1> {
+    run_carrier::<BinaryCarrier, false>(path, options, writer, cancel)
+}
+/// Text-carrier equivalent of the explicit original diagnostic comparator.
+pub fn run_native_physics_text_original_v1(
+    path: &Path,
+    options: NativePhysicsOptionsV1,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+) -> Run<NativePhysicsRunReceiptV1> {
+    run_carrier::<text::TextCursor, false>(path, options, writer, cancel)
+}
+fn run_carrier<T: Carrier, const PROJECTED: bool>(
     path: &Path,
     options: NativePhysicsOptionsV1,
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> Run<NativePhysicsRunReceiptV1> {
     let mut failure = FailureSlot(None);
-    match run_inner::<T, SingleLane, false>(path, options, writer, cancel, &mut failure) {
+    match run_inner::<T, SingleLane, PROJECTED>(path, options, writer, cancel, &mut failure) {
         Ok(receipt) => {
             assert!(
                 failure.0.is_none(),

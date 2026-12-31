@@ -1,5 +1,7 @@
 # Native VCCS physical acceptance (N2d6a)
 
+**Current policy:** N2d6c makes the corrected projected solver the [unified native default](NV-NATIVE-MNA-UNIFIED-DEFAULT.md). The older genuine refusal below is retained as an explicit diagnostic comparator, not the new default.
+
 The existing voltage-controlled current source (VCCS, canonical tag 3) now
 participates in the same physical acceptance path as the existing
 R/V/I/C/L catalog. The existing control/output terminals and shared

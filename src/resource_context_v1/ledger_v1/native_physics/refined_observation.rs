@@ -240,9 +240,27 @@ pub fn run_native_physics_refined_observation_v3(
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> ObsRun {
+    run_observation::<BinaryCarrier, true>(path, options, writer, cancel)
+}
+/// Explicit original diagnostic comparator; never an automatic fallback.
+pub fn run_native_physics_original_refined_observation_v3(
+    path: &Path,
+    options: ObsOptions,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+) -> ObsRun {
     run_observation::<BinaryCarrier, false>(path, options, writer, cancel)
 }
 pub fn run_native_physics_text_refined_observation_v3(
+    path: &Path,
+    options: ObsOptions,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+) -> ObsRun {
+    run_observation::<text::TextCursor, true>(path, options, writer, cancel)
+}
+/// Text-carrier equivalent of the original diagnostic comparator.
+pub fn run_native_physics_text_original_refined_observation_v3(
     path: &Path,
     options: ObsOptions,
     writer: &mut dyn Write,
@@ -256,7 +274,7 @@ pub fn run_native_physics_projected_refined_observation_v3(
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> ObsRun {
-    run_observation::<BinaryCarrier, true>(path, options, writer, cancel)
+    run_native_physics_refined_observation_v3(path, options, writer, cancel)
 }
 pub fn run_native_physics_text_projected_refined_observation_v3(
     path: &Path,
@@ -264,7 +282,7 @@ pub fn run_native_physics_text_projected_refined_observation_v3(
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> ObsRun {
-    run_observation::<text::TextCursor, true>(path, options, writer, cancel)
+    run_native_physics_text_refined_observation_v3(path, options, writer, cancel)
 }
 fn run_observation<T: Carrier, const PROJECTED: bool>(
     path: &Path,

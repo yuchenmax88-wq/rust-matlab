@@ -1,12 +1,11 @@
 # Explicit projected-defect native physical observations
 
-This verifier is the independently frozen N2d6b CLI verification adapter.
+This verifier derives from the independently frozen N2d6b CLI verification adapter. The only N2d6c comparator change selects --original-defect explicitly.
 It reuses the authored R/V/I/VCCS/C decks, binary and text carriers, and
 independent rational physical oracle in
 [../native-vccs-physical](../native-vccs-physical/).
 In particular the unequal-step and signed-absorption trajectories must
-complete all three states in the new explicit policy; the unchanged
-default policy must retain its genuine Defect refusal after two states
+complete all three states in the new explicit policy; the explicit original comparator must retain its genuine Defect refusal after two states
 with the original exact raw-stream hashes.
 
 From the repository root, with the native physics feature enabled in the
@@ -29,5 +28,4 @@ a genuine 100,000-node equilibrium using bounded observation output.
 scale case. The existing physical oracle's relative numerical comparison
 is unchanged; zero reference values must remain zero. No new tolerance,
 future-state guess, hidden fallback, MATLAB parity or universal solver
-convergence claim is introduced. The projected policy is opt-in;
-default and workbench-series behavior are not migrated by this test.
+convergence claim is introduced. The projected flag remains an all/range alias for the default projected-direction policy; this historical verifier checks that alias and the original comparator. Unified default and live-series behavior are additionally verified by their current gates.

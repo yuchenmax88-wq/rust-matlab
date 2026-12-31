@@ -1,0 +1,554 @@
+{
+  "positive-binary-v1-all-0": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "e6c22c84028f934ee53ff1bd7af10a5515b1487883e321a735ccc28d79e55802",
+    "bytes": 5496
+  },
+  "positive-binary-v1-all-3": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "dee5c36c7ac13705d53071337683e59457ba8e60bdd404934306db5e7a98cd0c",
+    "bytes": 5496
+  },
+  "positive-binary-v2-all": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "3510a5001fbebc0c0a6be1413b1dc92bc5ef6414b95211b34b938a129fecaa49",
+    "bytes": 6948
+  },
+  "positive-binary-v2-2_2": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "d0c9b047e7b604ae1da8a8df7433f3dbd6e1e70001d86a0a592def085f86c2d7",
+    "bytes": 6473
+  },
+  "positive-binary-v3-all": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "793f3b6a60fb2e6a06c3ef755696fe91895fcf63c6c1fb4b5792da98d5f4879f",
+    "bytes": 7131
+  },
+  "positive-binary-v3-2_2": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "28319515709416fdf3f30a65f70c150421edab1afd07ab6be49715d8690a4a4c",
+    "bytes": 6656
+  },
+  "positive-text-v1-all-0": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "09f9912271144904f1886cd8ec8b37e5ed4063dd26e74798f9f5fc588bc8b508",
+    "bytes": 5498
+  },
+  "positive-text-v1-all-3": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "4c8aae5d3f0ff799d717116c394e63c59301d3939b883ef9ce89b9f9312236ca",
+    "bytes": 5498
+  },
+  "positive-text-v2-all": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "fbe75f07ce633913f15553d6e45f3c4697e20bef611cc3b98a916918fabd897a",
+    "bytes": 6950
+  },
+  "positive-text-v2-2_2": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "8ffdc6309a9129e8c767690cf2deed33da046d7eafc83885b1b99d9269fd82bb",
+    "bytes": 6475
+  },
+  "positive-text-v3-all": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "283dc681b03cf2e6703a7873edcdef80b3964d7df7fb402936e3a63ccaa7e272",
+    "bytes": 7133
+  },
+  "positive-text-v3-2_2": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "54a6cce6f65024620d84b7f03ec2ffb75f125e1afe1a44742eed68549cd4cfb9",
+    "bytes": 6658
+  },
+  "unequal-binary-v1-all-0": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=2 emitted_prefix=2 response_bytes=3380 reason=Defect ordinal=2 target_time_bits=3ff8000000000000\n",
+    "sha256": "a0a5a5739d8cbbfc53b2a8093d7b0ca8b31e745d157c5f008c10cfcbdd142015",
+    "bytes": 3380
+  },
+  "unequal-binary-v1-all-3": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=2 emitted_prefix=2 response_bytes=3380 reason=Defect ordinal=2 target_time_bits=3ff8000000000000\n",
+    "sha256": "e5217d939cacd1789170e40e23b21c4bdb13321e78c0b04fed8324425e6ab35b",
+    "bytes": 3380
+  },
+  "unequal-binary-v2-all": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=2 emitted_prefix=2 response_bytes=4303 reason=Defect ordinal=2 target_time_bits=3ff8000000000000 active_ordinal=none state_begin_emitted=false observations_emitted=0 frame=none\n",
+    "sha256": "4619f72cd9f5eac2a3208c0e1ca1c4e12aa0ac619684dd8b12ed19805e0de61d",
+    "bytes": 4303
+  },
+  "unequal-binary-v2-2_2": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=2 emitted_prefix=2 response_bytes=3988 reason=Defect ordinal=2 target_time_bits=3ff8000000000000 active_ordinal=none state_begin_emitted=false observations_emitted=0 frame=none\n",
+    "sha256": "bd7e1fa1040618f7d8479977236e373c6099e27be11378621089c9f14c079cf2",
+    "bytes": 3988
+  },
+  "unequal-binary-v3-all": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=RefinedTrajectory accepted_prefix=2 emitted_prefix=2 response_bytes=4407 reason=Defect ordinal=2 target_time_bits=3ff8000000000000 refinement_refusal=Lower refinement_cause=Lower active_ordinal=none state_begin_emitted=false observations_emitted=0 repair_expected=false repair_emitted=false frame=none\n",
+    "sha256": "b77e2a94697b1b7bbeddd041ceee5853f93cda9b1eb620a78c35114e24ffcfc6",
+    "bytes": 4407
+  },
+  "unequal-binary-v3-2_2": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=RefinedTrajectory accepted_prefix=2 emitted_prefix=2 response_bytes=4092 reason=Defect ordinal=2 target_time_bits=3ff8000000000000 refinement_refusal=Lower refinement_cause=Lower active_ordinal=none state_begin_emitted=false observations_emitted=0 repair_expected=false repair_emitted=false frame=none\n",
+    "sha256": "425ef415d89a8e88b8ed55bdf4dde0b9670877b0e7e88f423138e6583ace4daf",
+    "bytes": 4092
+  },
+  "unequal-text-v1-all-0": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=2 emitted_prefix=2 response_bytes=3382 reason=Defect ordinal=2 target_time_bits=3ff8000000000000\n",
+    "sha256": "07ad63d937b80c981b4019571e5ed4f89cf153203d59eb79f3614ec332afb9b6",
+    "bytes": 3382
+  },
+  "unequal-text-v1-all-3": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=2 emitted_prefix=2 response_bytes=3382 reason=Defect ordinal=2 target_time_bits=3ff8000000000000\n",
+    "sha256": "9420916fd5df5db84beee78dcb47be0857221c2e4c0c8a29c121f8523b9f3552",
+    "bytes": 3382
+  },
+  "unequal-text-v2-all": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=2 emitted_prefix=2 response_bytes=4305 reason=Defect ordinal=2 target_time_bits=3ff8000000000000 active_ordinal=none state_begin_emitted=false observations_emitted=0 frame=none\n",
+    "sha256": "ec1c59a9b78186a40d85f82a12fe1ee260b9a4e628e874cc4cd29ecf2ca52c9e",
+    "bytes": 4305
+  },
+  "unequal-text-v2-2_2": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=2 emitted_prefix=2 response_bytes=3990 reason=Defect ordinal=2 target_time_bits=3ff8000000000000 active_ordinal=none state_begin_emitted=false observations_emitted=0 frame=none\n",
+    "sha256": "6622089c30f01fa49b1dfd4ab558ed4df23b3afb004892933038019096fb751c",
+    "bytes": 3990
+  },
+  "unequal-text-v3-all": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=RefinedTrajectory accepted_prefix=2 emitted_prefix=2 response_bytes=4409 reason=Defect ordinal=2 target_time_bits=3ff8000000000000 refinement_refusal=Lower refinement_cause=Lower active_ordinal=none state_begin_emitted=false observations_emitted=0 repair_expected=false repair_emitted=false frame=none\n",
+    "sha256": "938b684dde2222a541ebafc952bdebbd031030af7ce0232bedceb54468e5093a",
+    "bytes": 4409
+  },
+  "unequal-text-v3-2_2": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=RefinedTrajectory accepted_prefix=2 emitted_prefix=2 response_bytes=4094 reason=Defect ordinal=2 target_time_bits=3ff8000000000000 refinement_refusal=Lower refinement_cause=Lower active_ordinal=none state_begin_emitted=false observations_emitted=0 repair_expected=false repair_emitted=false frame=none\n",
+    "sha256": "f00a84cbdb501e826296593fe4eca99fcea3a56f15f2fde4325df3e52c08bbd6",
+    "bytes": 4094
+  },
+  "absorption-binary-v1-all-0": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=2 emitted_prefix=2 response_bytes=3387 reason=Defect ordinal=2 target_time_bits=4000000000000000\n",
+    "sha256": "0aae15b1fe4000cdefd8ea446dad072ddca2387f732a041c5b24654087f69a7c",
+    "bytes": 3387
+  },
+  "absorption-binary-v1-all-3": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=2 emitted_prefix=2 response_bytes=3388 reason=Defect ordinal=2 target_time_bits=4000000000000000\n",
+    "sha256": "1949108a3fefa60d0af071faa47bb13d4bc8548c6102c1a08b002243ce2cd3b7",
+    "bytes": 3388
+  },
+  "absorption-binary-v2-all": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=2 emitted_prefix=2 response_bytes=4311 reason=Defect ordinal=2 target_time_bits=4000000000000000 active_ordinal=none state_begin_emitted=false observations_emitted=0 frame=none\n",
+    "sha256": "5814dedcfc09246a14a7b2588a1ef8e13ddb09f0c4b5340d2399d62d887ccef9",
+    "bytes": 4311
+  },
+  "absorption-binary-v2-2_2": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=2 emitted_prefix=2 response_bytes=3996 reason=Defect ordinal=2 target_time_bits=4000000000000000 active_ordinal=none state_begin_emitted=false observations_emitted=0 frame=none\n",
+    "sha256": "67c115ed7b183268e3e541d25b1ca92f27aee63513d18b74605246fe30b5f841",
+    "bytes": 3996
+  },
+  "absorption-binary-v3-all": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=RefinedTrajectory accepted_prefix=2 emitted_prefix=2 response_bytes=4415 reason=Defect ordinal=2 target_time_bits=4000000000000000 refinement_refusal=Lower refinement_cause=Lower active_ordinal=none state_begin_emitted=false observations_emitted=0 repair_expected=false repair_emitted=false frame=none\n",
+    "sha256": "838e91dcb07206868f5f6d7ec7a9a62f6f56af0c80d66a0f58a4b70d254f33bb",
+    "bytes": 4415
+  },
+  "absorption-binary-v3-2_2": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=RefinedTrajectory accepted_prefix=2 emitted_prefix=2 response_bytes=4100 reason=Defect ordinal=2 target_time_bits=4000000000000000 refinement_refusal=Lower refinement_cause=Lower active_ordinal=none state_begin_emitted=false observations_emitted=0 repair_expected=false repair_emitted=false frame=none\n",
+    "sha256": "d52c28d3303c6f08e81d130aac29feaf0104a728db47ebe527a48cbd0b963d9d",
+    "bytes": 4100
+  },
+  "absorption-text-v1-all-0": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=2 emitted_prefix=2 response_bytes=3389 reason=Defect ordinal=2 target_time_bits=4000000000000000\n",
+    "sha256": "aa861d74c347beaec90abf97037e8343b6b3029eec4a8528d9fe04c37f9030fe",
+    "bytes": 3389
+  },
+  "absorption-text-v1-all-3": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=2 emitted_prefix=2 response_bytes=3390 reason=Defect ordinal=2 target_time_bits=4000000000000000\n",
+    "sha256": "f6b697a4b06be3c9e5d06d34cca3e4f71dd1fae22dc20afacf9ca4d4009b6261",
+    "bytes": 3390
+  },
+  "absorption-text-v2-all": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=2 emitted_prefix=2 response_bytes=4313 reason=Defect ordinal=2 target_time_bits=4000000000000000 active_ordinal=none state_begin_emitted=false observations_emitted=0 frame=none\n",
+    "sha256": "589830967642d7f43e86b1c2ab3175b28eb759207aaf9a6fd248ebe7e4465870",
+    "bytes": 4313
+  },
+  "absorption-text-v2-2_2": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=2 emitted_prefix=2 response_bytes=3998 reason=Defect ordinal=2 target_time_bits=4000000000000000 active_ordinal=none state_begin_emitted=false observations_emitted=0 frame=none\n",
+    "sha256": "c3ffb5d1fd6b1f700f8fa63a95f11c1cdc6f2a81314022a7a01e1fabfeb61b7d",
+    "bytes": 3998
+  },
+  "absorption-text-v3-all": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=RefinedTrajectory accepted_prefix=2 emitted_prefix=2 response_bytes=4417 reason=Defect ordinal=2 target_time_bits=4000000000000000 refinement_refusal=Lower refinement_cause=Lower active_ordinal=none state_begin_emitted=false observations_emitted=0 repair_expected=false repair_emitted=false frame=none\n",
+    "sha256": "53f3c7c10f90714460806a69ecf6d9e34b97a0437378713a745a41835f61a5e6",
+    "bytes": 4417
+  },
+  "absorption-text-v3-2_2": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=RefinedTrajectory accepted_prefix=2 emitted_prefix=2 response_bytes=4102 reason=Defect ordinal=2 target_time_bits=4000000000000000 refinement_refusal=Lower refinement_cause=Lower active_ordinal=none state_begin_emitted=false observations_emitted=0 repair_expected=false repair_emitted=false frame=none\n",
+    "sha256": "8db72bc67021de2932a2128a2b8dce5a137089fea88c0b07d743edd84b36e237",
+    "bytes": 4102
+  },
+  "rc18-binary-v1-all-0": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=8 emitted_prefix=8 response_bytes=12288 reason=StorageLaw ordinal=8 target_time_bits=4020000000000000\n",
+    "sha256": "7eabdf914db3ee6a5f6595140bb3401acc2b85ac2139595ddc41d7d8a4400607",
+    "bytes": 12288
+  },
+  "rc18-binary-v1-all-1": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=8 emitted_prefix=8 response_bytes=12286 reason=StorageLaw ordinal=8 target_time_bits=4020000000000000\n",
+    "sha256": "e537343ec66a4f6927c1ffcbd20afeab46780c49dcac130ef09d0fe24a969b26",
+    "bytes": 12286
+  },
+  "rc18-binary-v2-all": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=8 emitted_prefix=8 response_bytes=14583 reason=StorageLaw ordinal=8 target_time_bits=4020000000000000 active_ordinal=none state_begin_emitted=false observations_emitted=0 frame=none\n",
+    "sha256": "2469c4a269a5e4354d78d6af7fda7b669601d2d298889f4edaf3cf30092d4926",
+    "bytes": 14583
+  },
+  "rc18-binary-v2-1_1": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=8 emitted_prefix=8 response_bytes=13948 reason=StorageLaw ordinal=8 target_time_bits=4020000000000000 active_ordinal=none state_begin_emitted=false observations_emitted=0 frame=none\n",
+    "sha256": "9edaf37bf4d4932058dea75e01eec95f4f2c177547fcc8710fea66ad01517b93",
+    "bytes": 13948
+  },
+  "rc18-binary-v3-all": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "5d009dce3dd6357303f3f34388db0da161bcbb569a4dd356e44e432a523cb79d",
+    "bytes": 34575
+  },
+  "rc18-binary-v3-1_1": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "4e48a826712158ed03e3c37d552a9f4ff1870b2ca072b97e8dfa96aa981a753a",
+    "bytes": 33143
+  },
+  "rc18-text-v1-all-0": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=8 emitted_prefix=8 response_bytes=12290 reason=StorageLaw ordinal=8 target_time_bits=4020000000000000\n",
+    "sha256": "26d5c8403c39f3913d1fc77cb2b6e5dcb7e9e79b656174a11810287bf0e2ddc9",
+    "bytes": 12290
+  },
+  "rc18-text-v1-all-1": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=8 emitted_prefix=8 response_bytes=12288 reason=StorageLaw ordinal=8 target_time_bits=4020000000000000\n",
+    "sha256": "0685b45e1531f0cb97e1a42896d30e869fdaeb8059d828348e24d59a6513c3fb",
+    "bytes": 12288
+  },
+  "rc18-text-v2-all": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=8 emitted_prefix=8 response_bytes=14585 reason=StorageLaw ordinal=8 target_time_bits=4020000000000000 active_ordinal=none state_begin_emitted=false observations_emitted=0 frame=none\n",
+    "sha256": "0ba4dbe96cf8147bfaded095747e112eccb6b7420da13d4803d43624190dccd7",
+    "bytes": 14585
+  },
+  "rc18-text-v2-1_1": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=8 emitted_prefix=8 response_bytes=13950 reason=StorageLaw ordinal=8 target_time_bits=4020000000000000 active_ordinal=none state_begin_emitted=false observations_emitted=0 frame=none\n",
+    "sha256": "e7fec278c1f85b999dd9a6cd9ec6f6074723b5b6d2e5d93e3560ceaf0b2d6ed0",
+    "bytes": 13950
+  },
+  "rc18-text-v3-all": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "d49c646435b96a2df0785fd983018d056aea7ae4e6f116f82c7450d63db5e952",
+    "bytes": 34577
+  },
+  "rc18-text-v3-1_1": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "285ea72a1b2151c7945598513b9323e327c73df00bb1b472e493e0850ec7f163",
+    "bytes": 33145
+  },
+  "positive-binary-v2-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "31c7fc16b047149dffcd3870494bb3f2b0c509d1fa1ed178b204a0410d9e41d5",
+    "bytes": 6958
+  },
+  "positive-binary-v2-2_2-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "d886d5ecee217d944b5333b8f55031d83ab99dc4a36d777f72618517deec405e",
+    "bytes": 6483
+  },
+  "positive-binary-v3-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "f6a31e2f74bdfbd53865adaac35ce739bd3bc220a6330ca61a9832177d101be5",
+    "bytes": 7141
+  },
+  "positive-binary-v3-2_2-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "3204fb4fa69b4eefc21f265db70fd7496c5e6596c2fe8bf63e7917a2c2f97aa3",
+    "bytes": 6666
+  },
+  "positive-text-v2-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "936aa5918ffed12877ab9a27405ddbc083ae8405c2b3049b6f70b0df9dd785d6",
+    "bytes": 6960
+  },
+  "positive-text-v2-2_2-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "bebe063529a24936f234769c93e4eba66a61854cce58e6405f5985e238a8298a",
+    "bytes": 6485
+  },
+  "positive-text-v3-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "cb011a7d0fe2aa252edad43d3037bd5ce3bbaad395f12b7fdb89b65652dc91be",
+    "bytes": 7143
+  },
+  "positive-text-v3-2_2-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "df1b9104511e1a9dc69ba4d435923170e67dcf8ce2d9750c97019f80647c94ce",
+    "bytes": 6668
+  },
+  "unequal-binary-v2-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "7fec3a6571103fef7934427d693bfb4813de9bbf79b00bd16bc9c463d476c89e",
+    "bytes": 6736
+  },
+  "unequal-binary-v2-2_2-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "9cba4805fb5a2bbbc76c0f9664d3637af3d2fdb59e177f62c5318ee62f926528",
+    "bytes": 6263
+  },
+  "unequal-binary-v3-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "4d24b731e0d67984552b4f6f60ab35f0922c34a443048e1bd3f58d7557722d30",
+    "bytes": 6919
+  },
+  "unequal-binary-v3-2_2-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "11ea3746f8de269a28e5592381961e345dc080f4982ed83db0dc0f16997630b9",
+    "bytes": 6446
+  },
+  "unequal-text-v2-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "27cbf408342d4d20aa318a7e4a5c70b75968bde3366b16d14f48f719462a2178",
+    "bytes": 6739
+  },
+  "unequal-text-v2-2_2-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "f65a35e89a533f9be0602b07794e5c1a12a728770e2475d13874863cac5f20b5",
+    "bytes": 6265
+  },
+  "unequal-text-v3-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "77e3d52a8bc7fdd142c673acb54fb5692926a62d39c72475ab268c220b9b020d",
+    "bytes": 6922
+  },
+  "unequal-text-v3-2_2-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "51f42e2b45ad4858a6eeabda66c710c55402263b933ddb887375c954b339a812",
+    "bytes": 6449
+  },
+  "absorption-binary-v2-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "d43be61721a29dc4203834340a192ecb5f3aaaaeae5b31d3a2174e299dcd63fd",
+    "bytes": 6991
+  },
+  "absorption-binary-v2-2_2-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "d5c357328fe658b64267626118c3ff2f2b8f99424886bc437621b5c1103cad7a",
+    "bytes": 6515
+  },
+  "absorption-binary-v3-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "c3b1f9dac098c18afc197fff3dfe9871ac3653939b2fff2a480260b657422c6b",
+    "bytes": 7174
+  },
+  "absorption-binary-v3-2_2-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "1034e318bc99aed0a98c26b2c1d5a51128a69a1574e3314c133271470673ce53",
+    "bytes": 6698
+  },
+  "absorption-text-v2-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "cc374f17a30ceb071ca6aa7c0120871ff7a61f9897877d6f876a09354df6f20d",
+    "bytes": 6993
+  },
+  "absorption-text-v2-2_2-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "d2a7383ae091b2d3d3604c01cb33f95fe90dc3ea833f5536abe1ad7c0381b880",
+    "bytes": 6517
+  },
+  "absorption-text-v3-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "4430e96c69e14ff56508be7a9600fa36766d20ad89ab49a0eb083d77a3c36242",
+    "bytes": 7176
+  },
+  "absorption-text-v3-2_2-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "66969cb05d9b7eaf52b6cc8cc4b0cafaf90bca1950322755c09be0d7f53cdb3a",
+    "bytes": 6700
+  },
+  "differential-binary-v2-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "2fc44fbdd307908d4327f5101186e2debaf111c3a1bb2ddc8ab8d011bd372139",
+    "bytes": 3012
+  },
+  "differential-binary-v3-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "c2aafa1f539e7b809b6ece7272c8e7d74119cf24de18730d94b9920cf131b45d",
+    "bytes": 3147
+  },
+  "differential-text-v2-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "e53ade96688496e53dda830d3790f881d45652a953c627f2d169d6c497bceb42",
+    "bytes": 3014
+  },
+  "differential-text-v3-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "148ee3da6742757ed8d35a36b515dccfb893fef2aa4be79e5330322146bbca78",
+    "bytes": 3149
+  },
+  "overlap-binary-v2-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "99f2aecf868ebeb2824ada8f7cba4c438b160c94dbfd7be823268dbf6dda33cc",
+    "bytes": 4450
+  },
+  "overlap-binary-v3-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "cc778e176791676b5fc2c1539c5d11a78f2d75ad76325b815579538408858a0a",
+    "bytes": 4609
+  },
+  "overlap-text-v2-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "c45a597b38dec183116603884fcbcd8a22ea0a1aabb81601349234f469f135dd",
+    "bytes": 4452
+  },
+  "overlap-text-v3-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "f6e92ae758b537ce84f8611def6876887f58026983ab71c4fd197149d77b98db",
+    "bytes": 4611
+  },
+  "zero-binary-v2-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "a9927c485c251e0ebb6e9e350e037e2de52103e026b5dfe67a10a22da7fdd0a2",
+    "bytes": 2773
+  },
+  "zero-binary-v3-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "3ad056bf1b5e7c8502cd2a4ea86f01396dacf8aec8cfc059722e8ffa77447c2e",
+    "bytes": 2908
+  },
+  "zero-text-v2-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "aca64396ac32fe02fff763dad5f9a0690337070ba665c681240aa968f0a69c7b",
+    "bytes": 2775
+  },
+  "zero-text-v3-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "38bfc88a42d9006326f59df7b8e2fcae75499dc098fc473c436f97b7b3ba4ad3",
+    "bytes": 2910
+  },
+  "rc18-binary-v2-all-projected": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=8 emitted_prefix=8 response_bytes=14593 reason=StorageLaw ordinal=8 target_time_bits=4020000000000000 active_ordinal=none state_begin_emitted=false observations_emitted=0 frame=none\n",
+    "sha256": "eb090b1e25c98a1798364e0f03485402b5014fa84c05173eedbc48f733275688",
+    "bytes": 14593
+  },
+  "rc18-binary-v2-1_1-projected": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=8 emitted_prefix=8 response_bytes=13958 reason=StorageLaw ordinal=8 target_time_bits=4020000000000000 active_ordinal=none state_begin_emitted=false observations_emitted=0 frame=none\n",
+    "sha256": "34a89f546cdd4dd5338ed30b76e049f27e2986fbb753691b7e613f0870720211",
+    "bytes": 13958
+  },
+  "rc18-binary-v3-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "8862d7ed364739fc6e108a0fb00c5db3cec924ee3f1475cefff94e89030fba4f",
+    "bytes": 34585
+  },
+  "rc18-binary-v3-1_1-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "3d4f6a655cac4d5fd2e0bbb922699f835c6f43d33d64827ed80e855fd6ce49f8",
+    "bytes": 33153
+  },
+  "rc18-text-v2-all-projected": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=8 emitted_prefix=8 response_bytes=14595 reason=StorageLaw ordinal=8 target_time_bits=4020000000000000 active_ordinal=none state_begin_emitted=false observations_emitted=0 frame=none\n",
+    "sha256": "2ced711474ff42e5fa1ae00783849238a7ffdc3c55f6a84d9c188fabced9030c",
+    "bytes": 14595
+  },
+  "rc18-text-v2-1_1-projected": {
+    "status": 2,
+    "stderr": "native-physics stage=Advance cause=Trajectory accepted_prefix=8 emitted_prefix=8 response_bytes=13960 reason=StorageLaw ordinal=8 target_time_bits=4020000000000000 active_ordinal=none state_begin_emitted=false observations_emitted=0 frame=none\n",
+    "sha256": "7fc8484615f32996e30fd135c2e72137e93f4d1066fe5e30bf5f3f3d12267803",
+    "bytes": 13960
+  },
+  "rc18-text-v3-all-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "2b4bacb4be68239d68701411a6ee3c0a0eacd7b09bd59f599d5fd117e58779b7",
+    "bytes": 34587
+  },
+  "rc18-text-v3-1_1-projected": {
+    "status": 0,
+    "stderr": "",
+    "sha256": "2abdd69b9df1c1b31f69efe88f21f0365b987a24dbd669ec479e2ac5272ba7c6",
+    "bytes": 33155
+  }
+}

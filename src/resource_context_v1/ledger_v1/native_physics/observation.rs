@@ -235,9 +235,27 @@ pub fn run_native_physics_observation_v2(
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> ObsRun {
+    run_observation::<BinaryCarrier, true>(path, options, writer, cancel)
+}
+/// Explicit original diagnostic comparator; never an automatic fallback.
+pub fn run_native_physics_original_observation_v2(
+    path: &Path,
+    options: ObsOptions,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+) -> ObsRun {
     run_observation::<BinaryCarrier, false>(path, options, writer, cancel)
 }
 pub fn run_native_physics_text_observation_v2(
+    path: &Path,
+    options: ObsOptions,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+) -> ObsRun {
+    run_observation::<text::TextCursor, true>(path, options, writer, cancel)
+}
+/// Text-carrier equivalent of the original diagnostic comparator.
+pub fn run_native_physics_text_original_observation_v2(
     path: &Path,
     options: ObsOptions,
     writer: &mut dyn Write,
@@ -251,7 +269,7 @@ pub fn run_native_physics_projected_observation_v2(
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> ObsRun {
-    run_observation::<BinaryCarrier, true>(path, options, writer, cancel)
+    run_native_physics_observation_v2(path, options, writer, cancel)
 }
 pub fn run_native_physics_text_projected_observation_v2(
     path: &Path,
@@ -259,7 +277,7 @@ pub fn run_native_physics_text_projected_observation_v2(
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> ObsRun {
-    run_observation::<text::TextCursor, true>(path, options, writer, cancel)
+    run_native_physics_text_observation_v2(path, options, writer, cancel)
 }
 fn run_observation<T: Carrier, const PROJECTED: bool>(
     path: &Path,
@@ -493,11 +511,7 @@ fn observation_header<T: Carrier>(
     writeln!(
         line,
         ",\"policy\":{{\"direction_profile\":\"{}\",\"restart\":{},\"max_iterations\":{},\"relative_tolerance\":{:.17e},\"absolute_tolerance\":{:.17e},\"orthogonality_tolerance\":{:.17e},\"breakdown_tolerance\":{:.17e},\"pivot_tolerance\":{:.17e},\"absolute_a\":{:.17e},\"absolute_v\":{:.17e},\"scale_a\":{:.17e},\"scale_v\":{:.17e},\"initial_damping\":{:.17e},\"minimum_damping\":{:.17e},\"max_accepted_iterations\":{},\"max_backtracks_per_direction\":{}}}}}",
-        match policy.direction_profile {
-            NativeMnaDirectionProfileV1::ExactOriginalDefectRefinement => "exact-original-defect-refinement",
-            NativeMnaDirectionProfileV1::ExactOriginalProjectedDefectRefinement => "exact-original-projected-defect-refinement",
-            _ => return Err(fmt::Error),
-        },
+        direction_profile_label(policy.direction_profile)?,
         gm.restart,
         gm.max_iterations,
         gm.relative_tolerance,

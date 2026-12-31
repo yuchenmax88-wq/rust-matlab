@@ -22,7 +22,7 @@ def main():
  cli=a.cli.resolve();logs=a.logs.resolve();logs.mkdir(parents=True,exist_ok=True);summary={}
  cases=old.models()
  def cmd(deck,fmt,projected,refined=False,large=False,sel='all'):
-  return [str(cli),'native-physics',str(deck),'--format',fmt]+(['--projected-defect'] if projected else [])+(['--physical-refinement'] if refined else [])+(['--observe-all'] if sel=='all' else ['--observe-range',sel])+(old.LARGE if large else old.CAP)
+  return [str(cli),'native-physics',str(deck),'--format',fmt]+(['--projected-defect'] if projected else ['--original-defect'])+(['--physical-refinement'] if refined else [])+(['--observe-all'] if sel=='all' else ['--observe-range',sel])+(old.LARGE if large else old.CAP)
  def check_policy(path,refined=False):
   with path.open('rb') as f:
    h=json.loads(next(f));assert h['schema']==(3 if refined else 2) and h['kind']=='header' and h['policy']['direction_profile']==POLICY

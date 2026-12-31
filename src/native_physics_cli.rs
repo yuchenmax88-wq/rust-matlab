@@ -442,7 +442,7 @@ impl Mode {
 }
 #[derive(Clone, Copy)]
 enum ParsedOptions {
-    Single(NativePhysicsOptionsV1),
+    Single(NativePhysicsOptionsV1, bool),
     Observation(NativePhysicsObservationOptionsV2, bool),
     RefinedObservation(NativePhysicsObservationOptionsV2, bool),
     Series(
@@ -483,15 +483,23 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     let mut single = None;
     let mut physical_refinement = false;
     let mut projected_defect = false;
+    let mut original_defect = false;
     let mut i = start;
     while i < args.len() {
         let flag = args[i].to_str()?;
         i += 1;
         if flag == "--projected-defect" {
-            if series_mode || projected_defect {
+            if series_mode || projected_defect || original_defect {
                 return None;
             }
             projected_defect = true;
+            continue;
+        }
+        if flag == "--original-defect" {
+            if series_mode || original_defect || projected_defect {
+                return None;
+            }
+            original_defect = true;
             continue;
         }
         if flag == "--physical-refinement" {
@@ -586,13 +594,16 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
         if physical_refinement || projected_defect {
             return None;
         }
-        ParsedOptions::Single(NativePhysicsOptionsV1 {
-            limits,
-            slots,
-            input_bytes,
-            response_bytes,
-            observe,
-        })
+        ParsedOptions::Single(
+            NativePhysicsOptionsV1 {
+                limits,
+                slots,
+                input_bytes,
+                response_bytes,
+                observe,
+            },
+            original_defect,
+        )
     } else {
         let native = NativePhysicsObservationOptionsV2 {
             limits,
@@ -616,9 +627,9 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
                 ParsedOptions::Series(native, series)
             }
         } else if physical_refinement {
-            ParsedOptions::RefinedObservation(native, projected_defect)
+            ParsedOptions::RefinedObservation(native, original_defect)
         } else {
-            ParsedOptions::Observation(native, projected_defect)
+            ParsedOptions::Observation(native, original_defect)
         }
     };
     Some((options, text))
@@ -709,8 +720,14 @@ fn execute_native(path: &Path, options: ParsedOptions, text: bool) -> u8 {
     let stdout = std::io::stdout();
     let mut writer = stdout.lock();
     match options {
-        ParsedOptions::Single(options) => {
-            let result = if text {
+        ParsedOptions::Single(options, original) => {
+            let result = if original {
+                if text {
+                    run_native_physics_text_original_v1(path, options, &mut writer, &cancel)
+                } else {
+                    run_native_physics_original_v1(path, options, &mut writer, &cancel)
+                }
+            } else if text {
                 run_native_physics_text_v1(path, options, &mut writer, &cancel)
             } else {
                 run_native_physics_v1(path, options, &mut writer, &cancel)
@@ -723,17 +740,17 @@ fn execute_native(path: &Path, options: ParsedOptions, text: bool) -> u8 {
                 }
             }
         }
-        ParsedOptions::Observation(options, projected) => {
-            let result = if projected {
+        ParsedOptions::Observation(options, original) => {
+            let result = if original {
                 if text {
-                    run_native_physics_text_projected_observation_v2(
+                    run_native_physics_text_original_observation_v2(
                         path,
                         options,
                         &mut writer,
                         &cancel,
                     )
                 } else {
-                    run_native_physics_projected_observation_v2(path, options, &mut writer, &cancel)
+                    run_native_physics_original_observation_v2(path, options, &mut writer, &cancel)
                 }
             } else if text {
                 run_native_physics_text_observation_v2(path, options, &mut writer, &cancel)
@@ -748,17 +765,17 @@ fn execute_native(path: &Path, options: ParsedOptions, text: bool) -> u8 {
                 }
             }
         }
-        ParsedOptions::RefinedObservation(options, projected) => {
-            let result = if projected {
+        ParsedOptions::RefinedObservation(options, original) => {
+            let result = if original {
                 if text {
-                    run_native_physics_text_projected_refined_observation_v3(
+                    run_native_physics_text_original_refined_observation_v3(
                         path,
                         options,
                         &mut writer,
                         &cancel,
                     )
                 } else {
-                    run_native_physics_projected_refined_observation_v3(
+                    run_native_physics_original_refined_observation_v3(
                         path,
                         options,
                         &mut writer,

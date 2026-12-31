@@ -109,9 +109,11 @@ fn refined_observation_public_exact_scope_and_real_strict_versus_refined() {
         );
         assert!(err.job.is_none() && err.frame.is_none() && sink.is_empty());
     }
+    // Published original-profile strict refusal and its historical repair evidence.
     let mut old = Vec::new();
     let strict =
-        run_native_physics_text_observation_v2(carrier(), options(), &mut old, &NO).unwrap_err();
+        run_native_physics_text_original_observation_v2(carrier(), options(), &mut old, &NO)
+            .unwrap_err();
     assert_eq!(
         (
             strict.progress.accepted_prefix,
@@ -123,7 +125,8 @@ fn refined_observation_public_exact_scope_and_real_strict_versus_refined() {
     o.slots.metadata_bytes = text.metadata_bytes;
     let mut out = Vec::new();
     let actual =
-        run_native_physics_text_refined_observation_v3(carrier(), o, &mut out, &NO).unwrap();
+        run_native_physics_text_original_refined_observation_v3(carrier(), o, &mut out, &NO)
+            .unwrap();
     assert_eq!(
         actual.progress,
         NativePhysicsRefinedObservationProgressV3 {
@@ -204,8 +207,13 @@ fn refined_observation_public_actual_partial_evidence_writer_no_false_completion
         bytes: Vec::new(),
         partial: false,
     };
-    let err = run_native_physics_text_refined_observation_v3(carrier(), options(), &mut sink, &NO)
-        .unwrap_err();
+    let err = run_native_physics_text_original_refined_observation_v3(
+        carrier(),
+        options(),
+        &mut sink,
+        &NO,
+    )
+    .unwrap_err();
     assert!(sink.partial);
     assert_eq!(err.stage, NativePhysicsStageV1::OutputState);
     assert_eq!(

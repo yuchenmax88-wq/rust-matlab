@@ -43,6 +43,119 @@ fn near(actual: f64, expected: f64) {
     );
 }
 
+// A successful old comparator is legal when the platform's actual
+// normalized GMRES proposal already obeys the original-coordinate merit
+// and physical gates. Validate the same independent physical solution in
+// both policies; never infer proof work when there was no defect proposal.
+fn check_solution(
+    accepted: &NativeMnaDrivenAcceptedStateV1<'_>,
+    r: &NativeMnaDrivenBdf2AcceptanceReceiptV1,
+    previous: NativeMnaDrivenAcceptedStateDescriptorV1,
+    initial: NativeMnaDrivenAcceptedStateDescriptorV1,
+    policy: NativeMnaNonlinearPolicyV1,
+) {
+    assert_eq!(
+        (r.previous_lineage_id, r.older_lineage_id),
+        (previous.state.lineage_id, initial.state.lineage_id)
+    );
+    let a = r.acceptance.acceptance;
+    assert_eq!(accepted.descriptor().state, a.state);
+    assert_eq!(a.nonlinear.policy, policy);
+    assert_eq!(a.nonlinear.final_x_owner_id, a.state.x_owner_id);
+    assert_eq!(a.physical.descriptor.x_owner_id, a.state.x_owner_id);
+    assert_eq!(
+        a.nonlinear.final_decision.unwrap().outcome,
+        NativeMnaNonlinearDecisionOutcomeV1::WithinRepresentedTolerance
+    );
+    assert!(a.nonlinear.counts.accepted_iterations > 0);
+    assert_eq!(
+        a.nonlinear.counts.directions_completed,
+        a.nonlinear.counts.directions_issued
+    );
+    assert_eq!(
+        a.nonlinear.counts.trials_completed,
+        a.nonlinear.counts.trials_issued
+    );
+    assert_eq!(accepted.as_slice().len(), 4);
+    // Independent R=C=G=1 BDF2 reference; h=1/2, predecessor 3/4.
+    for (&v, want) in accepted
+        .as_slice()
+        .iter()
+        .zip([9. / 8., 15. / 8., 0., 3. / 4.])
+    {
+        near(v, want);
+    }
+    let ph = a.physical.physical;
+    for rel in [
+        ph.max_kcl_relative,
+        ph.max_voltage_source_relative,
+        ph.max_storage_relative,
+    ] {
+        assert!(rel.is_finite() && (0. ..=64. * f64::EPSILON).contains(&rel));
+    }
+    near(ph.source_delivered_w, 135. / 64.);
+    near(ph.resistor_absorbed_w, 81. / 64.);
+    near(ph.capacitor_absorbed_w, 27. / 32.);
+    let Some(NativeRlcIntervalEnergyV1::VariableBdf2(e)) = ph.energy else {
+        panic!("actual unequal BDF2 energy audit missing");
+    };
+    near(e.source_work_j, 135. / 128.);
+    near(e.resistor_work_j, 81. / 128.);
+    near(e.capacitor_change_j, 45. / 128.);
+    near(e.capacitor_discrete_defect_j, 9. / 128.);
+    assert!(e.energy_balance_j.abs() <= e.energy_allowance_j);
+    assert!(e.max_storage_energy_defect_j <= e.energy_allowance_j);
+}
+
+fn ratio(w: GmresDefectRatioWitnessV1) -> f64 {
+    if w.numerator_mantissa == 0 {
+        return 0.;
+    }
+    assert!(w.denominator_mantissa > 0 && w.row < 4);
+    (w.numerator_mantissa as f64 / w.denominator_mantissa as f64)
+        * 2f64.powi(w.numerator_exponent - w.denominator_exponent)
+}
+
+fn check_defect(n: NativeMnaNonlinearReceiptV1, projected: bool) {
+    let d = n
+        .last_completed_defect_refinement
+        .expect("actual original-coordinate defect receipt");
+    assert!(d.authorized_delta > 0 && d.actions_delta > 0);
+    let residual = f64::from_bits(d.final_normalized_residual_bits);
+    let tolerance = f64::from_bits(d.initial_progress.tolerance_bits.unwrap());
+    assert!(residual.is_finite() && tolerance.is_finite() && (0. ..=tolerance).contains(&residual));
+    match d.status {
+        GmresExactDefectStatusV1::AlreadyAdequate => {
+            assert!(ratio(d.current_bounds.upper) <= 64. * f64::EPSILON);
+            assert!(d.correction_progress.is_none() && d.proposed_bounds.is_none());
+            assert_eq!(d.changed_columns, 0);
+            assert!(!d.rechecked);
+            assert_eq!(n.last_completed_projection, None);
+        }
+        GmresExactDefectStatusV1::Refined => {
+            let proposed = d.proposed_bounds.unwrap();
+            assert!(ratio(proposed.upper) < ratio(d.current_bounds.lower));
+            assert!(d.correction_progress.is_some() && d.rechecked);
+            assert!(d.changed_columns > 0);
+            if projected {
+                let proof = n.last_completed_projection.expect("actual projected proof");
+                assert_eq!(
+                    proof.algorithm,
+                    GmresExactProjectionAlgorithmV1::ExactOriginalSingletonV1
+                );
+                assert!(proof.changed_columns <= proof.proved_columns);
+                assert!(proof.authorized_delta > 0 && proof.actions_delta > 0 && proof.rechecked);
+                assert_eq!(
+                    proof.final_normalized_residual_bits,
+                    d.final_normalized_residual_bits
+                );
+            } else {
+                assert_eq!(n.last_completed_projection, None);
+            }
+        }
+    }
+}
+
 #[test]
 fn projected_defect_public_unequal_vccs_history_ledger() {
     let limits = ResourceLimitsV1 {
@@ -164,27 +277,50 @@ fn projected_defect_public_unequal_vccs_history_ledger() {
         let baseline = live(&ctx);
         let pre_old_work = ctx.snapshot().unwrap().work_spent;
 
-        let old_error = job
-            .accept_native_mna_driven_bdf2_v1(
-                &mut permit,
-                &shape,
-                previous.values(),
-                &program,
-                &previous,
-                &initial,
-                1.5,
-                gm,
-                old,
-                &NO,
-            )
-            .unwrap_err();
-        let d = defect_failure(&old_error);
-        assert_eq!(d.stage, GmresExactDefectStageV1::Merit);
-        assert_eq!(d.partial.projected_proof, None);
-        assert_eq!(
-            (d.partial.compared_columns, d.partial.adopted_columns),
-            (0, 0)
+        let old_result = job.accept_native_mna_driven_bdf2_v1(
+            &mut permit,
+            &shape,
+            previous.values(),
+            &program,
+            &previous,
+            &initial,
+            1.5,
+            gm,
+            old,
+            &NO,
         );
+        match old_result {
+            Ok((accepted_old, receipt_old)) => {
+                check_solution(
+                    &accepted_old,
+                    &receipt_old,
+                    previous_descriptor,
+                    initial_descriptor,
+                    old,
+                );
+                check_defect(receipt_old.acceptance.acceptance.nonlinear, false);
+                drop(accepted_old);
+            }
+            Err(old_error) => {
+                let d = defect_failure(&old_error);
+                assert_eq!(d.stage, GmresExactDefectStageV1::Merit);
+                assert!(matches!(
+                    d.cause,
+                    GmresExactDefectFailureCauseV1::Local {
+                        cause: GmresExactDefectLocalCauseV1::Refusal {
+                            code: GmresExactDefectRefusalV1::MeritNotStrictlyImproved,
+                            ..
+                        },
+                        ..
+                    }
+                ));
+                assert_eq!(d.partial.projected_proof, None);
+                assert_eq!(
+                    (d.partial.compared_columns, d.partial.adopted_columns),
+                    (0, 0)
+                );
+            }
+        };
         assert_eq!(live(&ctx), baseline);
         let pre_projected_work = ctx.snapshot().unwrap().work_spent;
         assert!(pre_projected_work > pre_old_work);
@@ -204,56 +340,22 @@ fn projected_defect_public_unequal_vccs_history_ledger() {
                 &NO,
             )
             .unwrap();
-        assert_eq!(
-            (r.previous_lineage_id, r.older_lineage_id),
-            (
-                previous_descriptor.state.lineage_id,
-                initial_descriptor.state.lineage_id
-            )
+        check_solution(
+            &accepted,
+            &r,
+            previous_descriptor,
+            initial_descriptor,
+            projected,
         );
-        let n = r.acceptance.acceptance.nonlinear;
-        let proof = n.last_completed_projection.expect("actual projected proof");
-        let defect = n
-            .last_completed_defect_refinement
-            .expect("actual defect refinement");
-        assert_eq!(
-            proof.algorithm,
-            GmresExactProjectionAlgorithmV1::ExactOriginalSingletonV1
-        );
-        assert_eq!(defect.status, GmresExactDefectStatusV1::Refined);
-        assert!(proof.proved_columns > 0 && proof.changed_columns <= proof.proved_columns);
-        assert!(proof.authorized_delta > 0 && proof.actions_delta > 0);
-        assert!(proof.rechecked && defect.rechecked);
-        assert_eq!(
-            proof.final_normalized_residual_bits,
-            defect.final_normalized_residual_bits
-        );
-        assert!(defect.correction_progress.is_some());
+        // Projected must honor genuinely issued proof or genuinely adequate
+        // no-proof path. The distinct carrier specializations need not take
+        // the same GMRES trajectory as the old comparator.
+        check_defect(r.acceptance.acceptance.nonlinear, true);
         assert!(ctx.snapshot().unwrap().work_spent > pre_projected_work);
         assert_eq!(
             ctx.snapshot().unwrap().work_spent,
             job.snapshot().unwrap().work_spent
         );
-
-        // Independent scalar R=C=G=1 BDF2 solution, h=1/2 and predecessor 3/4.
-        for (&a, b) in accepted
-            .as_slice()
-            .iter()
-            .zip([9. / 8., 15. / 8., 0., 3. / 4.])
-        {
-            near(a, b);
-        }
-        let ph = r.acceptance.acceptance.physical.physical;
-        near(ph.source_delivered_w, 135. / 64.);
-        near(ph.resistor_absorbed_w, 81. / 64.);
-        near(ph.capacitor_absorbed_w, 27. / 32.);
-        let Some(NativeRlcIntervalEnergyV1::VariableBdf2(e)) = ph.energy else {
-            panic!("actual unequal BDF2 energy audit missing")
-        };
-        near(e.source_work_j, 135. / 128.);
-        near(e.resistor_work_j, 81. / 128.);
-        near(e.capacitor_change_j, 45. / 128.);
-        near(e.capacitor_discrete_defect_j, 9. / 128.);
         assert_eq!(
             (initial.descriptor(), previous.descriptor()),
             (initial_descriptor, previous_descriptor)

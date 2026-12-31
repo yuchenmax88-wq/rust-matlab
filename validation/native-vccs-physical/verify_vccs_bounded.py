@@ -137,7 +137,7 @@ def score(path,name,m,scale=False,selection='all',blocked_prefix=None):
 CAP=['--resident-bytes','134217728','--work-credits','1000000000','--payload-bytes','33554432','--metadata-bytes','1000000','--owner-slots','96','--pin-slots','128','--reservation-slots','48','--input-bytes','65536','--response-bytes','1048576']
 LARGE=['--resident-bytes','1073741824','--work-credits','100000000000','--payload-bytes','536870912','--metadata-bytes','1000000','--owner-slots','96','--pin-slots','128','--reservation-slots','48','--input-bytes','67108864','--response-bytes','268435456']
 def run(cli,p,fmt,out,large=False,sel='all'):
- cmd=[str(cli),'native-physics',str(p),'--format',fmt]+(['--observe-all'] if sel=='all' else ['--observe-range',sel])+(LARGE if large else CAP)
+ cmd=[str(cli),'native-physics',str(p),'--format',fmt,'--original-defect']+(['--observe-all'] if sel=='all' else ['--observe-range',sel])+(LARGE if large else CAP)
  with out.open('wb') as fo,out.with_suffix('.stderr').open('wb') as fe:q=subprocess.run(cmd,stdout=fo,stderr=fe)
  out.with_suffix('.status').write_text(str(q.returncode)+'\n');return q.returncode,out.with_suffix('.stderr').read_text()
 def main():

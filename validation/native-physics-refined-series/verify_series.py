@@ -56,6 +56,25 @@ def projection(raw,index,refined):
   offset+=n
  assert active is None and h is not None
  return out,dict(complete=complete,repairs=count,footer=footer,raw_bytes=offset,raw_sha256=sha(raw),projected_sha256=sha(b''.join(out)),line_bytes=list(map(len,out)),boundary=boundary)
+# The exact historical streams are still evaluated with the explicit
+# original comparator. For these fixtures the actual N2d6b projected
+# profile was already exercised: RC18 retains its genuine strict refusal
+# and its refined repair. Default selection should reproduce that outcome.
+def expected_projected(raw):
+ lines=raw.splitlines(keepends=True)
+ old=b'"direction_profile":"exact-original-defect-refinement"'
+ new=b'"direction_profile":"exact-original-projected-defect-refinement"'
+ assert lines and lines[0].count(old)==1
+ delta=len(new)-len(old);lines[0]=lines[0].replace(old,new)
+ last=parse(lines[-1])
+ if last['kind']=='end':
+  # Existing exact historical bytes stay the oracle, only real response
+  # accounting follows the ten-byte longer truthful policy label.
+  last['response_before_end']+=delta
+  last['payload_before_end']+=delta
+  lines[-1]=line(last)
+ return b''.join(lines)
+
 def cases():
  for fmt in ('binary','text'):
   for sel in ('all','0:1','1:1'):
@@ -94,20 +113,33 @@ def main():
   deck=scale if c['kind']=='scale' else rawv.FIX/(decknames[c['kind']]+('.nvmna' if c['fmt']=='binary' else '.txt'))
   base=c['raw_prefix']
   if base not in rawpaths:
-   q=logs/(base+'.raw.ndjson');status,err=rawv.run(rawv.args(cli,deck,c['fmt'],c['sel'],c['refined'],c['kind']=='scale'),q)
-   assert (status,err)==(c['native_status'],c['native_stderr']),(label,status,err)
-   assert sha(q.read_bytes())==c['raw_sha256'],label
+   old_q=logs/(base+'.original.ndjson');cmd=rawv.args(cli,deck,c['fmt'],c['sel'],c['refined'],c['kind']=='scale')
+   old_status,old_err=rawv.run(cmd,old_q)
+   assert (old_status,old_err)==(c['native_status'],c['native_stderr']),(label,old_status,old_err)
+   old_raw=old_q.read_bytes();assert sha(old_raw)==c['raw_sha256'],label
+   _,old_m=projection(old_raw,c['index'],c['refined'])
+   assert all(c[k]==v for k,v in old_m.items()),(label,old_m)
+   q=logs/(base+'.raw.ndjson');assert cmd.count('--original-defect')==1;cmd.remove('--original-defect')
+   status,err=rawv.run(cmd,q)
+   expected=expected_projected(old_raw)
+   # Preserve exact failure diagnostic and charge the longer real header.
+   expected_err=old_err.replace('response_bytes='+str(len(old_raw)), 'response_bytes='+str(len(expected))) if old_err else ''
+   assert (status,err)==(old_status,expected_err),(label,status,err)
+   assert q.read_bytes()==expected,label
    if c['refined']:
     # Prior independent Fraction/physical oracle; range RC must use actual all-state base.
     allbase='refined-'+c['fmt']+'-all';prior=scores.get(allbase) if c['kind']=='rc' and c['sel']!='all' else None
     state,_=rawv.score(q,c['kind'],c['fmt'],c['sel'],deck.stat().st_size,c['n'],prior);scores[base]=state
    rawpaths[base]=q
+  _,historical=projection((logs/(base+'.original.ndjson')).read_bytes(),c['index'],c['refined'])
+  assert all(c[k]==v for k,v in historical.items()),(label,historical)
   lines,m=projection(rawpaths[base].read_bytes(),c['index'],c['refined'])
-  assert all(c[k]==v for k,v in m.items()),(label,m)
+  assert (m['complete'],m['repairs'],m['footer'])==(c['complete'],c['repairs'],c['footer']),(label,m)
   out=logs/(label+'.ndjson');status,err=rawv.run(command(c,deck),out)
-  assert (status,err)==(c['native_status'],c['native_stderr']),(label,status,err)
+  current_err=c['native_stderr'].replace('response_bytes='+str(c['raw_bytes']), 'response_bytes='+str(m['raw_bytes'])) if c['native_stderr'] else ''
+  assert (status,err)==(c['native_status'],current_err),(label,status,err)
   assert out.read_bytes()==b''.join(lines),label
-  projected[label]=(c,deck,lines);actual[label]=m
+  projected[label]=({**c,**m},deck,lines);actual[label]=m
  c,deck,L=projected['rc-binary-all-0'];b=c['boundary'];prefix='native-physics-refined-series';oldprefix='native-physics-series'
  prior=sum(map(len,L[:9]));after=sum(map(len,L[:10]));before_end=sum(map(len,L[:-1]));full=sum(map(len,L))
  def captest(label,input_cap,output_cap,want_lines,code,offset,received,complete,charged,producer,frame,rawcharged,active,obs,repair_emitted):

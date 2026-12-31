@@ -161,7 +161,7 @@ def score(path,kind,fmt,select,extent,expected_full,base=None):
 CAP=['--resident-bytes','134217728','--work-credits','1000000000','--payload-bytes','33554432','--metadata-bytes','1000000','--owner-slots','96','--pin-slots','128','--reservation-slots','48','--input-bytes','65536','--response-bytes','1048576']
 LARGE=['--resident-bytes','1073741824','--work-credits','100000000000','--payload-bytes','536870912','--metadata-bytes','1000000','--owner-slots','96','--pin-slots','128','--reservation-slots','48','--input-bytes','67108864','--response-bytes','268435456']
 def args(exe,deck,fmt,sel,refined,large=False):
- out=[str(exe),'native-physics',str(deck),'--format',fmt]
+ out=[str(exe),'native-physics',str(deck),'--format',fmt,'--original-defect']
  if refined:out+=['--physical-refinement']
  out+=['--observe-all'] if sel=='all' else ['--observe-range',sel]
  return out+(LARGE if large else CAP)

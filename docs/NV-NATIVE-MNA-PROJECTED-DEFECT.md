@@ -1,5 +1,7 @@
 # Projected exact-original defect refinement (N2d6b)
 
+**Current policy:** N2d6c subsequently migrates this exact solver to the [unified native default](NV-NATIVE-MNA-UNIFIED-DEFAULT.md). This document preserves the historical opt-in stage.
+
 The existing exact-original GMRES defect policy correctly refused some coupled
 systems when a mathematically forced zero coordinate retained tiny nonzero
 numerical drift. Its exact local relative residual stays 1 even when the
