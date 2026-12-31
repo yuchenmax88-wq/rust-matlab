@@ -353,6 +353,26 @@ impl TextCursor {
             t.unsigned(TokenRole::Number)
         }
     }
+    fn branch_ordinal(&mut self, job: &JobBudgetV1, cancel: &AtomicBool) -> Parse<u64> {
+        let t = self.required(job, S::Topology, TokenRole::Number, cancel)?;
+        pay(job, cancel, 32)?;
+        let bad = || TextError::TextNumber { offset: t.offset };
+        let raw = t.raw().strip_prefix(b"b").ok_or_else(bad)?;
+        if raw.is_empty() || (raw.len() > 1 && raw[0] == b'0') {
+            return Err(bad());
+        }
+        let mut n = 0u64;
+        for &b in raw {
+            if !b.is_ascii_digit() {
+                return Err(bad());
+            }
+            n = n
+                .checked_mul(10)
+                .and_then(|q| q.checked_add(u64::from(b - b'0')))
+                .ok_or_else(bad)?;
+        }
+        Ok(n)
+    }
     fn eof(&mut self, job: &JobBudgetV1, cancel: &AtomicBool) -> Parse<()> {
         self.marker(job, S::Guess, b"[end]", cancel)?;
         if let Some((offset, _)) = self.significant(job, S::Guess, cancel)? {
@@ -412,7 +432,8 @@ fn parameter_units(kind: Kind) -> (&'static str, Option<&'static str>) {
         Kind::Voltage => ("V", None),
         Kind::Current => ("A", None),
         Kind::Vccs => ("S", None),
-        Kind::Vcvs => ("1", None),
+        Kind::Vcvs | Kind::Cccs => ("1", None),
+        Kind::Ccvs => ("ohm", None),
         Kind::Capacitor => ("F", Some("V")),
         Kind::Inductor => ("H", Some("A")),
         Kind::Diode => ("A", Some("V")),
@@ -451,6 +472,8 @@ impl NativeInitializer for U64Initializer<'_> {
                         b"L" => 5,
                         b"D" => 6,
                         b"VCVS" => 7,
+                        b"CCCS" => 8,
+                        b"CCVS" => 9,
                         _ => return Err(TextError::TextSyntax { offset: t.offset }),
                     };
                     let kind = Kind::from_tag(k).ok_or(TextError::Invariant)?;
@@ -458,13 +481,18 @@ impl NativeInitializer for U64Initializer<'_> {
                     for _ in 0..2 {
                         push(out, n, c.terminal(job, self.nodes, cancel)?, job, cancel)?;
                     }
-                    for _ in 0..2 {
-                        let value = if kind.has_sense() {
-                            c.terminal(job, self.nodes, cancel)?
-                        } else {
-                            u64::MAX
-                        };
-                        push(out, n, value, job, cancel)?;
+                    if kind.has_branch_sense() {
+                        push(out, n, c.branch_ordinal(job, cancel)?, job, cancel)?;
+                        push(out, n, u64::MAX, job, cancel)?;
+                    } else {
+                        for _ in 0..2 {
+                            let value = if kind.has_sense() {
+                                c.terminal(job, self.nodes, cancel)?
+                            } else {
+                                u64::MAX
+                            };
+                            push(out, n, value, job, cancel)?;
+                        }
                     }
                 }
             }

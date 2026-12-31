@@ -5561,3 +5561,6 @@ pub(crate) use group_native::{
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n2d7_vcvs_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n2d8_current_controlled_paid_boundary_r;

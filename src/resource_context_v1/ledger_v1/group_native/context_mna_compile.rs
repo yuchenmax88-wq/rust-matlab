@@ -576,6 +576,7 @@ pub(super) fn traverse<M: CompileMeter>(
                 from: r[1] as usize,
                 to: r[2] as usize,
                 sense,
+                measured: None,
                 parameter: src.parameters[k],
                 initial,
                 column,
@@ -789,7 +790,13 @@ pub(super) fn static_topology(
         .filter(|k| {
             !linear_only
                 || (!k.is_storage()
-                    && !matches!(k, NativeMnaDeviceKind::Diode | NativeMnaDeviceKind::Vcvs))
+                    && !matches!(
+                        k,
+                        NativeMnaDeviceKind::Diode
+                            | NativeMnaDeviceKind::Vcvs
+                            | NativeMnaDeviceKind::Cccs
+                            | NativeMnaDeviceKind::Ccvs
+                    ))
         })
         .ok_or_else(|| rec(Code::Kind, 0, r[0], None, None))?;
     for field in [1u8, 2] {
@@ -822,6 +829,12 @@ pub(super) fn static_topology(
         }
         if r[3] == r[4] {
             return Err(rec(Code::Sense, 4, r[3], None, None));
+        }
+    } else if kind.has_branch_sense() {
+        // The whole authenticated source determines whether r[3] is a real
+        // branch ordinal; the sentinel is validatable on this record alone.
+        if r[4] != u64::MAX {
+            return Err(rec(Code::Sense, 4, r[4], None, None));
         }
     } else {
         for field in [3u8, 4] {

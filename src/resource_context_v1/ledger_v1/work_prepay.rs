@@ -57,6 +57,18 @@ impl<'j, 'c> WorkPrepayV1<'j, 'c> {
             ceiling: Some(ceiling),
         }
     }
+    /// Extend an exact operation ceiling only when a paid input read
+    /// discovers additional bounded work. This grants no credits; the
+    /// subsequent actual charge still checks the real budget.
+    pub(crate) fn extend_ceiling(&mut self, additional: u64) -> R<()> {
+        check_cancel(self.cancel)?;
+        let ceiling = self.ceiling.ok_or_else(invariant)?;
+        let next = ceiling
+            .checked_add(u128::from(additional))
+            .ok_or_else(invariant)?;
+        self.ceiling = Some(next);
+        Ok(())
+    }
     pub(crate) fn receipt(&self) -> WorkPrepayReceiptV1 {
         self.receipt
     }

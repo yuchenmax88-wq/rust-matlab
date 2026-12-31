@@ -591,6 +591,7 @@ fn audit(
                 from: p,
                 to: q,
                 sense,
+                measured: None,
                 parameter: parameters[k],
                 initial: None,
                 column: col,

@@ -48,7 +48,8 @@
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最近GitHub完整验证节点 | [e18c97e](https://github.com/yuchenmax88-wq/rust-matlab/commit/e18c97eddace4587326255b0e94550e654a0a537)：N2d6a有界VCCS物理验收；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52894138891)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52894138887)均通过。 |
+| 最近GitHub完整验证节点 | [89de570](https://github.com/yuchenmax88-wq/rust-matlab/commit/89de570ae13f3da517eea1b97a403f4f2db6c5c7)：N2d6c统一原生物理默认求解器；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52933327982)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52933328079)均通过。 |
+| **统一原生CCCS/CCVS（N2d8）** | 共用通用MNA真实支路引用与物理审核；51项独立CLI、200004未知量、1250/1288本地测试通过。[证据](docs/NV-NATIVE-MNA-CURRENT-CONTROL.md#中文说明) |
 | **统一原生VCVS（N2d7）** | 共享MNA支路、电压约束、带符号功率及物理审核；固定/不等步RLC真实轨迹、25项独立CLI、200002未知量及1244/1282本地测试通过。[证据](docs/NV-NATIVE-MNA-VCVS.md#中文说明) |
 | **统一物理求解默认策略（N2d6c）** | 单量/原始/修正/实时、文本/二进制共用同一通用策略；168组独立检查、184次真实CLI及1238/1276本地测试通过，旧策略仅显式诊断比较。[证据](docs/NV-NATIVE-MNA-UNIFIED-DEFAULT.md#中文) |
 | **通用原坐标投影缺陷修正（N2d6b）** | 共享求解器和精确约束证明，原两类变动控制量真实失败显式新策略全通过，真实100001未知量原缺陷1→0；干净门禁1234/1272通过。[命令和证据](docs/NV-NATIVE-MNA-PROJECTED-DEFECT.md#中文说明) |

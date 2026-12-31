@@ -5,7 +5,7 @@ use super::*;
 use crate::physics::{
     JacobianEntries, LinearStampFaultKind, NATIVE_DIODE_ROLE_BYTES, NativeDiodeLawError,
     NativeMnaDevice, ResidualEvaluation, Stamp, check_jacobian_stamp, native_diode_law,
-    native_diode_stamp, native_diode_voltage, native_mna_stamp,
+    native_diode_stamp, native_diode_voltage, native_measured_branch_column, native_mna_stamp,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -272,7 +272,7 @@ impl RowUnits<'_> {
         }
         let kind = *self.branch_kinds.get((row - self.nodes) as usize)?;
         match (kind, self.method) {
-            (1 | 7, _) => Some(U::Volt),
+            (1 | 7 | 9, _) => Some(U::Volt),
             (4, NativeMnaEvaluationMethodV1::Initial) => Some(U::Volt),
             (5, NativeMnaEvaluationMethodV1::Initial) => Some(U::Ampere),
             (4, NativeMnaEvaluationMethodV1::BackwardEuler | NativeMnaEvaluationMethodV1::Bdf2) => {
@@ -668,7 +668,7 @@ fn stamp_devices<D: DriveLane>(
             offset = end;
             continue;
         }
-        if kind == NativeMnaDeviceKind::Vcvs {
+        if kind == NativeMnaDeviceKind::Vcvs || kind.has_branch_sense() {
             m.pay(Some(index), 64)?;
             check_cancel(cancel).map_err(|e| m.ledger(Some(index), e))?;
         }
@@ -726,11 +726,20 @@ fn stamp_devices<D: DriveLane>(
                 });
             }
         }
+        let measured = if kind.has_branch_sense() {
+            Some(
+                native_measured_branch_column(ground, n, r[3])
+                    .ok_or_else(|| m.inv(Inv::AddressInvariant, Some(index)))?,
+            )
+        } else {
+            None
+        };
         let device = NativeMnaDevice {
             kind: r[0],
             from: r[1] as usize,
             to: r[2] as usize,
             sense,
+            measured,
             parameter: effective.unwrap_or_else(|| src.parameters[offset]),
             initial: if kind.is_storage() {
                 Some(src.parameters[offset + 1])

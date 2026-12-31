@@ -147,6 +147,13 @@ jobs:
         run: |
           set -euo pipefail
           python -B validation/native-vcvs/verify_vcvs.py target/release/ruat --logs "$RUNNER_TEMP/native-vcvs" --scale range
+      - name: Verify shared native branch-current controlled sources and real sparse scale
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked --offline --test native_mna_current_controlled_resource_public -- --ignored --nocapture --test-threads=1
+          python -B validation/native-current-controlled/verify_current_control.py target/release/ruat --logs "$RUNNER_TEMP/native-current-controlled" --scale range
       - name: Record canonical native and size-optimized WASM artifacts
         run: python -I -B validation/check_release_profile_artifacts.py
       - name: Verify explicit sparse quarantine and current native calculation

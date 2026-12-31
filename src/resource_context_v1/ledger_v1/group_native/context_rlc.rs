@@ -826,8 +826,9 @@ use super::context_mna_solve::{PaidRankMeter, find, lookup, union};
 use crate::physics::{
     ImplicitDiscretization, JacobianEntries, NATIVE_CONTROLLED_READING_ROLE_BYTES,
     NATIVE_VCVS_READING_ROLE_BYTES, NativeMnaDevice, NativeMnaDeviceKind, ResidualEvaluation,
-    ResidualMethod, Stamp, native_controlled_reading, native_mna_stamp, native_rlc_reading,
-    native_vcvs_reading, normalized_value, stamp_sum, upper_stamp_sum,
+    ResidualMethod, Stamp, native_controlled_reading, native_current_controlled_reading,
+    native_measured_branch_column, native_mna_stamp, native_rlc_reading, native_vcvs_reading,
+    normalized_value, stamp_sum, upper_stamp_sum,
 };
 impl PaidRankMeter for Meter<'_, '_> {
     type Error = ErrV;
@@ -2625,7 +2626,18 @@ type PhysicalHistory<'a> = (f64, ImplicitDiscretization, &'a [f64], Option<&'a [
 // The ordinary/legacy route constructs no sense pair or controlled call.
 trait PhysicalSense {
     const CONTROLLED: bool;
-    fn pair(self) -> [usize; 2];
+    fn pair(self) -> [usize; 2]
+    where
+        Self: Sized,
+    {
+        unreachable!("non-voltage-controlled physical lane has no sense pair")
+    }
+    fn branch(self) -> usize
+    where
+        Self: Sized,
+    {
+        unreachable!("non-current-controlled physical lane has no branch sense")
+    }
 }
 #[derive(Clone, Copy)]
 struct NoSense;
@@ -2643,9 +2655,19 @@ impl PhysicalSense for ControlledSense {
         self.0
     }
 }
+#[derive(Clone, Copy)]
+struct BranchSense(usize);
+impl PhysicalSense for BranchSense {
+    const CONTROLLED: bool = true;
+    fn branch(self) -> usize {
+        self.0
+    }
+}
 const _: () = assert!(size_of::<NoSense>() == 0);
 const CONTROLLED_READING_COST: u64 = 16;
 const VCVS_READING_COST: u64 = 64;
+const CCCS_READING_COST: u64 = 32;
+const CCVS_READING_COST: u64 = 64;
 
 /// The independent physical voltage law uses exact-enclosing intervals,
 /// not the computed residual or an analytically guessed source voltage.
@@ -2668,6 +2690,31 @@ fn vcvs_voltage_relative(
         "VCVS voltage-law local scale",
     )?;
     guard_relative(defect, scale, F::StorageLaw, "controlled voltage source")
+}
+
+fn ccvs_voltage_relative(
+    x: &[f64],
+    from: usize,
+    to: usize,
+    measured: usize,
+    ground: usize,
+    gain: f64,
+) -> Math<f64> {
+    let v = interval_voltage(x, from, to, ground, F::StorageLaw)?;
+    let imposed = Interval::point(gain).times(Interval::point(x[measured]), F::StorageLaw)?;
+    let defect = v.minus(imposed, F::StorageLaw)?.abs_upper();
+    let scale = upward(
+        v.abs_upper(),
+        imposed.abs_upper(),
+        F::StorageLaw,
+        "CCVS voltage-law local scale",
+    )?;
+    guard_relative(
+        defect,
+        scale,
+        F::StorageLaw,
+        "current-controlled voltage source",
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2699,10 +2746,10 @@ fn physical_device<M: PhysicalFaultMapper, S: PhysicalSense>(
         };
     }
     let measured = if S::CONTROLLED {
-        if kind == 7 {
-            native_vcvs_reading(f, t, sense.pair(), parameter, col, x, p)
-        } else {
-            native_controlled_reading(f, t, sense.pair(), parameter, x, p)
+        match kind {
+            7 => native_vcvs_reading(f, t, sense.pair(), parameter, col, x, p),
+            8 | 9 => native_current_controlled_reading(f, t, sense.branch(), parameter, col, x, p),
+            _ => native_controlled_reading(f, t, sense.pair(), parameter, x, p),
         }
     } else {
         native_rlc_reading(kind, f, t, parameter, initial, col, x, p)
@@ -2742,7 +2789,7 @@ fn physical_device<M: PhysicalFaultMapper, S: PhysicalSense>(
             add_stamp(&mut powers.resistor, power, F::Power, "resistor power"),
             idx
         );
-    } else if matches!(kind, 1..=3 | 7) {
+    } else if matches!(kind, 1..=3 | 7..=9) {
         math!(
             add_stamp(&mut powers.source, -power, F::Power, "source power"),
             idx
@@ -3256,6 +3303,7 @@ fn audit(
                 from: f,
                 to: t,
                 sense: [p, p],
+                measured: None,
                 parameter,
                 initial: if matches!(kind, 4 | 5) {
                     Some(initial)
@@ -3846,12 +3894,14 @@ impl JobBudgetV1 {
                 let r = &records[5 * k as usize..5 * k as usize + 5];
                 let kind = super::context_mna_compile::static_topology(p as u64, r, false)
                     .map_err(|_| m.fail(Some(k), PC::Invariant))?;
-                if !matches!(r[0], 0..=5 | 7) {
+                if !matches!(r[0], 0..=5 | 7..=9) {
                     return Err(m.fail(Some(k), PC::UnsupportedKind { tag: r[0] }));
                 }
                 let reading = match kind {
                     NativeMnaDeviceKind::Vccs => CONTROLLED_READING_COST,
                     NativeMnaDeviceKind::Vcvs => VCVS_READING_COST,
+                    NativeMnaDeviceKind::Cccs => CCCS_READING_COST,
+                    NativeMnaDeviceKind::Ccvs => CCVS_READING_COST,
                     _ => 0,
                 };
                 controlled_work = controlled_work
@@ -4003,7 +4053,7 @@ impl JobBudgetV1 {
                         0.
                     };
                     offset += if matches!(kind, 4 | 5) { 2 } else { 1 };
-                    let col = if matches!(kind, 1 | 4 | 5 | 7) {
+                    let col = if matches!(kind, 1 | 4 | 5 | 7 | 9) {
                         let c = next;
                         next += 1;
                         Some(c)
@@ -4037,6 +4087,13 @@ impl JobBudgetV1 {
                         if kind == 7 {
                             let relative =
                                 vcvs_voltage_relative(x, f, t, $sense.pair(), p, parameter)
+                                    .map_err(|(_, message)| {
+                                        m.fail(idx, PC::VoltageSourceLaw { message })
+                                    })?;
+                            max_voltage = max_voltage.max(relative);
+                        } else if kind == 9 {
+                            let relative =
+                                ccvs_voltage_relative(x, f, t, $sense.branch(), p, parameter)
                                     .map_err(|(_, message)| {
                                         m.fail(idx, PC::VoltageSourceLaw { message })
                                     })?;
@@ -4079,6 +4136,21 @@ impl JobBudgetV1 {
                 )?;
                 check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
                 let sense = ControlledSense([r[3] as usize, r[4] as usize]);
+                packed_device!(sense, true);
+            } else if matches!(kind, 8 | 9) {
+                m.pay(
+                    idx,
+                    None,
+                    if kind == 8 {
+                        CCCS_READING_COST
+                    } else {
+                        CCVS_READING_COST
+                    },
+                )?;
+                check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
+                let measured = native_measured_branch_column(p, x.len(), r[3])
+                    .ok_or_else(|| m.fail(idx, PC::Invariant))?;
+                let sense = BranchSense(measured);
                 packed_device!(sense, true);
             } else {
                 packed_device!(NoSense, false);
@@ -4463,7 +4535,10 @@ const PHYSICAL_CONTROLLED_ARITHMETIC_BYTES: usize = PHYSICAL_LOOP_BYTES
     + max_role(
         max_role(
             NATIVE_CONTROLLED_READING_ROLE_BYTES,
-            NATIVE_VCVS_READING_ROLE_BYTES,
+            max_role(
+                NATIVE_VCVS_READING_ROLE_BYTES,
+                crate::physics::NATIVE_CURRENT_CONTROLLED_READING_ROLE_BYTES,
+            ),
         ),
         max_role(
             CONTROLLED_MEASURED_BYTES
@@ -4499,6 +4574,10 @@ const VCVS_VOLTAGE_LAW_BYTES: usize = PHYSICAL_LOOP_BYTES
     )
     + CONTROLLED_MAP_ERROR_BYTES;
 
+// CCVS uses one genuine measured current (point interval) rather than
+// two sense-node reads. Its scalar voltage-law arguments are bounded by
+// the same VCVS role with one fewer usize and no extra pair.
+const CCVS_VOLTAGE_LAW_BYTES: usize = VCVS_VOLTAGE_LAW_BYTES;
 // The actual release takes one raw NativeBuffer out of its Draft slot;
 // the other slot remains live. Error unwinding may also have the
 // generic optional pending Arc (always None here). The moved buffer
@@ -4573,7 +4652,10 @@ pub const NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1: [usize; 7] = [
     ),
     max_role(
         PHYSICAL_ARITHMETIC_BYTES,
-        max_role(PHYSICAL_CONTROLLED_ARITHMETIC_BYTES, VCVS_VOLTAGE_LAW_BYTES),
+        max_role(
+            PHYSICAL_CONTROLLED_ARITHMETIC_BYTES,
+            max_role(VCVS_VOLTAGE_LAW_BYTES, CCVS_VOLTAGE_LAW_BYTES),
+        ),
     ),
     PHYSICAL_ERROR_DROP_BYTES,
     PHYSICAL_RETURN_BYTES,
@@ -4829,6 +4911,7 @@ fn equation_probe(
                 from: f,
                 to: t,
                 sense: [p, p],
+                measured: None,
                 parameter,
                 initial: if matches!(kind, 4 | 5) {
                     Some(initial)

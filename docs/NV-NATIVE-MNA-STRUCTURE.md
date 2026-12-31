@@ -1,5 +1,7 @@
 # Authenticated static MNA structure (N0a)
 
+**Current extension:** N2d8 adds [native CCCS/CCVS tags 8 and 9](NV-NATIVE-MNA-CURRENT-CONTROL.md), with checked real branch-current references and the same sparse structure.
+
 **Current extension:** N2d7 adds [native VCVS tag 7](NV-NATIVE-MNA-VCVS.md) and associated branch/contact/resource/physical scope. The historical evidence below remains unchanged.
 
 **Current extension D1a:** the same static source and evaluation now also support tag 6 Shockley diode with two packed SI parameters. The one-parameter, linear-only scope below describes the historical N0a/N0b gate; see [current API and limits](NV-NATIVE-DIODE-EVALUATION.md).

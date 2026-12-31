@@ -4,7 +4,7 @@
 use super::super::work_prepay::{WorkPrepayReceiptV1, WorkPrepayV1};
 use super::context_mna_compile::{StaticSourceIssue, sort_paid, static_topology};
 use super::*;
-use crate::physics::NativeMnaDeviceKind;
+use crate::physics::{NativeMnaDeviceKind, native_measured_branch_column};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaStructureFamilyV1 {
@@ -502,11 +502,27 @@ impl JobBudgetV1 {
         let mut branch_unknowns = 0u64;
         let mut storage_devices = 0u64;
         let mut offset = 0usize;
+        let mut max_branch_reference: Option<(u64, u64)> = None;
         for index in 0..devices {
             m.pay(Some(index), 16)?;
             let i = index as usize * 5;
+            if matches!(rec[i], 8 | 9) {
+                m.work
+                    .as_mut()
+                    .expect("live source meter")
+                    .extend_ceiling(16)
+                    .map_err(|e| m.ledger(Some(index), e))?;
+                m.pay(Some(index), 16)?;
+                check_cancel(cancel).map_err(|e| m.ledger(Some(index), e))?;
+            }
             let kind = static_topology(nodes, &rec[i..i + 5], false)
                 .map_err(|e| m.issue(e, Some(index)))?;
+            if kind.has_branch_sense() {
+                let ordinal = rec[i + 3];
+                if max_branch_reference.is_none_or(|(old, _)| ordinal > old) {
+                    max_branch_reference = Some((ordinal, index));
+                }
+            }
             let arity = kind.parameter_arity();
             let end = offset
                 .checked_add(arity)
@@ -579,6 +595,19 @@ impl JobBudgetV1 {
                 None,
                 Some(offset as u128),
                 Some(par.len() as u128),
+            ));
+        }
+        if let Some((ordinal, index)) = max_branch_reference
+            && ordinal >= branch_unknowns
+        {
+            return Err(m.input(
+                Operand::Record,
+                Code::Sense,
+                Some(index),
+                Some(3),
+                Some(ordinal),
+                Some(u128::from(ordinal) + 1),
+                Some(u128::from(branch_unknowns)),
             ));
         }
         let unknowns = nodes
@@ -721,17 +750,17 @@ fn traverse(
     let n = desc.unknowns as usize;
     let cost = if m.stage == S::Count { 16 } else { 40 };
     let mut terms = 0u64;
-    let mut vcvs_count = 0u64;
+    let mut extended_count = 0u64;
     for index in 0..desc.devices {
         m.pay(Some(index), cost)?;
         let i = index as usize * 5;
         let r = &records[i..i + 5];
         let kind = NativeMnaDeviceKind::from_tag(r[0])
             .ok_or_else(|| m.inv(Inv::AddressInvariant, Some(index)))?;
-        if kind == NativeMnaDeviceKind::Vcvs {
+        if kind == NativeMnaDeviceKind::Vcvs || kind.has_branch_sense() {
             m.pay(Some(index), if m.stage == S::Count { 8 } else { 16 })?;
             check_cancel(cancel).map_err(|e| m.ledger(Some(index), e))?;
-            vcvs_count = vcvs_count
+            extended_count = extended_count
                 .checked_add(1)
                 .ok_or_else(|| m.inv(Inv::LengthOverflow, Some(index)))?;
         }
@@ -761,9 +790,17 @@ fn traverse(
         } else {
             [ground, ground]
         };
+        let measured = if kind.has_branch_sense() {
+            native_measured_branch_column(ground, n, r[3])
+                .ok_or_else(|| m.inv(Inv::AddressInvariant, Some(index)))?
+        } else {
+            // Not used by device kinds without current control.
+            ground
+        };
         kind.contacts(
             [r[1] as usize, r[2] as usize],
             sense,
+            measured,
             branch,
             ground,
             |row, col| {
@@ -805,7 +842,7 @@ fn traverse(
     {
         return Err(m.inv(Inv::CountInvariant, None));
     }
-    Ok((terms, vcvs_count))
+    Ok((terms, extended_count))
 }
 fn dedup(m: &mut Meter<'_, '_>, a: &mut Vec<MnaCoordinate>) -> A<(u64, u64)> {
     let mut write = 0usize;
@@ -891,7 +928,7 @@ impl JobBudgetV1 {
         m.stage = S::Count;
         m.work = Some(WorkPrepayV1::new(self, cancel));
         m.barrier(16 * u128::from(desc.devices))?;
-        let (terms, vcvs_count) = traverse(&mut m, desc, rec, None, None, None, cancel)?;
+        let (terms, extended_count) = traverse(&mut m, desc, rec, None, None, None, cancel)?;
         let mut d = Draft {
             res: PhaseReservation::new(self, &TABLE),
             stage: S::Emit,
@@ -914,7 +951,7 @@ impl JobBudgetV1 {
             }};
         }
         m.stage = S::Emit;
-        let emit_floor = 40 * u128::from(desc.devices) + 16 * u128::from(vcvs_count);
+        let emit_floor = 40 * u128::from(desc.devices) + 16 * u128::from(extended_count);
         let b = desc.branch_unknowns;
         match (terms > 0, b > 0) {
             (true, true) => {
@@ -941,7 +978,7 @@ impl JobBudgetV1 {
             d.kinds.as_mut().map(NativeBuffer::get_mut),
             cancel,
         )?;
-        if emitted != (terms, vcvs_count) {
+        if emitted != (terms, extended_count) {
             return Err(m.inv(Inv::CountInvariant, None));
         }
         m.stage = S::Sort;
@@ -1139,6 +1176,7 @@ pub const MNA_STRUCTURE_METADATA_ROLES_V1: [usize; 3] = [
         + size_of::<JobEntry>()
         + 2 * size_of::<PinEntry>()
         + 2 * size_of::<OwnerEntry>()
+        + size_of::<Option<(u64,u64)>>() // deferred actual maximum branch reference
         + size_of::<[usize; 32]>(),
     COMMON
         + size_of::<RoleFailure>()
@@ -1151,9 +1189,10 @@ pub const MNA_STRUCTURE_METADATA_ROLES_V1: [usize; 3] = [
         + size_of::<OwnerInner<u64>>()
         + size_of::<NativeBuffer<MnaCoordinate>>()
         + size_of::<[MnaCoordinate; 4]>()
-        + size_of::<u64>() // VCVS count carried from paid count to Emit
-        + size_of::<(u64,u64)>() // actual counted/emitted terms and VCVS count
+        + size_of::<u64>() // extended control count carried from paid count to Emit
+        + size_of::<(u64,u64)>() // actual counted/emitted terms and extended control count
         + size_of::<&AtomicBool>()
+        + size_of::<usize>() // actual current-controlled column
         + size_of::<[usize; 32]>(),
     {
         let commit = COMMON

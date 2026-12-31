@@ -1861,6 +1861,58 @@ fn linear_stamp(
     }
     Ok(())
 }
+// Both frontends resolve the authentic current-bearing branch to a real
+// dense column before invoking this one current-controlled stamp. No
+// source-record lookup or nodal-current injection is performed here.
+#[allow(clippy::too_many_arguments)]
+fn current_controlled_stamp(
+    [p, q]: [usize; 2],
+    measured: usize,
+    gain: f64,
+    column: Option<usize>,
+    x: &[f64],
+    residual: &mut [Stamp],
+    jac: &mut impl JacobianEntries,
+    n: usize,
+    ground: usize,
+) -> Result<()> {
+    if let Some(col) = column {
+        stamp_current(
+            residual,
+            jac,
+            n,
+            ground,
+            [p, q, col],
+            x[col],
+            "unified CCVS KCL",
+        )?;
+        let dv = voltage_difference(x, p, q, ground, "unified branch voltage")?;
+        let control = mul(gain, x[measured], "unified CCVS gain")?;
+        stamp_sum(
+            &mut residual[col],
+            finite(dv - control, "unified CCVS residual")?,
+            "unified CCVS residual",
+        )?;
+        if p != ground {
+            stamp_sum(jac.entry(col, p)?, 1., "unified CCVS law")?;
+        }
+        if q != ground {
+            stamp_sum(jac.entry(col, q)?, -1., "unified CCVS law")?;
+        }
+        stamp_sum(jac.entry(col, measured)?, -gain, "unified CCVS law")?;
+    } else {
+        let current = mul(gain, x[measured], "unified CCCS current")?;
+        if p != ground {
+            stamp_sum(&mut residual[p], current, "unified CCCS KCL")?;
+            stamp_sum(jac.entry(p, measured)?, gain, "unified CCCS law")?;
+        }
+        if q != ground {
+            stamp_sum(&mut residual[q], -current, "unified CCCS KCL")?;
+            stamp_sum(jac.entry(q, measured)?, -gain, "unified CCCS law")?;
+        }
+    }
+    Ok(())
+}
 fn terminal_contacts<E>(
     terminals: [usize; 2],
     ground: usize,
@@ -1894,6 +1946,8 @@ pub(crate) enum NativeMnaDeviceKind {
     Inductor,
     Diode,
     Vcvs,
+    Cccs,
+    Ccvs,
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 impl NativeMnaDeviceKind {
@@ -1907,6 +1961,8 @@ impl NativeMnaDeviceKind {
             5 => Self::Inductor,
             6 => Self::Diode,
             7 => Self::Vcvs,
+            8 => Self::Cccs,
+            9 => Self::Ccvs,
             _ => return None,
         })
     }
@@ -1918,7 +1974,7 @@ impl NativeMnaDeviceKind {
         }
     }
     pub(crate) fn has_voltage_branch(self) -> bool {
-        matches!(self, Self::Voltage | Self::Vcvs)
+        matches!(self, Self::Voltage | Self::Vcvs | Self::Ccvs)
     }
     pub(crate) fn has_branch(self) -> bool {
         self.has_voltage_branch() || self.is_storage()
@@ -1929,10 +1985,14 @@ impl NativeMnaDeviceKind {
     pub(crate) fn has_sense(self) -> bool {
         matches!(self, Self::Vccs | Self::Vcvs)
     }
+    pub(crate) fn has_branch_sense(self) -> bool {
+        matches!(self, Self::Cccs | Self::Ccvs)
+    }
     pub(crate) fn contacts<E>(
         self,
         terminals: [usize; 2],
         sense: [usize; 2],
+        measured: usize,
         branch: usize,
         ground: usize,
         mut visit: impl FnMut(usize, usize) -> std::result::Result<(), E>,
@@ -1942,7 +2002,7 @@ impl NativeMnaDeviceKind {
                 cross_contacts(terminals, terminals, ground, |row, col, _| visit(row, col))
             }
             Self::Current => Ok(()),
-            Self::Voltage | Self::Capacitor | Self::Inductor | Self::Vcvs => {
+            Self::Voltage | Self::Capacitor | Self::Inductor | Self::Vcvs | Self::Ccvs => {
                 terminal_contacts(terminals, ground, |terminal, _| visit(terminal, branch))?;
                 terminal_contacts(terminals, ground, |terminal, _| visit(branch, terminal))?;
                 if self.is_storage() {
@@ -1951,11 +2011,28 @@ impl NativeMnaDeviceKind {
                 if self == Self::Vcvs {
                     terminal_contacts(sense, ground, |terminal, _| visit(branch, terminal))?;
                 }
+                if self == Self::Ccvs {
+                    visit(branch, measured)?;
+                }
                 Ok(())
             }
+            Self::Cccs => terminal_contacts(terminals, ground, |row, _| visit(row, measured)),
             Self::Vccs => cross_contacts(terminals, sense, ground, |row, col, _| visit(row, col)),
         }
     }
+}
+
+/// Author-order branch ordinal goes directly into the actual current-bearing
+/// suffix. Ground is a terminal sentinel and is *not* a branch ordinal.
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) fn native_measured_branch_column(
+    nodes: usize,
+    unknowns: usize,
+    ordinal: u64,
+) -> Option<usize> {
+    nodes
+        .checked_add(usize::try_from(ordinal).ok()?)
+        .filter(|&col| col < unknowns)
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 #[derive(Clone, Copy)]
@@ -2227,6 +2304,7 @@ pub(crate) struct NativeMnaDevice {
     pub(crate) from: usize,
     pub(crate) to: usize,
     pub(crate) sense: [usize; 2],
+    pub(crate) measured: Option<usize>,
     pub(crate) parameter: f64,
     pub(crate) initial: Option<f64>,
     pub(crate) column: Option<usize>,
@@ -2240,6 +2318,33 @@ pub(crate) fn native_mna_stamp(
     jac: &mut impl JacobianEntries,
     ground: usize,
 ) -> std::result::Result<(), LinearStampFault> {
+    if matches!(device.kind, 8 | 9) {
+        let measured = device
+            .measured
+            .filter(|&col| col >= ground && col < x.len())
+            .ok_or_else(|| "P_MNA invalid native current-control column".to_string())?;
+        let column = match (device.kind, device.column) {
+            (8, None) => None,
+            (9, Some(c)) if c >= ground && c < x.len() => Some(c),
+            _ => {
+                return Err("P_MNA invalid native controlled output column"
+                    .to_string()
+                    .into());
+            }
+        };
+        return current_controlled_stamp(
+            [device.from, device.to],
+            measured,
+            device.parameter,
+            column,
+            x,
+            residual,
+            jac,
+            x.len(),
+            ground,
+        )
+        .map_err(Into::into);
+    }
     let slot = native_linear_slot(
         device.kind,
         device.from,
@@ -2415,6 +2520,42 @@ pub(crate) fn native_controlled_reading(
     })
 }
 
+fn current_controlled_power(
+    voltage: f64,
+    x: &[f64],
+    measured: usize,
+    gain: f64,
+    column: Option<usize>,
+) -> Result<(f64, f64)> {
+    let current = if let Some(col) = column {
+        x[col]
+    } else {
+        mul(gain, x[measured], "unified measured CCCS current")?
+    };
+    let power = mul(voltage, current, "unified controlled source power")?;
+    Ok((current, power))
+}
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) fn native_current_controlled_reading(
+    from: usize,
+    to: usize,
+    measured: usize,
+    gain: f64,
+    column: Option<usize>,
+    x: &[f64],
+    ground: usize,
+) -> Result<NativeRlcReading> {
+    let voltage = voltage_difference(x, from, to, ground, "unified measured branch voltage")?;
+    let (current, power) = current_controlled_power(voltage, x, measured, gain, column)?;
+    Ok(NativeRlcReading {
+        voltage,
+        current,
+        power,
+        stored: None,
+    })
+}
+
 /// VCVS measures its genuine branch current, not gain times sense voltage.
 #[cfg(feature = "runtime-scalable-value-experimental")]
 #[allow(clippy::too_many_arguments)]
@@ -2486,6 +2627,13 @@ pub(crate) const NATIVE_CONTROLLED_READING_ROLE_BYTES: usize = {
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub(crate) const NATIVE_VCVS_READING_ROLE_BYTES: usize =
     NATIVE_CONTROLLED_READING_ROLE_BYTES + std::mem::size_of::<Option<usize>>();
+// Actual current-controlled reading: call carries one measured-column
+// usize instead of the voltage-sense pair; no intermediate Slot or
+// voltage-sense difference is constructed, so the existing VCVS role
+// bounds the real argument/arithmetic/result phases.
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) const NATIVE_CURRENT_CONTROLLED_READING_ROLE_BYTES: usize =
+    NATIVE_VCVS_READING_ROLE_BYTES;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 #[allow(clippy::too_many_arguments)]
@@ -3353,41 +3501,31 @@ impl<'a> Circuit<'a> {
                 Device::Ccvs { meter, gain } => {
                     let col = self.current_column(slot)?;
                     let measured = self.meter_column(meter)?;
-                    stamp_current(
+                    current_controlled_stamp(
+                        [p, q],
+                        measured,
+                        gain,
+                        Some(col),
+                        x,
                         &mut residual,
                         &mut jac,
                         n,
                         ground,
-                        [p, q, col],
-                        x[col],
-                        "unified CCVS KCL",
                     )?;
-                    let dv = drop()?;
-                    let control = mul(gain, x[measured], "unified CCVS gain")?;
-                    stamp_sum(
-                        &mut residual[col],
-                        finite(dv - control, "unified CCVS residual")?,
-                        "unified CCVS residual",
-                    )?;
-                    if p != ground {
-                        stamp_sum(jac.entry(col, p)?, 1., "unified CCVS law")?;
-                    }
-                    if q != ground {
-                        stamp_sum(jac.entry(col, q)?, -1., "unified CCVS law")?;
-                    }
-                    stamp_sum(jac.entry(col, measured)?, -gain, "unified CCVS law")?;
                 }
                 Device::Cccs { meter, gain } => {
                     let measured = self.meter_column(meter)?;
-                    let current = mul(gain, x[measured], "unified CCCS current")?;
-                    if p != ground {
-                        stamp_sum(&mut residual[p], current, "unified CCCS KCL")?;
-                        stamp_sum(jac.entry(p, measured)?, gain, "unified CCCS law")?;
-                    }
-                    if q != ground {
-                        stamp_sum(&mut residual[q], -current, "unified CCCS KCL")?;
-                        stamp_sum(jac.entry(q, measured)?, -gain, "unified CCCS law")?;
-                    }
+                    current_controlled_stamp(
+                        [p, q],
+                        measured,
+                        gain,
+                        None,
+                        x,
+                        &mut residual,
+                        &mut jac,
+                        n,
+                        ground,
+                    )?;
                 }
                 Device::CurrentSensor | Device::Closed => {
                     let col = self.current_column(slot)?;
@@ -4078,8 +4216,7 @@ impl<'a> Circuit<'a> {
                 }
                 Device::Cccs { meter, gain } => {
                     let measured = self.meter_column(meter)?;
-                    let current = mul(gain, x[measured], "unified measured CCCS current")?;
-                    let power = mul(dv, current, "unified controlled source power")?;
+                    let (current, power) = current_controlled_power(dv, x, measured, gain, None)?;
                     add(
                         &mut point.controlled_power,
                         power,
@@ -5267,6 +5404,7 @@ mod native_residual_evaluation_public {
             from: 0,
             to: 1,
             sense: [0, 1],
+            measured: None,
             parameter,
             initial,
             column,
