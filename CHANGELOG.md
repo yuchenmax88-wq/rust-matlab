@@ -8,7 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
-- N4d3d（真实浏览器CI待验收）：统一Rust/WASM事件结果离线波形查看，三类真实状态独立标记与有界采样，24次实际Event/Begin及73状态组；1485/1523本地测试、32项真实WASM接口、173组历史原始输出及长记录回放通过，无新求解器或MATLAB性能结论。[界面与证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-VIEWER.md)。
+- N4d3d：统一Rust/WASM事件结果离线波形查看，三类真实状态独立标记与有界采样，24次实际Event/Begin及73状态组；1485/1523本地测试、32项真实WASM接口、173组历史原始输出及长记录回放通过；[真实Chromium专项](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53047426219)16项和独立资源测试通过，真实截图及证据入库，无新求解器或MATLAB性能结论。[界面与证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-VIEWER.md)。
 - N4d3c：统一Rust有界schema5记录读取器与8实际记录/全部观察坐标、16项独立验证、完整组与交付分离；1474/1512项测试和162+11项生产器输出逐字节通过。[接口与证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-RECORDED.md)。
 - N4d3b：可编辑事件工程原生 CLI/schema5，真实提交/候选/输出分离，双事件、96未知量分块、真实资源和取消；1458/1496项测试、162组旧输出逐字节通过。[命令行和证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-CLI.md)。
 - N4d3a：原生可编辑NVMNATEXT3有限切换计划与作用域文件服务；统一实际序列步骤与标准栈修复、真实十万文本行/首个切换、分配器超额与资源拒绝；1445/1483项本地测试及162组旧输出逐字节通过。CLI下一阶段。[证据](docs/NV-NATIVE-PHYSICS-TEXT-EVENT-PLAN.md)。

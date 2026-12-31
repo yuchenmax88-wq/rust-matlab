@@ -65,6 +65,16 @@ Real browser screenshots, public synthetic recorded results. [Viewer, resource v
 </p>
 
 Genuine screenshots from the successful [offline Chromium gate](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52890074757), synthetic recorded data from the same solver. No fabricated interface, no network requests or page errors.
+ 
+### Schema-5 hybrid event recordings
+
+<p align="center">
+  <img src="docs/assets/native-event-plan-ordinal.png" alt="Actual discrete committed/candidate/Event points by recorded wire ordinal" width="48%">
+  <img src="docs/assets/native-event-plan-decimated.png" alt="Actual 24-event 73-group recording bounded to 11 sampled points" width="48%">
+</p>
+
+Actual Chromium 159.0.8154.112, [real offline browser gate passed](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53047426219): 16 independent selected-coordinate/budget cases and independent resource/transport tests, no external requests or page errors. [More screenshots and reproducible instructions](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-VIEWER.md).
+
 
 ## Development snapshot · 2027-01-01
 
@@ -72,7 +82,7 @@ Genuine screenshots from the successful [offline Chromium gate](https://github.c
 | --- | --- |
 | Historical prerelease (unsupported) | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1), a historical prerelease, not maintained or a current compatibility target. |
 | Last fully qualified GitHub checkpoint | [6fd4759](https://github.com/yuchenmax88-wq/rust-matlab/commit/6fd47591448ec76e16e03cb51643022be5fe24b3): N4b native discrete guard localizer; [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665794) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665729) both succeeded. |
-| **Event-plan waveform viewer (N4d3d, browser CI pending)** | Explicit schema5 playback in the shared Rust/WASM offline viewer; distinct ordinary, retained and Event markers with exact ordinal inspection. 24 actual alternating Events, 73 complete groups, 100,003-point sampling-math stress; 1,485/1,523 local tests, 32 actual WASM ABI cases, 173 old producer replays plus long recording replay. [Preview and evidence](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-VIEWER.md) |
+| **Event-plan waveform viewer (N4d3d)** | Explicit schema5 playback in the shared Rust/WASM offline viewer; distinct ordinary, retained and Event markers with exact ordinal inspection. 24 actual alternating Events, 73 complete groups, 100,003-point sampling-math stress; 1,485/1,523 local tests, 32 actual WASM ABI cases, 173 old producer replays plus long recording replay, and the [actual offline Chromium step](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53047426219) passed (overall CI continues). [Preview and evidence](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-VIEWER.md) |
 | **Bounded recorded event reader (N4d3c)** | One Rust canonical parser, transactional frame and fixed 4,096-byte incremental schema5, separate complete/retained/reported/delivered prefixes and exact raw states. Eight real streams/all observed coordinates, 16 independent checks, 1,474/1,512 local tests and 162+11 exact historical producer replays; [standard Ubuntu/Windows CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53039845370) succeeded, opt-in cancelled. [Rust API & evidence](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-RECORDED.md) |
 | **Editable event-plan CLI (N4d3b)** | Actual NVMNATEXT3 command and bounded schema5, real committed vs retained/emitted prefixes including pending Event and partial output. Independent two-Event, range/all & 96-unknown multi-chunk evidence, 1,458/1,496 local tests and 162 exact historical wire replays; [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53034845374) succeeded, opt-in cancelled. [Command, example & evidence](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-CLI.md) |
 | **Editable event-plan file service (N4d3a)** | Human-readable NVMNATEXT3, true dual drive bindings, scoped Rust consumer, one shared roster-step core. Real 100,000 text rows parsed and first actual event/Begin executed; standard-stack, actual allocator-excess/cancellation gates; 1,445/1,483 local tests and 162 exact historical output replays. [Standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53029132096) succeeded, opt-in cancelled. [Format and evidence](docs/NV-NATIVE-PHYSICS-TEXT-EVENT-PLAN.md) |

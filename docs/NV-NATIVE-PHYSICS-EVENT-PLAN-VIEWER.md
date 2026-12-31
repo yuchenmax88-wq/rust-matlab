@@ -34,7 +34,19 @@ The standalone browser routes explicitly to `nv_view_event_*` WASM exports for s
 
 ### Verification status
 
-Local verification passed: 1,485 default and 1,523 expanded tests, zero failures (54 explicitly ignored), 49 independent acceptance checks, all three strict Clippy configurations, ten independent focused Rust tests in Debug/O3/direct 1 MiB stack, 100,003 in-memory mathematical sample controls across three budgets, and 32 actual WASM ABI cases. The native CLI ELF is byte-identical to its parent (SHA-256 `27afa42f549ac80a274414cce3a56144fbaa2896ff5900cc548b0d033c8d61a8`); all 80 + 82 + 11 actual previous producer outputs, diagnostics and exit statuses, plus the independently scored long recording, replay byte-for-byte. The standalone viewer HTML SHA-256 is `66ec220a5bd6db446404eeddabac1082a78bdecd996ab98dc774af8eddb4a0ba`; WASM SHA-256 is `dc46085381e8a9abcc899d3f193600d0b66504f49b499de9ac6ca9f81286e45d`. Real Chromium CI is pending; no new screenshot or browser success is yet claimed. This is a development-source change, not a new stable release or a MATLAB compatibility/performance claim.
+Local verification passed: 1,485 default and 1,523 expanded tests, zero failures (54 explicitly ignored), 49 independent acceptance checks, all three strict Clippy configurations, ten independent focused Rust tests in Debug/O3/direct 1 MiB stack, 100,003 in-memory mathematical sample controls across three budgets, and 32 actual WASM ABI cases. The native CLI ELF is byte-identical to its parent (SHA-256 `27afa42f549ac80a274414cce3a56144fbaa2896ff5900cc548b0d033c8d61a8`); all 80 + 82 + 11 actual previous producer outputs, diagnostics and exit statuses, plus the independently scored long recording, replay byte-for-byte. The standalone viewer HTML SHA-256 is `66ec220a5bd6db446404eeddabac1082a78bdecd996ab98dc774af8eddb4a0ba`; WASM SHA-256 is `dc46085381e8a9abcc899d3f193600d0b66504f49b499de9ac6ca9f81286e45d`. The actual [offline Chromium browser gate](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53047426219) passed with Chromium 159.0.8154.112, 16 independent V cases and independent resource/transport checks, zero external requests or page errors. The first attempt exposed a same-file chooser replay test-harness defect; the test-only follow-up explicitly uses the real Load button and preserves all original assertions. Actual long-file reading used three slices (at most 65,536 bytes), 73 complete groups, budget 12 and 11 retained samples (1 ordinary, 5 candidates, 5 Events), actual viewport capacity 2,112 bytes. The original Windows standard job passed; the retry overall CI is still running. This is a development-source change, not a new stable release or a MATLAB compatibility/performance claim.
+
+### Actual browser screenshots
+
+![Two-event exact time view](assets/native-event-plan-time.png)
+
+![Two-event ordinal view](assets/native-event-plan-ordinal.png)
+
+![True pending restart error](assets/native-event-plan-pending.png)
+
+![Actual bounded 24-event playback](assets/native-event-plan-decimated.png)
+
+Independent evidence: [V real browser cases](../validation/native-event-plan-preview-v/browser-evidence.json) and [R actual resource/file evidence](../validation/native-event-plan-preview-r/browser-evidence.json).
 
 ## 简体中文
 
@@ -64,4 +76,4 @@ Rust 面向调用者提供 `NativePhysicsEventPlanPreviewV1`、Options、`feed/f
 
 ### 验证状态
 
-本地已通过默认1,485、扩展1,523项零失败（54项明确忽略）、49项独立验收、三种严格Clippy、10项独立Rust Debug/O3/1MiB直跑、100,003个内存数学采样点三预算压力、32项真实WASM接口；原生CLI二进制与父提交逐字节一致，80+82+11组旧生产输出、诊断、退出码及独立长记录复跑逐字节通过。真实离线 Chromium CI 仍待验收，没有新浏览器截图或通过声明；此为开发源码功能，不是新正式发行版或 MATLAB 性能对比。
+本地已通过默认1,485、扩展1,523项零失败（54项明确忽略）、49项独立验收、三种严格Clippy、10项独立Rust Debug/O3/1MiB直跑、100,003个内存数学采样点三预算压力、32项真实WASM接口；原生CLI二进制与父提交逐字节一致，80+82+11组旧生产输出、诊断、退出码及独立长记录复跑逐字节通过。[真实离线 Chromium 专项CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53047426219)已通过（159.0.8154.112，V16项及R真实资源/文件测试，零外部网络请求、零页面错误）。第一次复验发现同文件选择未触发change的测试流程问题，修复仅明确走真实Load重放，原断言均保留。长文件真实3片读取、73完整组、预算12实际保留11点（普通1/候选5/Event5），采样分配2112字节。首次Windows标准任务通过，复验整体CI仍在运行；此为开发源码功能，不是新正式发行版或 MATLAB 性能对比。

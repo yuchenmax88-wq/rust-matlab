@@ -65,6 +65,16 @@ cargo build --locked --offline --release --bin ruat
 </p>
 
 [真实离线 Chromium 验收](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52890074757) 通过；同一求解器的合成记录数据截图，零外部网络请求、零页面错误。
+ 
+### Schema5混合事件记录
+
+<p align="center">
+  <img src="docs/assets/native-event-plan-ordinal.png" alt="真实离线界面：已提交、候选及Event按记录序号独立显示" width="48%">
+  <img src="docs/assets/native-event-plan-decimated.png" alt="24次事件73个状态组真实记录，实际保留11个采样点" width="48%">
+</p>
+
+真实 Chromium 159.0.8154.112，[离线浏览器专项CI通过](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53047426219)：16项独立坐标/点数预算场景及独立真实文件/资源测试，零外部网络请求、零页面错误。[更多真实截图与复现方法](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-VIEWER.md#简体中文)。
+
 
 ## 最新研发状态（2027-01-01）
 
@@ -72,7 +82,7 @@ cargo build --locked --offline --release --bin ruat
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最新完整远端CI检查点 | [6fd4759](https://github.com/yuchenmax88-wq/rust-matlab/commit/6fd47591448ec76e16e03cb51643022be5fe24b3)：N4b 原生离散守卫定位器；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665794)与[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665729)均通过。 |
-| **事件计划波形查看器（N4d3d，真实浏览器CI待验收）** | 统一 Rust/WASM 离线查看器显式支持 schema5，已提交、保留候选、事件独立标记与精确序号检查；实测24次交替事件、73状态组、十万零三个数学采样压力点；1,485/1,523项本地测试、32项真实WASM接口、173组旧生产输出和长记录回放通过。[查看器与证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-VIEWER.md#简体中文) |
+| **事件计划波形查看器（N4d3d）** | 统一 Rust/WASM 离线查看器显式支持 schema5，已提交、保留候选、事件独立标记与精确序号检查；实测24次交替事件、73状态组、十万零三个数学采样压力点；1,485/1,523项本地测试、32项真实WASM接口、173组旧生产输出和长记录回放通过；[真实离线Chromium专项](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53047426219)通过（完整CI仍在运行）。[查看器与证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-VIEWER.md#简体中文) |
 | **有界事件记录读取器（N4d3c）** | 统一Rust解析器、事务帧、固定4096字节schema5增量读取，完整/候选/报告/交付独立计数，精确位型。八份真实记录及全部选择坐标、16项独立测试、1,474/1,512项本地测试、162+11组生产者输出完全一致；[Linux/Windows标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53039845370)通过，扩展CI取消。[Rust接口与证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-RECORDED.md#简体中文) |
 | **可编辑事件工程命令行（N4d3b）** | 原生 NVMNATEXT3 命令与有界schema5，真实已提交/候选/已输出前缀分离，真实待重启和部分输出。两次真实Event、全量/范围和96未知量分块；1,458/1,496项本地测试、162组旧输出逐字节通过；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53034845374)通过，扩展CI取消。[命令、示例与证据](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-CLI.md#简体中文) |
 | **可编辑事件计划文件服务（N4d3a）** | 原生 NVMNATEXT3 文本、双驱动实际绑定和作用域Rust消费者，共用单一序列步进核心。真实十万条文本计划与首个Event/Begin、标准栈、实际分配器超额和取消清理通过；1,445/1,483项本地测试、162组历史输出逐字节通过。[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53029132096)通过，扩展CI取消。[格式与证据](docs/NV-NATIVE-PHYSICS-TEXT-EVENT-PLAN.md#中文说明) |
