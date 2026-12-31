@@ -3207,6 +3207,35 @@ enum TestPoint {
         role: NativeMnaPhysicalAuditRoleV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaPhysicalRefinementWitness {
+        witness: NativeMnaStorageLawViolationV1,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaPhysicalRefinementBeforeEligibility {
+        witness: NativeMnaStorageLawViolationV1,
+        first_x_owner_id: ResourceOwnerIdV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaPhysicalRefinementAfterEligibility {
+        witness: NativeMnaStorageLawViolationV1,
+        eligible: bool,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaPhysicalRefinementDecision {
+        candidate_owner_id: ResourceOwnerIdV1,
+        within: bool,
+        strict_descent: bool,
+        decision: NativeMnaNonlinearDecisionReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaPhysicalRefinementAfterAudit {
+        first: bool,
+        passed: bool,
+        owner: ResourceOwnerIdV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     GmresDefectAfterPlanReservation,
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     GmresDefectBeforePlanRelease,
@@ -5403,6 +5432,17 @@ pub use group_native::{
     create_native_mna_driven_scheduled_context_v1, create_native_mna_driven_trajectory_context_v1,
     quote_native_mna_driven_context_v1, quote_native_mna_driven_scheduled_context_v1,
     quote_native_mna_driven_trajectory_context_v1,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NATIVE_MNA_DRIVEN_PHYSICAL_REFINEMENT_METADATA_ROLES_V1,
+    NATIVE_MNA_DRIVEN_PHYSICAL_REFINEMENT_METADATA_SHELL_BYTES_V1,
+    NativeMnaPhysicalRefinementAuditPrefixV1, NativeMnaPhysicalRefinementCauseV1,
+    NativeMnaPhysicalRefinementErrorV1, NativeMnaPhysicalRefinementEvidenceV1,
+    NativeMnaPhysicalRefinementPermitV1, NativeMnaPhysicalRefinementReceiptV1,
+    NativeMnaPhysicalRefinementRefusalV1, NativeMnaStorageLawViolationV1,
+    create_native_mna_driven_physical_refinement_context_v1,
+    quote_native_mna_driven_physical_refinement_context_v1,
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{

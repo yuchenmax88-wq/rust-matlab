@@ -109,8 +109,7 @@ The [genuine artifact](https://github.com/yuchenmax88-wq/rust-matlab/actions/run
 contains all original screenshots, logs and reports; its archive
 SHA256 is `3e5244d60c44b10beaeec1034bbc27982b6b2f128652efa5a487c4bfb1050a42`.
 The runner-only Chinese font and Playwright are test tooling, not
-product runtime dependencies. Standard and opt-in cross-platform
-qualifications remain tracked on this exact code commit.
+product runtime dependencies. The [standard Linux/Windows CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52867750915) and [all 30 opt-in CI jobs](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52867750861) both completed successfully on the exact code commit.
 
 ### Actual offline browser screenshots
 
@@ -152,4 +151,4 @@ RC 样例仍保留八个真实状态并明确不完整。
 R 11 组均通过，真实本地文件、WASM 资源状态、100,000 节点结果、取消/
 重载/清除均验证，无外部网络请求。上面是第二轮实际截图，中文字体
 正常；长数值刻度可能裁切，精确原始值保留在采样详情中，后续优化显示。
-跨平台完整标准/扩展 CI 状态见对应真实代码提交，不代表 MATLAB 性能对拍。
+对应真实代码提交 5f3ee22 的标准 Linux/Windows 及 30 组扩展 CI 均通过，不代表 MATLAB 性能对拍。

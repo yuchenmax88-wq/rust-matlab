@@ -1969,13 +1969,26 @@ fn stamp_bound(a: Stamp, code: F) -> Math<f64> {
     upward(a.value.abs(), a.error, code, "sum bound")
 }
 fn guard_relative(upper: f64, scale: f64, code: F, label: &str) -> Math<f64> {
+    guard_relative_capture(upper, scale, code, label, |_| {})
+}
+fn guard_relative_capture(
+    upper: f64,
+    scale: f64,
+    code: F,
+    label: &str,
+    capture: impl FnOnce(f64),
+) -> Math<f64> {
     if scale == 0. {
         if upper == 0. {
             return Ok(0.);
         }
         return Err(math_err(code, label));
     }
-    if upper > REL * scale {
+    let threshold = REL * scale;
+    if upper > threshold {
+        if scale.is_finite() && scale > 0. {
+            capture(threshold);
+        }
         return Err(math_err(code, label));
     }
     finite_guard(upper / scale, code, label)
@@ -2590,7 +2603,9 @@ fn finalize_original_row(
 
 trait PhysicalFaultMapper {
     type Error;
+    const CAPTURE_STORAGE_VIOLATION: bool = false;
     fn phys(&self, code: F, index: Option<u64>, message: String) -> Self::Error;
+    fn observe_storage_violation(&self, _witness: NativeMnaStorageLawViolationV1) {}
 }
 impl PhysicalFaultMapper for Meter<'_, '_> {
     type Error = ErrV;
@@ -2733,7 +2748,29 @@ fn physical_device<M: PhysicalFaultMapper>(
             )?;
             let defect = signed.abs_upper();
             *max_storage = (*max_storage).max(math!(
-                guard_relative(defect, local_scale, F::StorageLaw, "storage law"),
+                if M::CAPTURE_STORAGE_VIOLATION {
+                    guard_relative_capture(
+                        defect,
+                        local_scale,
+                        F::StorageLaw,
+                        "storage law",
+                        |threshold| {
+                            if let Some(record) = idx {
+                                m.observe_storage_violation(NativeMnaStorageLawViolationV1 {
+                                    record,
+                                    branch_row: branch as u64,
+                                    signed_lower_bits: signed.lo.to_bits(),
+                                    signed_upper_bits: signed.hi.to_bits(),
+                                    defect_upper_bits: defect.to_bits(),
+                                    local_scale_bits: local_scale.to_bits(),
+                                    threshold_bits: threshold.to_bits(),
+                                });
+                            }
+                        },
+                    )
+                } else {
+                    guard_relative(defect, local_scale, F::StorageLaw, "storage law")
+                },
                 idx
             ));
             let e = if let Some((old2, old2i, dpi)) = older_data {
@@ -3422,19 +3459,64 @@ impl Drop for PackedPhysicalDraft<'_> {
         }
     }
 }
-struct PackedPhysicalMeter<'j, 'c> {
+trait StorageViolationSink {
+    const ACTIVE: bool;
+    fn record(&self, witness: NativeMnaStorageLawViolationV1, work: WorkPrepayReceiptV1);
+}
+struct NoWitness;
+impl StorageViolationSink for NoWitness {
+    const ACTIVE: bool = false;
+    fn record(&self, _: NativeMnaStorageLawViolationV1, _: WorkPrepayReceiptV1) {}
+}
+struct CaptureWitness<'a>(&'a std::cell::Cell<Option<NativeMnaStorageLawViolationV1>>);
+impl StorageViolationSink for CaptureWitness<'_> {
+    const ACTIVE: bool = true;
+    fn record(&self, witness: NativeMnaStorageLawViolationV1, _work: WorkPrepayReceiptV1) {
+        self.0.set(Some(witness));
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaPhysicalRefinementWitness {
+            witness,
+            work: _work,
+        });
+    }
+}
+struct PackedPhysicalMeter<'j, 'c, W = NoWitness> {
+    witness: W,
     work: WorkPrepayV1<'j, 'c>,
     progress: PhysicalProgress,
     stage: PS,
     cancel: &'c AtomicBool,
 }
-impl PhysicalFaultMapper for PackedPhysicalMeter<'_, '_> {
+impl<W: StorageViolationSink> PhysicalFaultMapper for PackedPhysicalMeter<'_, '_, W> {
     type Error = NativeMnaPhysicalAuditErrorV1;
+    const CAPTURE_STORAGE_VIOLATION: bool = W::ACTIVE;
     fn phys(&self, code: F, index: Option<u64>, message: String) -> Self::Error {
         self.fail(index, PC::Physics { code, message })
     }
+    fn observe_storage_violation(&self, witness: NativeMnaStorageLawViolationV1) {
+        self.witness.record(witness, self.work.receipt());
+    }
 }
-impl PackedPhysicalMeter<'_, '_> {
+// Actual capture-only extra scope: one retained sink field in the packed
+// meter, seven captured shared operand references (signed.lo and
+// signed.hi may be captured separately) at the guard call, then
+// the threshold/witness/callback and receipt copies. The old NoWitness
+// path constructs no capturing closure. Base physical roles already
+// price live native meter, interval operands, and the one ContextInner.
+pub(super) const MNA_PHYSICAL_CAPTURE_EXTRA_BYTES_V1: usize = size_of::<PackedPhysicalMeter<CaptureWitness>>() - size_of::<PackedPhysicalMeter>()
+        + size_of::<&&PackedPhysicalMeter<CaptureWitness>>()
+        + size_of::<&Option<u64>>()
+        + size_of::<&usize>()
+        + 4 * size_of::<&f64>() // signed lo/hi, defect and local scale
+        + max_capture_callback_bytes();
+const fn max_capture_callback_bytes() -> usize {
+    size_of::<f64>()
+        + size_of::<&CaptureWitness>()
+        + size_of::<NativeMnaStorageLawViolationV1>()
+        + size_of::<Option<NativeMnaStorageLawViolationV1>>()
+        + size_of::<WorkPrepayReceiptV1>()
+}
+impl<W: StorageViolationSink> PackedPhysicalMeter<'_, '_, W> {
     fn fail(&self, index: Option<u64>, cause: PC) -> NativeMnaPhysicalAuditErrorV1 {
         self.progress
             .fail(self.stage, index, cause, self.work.receipt())
@@ -3558,6 +3640,22 @@ impl JobBudgetV1 {
         evaluation: super::context_mna_structure::NativeMnaEvaluationView<'_, '_, D>,
         cancel: &AtomicBool,
     ) -> PA<NativeMnaPhysicalAuditReceiptV1> {
+        self.audit_mna_physical_lane(evaluation, NoWitness, cancel)
+    }
+    pub(super) fn audit_mna_physical_capture<D: DriveLane>(
+        &self,
+        evaluation: super::context_mna_structure::NativeMnaEvaluationView<'_, '_, D>,
+        witness: &std::cell::Cell<Option<NativeMnaStorageLawViolationV1>>,
+        cancel: &AtomicBool,
+    ) -> PA<NativeMnaPhysicalAuditReceiptV1> {
+        self.audit_mna_physical_lane(evaluation, CaptureWitness(witness), cancel)
+    }
+    fn audit_mna_physical_lane<D: DriveLane, W: StorageViolationSink>(
+        &self,
+        evaluation: super::context_mna_structure::NativeMnaEvaluationView<'_, '_, D>,
+        witness: W,
+        cancel: &AtomicBool,
+    ) -> PA<NativeMnaPhysicalAuditReceiptV1> {
         use NativeMnaEvaluationMethodV1 as Mode;
         let entry = |error| {
             PhysicalProgress::default().fail(
@@ -3673,6 +3771,7 @@ impl JobBudgetV1 {
             return Err(invalid());
         }
         let mut m = PackedPhysicalMeter {
+            witness,
             work: WorkPrepayV1::new(self, cancel),
             progress: PhysicalProgress::default(),
             stage: PS::SourceCheck,

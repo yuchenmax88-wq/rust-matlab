@@ -9,7 +9,7 @@
   <img src="../assets/native-physics-viewer-extrema.png" alt="Actual sampled extrema" width="48%">
 </p>
 
-[构建和使用当前查看器](../NV-NATIVE-PHYSICS-VIEWER.md) · [真实浏览器验收](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52867750915) · [English / 中文项目主页](../../README.md)。此独立查看器读取真实记录并绘图，不重复求解；跨平台完整验收仍按代码提交跟踪。
+[构建和使用当前查看器](../NV-NATIVE-PHYSICS-VIEWER.md) · [真实浏览器验收](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52867750915) · [English / 中文项目主页](../../README.md)。此独立查看器读取真实记录并绘图，不重复求解；对应源码提交的标准 Linux/Windows、30 组扩展 CI 已全部通过。
 
 ## 历史演示：RUAT v0.8.0
 

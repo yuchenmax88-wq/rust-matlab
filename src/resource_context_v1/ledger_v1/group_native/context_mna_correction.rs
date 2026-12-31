@@ -2986,23 +2986,31 @@ fn nonlinear_policy(
     p.work.validate = total;
     Ok(())
 }
-fn nonlinear_initial<D: DriveLane>(
+fn nonlinear_initial<D: DriveLane, G: TerminalGate<D>>(
     job: &JobBudgetV1,
     view: NativeMnaEvaluationView<'_, '_, D>,
     tolerance: NativeMnaCorrectionToleranceV1,
     cancel: &AtomicBool,
     p: &mut NonlinearProgress,
-) -> NA<NativeMnaInitialCheckReceiptV1> {
+) -> NA<(NativeMnaInitialCheckReceiptV1, G::Center)> {
     let desc = view.descriptor().source;
     let n = desc.unknowns;
     let units = view.row_units();
-    let mut m = NonlinearMeter::new(job, cancel, NSt::InitialCheck, 20 * u128::from(n), p)?;
+    let cost = if G::ACTIVE { 21 } else { 20 };
+    let mut m = NonlinearMeter::new(
+        job,
+        cancel,
+        NSt::InitialCheck,
+        u128::from(cost) * u128::from(n),
+        p,
+    )?;
     let f = view.residual().as_slice();
     let e = view.residual_sum_error().as_slice();
     let mut maxima = [0f64; 2];
     let mut within = true;
+    let mut nonzero = G::Center::default();
     for row in 0..n as usize {
-        m.pay(p, Some(row as u64), 20)?;
+        m.pay(p, Some(row as u64), cost)?;
         let unit = units.row_unit(row as u64).ok_or_else(|| {
             p.fail(
                 NSt::InitialCheck,
@@ -3013,6 +3021,9 @@ fn nonlinear_initial<D: DriveLane>(
             )
         })?;
         let (center, error) = (f[row], e[row]);
+        if G::ACTIVE {
+            nonzero.observe(center);
+        }
         #[cfg(test)]
         checkpoint(TestPoint::MnaNonlinearInitialRow {
             row: row as u64,
@@ -3057,7 +3068,7 @@ fn nonlinear_initial<D: DriveLane>(
     };
     p.work.initial_check = total;
     p.initial_check = Some(receipt);
-    Ok(receipt)
+    Ok((receipt, nonzero))
 }
 fn nonlinear_direction_schedule(
     job: &JobBudgetV1,
@@ -3085,19 +3096,24 @@ fn nonlinear_direction_schedule(
     p.counts.directions_issued = next;
     Ok(index)
 }
-fn nonlinear_trial_schedule(
+fn nonlinear_trial_schedule<M: RepairTracking>(
     job: &JobBudgetV1,
     policy: NativeMnaNonlinearPolicyV1,
     previous: Option<f64>,
     backtracks: u64,
     cancel: &AtomicBool,
     p: &mut NonlinearProgress,
+    repair: M,
 ) -> NA<(u64, f64, u64)> {
     let mut m = NonlinearMeter::new(job, cancel, NSt::TrialSchedule, 128, p)?;
     m.pay(p, None, 128)?;
-    let lambda = previous.map_or(policy.initial_damping, |old| {
-        (old * 0.5).max(policy.minimum_damping)
-    });
+    let lambda = if repair.enabled() {
+        1.
+    } else {
+        previous.map_or(policy.initial_damping, |old| {
+            (old * 0.5).max(policy.minimum_damping)
+        })
+    };
     let total = p.add(
         NSt::TrialSchedule,
         p.work.trial_schedule,
@@ -3190,28 +3206,37 @@ fn nonlinear_application_completed(
     };
     Ok(())
 }
-fn nonlinear_decision<D: DriveLane>(
+fn nonlinear_decision<D: DriveLane, G: TerminalGate<D>>(
     job: &JobBudgetV1,
     old: NativeMnaEvaluationView<'_, '_, D>,
     new: NativeMnaEvaluationView<'_, '_, D>,
     policy: NativeMnaNonlinearPolicyV1,
     cancel: &AtomicBool,
     p: &mut NonlinearProgress,
-) -> NA<NativeMnaNonlinearDecisionReceiptV1> {
+    repair: G::Repair,
+) -> NA<(NativeMnaNonlinearDecisionReceiptV1, G::Center, G::Flags)> {
     if !same_equation(job, old, new) {
         return Err(p.fail(NSt::Decision, NCause::WrongEquation));
     }
     let n = old.descriptor().source.unknowns;
     let units = old.row_units();
-    let mut m = NonlinearMeter::new(job, cancel, NSt::Decision, 44 * u128::from(n) + 128, p)?;
+    let cost = if G::ACTIVE { 45 } else { 44 };
+    let mut m = NonlinearMeter::new(
+        job,
+        cancel,
+        NSt::Decision,
+        u128::from(cost) * u128::from(n) + 128,
+        p,
+    )?;
     let of = old.residual().as_slice();
     let oe = old.residual_sum_error().as_slice();
     let nf = new.residual().as_slice();
     let ne = new.residual_sum_error().as_slice();
     let mut accumulator = MeritAccumulator::default();
     let mut within = true;
+    let mut nonzero = G::Center::default();
     for row in 0..n as usize {
-        m.pay(p, Some(row as u64), 44)?;
+        m.pay(p, Some(row as u64), cost)?;
         let unit = units.row_unit(row as u64).ok_or_else(|| {
             p.fail(
                 NSt::Decision,
@@ -3222,6 +3247,9 @@ fn nonlinear_decision<D: DriveLane>(
             )
         })?;
         let (a, b, c, d) = (of[row], oe[row], nf[row], ne[row]);
+        if G::ACTIVE {
+            nonzero.observe(c);
+        }
         #[cfg(test)]
         checkpoint(TestPoint::MnaNonlinearDecisionRow {
             row: row as u64,
@@ -3260,15 +3288,38 @@ fn nonlinear_decision<D: DriveLane>(
     }
     m.pay(p, None, 128)?;
     let bounds = accumulator.bounds();
-    let outcome = if within {
+    let mut flags = G::Flags::default();
+    let outcome = if within && !repair.enabled() {
+        if G::ACTIVE {
+            flags.record(within, false);
+        }
         NDecision::WithinRepresentedTolerance
     } else {
         match classify_merit(bounds, policy.scales)
             .ok_or_else(|| p.fail(NSt::Decision, NCause::Invariant))?
         {
-            MeritClassification::AcceptedForContinuation => NDecision::AcceptedForContinuation,
-            MeritClassification::MeritNotDecreased => NDecision::MeritNotDecreased,
-            MeritClassification::MeritUncertain => NDecision::MeritUncertain,
+            MeritClassification::AcceptedForContinuation => {
+                if G::ACTIVE {
+                    flags.record(within, true);
+                }
+                if within {
+                    NDecision::WithinRepresentedTolerance
+                } else {
+                    NDecision::AcceptedForContinuation
+                }
+            }
+            MeritClassification::MeritNotDecreased => {
+                if G::ACTIVE {
+                    flags.record(within, false);
+                }
+                NDecision::MeritNotDecreased
+            }
+            MeritClassification::MeritUncertain => {
+                if G::ACTIVE {
+                    flags.record(within, false);
+                }
+                NDecision::MeritUncertain
+            }
         }
     };
     let mut counts = p.counts;
@@ -3276,10 +3327,12 @@ fn nonlinear_decision<D: DriveLane>(
         .trials_completed
         .checked_add(1)
         .ok_or_else(|| p.fail(NSt::Decision, NCause::Invariant))?;
-    if matches!(
-        outcome,
-        NDecision::WithinRepresentedTolerance | NDecision::AcceptedForContinuation
-    ) {
+    // The opt-in repair requires both gates. Strict-descent-only is a
+    // numerical classification, but a rejected repair trial, never an
+    // accepted controller iteration or a new current state.
+    if outcome == NDecision::WithinRepresentedTolerance
+        || (!repair.enabled() && outcome == NDecision::AcceptedForContinuation)
+    {
         counts.accepted_iterations = counts
             .accepted_iterations
             .checked_add(1)
@@ -3310,7 +3363,7 @@ fn nonlinear_decision<D: DriveLane>(
     p.counts = counts;
     p.work.decision = total;
     p.last_completed_decision = Some(receipt);
-    Ok(receipt)
+    Ok((receipt, nonzero, flags))
 }
 struct OwnedCurrent<'j, D: DriveLane = UndrivenSeal> {
     parts: NativeMnaEvaluationParts<'j, D>,
@@ -3331,6 +3384,394 @@ impl<'a, 'j, D: DriveLane> Current<'a, 'j, D> {
             Self::Initial(view) => *view,
             Self::Owned(current) => current.parts.view(structure, &current.x, mode),
         }
+    }
+}
+enum GateAction<S> {
+    Accept,
+    Repair,
+    Stop(S),
+}
+#[allow(clippy::large_enum_variant)]
+enum ControllerStop<S> {
+    Nonlinear(NativeMnaNonlinearErrorV1),
+    Gate(S),
+}
+impl<S> From<NativeMnaNonlinearErrorV1> for ControllerStop<S> {
+    fn from(error: NativeMnaNonlinearErrorV1) -> Self {
+        Self::Nonlinear(error)
+    }
+}
+trait CenterTracking: Default {
+    fn observe(&mut self, center: f64);
+    fn nonzero(&self) -> bool;
+}
+trait RepairTracking: Copy + Default {
+    fn enable(&mut self);
+    fn enabled(self) -> bool;
+}
+trait DecisionTracking: Default {
+    fn record(&mut self, within: bool, strict: bool);
+    fn flags(self) -> (bool, bool);
+}
+#[derive(Clone, Copy, Default)]
+struct NoTracking;
+impl CenterTracking for NoTracking {
+    fn observe(&mut self, _: f64) {}
+    fn nonzero(&self) -> bool {
+        false
+    }
+}
+impl RepairTracking for NoTracking {
+    fn enable(&mut self) {}
+    fn enabled(self) -> bool {
+        false
+    }
+}
+impl DecisionTracking for NoTracking {
+    fn record(&mut self, _: bool, _: bool) {}
+    fn flags(self) -> (bool, bool) {
+        (false, false)
+    }
+}
+#[derive(Default)]
+struct ActualCenter(bool);
+impl CenterTracking for ActualCenter {
+    fn observe(&mut self, center: f64) {
+        self.0 |= center != 0.;
+    }
+    fn nonzero(&self) -> bool {
+        self.0
+    }
+}
+#[derive(Clone, Copy, Default)]
+struct ActualRepair(bool);
+impl RepairTracking for ActualRepair {
+    fn enable(&mut self) {
+        self.0 = true;
+    }
+    fn enabled(self) -> bool {
+        self.0
+    }
+}
+#[derive(Default)]
+struct ActualDecisionFlags {
+    within: bool,
+    strict: bool,
+}
+impl DecisionTracking for ActualDecisionFlags {
+    fn record(&mut self, within: bool, strict: bool) {
+        self.within = within;
+        self.strict = strict;
+    }
+    fn flags(self) -> (bool, bool) {
+        (self.within, self.strict)
+    }
+}
+trait TerminalGate<D: DriveLane> {
+    type Stop;
+    type Center: CenterTracking;
+    type Repair: RepairTracking;
+    type Flags: DecisionTracking;
+    const ACTIVE: bool;
+    fn terminal(
+        &mut self,
+        job: &JobBudgetV1,
+        view: NativeMnaEvaluationView<'_, '_, D>,
+        receipt: &NativeMnaNonlinearReceiptV1,
+        nonzero: Self::Center,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> GateAction<Self::Stop>;
+    fn configure(&mut self, _time: &AcceptanceTime<'_>) {}
+    fn direction_issued(&mut self) {}
+    fn candidate(&mut self, _descriptor: NativeMnaEvaluationDescriptorV1) {}
+    fn decision(
+        &mut self,
+        _progress: &NonlinearProgress,
+        _decision: NativeMnaNonlinearDecisionReceiptV1,
+        _flags: Self::Flags,
+    ) -> Result<(), Self::Stop> {
+        Ok(())
+    }
+    fn take_physical(&mut self) -> Option<NativeMnaPhysicalAuditReceiptV1> {
+        None
+    }
+    fn take_failure(&mut self) -> Option<NativeMnaPhysicalAuditErrorV1> {
+        None
+    }
+    fn failed_terminal(&self) -> Option<NativeMnaNonlinearReceiptV1> {
+        None
+    }
+}
+struct NoTerminalGate;
+impl<D: DriveLane> TerminalGate<D> for NoTerminalGate {
+    type Stop = std::convert::Infallible;
+    type Center = NoTracking;
+    type Repair = NoTracking;
+    type Flags = NoTracking;
+    const ACTIVE: bool = false;
+    fn terminal(
+        &mut self,
+        _: &JobBudgetV1,
+        _: NativeMnaEvaluationView<'_, '_, D>,
+        _: &NativeMnaNonlinearReceiptV1,
+        _: Self::Center,
+        _: NativeMnaNonlinearPolicyV1,
+        _: &AtomicBool,
+    ) -> GateAction<Self::Stop> {
+        GateAction::Accept
+    }
+}
+struct PhysicalRepairGate {
+    evidence: Option<NativeMnaPhysicalRefinementEvidenceV1>,
+    first_failure: Option<NativeMnaPhysicalAuditErrorV1>,
+    terminal_failure: Option<NativeMnaPhysicalAuditErrorV1>,
+    eligibility_failure: Option<(E, WorkPrepayReceiptV1)>,
+    failed_terminal: Option<NativeMnaNonlinearReceiptV1>,
+    physical: Option<NativeMnaPhysicalAuditReceiptV1>,
+    refusal: RepairRefusal,
+    decision_counts: Option<NativeMnaNonlinearCountsV1>,
+    decision_work: Option<NativeMnaNonlinearWorkV1>,
+    #[cfg(test)]
+    lineages: [Option<u64>; 2],
+}
+impl PhysicalRepairGate {
+    fn new() -> Self {
+        Self {
+            evidence: None,
+            first_failure: None,
+            terminal_failure: None,
+            eligibility_failure: None,
+            failed_terminal: None,
+            physical: None,
+            refusal: RepairRefusal::Lower,
+            decision_counts: None,
+            decision_work: None,
+            #[cfg(test)]
+            lineages: [None; 2],
+        }
+    }
+    fn eligibility(
+        &mut self,
+        job: &JobBudgetV1,
+        nonzero: bool,
+        iterations: u64,
+        max_iterations: u64,
+        cancel: &AtomicBool,
+    ) -> GateAction<()> {
+        let evidence = self.evidence.as_mut().expect("actual storage witness");
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaPhysicalRefinementBeforeEligibility {
+            witness: evidence.witness,
+            first_x_owner_id: evidence.first_descriptor.x_owner_id,
+        });
+        let mut work = WorkPrepayV1::with_ceiling(job, cancel, 64);
+        let paid = work.charge(64).and_then(|()| check_cancel(cancel));
+        if let Err(error) = paid {
+            let receipt = work.receipt();
+            evidence.eligibility_work = Some(receipt);
+            self.eligibility_failure = Some((error, receipt));
+            self.refusal = RepairRefusal::Eligibility;
+            return GateAction::Stop(());
+        }
+        let reason = if !nonzero {
+            Some(RepairRefusal::ZeroResidualCenter)
+        } else if iterations >= max_iterations {
+            Some(RepairRefusal::IterationLimit)
+        } else {
+            None
+        };
+        let before = work.receipt();
+        let receipt = match work.seal() {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                evidence.eligibility_work = Some(before);
+                self.eligibility_failure = Some((error, before));
+                self.refusal = RepairRefusal::Eligibility;
+                return GateAction::Stop(());
+            }
+        };
+        evidence.eligibility_work = Some(receipt);
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaPhysicalRefinementAfterEligibility {
+            witness: evidence.witness,
+            eligible: reason.is_none(),
+            work: receipt,
+        });
+        if let Some(reason) = reason {
+            self.refusal = reason;
+            GateAction::Stop(())
+        } else {
+            GateAction::Repair
+        }
+    }
+    fn finish_error(
+        self,
+        lower: Option<NativeMnaDrivenAcceptanceErrorV1>,
+        prior: Option<(
+            NativeMnaInitialAcceptanceCompletedV1,
+            NativeMnaDrivePwlReceiptV1,
+        )>,
+    ) -> NativeMnaPhysicalRefinementErrorV1 {
+        let cause = match self.eligibility_failure {
+            Some((error, work)) => NativeMnaPhysicalRefinementCauseV1::Eligibility { error, work },
+            None => NativeMnaPhysicalRefinementCauseV1::Lower {
+                error: lower.expect("actual lower refusal"),
+            },
+        };
+        NativeMnaPhysicalRefinementErrorV1 {
+            refusal: self.refusal,
+            cause,
+            first_failure: self.first_failure,
+            refinement: self.evidence,
+            decision_counts: self.decision_counts,
+            decision_work: self.decision_work,
+            eligibility_completed: prior.map(|(completed, _)| completed),
+            eligibility_sample: prior.map(|(_, sample)| sample),
+        }
+    }
+}
+impl<D: DriveLane> TerminalGate<D> for PhysicalRepairGate {
+    type Stop = ();
+    type Center = ActualCenter;
+    type Repair = ActualRepair;
+    type Flags = ActualDecisionFlags;
+    const ACTIVE: bool = true;
+    fn configure(&mut self, _time: &AcceptanceTime<'_>) {
+        #[cfg(test)]
+        {
+            self.lineages = [_time.predecessor_lineage_id, _time.older_lineage_id];
+        }
+    }
+    fn terminal(
+        &mut self,
+        job: &JobBudgetV1,
+        view: NativeMnaEvaluationView<'_, '_, D>,
+        receipt: &NativeMnaNonlinearReceiptV1,
+        nonzero: Self::Center,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> GateAction<Self::Stop> {
+        let first = self.evidence.is_none();
+        #[cfg(test)]
+        observe_acceptance_terminal(
+            view,
+            receipt,
+            self.lineages,
+            if receipt.initial_x_owner_id == receipt.final_x_owner_id {
+                AD::RepinnedAdequate
+            } else {
+                AD::MovedCorrected
+            },
+        );
+        let witness = std::cell::Cell::new(None);
+        let result = if first {
+            job.audit_mna_physical_capture(view, &witness, cancel)
+        } else {
+            job.audit_mna_physical_view(view, cancel)
+        };
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaPhysicalRefinementAfterAudit {
+            first,
+            passed: result.is_ok(),
+            owner: view.iterate().owner_id(),
+        });
+        match result {
+            Ok(physical) => {
+                self.physical = Some(physical);
+                GateAction::Accept
+            }
+            Err(error) => {
+                self.failed_terminal = Some(*receipt);
+                if first && let Some(witness) = witness.get() {
+                    self.evidence = Some(NativeMnaPhysicalRefinementEvidenceV1 {
+                        first_descriptor: receipt.final_eval_descriptor,
+                        witness,
+                        first_audit: (&error).into(),
+                        first_counts: receipt.counts,
+                        eligibility_work: None,
+                        repair_direction_issued: false,
+                        decision: None,
+                        decision_within: None,
+                        decision_strict_descent: None,
+                        final_candidate_descriptor: None,
+                    });
+                    self.first_failure = Some(error);
+                    self.eligibility(
+                        job,
+                        nonzero.nonzero(),
+                        receipt.counts.accepted_iterations,
+                        policy.max_accepted_iterations,
+                        cancel,
+                    )
+                } else {
+                    self.terminal_failure = Some(error);
+                    GateAction::Stop(())
+                }
+            }
+        }
+    }
+    fn direction_issued(&mut self) {
+        self.evidence
+            .as_mut()
+            .expect("real eligibility")
+            .repair_direction_issued = true;
+    }
+    fn candidate(&mut self, descriptor: NativeMnaEvaluationDescriptorV1) {
+        self.evidence
+            .as_mut()
+            .expect("real eligibility")
+            .final_candidate_descriptor = Some(descriptor);
+    }
+    fn decision(
+        &mut self,
+        p: &NonlinearProgress,
+        decision: NativeMnaNonlinearDecisionReceiptV1,
+        flags: Self::Flags,
+    ) -> Result<(), Self::Stop> {
+        let (within, strict) = flags.flags();
+        let e = self.evidence.as_mut().expect("real eligibility");
+        e.decision = Some(decision);
+        e.decision_within = Some(within);
+        e.decision_strict_descent = Some(strict);
+        self.decision_counts = Some(p.counts);
+        self.decision_work = Some(p.work);
+        #[cfg(test)]
+        checkpoint(TestPoint::MnaPhysicalRefinementDecision {
+            candidate_owner_id: e
+                .final_candidate_descriptor
+                .expect("actual reevaluation")
+                .x_owner_id,
+            within,
+            strict_descent: strict,
+            decision,
+        });
+        if !strict {
+            self.refusal = match decision.outcome {
+                NDecision::MeritUncertain => RepairRefusal::MeritUncertain,
+                _ => RepairRefusal::MeritNotDecreased,
+            };
+            Err(())
+        } else if !within {
+            self.refusal = RepairRefusal::AbsoluteTolerance;
+            Err(())
+        } else {
+            Ok(())
+        }
+    }
+    fn take_physical(&mut self) -> Option<NativeMnaPhysicalAuditReceiptV1> {
+        self.physical.take()
+    }
+    fn take_failure(&mut self) -> Option<NativeMnaPhysicalAuditErrorV1> {
+        if self.eligibility_failure.is_some() {
+            return None;
+        }
+        self.terminal_failure
+            .take()
+            .or_else(|| self.first_failure.take())
+    }
+    fn failed_terminal(&self) -> Option<NativeMnaNonlinearReceiptV1> {
+        self.failed_terminal
     }
 }
 struct Converged<'a, 'j, D: DriveLane = UndrivenSeal> {
@@ -3369,6 +3810,22 @@ impl JobBudgetV1 {
         policy: NativeMnaNonlinearPolicyV1,
         cancel: &AtomicBool,
     ) -> NA<Converged<'a, 'j, D>> {
+        self.solve_mna_terminal_gated(permit, initial, gmres, policy, cancel, &mut NoTerminalGate)
+            .map_err(|e| match e {
+                ControllerStop::Nonlinear(error) => error,
+                ControllerStop::Gate(never) => match never {},
+            })
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn solve_mna_terminal_gated<'a, 'j, D: DriveLane, G: TerminalGate<D>>(
+        &'j self,
+        permit: &mut NativeMnaNonlinearPermitV1,
+        initial: NativeMnaEvaluationView<'a, 'j, D>,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+        gate: &mut G,
+    ) -> Result<Converged<'a, 'j, D>, ControllerStop<G::Stop>> {
         let mut p = NonlinearProgress::default();
         let entry = |error| {
             p.fail(
@@ -3383,7 +3840,7 @@ impl JobBudgetV1 {
         let state = self.ctx.admission(cancel).map_err(entry)?;
         state.job(self.key).map_err(entry)?;
         if !Arc::ptr_eq(&self.ctx, &permit.context) {
-            return Err(p.fail(NSt::Entry, NCause::WrongPermitContext));
+            return Err(p.fail(NSt::Entry, NCause::WrongPermitContext).into());
         }
         let desc = self
             .authenticate_mna_evaluation(initial, state)
@@ -3400,22 +3857,38 @@ impl JobBudgetV1 {
         let structure = initial.structure();
         let mode = initial.mode();
         nonlinear_policy(self, desc.source.unknowns, policy, gmres, cancel, &mut p)?;
-        let initial_check = nonlinear_initial(self, initial, policy.tolerance, cancel, &mut p)?;
-        if initial_check.within_tolerance {
-            return Ok(Converged {
-                current: Current::Initial(initial),
-                receipt: p.final_receipt(desc, desc, policy, initial_check, None),
-            });
-        }
+        let (initial_check, first_nonzero) =
+            nonlinear_initial::<D, G>(self, initial, policy.tolerance, cancel, &mut p)?;
         let mut current = Current::Initial(initial);
+        let mut repair = G::Repair::default();
+        if initial_check.within_tolerance {
+            let receipt = p.final_receipt(desc, desc, policy, initial_check, None);
+            if !G::ACTIVE {
+                return Ok(Converged { current, receipt });
+            }
+            match gate.terminal(self, initial, &receipt, first_nonzero, policy, cancel) {
+                GateAction::Accept => return Ok(Converged { current, receipt }),
+                GateAction::Repair => repair.enable(),
+                GateAction::Stop(stop) => return Err(ControllerStop::Gate(stop)),
+            }
+        }
         loop {
             if p.counts.accepted_iterations >= policy.max_accepted_iterations {
-                return Err(p.limit(NSt::DirectionSchedule, NLimit::IterationLimit, None, None));
+                return Err(p
+                    .limit(NSt::DirectionSchedule, NLimit::IterationLimit, None, None)
+                    .into());
             }
             let index = nonlinear_direction_schedule(self, cancel, &mut p)?;
+            if repair.enabled() {
+                gate.direction_issued();
+            }
             let trial_policy = NativeMnaCorrectionPolicyV1 {
                 direction_profile: policy.direction_profile,
-                damping: policy.initial_damping,
+                damping: if repair.enabled() {
+                    1.
+                } else {
+                    policy.initial_damping
+                },
                 acceptance: NativeMnaCorrectionAcceptanceV1::RepresentedTolerance(policy.tolerance),
             };
             #[cfg(test)]
@@ -3439,24 +3912,24 @@ impl JobBudgetV1 {
             loop {
                 if let Some(old) = previous {
                     if backtracks >= policy.max_backtracks_per_direction {
-                        return Err(p.limit(
-                            NSt::TrialSchedule,
-                            NLimit::BacktrackLimit,
-                            Some(old),
-                            None,
-                        ));
+                        return Err(p
+                            .limit(NSt::TrialSchedule, NLimit::BacktrackLimit, Some(old), None)
+                            .into());
                     }
                     if old <= policy.minimum_damping {
-                        return Err(p.limit(
-                            NSt::TrialSchedule,
-                            NLimit::DampingExhausted,
-                            Some(old),
-                            None,
-                        ));
+                        return Err(p
+                            .limit(
+                                NSt::TrialSchedule,
+                                NLimit::DampingExhausted,
+                                Some(old),
+                                None,
+                            )
+                            .into());
                     }
                 }
-                let (index, lambda, next_backtracks) =
-                    nonlinear_trial_schedule(self, policy, previous, backtracks, cancel, &mut p)?;
+                let (index, lambda, next_backtracks) = nonlinear_trial_schedule(
+                    self, policy, previous, backtracks, cancel, &mut p, repair,
+                )?;
                 backtracks = next_backtracks;
                 #[cfg(test)]
                 checkpoint(TestPoint::MnaNonlinearBeforeTrial {
@@ -3493,31 +3966,55 @@ impl JobBudgetV1 {
                     reevaluation_coefficient,
                     ..p.work
                 };
-                let decision = nonlinear_decision(
+                if repair.enabled() {
+                    gate.candidate(final_desc);
+                }
+                let (decision, nonzero, flags) = nonlinear_decision::<D, G>(
                     self,
                     current.view(structure, mode),
                     new,
                     policy,
                     cancel,
                     &mut p,
+                    repair,
                 )?;
+                if repair.enabled() {
+                    gate.decision(&p, decision, flags)
+                        .map_err(ControllerStop::Gate)?;
+                }
                 match decision.outcome {
                     NDecision::WithinRepresentedTolerance => {
                         drop(delta);
                         drop(current);
-                        return Ok(Converged {
-                            current: Current::Owned(OwnedCurrent {
-                                parts,
-                                x: candidate,
-                            }),
-                            receipt: p.final_receipt(
-                                desc,
-                                final_desc,
-                                policy,
-                                initial_check,
-                                Some(decision),
-                            ),
+                        current = Current::Owned(OwnedCurrent {
+                            parts,
+                            x: candidate,
                         });
+                        let receipt = p.final_receipt(
+                            desc,
+                            final_desc,
+                            policy,
+                            initial_check,
+                            Some(decision),
+                        );
+                        if !G::ACTIVE {
+                            return Ok(Converged { current, receipt });
+                        }
+                        match gate.terminal(
+                            self,
+                            current.view(structure, mode),
+                            &receipt,
+                            nonzero,
+                            policy,
+                            cancel,
+                        ) {
+                            GateAction::Accept => return Ok(Converged { current, receipt }),
+                            GateAction::Repair => {
+                                repair.enable();
+                                break;
+                            }
+                            GateAction::Stop(stop) => return Err(ControllerStop::Gate(stop)),
+                        }
                     }
                     NDecision::AcceptedForContinuation => {
                         drop(delta);
@@ -3558,6 +4055,99 @@ pub fn create_native_mna_nonlinear_context_v1(
         context: Arc::clone(&context.inner),
     };
     Ok((context, permit))
+}
+/// Explicit same-context capability for one extra paid physical correction.
+pub struct NativeMnaPhysicalRefinementPermitV1 {
+    context: Arc<ContextInner>,
+}
+impl std::fmt::Debug for NativeMnaPhysicalRefinementPermitV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeMnaPhysicalRefinementPermitV1")
+            .finish_non_exhaustive()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaStorageLawViolationV1 {
+    pub record: u64,
+    pub branch_row: u64,
+    pub signed_lower_bits: u64,
+    pub signed_upper_bits: u64,
+    pub defect_upper_bits: u64,
+    pub local_scale_bits: u64,
+    pub threshold_bits: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeMnaPhysicalRefinementAuditPrefixV1 {
+    pub stage: NativeMnaPhysicalAuditStageV1,
+    pub index: Option<u64>,
+    pub lengths: [u64; 2],
+    pub requested_bytes: [u128; 2],
+    pub actual_capacity_bytes: [Option<u64>; 2],
+    pub work: WorkPrepayReceiptV1,
+}
+impl From<&NativeMnaPhysicalAuditErrorV1> for NativeMnaPhysicalRefinementAuditPrefixV1 {
+    fn from(e: &NativeMnaPhysicalAuditErrorV1) -> Self {
+        Self {
+            stage: e.stage,
+            index: e.index,
+            lengths: e.lengths,
+            requested_bytes: e.requested_bytes,
+            actual_capacity_bytes: e.actual_capacity_bytes,
+            work: e.work,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaPhysicalRefinementEvidenceV1 {
+    pub first_descriptor: NativeMnaEvaluationDescriptorV1,
+    pub witness: NativeMnaStorageLawViolationV1,
+    pub first_audit: NativeMnaPhysicalRefinementAuditPrefixV1,
+    pub first_counts: NativeMnaNonlinearCountsV1,
+    pub eligibility_work: Option<WorkPrepayReceiptV1>,
+    pub repair_direction_issued: bool,
+    pub decision: Option<NativeMnaNonlinearDecisionReceiptV1>,
+    pub decision_within: Option<bool>,
+    pub decision_strict_descent: Option<bool>,
+    pub final_candidate_descriptor: Option<NativeMnaEvaluationDescriptorV1>,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaPhysicalRefinementReceiptV1<R> {
+    pub acceptance: R,
+    pub refinement: Option<NativeMnaPhysicalRefinementEvidenceV1>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeMnaPhysicalRefinementRefusalV1 {
+    WrongPermitContext,
+    Lower,
+    Eligibility,
+    ZeroResidualCenter,
+    IterationLimit,
+    AbsoluteTolerance,
+    MeritNotDecreased,
+    MeritUncertain,
+}
+use NativeMnaPhysicalRefinementRefusalV1 as RepairRefusal;
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // genuine typed lower error, no untracked heap
+pub enum NativeMnaPhysicalRefinementCauseV1 {
+    Lower {
+        error: NativeMnaDrivenAcceptanceErrorV1,
+    },
+    Eligibility {
+        error: ResourceLedgerErrorV1,
+        work: WorkPrepayReceiptV1,
+    },
+}
+#[derive(Debug, PartialEq)]
+pub struct NativeMnaPhysicalRefinementErrorV1 {
+    pub refusal: NativeMnaPhysicalRefinementRefusalV1,
+    pub cause: NativeMnaPhysicalRefinementCauseV1,
+    pub first_failure: Option<NativeMnaPhysicalAuditErrorV1>,
+    pub refinement: Option<NativeMnaPhysicalRefinementEvidenceV1>,
+    pub decision_counts: Option<NativeMnaNonlinearCountsV1>,
+    pub decision_work: Option<NativeMnaNonlinearWorkV1>,
+    pub eligibility_completed: Option<NativeMnaInitialAcceptanceCompletedV1>,
+    pub eligibility_sample: Option<NativeMnaDrivePwlReceiptV1>,
 }
 // Dedicated accepted-state authority, one private serialized lineage.
 // Initial, single-history BE and adjacent two-history BDF2; no adaptive/event stepping.
@@ -3741,6 +4331,20 @@ impl AcceptanceEnvelope for NativeMnaBdf2AcceptanceReceiptV1 {
     }
 }
 
+trait RepairBindAuthority {
+    fn local(&self, context: &Arc<ContextInner>) -> bool;
+}
+struct NoRepairAuthority;
+impl RepairBindAuthority for NoRepairAuthority {
+    fn local(&self, _: &Arc<ContextInner>) -> bool {
+        true
+    }
+}
+impl RepairBindAuthority for &NativeMnaPhysicalRefinementPermitV1 {
+    fn local(&self, context: &Arc<ContextInner>) -> bool {
+        Arc::ptr_eq(context, &self.context)
+    }
+}
 #[derive(Clone, Copy)]
 enum AcceptanceRequest<'a, 'j> {
     Initial {
@@ -3780,6 +4384,32 @@ use NativeMnaInitialAcceptanceDispositionV1 as AD;
 use NativeMnaInitialAcceptanceOperandV1 as AO;
 use NativeMnaInitialAcceptanceStageV1 as AS;
 type IA<T> = Result<T, NativeMnaInitialAcceptanceErrorV1>;
+#[allow(clippy::large_enum_variant)]
+enum ReadyStop<S> {
+    Lower(NativeMnaInitialAcceptanceErrorV1),
+    Eligibility(S, NativeMnaInitialAcceptanceCompletedV1),
+}
+#[allow(clippy::large_enum_variant)]
+enum DrivenStop<S> {
+    Lower(NativeMnaDrivenAcceptanceErrorV1),
+    Eligibility(
+        S,
+        NativeMnaInitialAcceptanceCompletedV1,
+        NativeMnaDrivePwlReceiptV1,
+    ),
+}
+impl<S> From<NativeMnaDrivenAcceptanceErrorV1> for DrivenStop<S> {
+    fn from(error: NativeMnaDrivenAcceptanceErrorV1) -> Self {
+        Self::Lower(error)
+    }
+}
+
+impl<S> From<NativeMnaInitialAcceptanceErrorV1> for ReadyStop<S> {
+    fn from(error: NativeMnaInitialAcceptanceErrorV1) -> Self {
+        Self::Lower(error)
+    }
+}
+
 impl NativeMnaInitialAcceptanceCompletedV1 {
     fn fail(
         &self,
@@ -3887,6 +4517,55 @@ type InitialAcceptanceTerminalProbe =
 std::thread_local! {
     pub(crate) static TEST_MNA_INITIAL_ACCEPTANCE_TERMINAL_PROBE: std::cell::RefCell<Option<InitialAcceptanceTerminalProbe>> = std::cell::RefCell::new(None);
 }
+#[cfg(test)]
+fn observe_acceptance_terminal<D: DriveLane>(
+    view: NativeMnaEvaluationView<'_, '_, D>,
+    receipt: &NativeMnaNonlinearReceiptV1,
+    lineages: [Option<u64>; 2],
+    disposition: NativeMnaInitialAcceptanceDispositionV1,
+) {
+    let structure = view.structure();
+    let [predecessor_lineage_id, older_lineage_id] = lineages;
+    view.drive().observe(
+        NativeMnaDrivenEndpointPhaseV1::ConvergedTerminal,
+        structure.source_records().as_slice(),
+        structure.source_parameters().as_slice(),
+        view.iterate().as_slice(),
+        Some((
+            view.descriptor_ref(),
+            view.residual().as_slice(),
+            view.residual_sum_error().as_slice(),
+            view.jacobian_values().as_slice(),
+            view.col_ptr().as_slice(),
+            view.row_idx().as_slice(),
+        )),
+    );
+    TEST_MNA_INITIAL_ACCEPTANCE_TERMINAL_PROBE.with(|probe| {
+        if let Some(callback) = probe.borrow_mut().as_mut() {
+            callback(MnaInitialAcceptanceTerminalObservationV1 {
+                disposition,
+                previous_lineage_id: predecessor_lineage_id,
+                history: view.mode().history()[0].map(PinnedF64V1::as_slice),
+                older_lineage_id,
+                older_history: view.mode().history()[1].map(PinnedF64V1::as_slice),
+                nonlinear: receipt,
+                descriptor: view.descriptor_ref(),
+                records: structure.source_records().as_slice(),
+                parameters: structure.source_parameters().as_slice(),
+                structural_ptr: structure.col_ptr().as_slice(),
+                structural_rows: structure.row_idx().as_slice(),
+                branch_kinds: structure.branch_kinds().map(PinnedU64V1::as_slice),
+                x: view.iterate().as_slice(),
+                f: view.residual().as_slice(),
+                ferr: view.residual_sum_error().as_slice(),
+                j: view.jacobian_values().as_slice(),
+                numeric_ptr: view.col_ptr().as_slice(),
+                numeric_rows: view.row_idx().as_slice(),
+            });
+        }
+    });
+}
+
 impl JobBudgetV1 {
     #[allow(clippy::too_many_arguments)] // explicit actual permit, caller time and policies
     pub fn accept_native_mna_initial_v1<'j>(
@@ -4064,11 +4743,12 @@ impl JobBudgetV1 {
         cancel: &AtomicBool,
     ) -> IA<(NativeMnaAcceptedStateV1<'j>, R)> {
         let (time, completed) = self
-            .bind_mna_acceptance::<NativeMnaInitialAcceptanceErrorV1, _, _>(
+            .bind_mna_acceptance::<NativeMnaInitialAcceptanceErrorV1, _, _, _>(
                 permit,
                 structure,
                 guess,
                 request,
+                NoRepairAuthority,
                 cancel,
                 |_| Ok(()),
                 |_| false,
@@ -4103,12 +4783,14 @@ impl JobBudgetV1 {
         Err: From<NativeMnaInitialAcceptanceErrorV1>,
         B: FnOnce(&mut LedgerState) -> Result<(), Err>,
         H: FnOnce(&NativeMnaStructureReceiptV1) -> bool,
+        A: RepairBindAuthority,
     >(
         &'j self,
         permit: &NativeMnaTransientPermitV1,
         structure: &NativeMnaStructureV1<'j>,
         guess: &PinnedF64V1<'j>,
         request: AcceptanceRequest<'a, 'j>,
+        authority: A,
         cancel: &AtomicBool,
         bind_program: B,
         after_bind: H,
@@ -4117,7 +4799,7 @@ impl JobBudgetV1 {
         let entry = |error| completed.fail(AS::Entry, AC::Ledger { error }, None);
         let mut guard = self.ctx.admission(cancel).map_err(entry)?;
         guard.job(self.key).map_err(entry)?;
-        if !Arc::ptr_eq(&self.ctx, &permit.nonlinear.context) {
+        if !Arc::ptr_eq(&self.ctx, &permit.nonlinear.context) || !authority.local(&self.ctx) {
             return Err(completed
                 .fail(AS::Entry, AC::WrongPermitContext, None)
                 .into());
@@ -4368,7 +5050,7 @@ impl JobBudgetV1 {
         structure: &NativeMnaStructureV1<'j>,
         guess: &PinnedF64V1<'j>,
         time: &AcceptanceTime<'_>,
-        mut completed: NativeMnaInitialAcceptanceCompletedV1,
+        completed: NativeMnaInitialAcceptanceCompletedV1,
         drive: D,
         gmres: GmresPolicyV1,
         policy: NativeMnaNonlinearPolicyV1,
@@ -4378,6 +5060,44 @@ impl JobBudgetV1 {
         NativeMnaInitialAcceptanceDispositionV1,
         NativeMnaInitialAcceptanceCompletedV1,
     )> {
+        self.solve_acceptance_ready_gated(
+            permit,
+            structure,
+            guess,
+            time,
+            completed,
+            drive,
+            gmres,
+            policy,
+            cancel,
+            &mut NoTerminalGate,
+        )
+        .map_err(|e| match e {
+            ReadyStop::Lower(error) => error,
+            ReadyStop::Eligibility(never, _) => match never {},
+        })
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn solve_acceptance_ready_gated<'j, D: DriveLane, G: TerminalGate<D>>(
+        &'j self,
+        permit: &mut NativeMnaTransientPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        time: &AcceptanceTime<'_>,
+        mut completed: NativeMnaInitialAcceptanceCompletedV1,
+        drive: D,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+        gate: &mut G,
+    ) -> Result<
+        (
+            PinnedF64V1<'j>,
+            NativeMnaInitialAcceptanceDispositionV1,
+            NativeMnaInitialAcceptanceCompletedV1,
+        ),
+        ReadyStop<G::Stop>,
+    > {
         let mode = time.mode;
         #[cfg(test)]
         let predecessor_lineage_id = time.predecessor_lineage_id;
@@ -4388,9 +5108,34 @@ impl JobBudgetV1 {
             .map_err(|e| completed.fail(AS::Evaluate, AC::Evaluation(e), None))?;
         let initial_view = initial.view(structure, guess, mode);
         completed.initial_evaluation = Some(initial_view.receipt());
-        let terminal = self
-            .solve_mna_terminal(&mut permit.nonlinear, initial_view, gmres, policy, cancel)
-            .map_err(|e| completed.fail(AS::Solve, AC::Nonlinear(e), None))?;
+        if G::ACTIVE {
+            gate.configure(time);
+        }
+        let terminal = match self.solve_mna_terminal_gated(
+            &mut permit.nonlinear,
+            initial_view,
+            gmres,
+            policy,
+            cancel,
+            gate,
+        ) {
+            Ok(terminal) => terminal,
+            Err(ControllerStop::Nonlinear(error)) => {
+                if G::ACTIVE {
+                    completed.nonlinear = gate.failed_terminal();
+                }
+                return Err(completed.fail(AS::Solve, AC::Nonlinear(error), None).into());
+            }
+            Err(ControllerStop::Gate(stop)) => {
+                completed.nonlinear = gate.failed_terminal();
+                return Err(match gate.take_failure() {
+                    Some(error) => completed
+                        .fail(AS::Physical, AC::Physical(error), None)
+                        .into(),
+                    None => ReadyStop::Eligibility(stop, completed),
+                });
+            }
+        };
         completed.nonlinear = Some(terminal.receipt);
         let disposition = match &terminal.current {
             Current::Initial(_) => AD::RepinnedAdequate,
@@ -4398,52 +5143,24 @@ impl JobBudgetV1 {
         };
         let view = terminal.current.view(structure, mode);
         if D::COST != 0 && view.drive() != drive {
-            return Err(completed.fail(AS::Solve, AC::Invariant, None));
+            return Err(completed.fail(AS::Solve, AC::Invariant, None).into());
         }
         #[cfg(test)]
-        view.drive().observe(
-            NativeMnaDrivenEndpointPhaseV1::ConvergedTerminal,
-            structure.source_records().as_slice(),
-            structure.source_parameters().as_slice(),
-            view.iterate().as_slice(),
-            Some((
-                view.descriptor_ref(),
-                view.residual().as_slice(),
-                view.residual_sum_error().as_slice(),
-                view.jacobian_values().as_slice(),
-                view.col_ptr().as_slice(),
-                view.row_idx().as_slice(),
-            )),
-        );
-        #[cfg(test)]
-        TEST_MNA_INITIAL_ACCEPTANCE_TERMINAL_PROBE.with(|probe| {
-            if let Some(callback) = probe.borrow_mut().as_mut() {
-                callback(MnaInitialAcceptanceTerminalObservationV1 {
-                    disposition,
-                    previous_lineage_id: predecessor_lineage_id,
-                    history: view.mode().history()[0].map(PinnedF64V1::as_slice),
-                    older_lineage_id,
-                    older_history: view.mode().history()[1].map(PinnedF64V1::as_slice),
-                    nonlinear: &terminal.receipt,
-                    descriptor: view.descriptor_ref(),
-                    records: structure.source_records().as_slice(),
-                    parameters: structure.source_parameters().as_slice(),
-                    structural_ptr: structure.col_ptr().as_slice(),
-                    structural_rows: structure.row_idx().as_slice(),
-                    branch_kinds: structure.branch_kinds().map(PinnedU64V1::as_slice),
-                    x: view.iterate().as_slice(),
-                    f: view.residual().as_slice(),
-                    ferr: view.residual_sum_error().as_slice(),
-                    j: view.jacobian_values().as_slice(),
-                    numeric_ptr: view.col_ptr().as_slice(),
-                    numeric_rows: view.row_idx().as_slice(),
-                });
-            }
-        });
-        completed.physical = Some(
+        if !G::ACTIVE {
+            observe_acceptance_terminal(
+                view,
+                &terminal.receipt,
+                [predecessor_lineage_id, older_lineage_id],
+                disposition,
+            );
+        }
+        completed.physical = Some(if G::ACTIVE {
+            gate.take_physical()
+                .ok_or_else(|| completed.fail(AS::Physical, AC::Invariant, None))?
+        } else {
             self.audit_mna_physical_view(view, cancel)
-                .map_err(|e| completed.fail(AS::Physical, AC::Physical(e), None))?,
-        );
+                .map_err(|e| completed.fail(AS::Physical, AC::Physical(e), None))?
+        });
         let Converged {
             current,
             receipt: _,
@@ -4816,11 +5533,12 @@ impl JobBudgetV1 {
         NativeMnaDrivenAcceptanceErrorV1,
     > {
         use NativeMnaDrivenAcceptanceErrorV1 as DE;
-        let (time, completed) = self.bind_mna_acceptance::<DE, _, _>(
+        let (time, completed) = self.bind_mna_acceptance::<DE, _, _, _>(
             &permit.transient,
             structure,
             guess,
             AcceptanceRequest::Initial { time: initial_time },
+            NoRepairAuthority,
             cancel,
             |guard| {
                 self.authenticate_driven_program(structure, program, guard)
@@ -4863,12 +5581,202 @@ impl JobBudgetV1 {
         ),
         NativeMnaDrivenAcceptanceErrorV1,
     > {
+        let (time, completed) = self.bind_driven_be(
+            permit,
+            structure,
+            guess,
+            program,
+            previous,
+            target_time,
+            NoRepairAuthority,
+            cancel,
+        )?;
+        self.finish_driven_acceptance(
+            permit, structure, guess, program, time, completed, gmres, policy, cancel,
+        )
+    }
+
+    /// One explicit BDF2 step from two genuine adjacent driven states.
+    /// Both histories must belong to the same bound source program. The
+    /// reported source work is discrete endpoint work, not a continuum
+    /// PWL integral or an adaptive-error guarantee.
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_native_mna_driven_bdf2_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        older: &NativeMnaDrivenAcceptedStateV1<'j>,
+        target_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaDrivenAcceptedStateV1<'j>,
+            NativeMnaDrivenBdf2AcceptanceReceiptV1,
+        ),
+        NativeMnaDrivenAcceptanceErrorV1,
+    > {
+        let (time, completed) = self.bind_driven_bdf2(
+            permit,
+            structure,
+            guess,
+            program,
+            previous,
+            older,
+            target_time,
+            NoRepairAuthority,
+            cancel,
+        )?;
+        self.finish_driven_acceptance(
+            permit, structure, guess, program, time, completed, gmres, policy, cancel,
+        )
+    }
+
+    /// Explicit one-repair driven acceptance. The old permit retains the only lineage.
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_native_mna_driven_be_with_physical_refinement_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        repair: &NativeMnaPhysicalRefinementPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        target_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaDrivenAcceptedStateV1<'j>,
+            NativeMnaPhysicalRefinementReceiptV1<NativeMnaDrivenAcceptanceReceiptV1>,
+        ),
+        NativeMnaPhysicalRefinementErrorV1,
+    > {
+        let mut gate = PhysicalRepairGate::new();
+        let (time, completed) = match self.bind_driven_be(
+            permit,
+            structure,
+            guess,
+            program,
+            previous,
+            target_time,
+            repair,
+            cancel,
+        ) {
+            Ok(bound) => bound,
+            Err(error) => {
+                if !Arc::ptr_eq(&self.ctx, &repair.context)
+                    && matches!(&error,
+                    NativeMnaDrivenAcceptanceErrorV1::Acceptance{error,..} if matches!(&error.cause,AC::WrongPermitContext))
+                {
+                    gate.refusal = RepairRefusal::WrongPermitContext;
+                }
+                return Err(gate.finish_error(Some(error), None));
+            }
+        };
+        match self.finish_driven_acceptance_gated::<NativeMnaDrivenAcceptanceReceiptV1, _, _>(
+            permit, structure, guess, program, time, completed, gmres, policy, cancel, &mut gate,
+        ) {
+            Ok((state, acceptance)) => Ok((
+                state,
+                NativeMnaPhysicalRefinementReceiptV1 {
+                    acceptance,
+                    refinement: gate.evidence,
+                },
+            )),
+            Err(DrivenStop::Lower(error)) => Err(gate.finish_error(Some(error), None)),
+            Err(DrivenStop::Eligibility((), completed, sample)) => {
+                Err(gate.finish_error(None, Some((completed, sample))))
+            }
+        }
+    }
+    /// Explicit one-repair driven acceptance. The old permit retains the only lineage.
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_native_mna_driven_bdf2_with_physical_refinement_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        repair: &NativeMnaPhysicalRefinementPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        older: &NativeMnaDrivenAcceptedStateV1<'j>,
+        target_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaDrivenAcceptedStateV1<'j>,
+            NativeMnaPhysicalRefinementReceiptV1<NativeMnaDrivenBdf2AcceptanceReceiptV1>,
+        ),
+        NativeMnaPhysicalRefinementErrorV1,
+    > {
+        let mut gate = PhysicalRepairGate::new();
+        let (time, completed) = match self.bind_driven_bdf2(
+            permit,
+            structure,
+            guess,
+            program,
+            previous,
+            older,
+            target_time,
+            repair,
+            cancel,
+        ) {
+            Ok(bound) => bound,
+            Err(error) => {
+                if !Arc::ptr_eq(&self.ctx, &repair.context)
+                    && matches!(&error,
+                    NativeMnaDrivenAcceptanceErrorV1::Acceptance{error,..} if matches!(&error.cause,AC::WrongPermitContext))
+                {
+                    gate.refusal = RepairRefusal::WrongPermitContext;
+                }
+                return Err(gate.finish_error(Some(error), None));
+            }
+        };
+        match self.finish_driven_acceptance_gated::<NativeMnaDrivenBdf2AcceptanceReceiptV1, _, _>(
+            permit, structure, guess, program, time, completed, gmres, policy, cancel, &mut gate,
+        ) {
+            Ok((state, acceptance)) => Ok((
+                state,
+                NativeMnaPhysicalRefinementReceiptV1 {
+                    acceptance,
+                    refinement: gate.evidence,
+                },
+            )),
+            Err(DrivenStop::Lower(error)) => Err(gate.finish_error(Some(error), None)),
+            Err(DrivenStop::Eligibility((), completed, sample)) => {
+                Err(gate.finish_error(None, Some((completed, sample))))
+            }
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn bind_driven_be<'a, 'j, A: RepairBindAuthority>(
+        &'j self,
+        permit: &NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &'a NativeMnaDrivenAcceptedStateV1<'j>,
+        target_time: f64,
+        authority: A,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (AcceptanceTime<'a>, NativeMnaInitialAcceptanceCompletedV1),
+        NativeMnaDrivenAcceptanceErrorV1,
+    > {
         use NativeMnaDrivenAcceptanceErrorV1 as DE;
         // The private base token is genuinely authenticated by the same
         // existing request. Only a short descriptor borrow is retained
         // for the additional source-program identity check.
         let previous_program = &previous.program;
-        let (time, completed) = self.bind_mna_acceptance::<DE, _, _>(
+        self.bind_mna_acceptance::<DE, _, _, _>(
             &permit.transient,
             structure,
             guess,
@@ -4876,6 +5784,7 @@ impl JobBudgetV1 {
                 previous: &previous.state,
                 target_time,
             },
+            authority,
             cancel,
             move |guard| {
                 self.authenticate_driven_program(structure, program, guard)
@@ -4907,40 +5816,28 @@ impl JobBudgetV1 {
                 });
                 true
             },
-        )?;
-        self.finish_driven_acceptance(
-            permit, structure, guess, program, time, completed, gmres, policy, cancel,
         )
     }
-
-    /// One explicit BDF2 step from two genuine adjacent driven states.
-    /// Both histories must belong to the same bound source program. The
-    /// reported source work is discrete endpoint work, not a continuum
-    /// PWL integral or an adaptive-error guarantee.
     #[allow(clippy::too_many_arguments)]
-    pub fn accept_native_mna_driven_bdf2_v1<'j>(
+    fn bind_driven_bdf2<'a, 'j, A: RepairBindAuthority>(
         &'j self,
-        permit: &mut NativeMnaDrivenPermitV1,
+        permit: &NativeMnaDrivenPermitV1,
         structure: &NativeMnaStructureV1<'j>,
         guess: &PinnedF64V1<'j>,
         program: &NativeMnaDriveProgramV1<'_, 'j>,
-        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
-        older: &NativeMnaDrivenAcceptedStateV1<'j>,
+        previous: &'a NativeMnaDrivenAcceptedStateV1<'j>,
+        older: &'a NativeMnaDrivenAcceptedStateV1<'j>,
         target_time: f64,
-        gmres: GmresPolicyV1,
-        policy: NativeMnaNonlinearPolicyV1,
+        authority: A,
         cancel: &AtomicBool,
     ) -> Result<
-        (
-            NativeMnaDrivenAcceptedStateV1<'j>,
-            NativeMnaDrivenBdf2AcceptanceReceiptV1,
-        ),
+        (AcceptanceTime<'a>, NativeMnaInitialAcceptanceCompletedV1),
         NativeMnaDrivenAcceptanceErrorV1,
     > {
         use NativeMnaDrivenAcceptanceErrorV1 as DE;
         let previous_program = &previous.program;
         let older_program = &older.program;
-        let (time, completed) = self.bind_mna_acceptance::<DE, _, _>(
+        self.bind_mna_acceptance::<DE, _, _, _>(
             &permit.transient,
             structure,
             guess,
@@ -4949,6 +5846,7 @@ impl JobBudgetV1 {
                 older: &older.state,
                 target_time,
             },
+            authority,
             cancel,
             move |guard| {
                 // The common bind has already authenticated both actual
@@ -4988,12 +5886,8 @@ impl JobBudgetV1 {
                 });
                 true
             },
-        )?;
-        self.finish_driven_acceptance(
-            permit, structure, guess, program, time, completed, gmres, policy, cancel,
         )
     }
-
     // The common validated transaction retains only the authentic contained
     // history pin in AcceptanceTime, never an extra accepted wrapper or
     // old sample. All driven entry points execute this one body.
@@ -5010,6 +5904,40 @@ impl JobBudgetV1 {
         policy: NativeMnaNonlinearPolicyV1,
         cancel: &AtomicBool,
     ) -> Result<(NativeMnaDrivenAcceptedStateV1<'j>, R), NativeMnaDrivenAcceptanceErrorV1> {
+        self.finish_driven_acceptance_gated(
+            permit,
+            structure,
+            guess,
+            program,
+            time,
+            completed,
+            gmres,
+            policy,
+            cancel,
+            &mut NoTerminalGate,
+        )
+        .map_err(|e| match e {
+            DrivenStop::Lower(error) => error,
+            DrivenStop::Eligibility(never, _, _) => match never {},
+        })
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn finish_driven_acceptance_gated<'j, R: DrivenAcceptanceEnvelope, G, S>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        time: AcceptanceTime<'_>,
+        completed: NativeMnaInitialAcceptanceCompletedV1,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+        gate: &mut G,
+    ) -> Result<(NativeMnaDrivenAcceptedStateV1<'j>, R), DrivenStop<S>>
+    where
+        for<'e, 's, 'p, 'a, 'k> G: TerminalGate<DrivenSeal<'e, 's, 'p, 'a, 'k>, Stop = S>,
+    {
         use NativeMnaDrivenAcceptanceErrorV1 as DE;
         let (sample, sample_receipt) = self
             .sample_native_mna_drive_pwl_v1(
@@ -5028,7 +5956,7 @@ impl JobBudgetV1 {
         };
         let prepared = {
             let endpoint = DriveEndpoint::new(&sample);
-            self.solve_acceptance_ready(
+            self.solve_acceptance_ready_gated(
                 &mut permit.transient,
                 structure,
                 guess,
@@ -5038,12 +5966,18 @@ impl JobBudgetV1 {
                 gmres,
                 policy,
                 cancel,
+                gate,
             )
         };
         // The sample row is a temporary genuine owner, released before any
         // irreversible publication or final admission, including on failure.
         drop(sample);
-        let (x, disposition, completed) = prepared.map_err(wrap)?;
+        let (x, disposition, completed) = prepared.map_err(|e| match e {
+            ReadyStop::Lower(error) => DrivenStop::Lower(wrap(error)),
+            ReadyStop::Eligibility(stop, completed) => {
+                DrivenStop::Eligibility(stop, completed, sample_receipt)
+            }
+        })?;
         let program = program.descriptor();
         self.publish_mna_acceptance(
             &mut permit.transient,
@@ -5056,7 +5990,7 @@ impl JobBudgetV1 {
             |acceptance, prev, older| R::assemble(acceptance, program, sample_receipt, prev, older),
             |state, receipt| (NativeMnaDrivenAcceptedStateV1 { state, program }, receipt),
         )
-        .map_err(wrap)
+        .map_err(|e| DrivenStop::Lower(wrap(e)))
     }
 }
 /// Dedicated rolling trajectory authority. The inner permit is never
@@ -6159,6 +7093,50 @@ pub fn create_native_mna_driven_context_v1(
     Ok((context, permit))
 }
 
+pub fn quote_native_mna_driven_physical_refinement_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> Result<ResourceContextQuoteV1, E> {
+    quote_context_with_shell(
+        request,
+        slots,
+        NATIVE_MNA_DRIVEN_PHYSICAL_REFINEMENT_METADATA_SHELL_BYTES_V1,
+    )
+}
+pub fn create_native_mna_driven_physical_refinement_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<
+    (
+        ResourceContextV1,
+        NativeMnaDrivenPermitV1,
+        NativeMnaPhysicalRefinementPermitV1,
+    ),
+    E,
+> {
+    let context = create_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_DRIVEN_PHYSICAL_REFINEMENT_METADATA_SHELL_BYTES_V1,
+    )?;
+    let driven = NativeMnaDrivenPermitV1 {
+        transient: NativeMnaTransientPermitV1 {
+            nonlinear: NativeMnaNonlinearPermitV1 {
+                context: Arc::clone(&context.inner),
+            },
+            next_lineage: 1,
+        },
+        pwl: NativeMnaDrivePwlPermitV1 {
+            context: Arc::clone(&context.inner),
+        },
+    };
+    let repair = NativeMnaPhysicalRefinementPermitV1 {
+        context: Arc::clone(&context.inner),
+    };
+    Ok((context, driven, repair))
+}
 pub fn quote_native_mna_transient_context_v1(
     request: ResourceRequestV1,
     slots: LedgerSlotsV1,
@@ -6784,6 +7762,252 @@ pub const NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1: u64 = {
     let m = max_role(
         SHELL_BYTES as usize,
         max_roles(NATIVE_MNA_DRIVEN_METADATA_ROLES_V1),
+    );
+    assert!(m as u128 <= u64::MAX as u128);
+    m as u64
+};
+const _: () = {
+    assert!(size_of::<NoTerminalGate>() == 0);
+    assert!(size_of::<NoTracking>() == 0);
+    assert!(
+        size_of::<(NativeMnaInitialCheckReceiptV1, NoTracking)>()
+            == size_of::<NativeMnaInitialCheckReceiptV1>()
+    );
+    assert!(
+        size_of::<(NativeMnaNonlinearDecisionReceiptV1, NoTracking, NoTracking)>()
+            == size_of::<NativeMnaNonlinearDecisionReceiptV1>()
+    );
+
+    assert!(
+        size_of::<ControllerStop<std::convert::Infallible>>()
+            == size_of::<NativeMnaNonlinearErrorV1>()
+    );
+    assert!(
+        size_of::<ReadyStop<std::convert::Infallible>>()
+            == size_of::<NativeMnaInitialAcceptanceErrorV1>()
+    );
+    assert!(
+        size_of::<DrivenStop<std::convert::Infallible>>()
+            == size_of::<NativeMnaDrivenAcceptanceErrorV1>()
+    );
+};
+// Opt-in-only controller gate retains the first genuine failed audit and
+// typed evidence while the same nonlinear progress is active. No second
+// context or witness vector is charged; the CaptureWitness referent is
+// the one inline Cell during the first physical audit.
+const REPAIR_CAPABILITY: usize = size_of::<NativeMnaPhysicalRefinementPermitV1>()
+    + size_of::<&NativeMnaPhysicalRefinementPermitV1>();
+const REPAIR_GATE: usize = size_of::<PhysicalRepairGate>() + size_of::<&mut PhysicalRepairGate>();
+// Extra gate flags and typed row-check return fields live only in the
+// opted-in controller. The returned failure envelope is a cold path.
+const REPAIR_CONTROLLER: usize = REPAIR_GATE
+    + size_of::<ActualRepair>()
+    + size_of::<ActualCenter>()
+    + size_of::<ActualDecisionFlags>()
+    + size_of::<GateAction<()>>();
+// Additional actual reborrowed gate call args distinct from the live
+// controller's own current/receipt/policy. In particular, the nested
+// physical audit's ContextInner is already in DRIVEN_PHYSICAL.
+const REPAIR_TERMINAL_ARGS: usize = size_of::<&mut PhysicalRepairGate>()
+    + size_of::<&JobBudgetV1>()
+    + size_of::<NativeMnaEvaluationView<SizedDrivenSeal>>()
+    + size_of::<&NativeMnaNonlinearReceiptV1>()
+    + size_of::<NativeMnaNonlinearPolicyV1>()
+    + size_of::<&AtomicBool>()
+    + 2 * size_of::<bool>(); // nonzero center (ActualCenter) and first
+const REPAIR_AUDIT_OUTER: usize = DRIVEN_OUTER
+    + TRANSIENT_VALIDATED
+    + DRIVEN_RETAINED_SAMPLE
+    + TRANSIENT_INITIAL_PARTS
+    + DRIVEN_PARTS_DELTA
+    + DRIVEN_VIEW_DELTA
+    + NONLINEAR_COMMON
+    + DRIVEN_CURRENT_DELTA
+    + size_of::<NativeMnaNonlinearReceiptV1>()
+    + REPAIR_CONTROLLER
+    + REPAIR_TERMINAL_ARGS;
+// The active lower audit and its actual returned result do not coexist.
+const REPAIR_CAPTURE_EXEC: usize = REPAIR_AUDIT_OUTER
+    + size_of::<std::cell::Cell<Option<NativeMnaStorageLawViolationV1>>>()
+    + size_of::<&std::cell::Cell<Option<NativeMnaStorageLawViolationV1>>>()
+    + super::context_rlc::MNA_PHYSICAL_CAPTURE_EXTRA_BYTES_V1
+    + DRIVEN_PHYSICAL;
+const REPAIR_POST_AUDIT: usize = REPAIR_AUDIT_OUTER
+    + size_of::<std::cell::Cell<Option<NativeMnaStorageLawViolationV1>>>()
+    + max_role(
+        size_of::<Result<NativeMnaPhysicalAuditReceiptV1, NativeMnaPhysicalAuditErrorV1>>(),
+        max_role(
+            size_of::<NativeMnaPhysicalAuditReceiptV1>(),
+            size_of::<NativeMnaPhysicalAuditErrorV1>()
+                + max_role(
+                    size_of::<Option<NativeMnaNonlinearReceiptV1>>(),
+                    max_role(
+                        size_of::<Option<NativeMnaStorageLawViolationV1>>(),
+                        size_of::<NativeMnaStorageLawViolationV1>(),
+                    ) + size_of::<&NativeMnaPhysicalAuditErrorV1>()
+                        + size_of::<NativeMnaPhysicalRefinementAuditPrefixV1>()
+                        + size_of::<Option<NativeMnaPhysicalRefinementEvidenceV1>>(),
+                ),
+        ),
+    );
+// First physical error/witness moved into the gate before eligibility.
+// WorkPrepay's active lock and returned error/receipt are disjoint.
+const REPAIR_ELIGIBILITY_ARGS: usize = size_of::<&mut PhysicalRepairGate>()
+    + size_of::<&mut NativeMnaPhysicalRefinementEvidenceV1>()
+    + size_of::<&JobBudgetV1>()
+    + size_of::<&AtomicBool>()
+    + size_of::<bool>()
+    + size_of::<[u64; 2]>();
+const REPAIR_ELIGIBILITY_ACTIVE: usize =
+    TRANSIENT_METER + size_of::<Option<RepairRefusal>>() + size_of::<WorkPrepayReceiptV1>(); // separate actual before-seal copy
+const REPAIR_ELIGIBILITY_POST: usize = max_role(
+    size_of::<WorkPrepayV1>()
+        + max_role(
+            size_of::<Result<(), E>>(),
+            size_of::<E>()
+                + size_of::<WorkPrepayReceiptV1>()
+                + size_of::<(E, WorkPrepayReceiptV1)>(),
+        ),
+    size_of::<Option<RepairRefusal>>()
+        + size_of::<WorkPrepayReceiptV1>()
+        + max_role(
+            size_of::<Result<WorkPrepayReceiptV1, E>>(),
+            max_role(
+                size_of::<WorkPrepayReceiptV1>(),
+                size_of::<E>() + size_of::<(E, WorkPrepayReceiptV1)>(),
+            ),
+        ),
+);
+const REPAIR_ELIGIBILITY_LIVE: usize = REPAIR_AUDIT_OUTER
+    + REPAIR_ELIGIBILITY_ARGS
+    + max_role(REPAIR_ELIGIBILITY_ACTIVE, REPAIR_ELIGIBILITY_POST);
+const REPAIR_RETURN: usize = max_role(
+    size_of::<NativeMnaPhysicalRefinementReceiptV1<NativeMnaDrivenBdf2AcceptanceReceiptV1>>(),
+    size_of::<NativeMnaPhysicalRefinementReceiptV1<NativeMnaDrivenAcceptanceReceiptV1>>(),
+);
+const REPAIR_API_ARGS: usize = size_of::<&JobBudgetV1>()
+    + size_of::<&mut NativeMnaDrivenPermitV1>()
+    + size_of::<&NativeMnaPhysicalRefinementPermitV1>()
+    + size_of::<&NativeMnaStructureV1>()
+    + size_of::<&PinnedF64V1>()
+    + size_of::<&NativeMnaDriveProgramV1>()
+    + 2 * size_of::<&NativeMnaDrivenAcceptedStateV1>()
+    + size_of::<f64>()
+    + size_of::<GmresPolicyV1>()
+    + size_of::<NativeMnaNonlinearPolicyV1>()
+    + size_of::<&AtomicBool>();
+const REPAIR_PRIOR: usize = size_of::<
+    Option<(
+        NativeMnaInitialAcceptanceCompletedV1,
+        NativeMnaDrivePwlReceiptV1,
+    )>,
+>();
+const REPAIR_FINISH_ERROR_ENTRY: usize = size_of::<PhysicalRepairGate>()
+    + REPAIR_PRIOR
+    + size_of::<Option<NativeMnaDrivenAcceptanceErrorV1>>();
+const REPAIR_FINISH_CAUSE: usize = size_of::<PhysicalRepairGate>()
+    + REPAIR_PRIOR
+    + max_role(
+        size_of::<Option<NativeMnaDrivenAcceptanceErrorV1>>(),
+        max_role(
+            size_of::<NativeMnaDrivenAcceptanceErrorV1>(),
+            size_of::<NativeMnaPhysicalRefinementCauseV1>(),
+        ),
+    );
+// Gate fields and actual cause move into one new error; no second full
+// copy of that error or old lower owner. Prior is read to form the two
+// optional eligibility receipts only in the eligibility route.
+const REPAIR_FINISH_BUILD: usize = REPAIR_PRIOR
+    + max_role(
+        size_of::<NativeMnaPhysicalRefinementErrorV1>(),
+        size_of::<NativeMnaPhysicalRefinementCauseV1>()
+            + size_of::<RepairRefusal>()
+            + size_of::<Option<NativeMnaPhysicalAuditErrorV1>>()
+            + size_of::<Option<NativeMnaPhysicalRefinementEvidenceV1>>()
+            + size_of::<Option<NativeMnaNonlinearCountsV1>>()
+            + size_of::<Option<NativeMnaNonlinearWorkV1>>()
+            + size_of::<Option<NativeMnaInitialAcceptanceCompletedV1>>()
+            + size_of::<Option<NativeMnaDrivePwlReceiptV1>>(),
+    );
+const REPAIR_FINISH_ERROR: usize = REPAIR_API_ARGS
+    + max_role(
+        REPAIR_FINISH_ERROR_ENTRY,
+        max_role(REPAIR_FINISH_CAUSE, REPAIR_FINISH_BUILD),
+    );
+const REPAIR_QUOTE_ARGS: usize = size_of::<ResourceRequestV1>() + size_of::<LedgerSlotsV1>();
+const REPAIR_CREATE_ARGS: usize = REPAIR_QUOTE_ARGS + size_of::<&AtomicBool>();
+const REPAIR_CREATE_RETURN: usize = max_role(
+    size_of::<ResourceContextV1>()
+        + size_of::<NativeMnaDrivenPermitV1>()
+        + size_of::<NativeMnaPhysicalRefinementPermitV1>(),
+    size_of::<
+        Result<
+            (
+                ResourceContextV1,
+                NativeMnaDrivenPermitV1,
+                NativeMnaPhysicalRefinementPermitV1,
+            ),
+            E,
+        >,
+    >(),
+);
+const REPAIR_QUOTE_CREATE: usize = max_role(
+    REPAIR_QUOTE_ARGS
+        + max_role(
+            SHELL_BYTES as usize,
+            size_of::<Result<ResourceContextQuoteV1, E>>(),
+        ),
+    REPAIR_CREATE_ARGS + max_role(SHELL_BYTES as usize, REPAIR_CREATE_RETURN),
+);
+pub const NATIVE_MNA_DRIVEN_PHYSICAL_REFINEMENT_METADATA_ROLES_V1: [usize; 6] = [
+    max_role(
+        REPAIR_QUOTE_CREATE,
+        REPAIR_CAPABILITY
+            + REPAIR_GATE
+            + max_role(
+                max_role(
+                    NATIVE_MNA_DRIVEN_BE_METADATA_ROLES_V1[0],
+                    NATIVE_MNA_DRIVEN_BDF2_METADATA_ROLES_V1[0],
+                ),
+                NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[1],
+            ),
+    ),
+    REPAIR_CAPABILITY
+        + REPAIR_CONTROLLER
+        + max_role(
+            NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[2],
+            NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[3],
+        ),
+    REPAIR_CAPABILITY
+        + max_role(
+            REPAIR_CAPTURE_EXEC,
+            max_role(REPAIR_POST_AUDIT, REPAIR_ELIGIBILITY_LIVE),
+        ),
+    REPAIR_CAPABILITY + REPAIR_CONTROLLER + NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[3],
+    REPAIR_CAPABILITY
+        + REPAIR_GATE
+        + max_role(
+            max_role(
+                NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[5],
+                NATIVE_MNA_DRIVEN_BDF2_METADATA_ROLES_V1[6],
+            ),
+            size_of::<NativeMnaDrivenAcceptedStateV1>() + REPAIR_RETURN,
+        ),
+    REPAIR_CAPABILITY
+        + max_role(
+            REPAIR_CONTROLLER
+                + size_of::<ControllerStop<()>>()
+                + max_role(
+                    NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[7],
+                    size_of::<DrivenStop<()>>() + NORMAL_PIN_CLEANUP + size_of::<ContextInner>(),
+                ),
+            REPAIR_FINISH_ERROR,
+        ),
+];
+pub const NATIVE_MNA_DRIVEN_PHYSICAL_REFINEMENT_METADATA_SHELL_BYTES_V1: u64 = {
+    let m = max_role(
+        SHELL_BYTES as usize,
+        max_roles(NATIVE_MNA_DRIVEN_PHYSICAL_REFINEMENT_METADATA_ROLES_V1),
     );
     assert!(m as u128 <= u64::MAX as u128);
     m as u64
