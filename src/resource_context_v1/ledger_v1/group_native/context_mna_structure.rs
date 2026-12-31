@@ -100,6 +100,7 @@ pub struct NativeMnaSourceDescriptorV1 {
     pub nodes: u64,
     pub devices: u64,
     pub unknowns: u64,
+    /// Independent voltage sources and dependent voltage-imposing branches.
     pub voltage_sources: u64,
     pub branch_unknowns: u64,
     pub storage_devices: u64,
@@ -562,7 +563,7 @@ impl JobBudgetV1 {
             if kind.has_branch() {
                 branch_unknowns += 1;
             }
-            if kind == NativeMnaDeviceKind::Voltage {
+            if kind.has_voltage_branch() {
                 voltage_sources += 1;
             }
             if kind.is_storage() {
@@ -713,18 +714,27 @@ fn traverse(
     limit: Option<u64>,
     mut output: Option<&mut Vec<MnaCoordinate>>,
     mut kinds: Option<&mut Vec<u64>>,
-) -> A<u64> {
+    cancel: &AtomicBool,
+) -> A<(u64, u64)> {
     let mut next = desc.nodes as usize;
     let ground = desc.nodes as usize;
     let n = desc.unknowns as usize;
     let cost = if m.stage == S::Count { 16 } else { 40 };
     let mut terms = 0u64;
+    let mut vcvs_count = 0u64;
     for index in 0..desc.devices {
         m.pay(Some(index), cost)?;
         let i = index as usize * 5;
         let r = &records[i..i + 5];
         let kind = NativeMnaDeviceKind::from_tag(r[0])
             .ok_or_else(|| m.inv(Inv::AddressInvariant, Some(index)))?;
+        if kind == NativeMnaDeviceKind::Vcvs {
+            m.pay(Some(index), if m.stage == S::Count { 8 } else { 16 })?;
+            check_cancel(cancel).map_err(|e| m.ledger(Some(index), e))?;
+            vcvs_count = vcvs_count
+                .checked_add(1)
+                .ok_or_else(|| m.inv(Inv::LengthOverflow, Some(index)))?;
+        }
         let branch = next;
         if kind.has_branch() {
             if let Some(out) = kinds.as_deref_mut() {
@@ -795,7 +805,7 @@ fn traverse(
     {
         return Err(m.inv(Inv::CountInvariant, None));
     }
-    Ok(terms)
+    Ok((terms, vcvs_count))
 }
 fn dedup(m: &mut Meter<'_, '_>, a: &mut Vec<MnaCoordinate>) -> A<(u64, u64)> {
     let mut write = 0usize;
@@ -881,7 +891,7 @@ impl JobBudgetV1 {
         m.stage = S::Count;
         m.work = Some(WorkPrepayV1::new(self, cancel));
         m.barrier(16 * u128::from(desc.devices))?;
-        let terms = traverse(&mut m, desc, rec, None, None, None)?;
+        let (terms, vcvs_count) = traverse(&mut m, desc, rec, None, None, None, cancel)?;
         let mut d = Draft {
             res: PhaseReservation::new(self, &TABLE),
             stage: S::Emit,
@@ -904,7 +914,7 @@ impl JobBudgetV1 {
             }};
         }
         m.stage = S::Emit;
-        let emit_floor = 40 * u128::from(desc.devices);
+        let emit_floor = 40 * u128::from(desc.devices) + 16 * u128::from(vcvs_count);
         let b = desc.branch_unknowns;
         match (terms > 0, b > 0) {
             (true, true) => {
@@ -922,14 +932,18 @@ impl JobBudgetV1 {
             }
             (false, false) => {}
         }
-        traverse(
+        let emitted = traverse(
             &mut m,
             desc,
             rec,
             Some(terms),
             d.coords.as_mut().map(NativeBuffer::get_mut),
             d.kinds.as_mut().map(NativeBuffer::get_mut),
+            cancel,
         )?;
+        if emitted != (terms, vcvs_count) {
+            return Err(m.inv(Inv::CountInvariant, None));
+        }
         m.stage = S::Sort;
         d.stage = S::Sort;
         if let Some(a) = d.coords.as_mut() {
@@ -1137,6 +1151,9 @@ pub const MNA_STRUCTURE_METADATA_ROLES_V1: [usize; 3] = [
         + size_of::<OwnerInner<u64>>()
         + size_of::<NativeBuffer<MnaCoordinate>>()
         + size_of::<[MnaCoordinate; 4]>()
+        + size_of::<u64>() // VCVS count carried from paid count to Emit
+        + size_of::<(u64,u64)>() // actual counted/emitted terms and VCVS count
+        + size_of::<&AtomicBool>()
         + size_of::<[usize; 32]>(),
     {
         let commit = COMMON

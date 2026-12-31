@@ -1623,6 +1623,42 @@ fn linear_stamp(
                 })
             })?;
         }
+        Device::Vcvs {
+            sense: [sp, sq],
+            gain,
+        } => {
+            let col = branch_current_column(slot)?;
+            stamp_current(
+                residual,
+                jac,
+                n,
+                ground,
+                [p, q, col],
+                x[col],
+                "unified VCVS KCL",
+            )?;
+            let dv = drop()?;
+            let sensed = voltage_difference(x, sp, sq, ground, "unified VCVS sensed voltage")?;
+            stamp_sum(
+                &mut residual[col],
+                finite(
+                    dv - mul(gain, sensed, "unified VCVS gain")?,
+                    "unified VCVS residual",
+                )?,
+                "unified VCVS residual",
+            )?;
+            if p != ground {
+                stamp_sum(jac.entry(col, p)?, 1., "unified VCVS law")?;
+            }
+            if q != ground {
+                stamp_sum(jac.entry(col, q)?, -1., "unified VCVS law")?;
+            }
+            for (node, sign) in [(sp, 1.), (sq, -1.)] {
+                if node != ground {
+                    stamp_sum(jac.entry(col, node)?, -sign * gain, "unified VCVS law")?;
+                }
+            }
+        }
         Device::Capacitor { value, initial } => {
             let col = branch_current_column(slot)?;
             let current = x[col];
@@ -1857,6 +1893,7 @@ pub(crate) enum NativeMnaDeviceKind {
     Capacitor,
     Inductor,
     Diode,
+    Vcvs,
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 impl NativeMnaDeviceKind {
@@ -1869,6 +1906,7 @@ impl NativeMnaDeviceKind {
             4 => Self::Capacitor,
             5 => Self::Inductor,
             6 => Self::Diode,
+            7 => Self::Vcvs,
             _ => return None,
         })
     }
@@ -1879,14 +1917,17 @@ impl NativeMnaDeviceKind {
             1
         }
     }
+    pub(crate) fn has_voltage_branch(self) -> bool {
+        matches!(self, Self::Voltage | Self::Vcvs)
+    }
     pub(crate) fn has_branch(self) -> bool {
-        self == Self::Voltage || self.is_storage()
+        self.has_voltage_branch() || self.is_storage()
     }
     pub(crate) fn is_storage(self) -> bool {
         matches!(self, Self::Capacitor | Self::Inductor)
     }
     pub(crate) fn has_sense(self) -> bool {
-        self == Self::Vccs
+        matches!(self, Self::Vccs | Self::Vcvs)
     }
     pub(crate) fn contacts<E>(
         self,
@@ -1901,11 +1942,14 @@ impl NativeMnaDeviceKind {
                 cross_contacts(terminals, terminals, ground, |row, col, _| visit(row, col))
             }
             Self::Current => Ok(()),
-            Self::Voltage | Self::Capacitor | Self::Inductor => {
+            Self::Voltage | Self::Capacitor | Self::Inductor | Self::Vcvs => {
                 terminal_contacts(terminals, ground, |terminal, _| visit(terminal, branch))?;
                 terminal_contacts(terminals, ground, |terminal, _| visit(branch, terminal))?;
                 if self.is_storage() {
                     visit(branch, branch)?;
+                }
+                if self == Self::Vcvs {
+                    terminal_contacts(sense, ground, |terminal, _| visit(branch, terminal))?;
                 }
                 Ok(())
             }
@@ -2152,6 +2196,10 @@ fn native_linear_slot(
             sense,
             gain: parameter,
         },
+        (Some(NativeMnaDeviceKind::Vcvs), _, None) => Device::Vcvs {
+            sense,
+            gain: parameter,
+        },
         (Some(NativeMnaDeviceKind::Capacitor), _, Some(initial)) => Device::Capacitor {
             value: parameter,
             initial,
@@ -2241,6 +2289,11 @@ fn linear_reading(
             let i = mul(gain, sensed, "unified measured VCCS current")?;
             let p = mul(dv, i, "unified controlled source power")?;
             (i, p, LinearPowerClass::Controlled)
+        }
+        Device::Vcvs { .. } => {
+            let current = x[branch_current_column(slot)?];
+            let power = mul(dv, current, "unified controlled source power")?;
+            (current, power, LinearPowerClass::Controlled)
         }
         _ => return Err("P_MNA unsupported linear reading".into()),
     };
@@ -2362,6 +2415,29 @@ pub(crate) fn native_controlled_reading(
     })
 }
 
+/// VCVS measures its genuine branch current, not gain times sense voltage.
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn native_vcvs_reading(
+    from: usize,
+    to: usize,
+    sense: [usize; 2],
+    gain: f64,
+    column: Option<usize>,
+    x: &[f64],
+    ground: usize,
+) -> Result<NativeRlcReading> {
+    let slot = native_linear_slot(7, from, to, sense, gain, None, column)?;
+    let voltage = voltage_difference(x, from, to, ground, "unified measured branch voltage")?;
+    let (current, power, _) = linear_reading(&slot, x, ground, voltage)?;
+    Ok(NativeRlcReading {
+        voltage,
+        current,
+        power,
+        stored: None,
+    })
+}
+
 // Actual controlled-only reading call: helper arguments plus the largest
 // disjoint slot construction, voltage/sense arithmetic, or result phase.
 #[cfg(feature = "runtime-scalable-value-experimental")]
@@ -2403,6 +2479,13 @@ pub(crate) const NATIVE_CONTROLLED_READING_ROLE_BYTES: usize = {
         measured
     }
 };
+
+// VCVS call adds an actual Option<usize> branch-column argument. Its
+// shared branch-power reading avoids the VCCS sense arithmetic and uses
+// the same slot/construction/output maxima.
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) const NATIVE_VCVS_READING_ROLE_BYTES: usize =
+    NATIVE_CONTROLLED_READING_ROLE_BYTES + std::mem::size_of::<Option<usize>>();
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 #[allow(clippy::too_many_arguments)]
@@ -3214,6 +3297,7 @@ impl<'a> Circuit<'a> {
                 | Device::Voltage(_)
                 | Device::Current(_)
                 | Device::Vccs { .. }
+                | Device::Vcvs { .. }
                 | Device::Capacitor { .. }
                 | Device::Inductor { .. } => {
                     linear_stamp(slot, ctx, x, &mut residual, &mut jac, n, ground)
@@ -3263,43 +3347,6 @@ impl<'a> Circuit<'a> {
                     }
                     if q != ground {
                         stamp_sum(jac.entry(col, q)?, -1., "unified sine-source law")?;
-                    }
-                }
-                Device::Vcvs {
-                    sense: [sp, sq],
-                    gain,
-                } => {
-                    let col = self.current_column(slot)?;
-                    stamp_current(
-                        &mut residual,
-                        &mut jac,
-                        n,
-                        ground,
-                        [p, q, col],
-                        x[col],
-                        "unified VCVS KCL",
-                    )?;
-                    let dv = drop()?;
-                    let sensed =
-                        voltage_difference(x, sp, sq, ground, "unified VCVS sensed voltage")?;
-                    stamp_sum(
-                        &mut residual[col],
-                        finite(
-                            dv - mul(gain, sensed, "unified VCVS gain")?,
-                            "unified VCVS residual",
-                        )?,
-                        "unified VCVS residual",
-                    )?;
-                    if p != ground {
-                        stamp_sum(jac.entry(col, p)?, 1., "unified VCVS law")?;
-                    }
-                    if q != ground {
-                        stamp_sum(jac.entry(col, q)?, -1., "unified VCVS law")?;
-                    }
-                    for (node, sign) in [(sp, 1.), (sq, -1.)] {
-                        if node != ground {
-                            stamp_sum(jac.entry(col, node)?, -sign * gain, "unified VCVS law")?;
-                        }
                     }
                 }
 

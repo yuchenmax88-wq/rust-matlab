@@ -327,8 +327,17 @@ impl TextCursor {
         let u = self.required(job, stage, TokenRole::Unit, cancel)?;
         Self::authorize(&u, job, stage, 256, cancel)?;
         let bad = || TextError::TextUnit { offset: u.offset };
-        let scale = ordinary_atom_scale(std::str::from_utf8(u.raw()).map_err(|_| bad())?, want)
-            .ok_or_else(bad)?;
+        let scale = if want == "1" {
+            // Unity is a separate AtomKind in the ordinary unit parser.
+            // Our controlled voltage gain accepts its one canonical token.
+            if u.raw() != b"1" {
+                return Err(bad());
+            }
+            1.
+        } else {
+            ordinary_atom_scale(std::str::from_utf8(u.raw()).map_err(|_| bad())?, want)
+                .ok_or_else(bad)?
+        };
         let y = if scale == 1. { x } else { x * scale };
         if !y.is_finite() || (x != 0. && y == 0.) {
             return Err(bad());
@@ -403,6 +412,7 @@ fn parameter_units(kind: Kind) -> (&'static str, Option<&'static str>) {
         Kind::Voltage => ("V", None),
         Kind::Current => ("A", None),
         Kind::Vccs => ("S", None),
+        Kind::Vcvs => ("1", None),
         Kind::Capacitor => ("F", Some("V")),
         Kind::Inductor => ("H", Some("A")),
         Kind::Diode => ("A", Some("V")),
@@ -440,6 +450,7 @@ impl NativeInitializer for U64Initializer<'_> {
                         b"C" => 4,
                         b"L" => 5,
                         b"D" => 6,
+                        b"VCVS" => 7,
                         _ => return Err(TextError::TextSyntax { offset: t.offset }),
                     };
                     let kind = Kind::from_tag(k).ok_or(TextError::Invariant)?;

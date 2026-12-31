@@ -824,9 +824,10 @@ use super::context_mna_compile::{
 };
 use super::context_mna_solve::{PaidRankMeter, find, lookup, union};
 use crate::physics::{
-    ImplicitDiscretization, JacobianEntries, NATIVE_CONTROLLED_READING_ROLE_BYTES, NativeMnaDevice,
-    NativeMnaDeviceKind, ResidualEvaluation, ResidualMethod, Stamp, native_controlled_reading,
-    native_mna_stamp, native_rlc_reading, normalized_value, stamp_sum, upper_stamp_sum,
+    ImplicitDiscretization, JacobianEntries, NATIVE_CONTROLLED_READING_ROLE_BYTES,
+    NATIVE_VCVS_READING_ROLE_BYTES, NativeMnaDevice, NativeMnaDeviceKind, ResidualEvaluation,
+    ResidualMethod, Stamp, native_controlled_reading, native_mna_stamp, native_rlc_reading,
+    native_vcvs_reading, normalized_value, stamp_sum, upper_stamp_sum,
 };
 impl PaidRankMeter for Meter<'_, '_> {
     type Error = ErrV;
@@ -2626,6 +2627,7 @@ trait PhysicalSense {
     const CONTROLLED: bool;
     fn pair(self) -> [usize; 2];
 }
+#[derive(Clone, Copy)]
 struct NoSense;
 impl PhysicalSense for NoSense {
     const CONTROLLED: bool = false;
@@ -2633,6 +2635,7 @@ impl PhysicalSense for NoSense {
         unreachable!("ordinary physical lane has no sense pair")
     }
 }
+#[derive(Clone, Copy)]
 struct ControlledSense([usize; 2]);
 impl PhysicalSense for ControlledSense {
     const CONTROLLED: bool = true;
@@ -2642,6 +2645,30 @@ impl PhysicalSense for ControlledSense {
 }
 const _: () = assert!(size_of::<NoSense>() == 0);
 const CONTROLLED_READING_COST: u64 = 16;
+const VCVS_READING_COST: u64 = 64;
+
+/// The independent physical voltage law uses exact-enclosing intervals,
+/// not the computed residual or an analytically guessed source voltage.
+fn vcvs_voltage_relative(
+    x: &[f64],
+    from: usize,
+    to: usize,
+    sense: [usize; 2],
+    ground: usize,
+    gain: f64,
+) -> Math<f64> {
+    let v = interval_voltage(x, from, to, ground, F::StorageLaw)?;
+    let sensed = interval_voltage(x, sense[0], sense[1], ground, F::StorageLaw)?;
+    let imposed = Interval::point(gain).times(sensed, F::StorageLaw)?;
+    let defect = v.minus(imposed, F::StorageLaw)?.abs_upper();
+    let scale = upward(
+        v.abs_upper(),
+        imposed.abs_upper(),
+        F::StorageLaw,
+        "VCVS voltage-law local scale",
+    )?;
+    guard_relative(defect, scale, F::StorageLaw, "controlled voltage source")
+}
 
 #[allow(clippy::too_many_arguments)]
 fn physical_device<M: PhysicalFaultMapper, S: PhysicalSense>(
@@ -2672,7 +2699,11 @@ fn physical_device<M: PhysicalFaultMapper, S: PhysicalSense>(
         };
     }
     let measured = if S::CONTROLLED {
-        native_controlled_reading(f, t, sense.pair(), parameter, x, p)
+        if kind == 7 {
+            native_vcvs_reading(f, t, sense.pair(), parameter, col, x, p)
+        } else {
+            native_controlled_reading(f, t, sense.pair(), parameter, x, p)
+        }
     } else {
         native_rlc_reading(kind, f, t, parameter, initial, col, x, p)
     }
@@ -2711,7 +2742,7 @@ fn physical_device<M: PhysicalFaultMapper, S: PhysicalSense>(
             add_stamp(&mut powers.resistor, power, F::Power, "resistor power"),
             idx
         );
-    } else if matches!(kind, 1..=3) {
+    } else if matches!(kind, 1..=3 | 7) {
         math!(
             add_stamp(&mut powers.source, -power, F::Power, "source power"),
             idx
@@ -3808,21 +3839,24 @@ impl JobBudgetV1 {
         };
         let mut offset = 0usize;
         let floor = {
-            let mut controlled = 0_u64;
+            let mut controlled_work = 0_u128;
             let mut branch = 0usize;
             for k in 0..devices {
                 m.pay(Some(k), None, 16)?;
                 let r = &records[5 * k as usize..5 * k as usize + 5];
                 let kind = super::context_mna_compile::static_topology(p as u64, r, false)
                     .map_err(|_| m.fail(Some(k), PC::Invariant))?;
-                if !matches!(r[0], 0..=5) {
+                if !matches!(r[0], 0..=5 | 7) {
                     return Err(m.fail(Some(k), PC::UnsupportedKind { tag: r[0] }));
                 }
-                if r[0] == 3 {
-                    controlled = controlled
-                        .checked_add(1)
-                        .ok_or_else(|| m.fail(Some(k), PC::Invariant))?;
-                }
+                let reading = match kind {
+                    NativeMnaDeviceKind::Vccs => CONTROLLED_READING_COST,
+                    NativeMnaDeviceKind::Vcvs => VCVS_READING_COST,
+                    _ => 0,
+                };
+                controlled_work = controlled_work
+                    .checked_add(u128::from(reading))
+                    .ok_or_else(|| m.fail(Some(k), PC::Invariant))?;
                 offset = offset
                     .checked_add(kind.parameter_arity())
                     .filter(|&v| v <= parameters.len())
@@ -3840,10 +3874,7 @@ impl JobBudgetV1 {
             {
                 return Err(m.fail(None, PC::Invariant));
             }
-            3 * p as u128
-                + u128::from(tariff + D::COST) * u128::from(devices)
-                + u128::from(CONTROLLED_READING_COST) * u128::from(controlled)
-                + 1
+            3 * p as u128 + u128::from(tariff + D::COST) * u128::from(devices) + controlled_work + 1
         };
         m.progress.lengths = [p as u64; 2];
         m.progress.requested = PHYSICAL_ROLES.map(|s| s.bytes(p as u64));
@@ -3972,7 +4003,7 @@ impl JobBudgetV1 {
                         0.
                     };
                     offset += if matches!(kind, 4 | 5) { 2 } else { 1 };
-                    let col = if matches!(kind, 1 | 4 | 5) {
+                    let col = if matches!(kind, 1 | 4 | 5 | 7) {
                         let c = next;
                         next += 1;
                         Some(c)
@@ -4003,6 +4034,14 @@ impl JobBudgetV1 {
                     }
                     if $controlled {
                         check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
+                        if kind == 7 {
+                            let relative =
+                                vcvs_voltage_relative(x, f, t, $sense.pair(), p, parameter)
+                                    .map_err(|(_, message)| {
+                                        m.fail(idx, PC::VoltageSourceLaw { message })
+                                    })?;
+                            max_voltage = max_voltage.max(relative);
+                        }
                     }
                     physical_device(
                         &m,
@@ -4028,8 +4067,16 @@ impl JobBudgetV1 {
                     )?;
                 }};
             }
-            if kind == 3 {
-                m.pay(idx, None, CONTROLLED_READING_COST)?;
+            if matches!(kind, 3 | 7) {
+                m.pay(
+                    idx,
+                    None,
+                    if kind == 7 {
+                        VCVS_READING_COST
+                    } else {
+                        CONTROLLED_READING_COST
+                    },
+                )?;
                 check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
                 let sense = ControlledSense([r[3] as usize, r[4] as usize]);
                 packed_device!(sense, true);
@@ -4144,13 +4191,13 @@ const PHYSICAL_ACTIVE_BYTES: usize = size_of::<ContextInner>()
     + size_of::<PackedPhysicalDraft>();
 const PHYSICAL_COMMON_BYTES: usize =
     PHYSICAL_ACTIVE_BYTES + size_of::<NativeMnaPhysicalAuditErrorV1>();
-// SourceCheck happens before the Draft exists. The controlled count
-// survives each actual scan action, then is consumed in the floor expression.
+// SourceCheck happens before the Draft exists. The controlled-work
+// accumulator survives each actual scan action and is consumed in the floor.
 const PHYSICAL_SOURCE_SCAN_OUTER_BYTES: usize = size_of::<ContextInner>()
     + PHYSICAL_VIEW_BYTES
     + size_of::<PackedPhysicalMeter>()
     + size_of::<NativeMnaPhysicalAuditErrorV1>()
-    + size_of::<u64>() // controlled
+    + size_of::<u128>() // paid controlled-work floor accumulator
     + 2 * size_of::<usize>() // offset, branch
     + size_of::<std::ops::Range<u64>>()
     + size_of::<u64>(); // current record
@@ -4176,15 +4223,18 @@ const PHYSICAL_SOURCE_SCAN_KIND_BYTES: usize = size_of::<&[u64]>()
                     super::context_mna_compile::StaticSourceIssue,
                 >,
             >(),
-        max_role(size_of::<Option<u64>>(), size_of::<Option<usize>>()),
+        max_role(
+            size_of::<u64>() + size_of::<Option<u128>>(), // selected reading cost, checked sum
+            max_role(size_of::<Option<u64>>(), size_of::<Option<usize>>()),
+        ),
     );
 // After the scan, the range/index and topology result are gone. The
 // floor's u128 partial sum and two product operands are simultaneous;
-// the controlled count is consumed here, before the reservation.
+// the paid controlled-work accumulator is consumed before the reservation.
 const PHYSICAL_SOURCE_FLOOR_BYTES: usize = size_of::<ContextInner>()
     + PHYSICAL_VIEW_BYTES
     + size_of::<PackedPhysicalMeter>()
-    + size_of::<u64>() // controlled
+    + size_of::<u128>() // paid controlled-work floor accumulator
     + 2 * size_of::<usize>() // offset, branch
     + 3 * size_of::<u128>(); // partial sum and two product operands
 const PHYSICAL_SOURCE_SCAN_BYTES: usize = max_role(
@@ -4411,7 +4461,10 @@ const CONTROLLED_ENERGY_BYTES: usize = size_of::<f64>() // h
 const PHYSICAL_CONTROLLED_ARITHMETIC_BYTES: usize = PHYSICAL_LOOP_BYTES
     + PHYSICAL_CONTROLLED_DEVICE_ARGS_BYTES
     + max_role(
-        NATIVE_CONTROLLED_READING_ROLE_BYTES,
+        max_role(
+            NATIVE_CONTROLLED_READING_ROLE_BYTES,
+            NATIVE_VCVS_READING_ROLE_BYTES,
+        ),
         max_role(
             CONTROLLED_MEASURED_BYTES
                 + max_role(
@@ -4421,6 +4474,31 @@ const PHYSICAL_CONTROLLED_ARITHMETIC_BYTES: usize = PHYSICAL_LOOP_BYTES
             size_of::<String>() + size_of::<F>() + size_of::<PC>(),
         ),
     );
+// VCVS voltage-law audit runs before physical_device, so its interval
+// arguments and intermediate enclosure are not simultaneously live with
+// the physical reading Slot, KCL, or energy phase.
+const VCVS_VOLTAGE_LAW_BYTES: usize = PHYSICAL_LOOP_BYTES
+    + size_of::<&[f64]>()
+    + 3 * size_of::<usize>()
+    + size_of::<[usize; 2]>()
+    + size_of::<f64>()
+    + size_of::<ControlledSense>()
+    + 2 * size_of::<Interval>() // actual output interval plus sensed/imposed
+    + max_role(
+        CONTROLLED_INTERVAL_TIMES_BYTES,
+        max_role(
+            CONTROLLED_INTERVAL_ERROR_BYTES,
+            max_role(
+                CONTROLLED_UPWARD_BYTES + size_of::<f64>(),
+                // actual guard_relative: defect, scale, label/code,
+                // threshold, and checked relative result.
+                3 * size_of::<f64>() + size_of::<F>() + size_of::<&str>()
+                    + CONTROLLED_FINITE_CALL_BYTES + size_of::<Math<f64>>(),
+            ),
+        ),
+    )
+    + CONTROLLED_MAP_ERROR_BYTES;
+
 // The actual release takes one raw NativeBuffer out of its Draft slot;
 // the other slot remains live. Error unwinding may also have the
 // generic optional pending Arc (always None here). The moved buffer
@@ -4495,7 +4573,7 @@ pub const NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1: [usize; 7] = [
     ),
     max_role(
         PHYSICAL_ARITHMETIC_BYTES,
-        PHYSICAL_CONTROLLED_ARITHMETIC_BYTES,
+        max_role(PHYSICAL_CONTROLLED_ARITHMETIC_BYTES, VCVS_VOLTAGE_LAW_BYTES),
     ),
     PHYSICAL_ERROR_DROP_BYTES,
     PHYSICAL_RETURN_BYTES,

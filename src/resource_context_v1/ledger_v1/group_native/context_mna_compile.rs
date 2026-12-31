@@ -786,7 +786,11 @@ pub(super) fn static_topology(
     };
     let rec = |code, field, word, need, cap| issue(Op::Record, code, Some(field), word, need, cap);
     let kind = NativeMnaDeviceKind::from_tag(r[0])
-        .filter(|k| !linear_only || (!k.is_storage() && *k != NativeMnaDeviceKind::Diode))
+        .filter(|k| {
+            !linear_only
+                || (!k.is_storage()
+                    && !matches!(k, NativeMnaDeviceKind::Diode | NativeMnaDeviceKind::Vcvs))
+        })
         .ok_or_else(|| rec(Code::Kind, 0, r[0], None, None))?;
     for field in [1u8, 2] {
         let port = r[field as usize];

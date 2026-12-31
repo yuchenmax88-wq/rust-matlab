@@ -272,7 +272,7 @@ impl RowUnits<'_> {
         }
         let kind = *self.branch_kinds.get((row - self.nodes) as usize)?;
         match (kind, self.method) {
-            (1, _) => Some(U::Volt),
+            (1 | 7, _) => Some(U::Volt),
             (4, NativeMnaEvaluationMethodV1::Initial) => Some(U::Volt),
             (5, NativeMnaEvaluationMethodV1::Initial) => Some(U::Ampere),
             (4, NativeMnaEvaluationMethodV1::BackwardEuler | NativeMnaEvaluationMethodV1::Bdf2) => {
@@ -667,6 +667,10 @@ fn stamp_devices<D: DriveLane>(
             }
             offset = end;
             continue;
+        }
+        if kind == NativeMnaDeviceKind::Vcvs {
+            m.pay(Some(index), 64)?;
+            check_cancel(cancel).map_err(|e| m.ledger(Some(index), e))?;
         }
         if kind.is_storage() {
             m.pay(Some(index), 192)?;

@@ -1185,10 +1185,11 @@ pub(crate) use unified::{
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub(crate) use unified::{
     ImplicitDiscretization, JacobianEntries, LinearPowerClass, LinearStampFaultKind,
-    NATIVE_CONTROLLED_READING_ROLE_BYTES, NATIVE_DIODE_ROLE_BYTES, NativeDiodeLawError,
-    NativeImplicitCoefficientFault, NativeMnaDevice, NativeMnaDeviceKind, NativeRlcReading,
-    ResidualEvaluation, ResidualMethod, Stamp, add as mna_add, check_jacobian_stamp,
-    native_controlled_reading, native_diode_law, native_diode_stamp, native_diode_voltage,
-    native_implicit_coefficients, native_linear_reading, native_mna_stamp, native_rlc_reading,
-    normalized_value, stamp_scale, stamp_sum, upper_stamp_sum,
+    NATIVE_CONTROLLED_READING_ROLE_BYTES, NATIVE_DIODE_ROLE_BYTES, NATIVE_VCVS_READING_ROLE_BYTES,
+    NativeDiodeLawError, NativeImplicitCoefficientFault, NativeMnaDevice, NativeMnaDeviceKind,
+    NativeRlcReading, ResidualEvaluation, ResidualMethod, Stamp, add as mna_add,
+    check_jacobian_stamp, native_controlled_reading, native_diode_law, native_diode_stamp,
+    native_diode_voltage, native_implicit_coefficients, native_linear_reading, native_mna_stamp,
+    native_rlc_reading, native_vcvs_reading, normalized_value, stamp_scale, stamp_sum,
+    upper_stamp_sum,
 };

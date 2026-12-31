@@ -5558,3 +5558,6 @@ pub(crate) use group_native::{
     GmresDefectProbePhaseV1, GmresDefectRowObservationV1, TEST_GMRES_DEFECT_PHASE_PROBE,
     TEST_GMRES_DEFECT_PLAN_PROBE, TEST_GMRES_DEFECT_ROW_PROBE,
 };
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n2d7_vcvs_paid_boundary_r;

@@ -1,0 +1,303 @@
+{
+  "positive": [
+    {
+      "x": [
+        "3",
+        "2",
+        "0",
+        "-3/2"
+      ],
+      "physical": {
+        "source_delivered_w": "9/2",
+        "resistor_absorbed_w": "9/2",
+        "capacitor_absorbed_w": "0",
+        "inductor_absorbed_w": "0",
+        "capacitor_stored_j": "0",
+        "inductor_stored_j": "0",
+        "energy": null
+      }
+    }
+  ],
+  "negative": [
+    {
+      "x": [
+        "-3",
+        "3/2",
+        "0",
+        "3/2"
+      ],
+      "physical": {
+        "source_delivered_w": "9/2",
+        "resistor_absorbed_w": "9/2",
+        "capacitor_absorbed_w": "0",
+        "inductor_absorbed_w": "0",
+        "capacitor_stored_j": "0",
+        "inductor_stored_j": "0",
+        "energy": null
+      }
+    }
+  ],
+  "negative_zero": [
+    {
+      "x": [
+        "0",
+        "3",
+        "0",
+        "0"
+      ],
+      "physical": {
+        "source_delivered_w": "0",
+        "resistor_absorbed_w": "0",
+        "capacitor_absorbed_w": "0",
+        "inductor_absorbed_w": "0",
+        "capacitor_stored_j": "0",
+        "inductor_stored_j": "0",
+        "energy": null
+      }
+    }
+  ],
+  "differential": [
+    {
+      "x": [
+        "-2",
+        "2",
+        "1",
+        "-1",
+        "-1",
+        "2"
+      ],
+      "physical": {
+        "source_delivered_w": "10",
+        "resistor_absorbed_w": "10",
+        "capacitor_absorbed_w": "0",
+        "inductor_absorbed_w": "0",
+        "capacitor_stored_j": "0",
+        "inductor_stored_j": "0",
+        "energy": null
+      }
+    }
+  ],
+  "overlap": [
+    {
+      "x": [
+        "2",
+        "1",
+        "0",
+        "-2"
+      ],
+      "physical": {
+        "source_delivered_w": "4",
+        "resistor_absorbed_w": "4",
+        "capacitor_absorbed_w": "0",
+        "inductor_absorbed_w": "0",
+        "capacitor_stored_j": "0",
+        "inductor_stored_j": "0",
+        "energy": null
+      }
+    }
+  ],
+  "absorb": [
+    {
+      "x": [
+        "2",
+        "1",
+        "0",
+        "1"
+      ],
+      "physical": {
+        "source_delivered_w": "4",
+        "resistor_absorbed_w": "4",
+        "capacitor_absorbed_w": "0",
+        "inductor_absorbed_w": "0",
+        "capacitor_stored_j": "0",
+        "inductor_stored_j": "0",
+        "energy": null
+      }
+    }
+  ],
+  "mixed_fixed": [
+    {
+      "x": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      "physical": {
+        "source_delivered_w": "0",
+        "resistor_absorbed_w": "0",
+        "capacitor_absorbed_w": "0",
+        "inductor_absorbed_w": "0",
+        "capacitor_stored_j": "0",
+        "inductor_stored_j": "0",
+        "energy": null
+      }
+    },
+    {
+      "x": [
+        "2",
+        "2",
+        "0",
+        "-6",
+        "2",
+        "2"
+      ],
+      "physical": {
+        "source_delivered_w": "12",
+        "resistor_absorbed_w": "4",
+        "capacitor_absorbed_w": "4",
+        "inductor_absorbed_w": "4",
+        "capacitor_stored_j": "2",
+        "inductor_stored_j": "2",
+        "energy": {
+          "kind": "be",
+          "source_work_j": "12",
+          "resistor_work_j": "4",
+          "capacitor_change_j": "2",
+          "capacitor_be_damping_j": "2",
+          "inductor_change_j": "2",
+          "inductor_be_damping_j": "2"
+        }
+      }
+    },
+    {
+      "x": [
+        "5",
+        "5",
+        "0",
+        "-29/2",
+        "7/2",
+        "6"
+      ],
+      "physical": {
+        "source_delivered_w": "145/2",
+        "resistor_absorbed_w": "25",
+        "capacitor_absorbed_w": "35/2",
+        "inductor_absorbed_w": "30",
+        "capacitor_stored_j": "25/2",
+        "inductor_stored_j": "18",
+        "energy": {
+          "kind": "bdf2-fixed",
+          "source_work_j": "145/2",
+          "resistor_work_j": "25",
+          "capacitor_change_j": "21/2",
+          "capacitor_discrete_defect_j": "7",
+          "capacitor_g_change_j": "69/4",
+          "capacitor_g_dissipation_j": "1/4",
+          "inductor_change_j": "16",
+          "inductor_discrete_defect_j": "14",
+          "inductor_g_change_j": "29",
+          "inductor_g_dissipation_j": "1"
+        }
+      }
+    },
+    {
+      "x": [
+        "1",
+        "1",
+        "0",
+        "-3/2",
+        "-15/2",
+        "8"
+      ],
+      "physical": {
+        "source_delivered_w": "3/2",
+        "resistor_absorbed_w": "1",
+        "capacitor_absorbed_w": "-15/2",
+        "inductor_absorbed_w": "8",
+        "capacitor_stored_j": "1/2",
+        "inductor_stored_j": "32",
+        "energy": {
+          "kind": "bdf2-fixed",
+          "source_work_j": "3/2",
+          "resistor_work_j": "1",
+          "capacitor_change_j": "-12",
+          "capacitor_discrete_defect_j": "9/2",
+          "capacitor_g_change_j": "-79/4",
+          "capacitor_g_dissipation_j": "49/4",
+          "inductor_change_j": "14",
+          "inductor_discrete_defect_j": "-6",
+          "inductor_g_change_j": "7",
+          "inductor_g_dissipation_j": "1"
+        }
+      }
+    }
+  ],
+  "mixed_unequal": [
+    {
+      "x": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      "physical": {
+        "source_delivered_w": "0",
+        "resistor_absorbed_w": "0",
+        "capacitor_absorbed_w": "0",
+        "inductor_absorbed_w": "0",
+        "capacitor_stored_j": "0",
+        "inductor_stored_j": "0",
+        "energy": null
+      }
+    },
+    {
+      "x": [
+        "2",
+        "2",
+        "0",
+        "-6",
+        "2",
+        "2"
+      ],
+      "physical": {
+        "source_delivered_w": "12",
+        "resistor_absorbed_w": "4",
+        "capacitor_absorbed_w": "4",
+        "inductor_absorbed_w": "4",
+        "capacitor_stored_j": "2",
+        "inductor_stored_j": "2",
+        "energy": {
+          "kind": "be",
+          "source_work_j": "12",
+          "resistor_work_j": "4",
+          "capacitor_change_j": "2",
+          "capacitor_be_damping_j": "2",
+          "inductor_change_j": "2",
+          "inductor_be_damping_j": "2"
+        }
+      }
+    },
+    {
+      "x": [
+        "3",
+        "3",
+        "0",
+        "-67/8",
+        "2",
+        "27/8"
+      ],
+      "physical": {
+        "source_delivered_w": "201/8",
+        "resistor_absorbed_w": "9",
+        "capacitor_absorbed_w": "6",
+        "inductor_absorbed_w": "81/8",
+        "capacitor_stored_j": "9/2",
+        "inductor_stored_j": "729/128",
+        "energy": {
+          "kind": "bdf2-variable",
+          "source_work_j": "201/16",
+          "resistor_work_j": "9/2",
+          "capacitor_change_j": "5/2",
+          "capacitor_discrete_defect_j": "1/2",
+          "inductor_change_j": "473/128",
+          "inductor_discrete_defect_j": "175/128"
+        }
+      }
+    }
+  ]
+}
