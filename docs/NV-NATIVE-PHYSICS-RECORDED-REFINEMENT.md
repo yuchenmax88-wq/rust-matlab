@@ -66,7 +66,7 @@ was absent (exit127). A test-only import fallback was independently applied
 and verified to reach the actual browser launch; no expectation or runtime
 implementation was changed. The real offline Chromium gate is configured
 in Linux GitHub Actions using the existing pinned Playwright environment.
-In the first actual hosted Chromium run (52886582341, artifact 18297682330), the original strict viewer and the new refined viewer reached real screenshots using actual file inputs. The final same-file replay after an intentionally invalid option timed out. The independent test-only correction asserts the actual selected file name and extent and invokes the existing Load/replay button instead of re-selecting the same file; all original reset, clear, exact value/evidence and network assertions remain. The corrected complete browser gate is pending, and successful intermediate screenshots are not presented as a completed gate.
+In the first actual hosted Chromium run (52886582341, artifact 18297682330), the original strict viewer and the new refined viewer reached real screenshots using actual file inputs. The final same-file replay after an intentionally invalid option timed out. The independent test-only correction asserts the actual selected file name and extent and invokes the existing Load/replay button instead of re-selecting the same file; all original reset, clear, exact value/evidence and network assertions remain. The corrected complete browser gate passed on commit 288000c (workflow 52890074757, artifact 18299980239): actual Chrome 159.0.8154.58, zero network requests and zero page errors. Both screenshots are genuine outputs of the successful corrected run. Repair screenshot SHA256 f0f7d07bf5000e58937f8d6e1a61e35f1736673a20e385c557707a579966c403 and current/extrema SHA256 0b543e104cf061bc1252a7d8ef5faac29688f892e069cd768809c77ed8d5665b.
 
 ## 中文说明
 
@@ -79,4 +79,4 @@ state-end 提交才计入已完成次数。中断、取消、错误或预算不�
 凭空产生完整点及修正。全部是未认证的记录数据，查看器不重新求解，
 也不把历史所有者数字冒充真实身份或物理正确性证明。
 
-调试及优化版各266项独立解码/预览用例和6组资源验收均通过，798份实际输出/状态文件逐字节一致。实际WASM独立142项、公开子集36项、完整默认1225/扩展1263项（零失败，各40明确忽略）、49项验收、严格Clippy、旧严格记录及离线回归均通过。两种输入格式、完整/选择观测、修正前后截断、历史严格拒绝、真实大规模范围记录均已验收。云端本机缺少Chromium可执行文件（实际启动失败127）；真实离线页面与截图已配置GitHub Linux浏览器门禁，等待远端实际验证，不以WASM成果冒充浏览器结果。
+调试及优化版各266项独立解码/预览用例和6组资源验收均通过，798份实际输出/状态文件逐字节一致。实际WASM独立142项、公开子集36项、完整默认1225/扩展1263项（零失败，各40明确忽略）、49项验收、严格Clippy、旧严格记录及离线回归均通过。两种输入格式、完整/选择观测、修正前后截断、历史严格拒绝、真实大规模范围记录均已验收。云端本机缺少Chromium可执行文件（实际启动失败127）；真实离线页面与截图已配置GitHub Linux浏览器门禁，后续提交288000c的真实离线Chromium验收通过（零外部网络请求、零页面错误），已保留两张实际截图。不以WASM成果冒充浏览器结果。

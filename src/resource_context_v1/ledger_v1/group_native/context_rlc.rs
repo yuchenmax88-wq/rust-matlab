@@ -824,8 +824,9 @@ use super::context_mna_compile::{
 };
 use super::context_mna_solve::{PaidRankMeter, find, lookup, union};
 use crate::physics::{
-    ImplicitDiscretization, JacobianEntries, NativeMnaDevice, ResidualEvaluation, ResidualMethod,
-    Stamp, native_mna_stamp, native_rlc_reading, normalized_value, stamp_sum, upper_stamp_sum,
+    ImplicitDiscretization, JacobianEntries, NATIVE_CONTROLLED_READING_ROLE_BYTES, NativeMnaDevice,
+    NativeMnaDeviceKind, ResidualEvaluation, ResidualMethod, Stamp, native_controlled_reading,
+    native_mna_stamp, native_rlc_reading, normalized_value, stamp_sum, upper_stamp_sum,
 };
 impl PaidRankMeter for Meter<'_, '_> {
     type Error = ErrV;
@@ -2620,8 +2621,30 @@ fn physical_reciprocal_bound(h: f64, c: ImplicitDiscretization) -> Math<f64> {
         .map(Interval::abs_upper)
 }
 type PhysicalHistory<'a> = (f64, ImplicitDiscretization, &'a [f64], Option<&'a [f64]>);
+// The ordinary/legacy route constructs no sense pair or controlled call.
+trait PhysicalSense {
+    const CONTROLLED: bool;
+    fn pair(self) -> [usize; 2];
+}
+struct NoSense;
+impl PhysicalSense for NoSense {
+    const CONTROLLED: bool = false;
+    fn pair(self) -> [usize; 2] {
+        unreachable!("ordinary physical lane has no sense pair")
+    }
+}
+struct ControlledSense([usize; 2]);
+impl PhysicalSense for ControlledSense {
+    const CONTROLLED: bool = true;
+    fn pair(self) -> [usize; 2] {
+        self.0
+    }
+}
+const _: () = assert!(size_of::<NoSense>() == 0);
+const CONTROLLED_READING_COST: u64 = 16;
+
 #[allow(clippy::too_many_arguments)]
-fn physical_device<M: PhysicalFaultMapper>(
+fn physical_device<M: PhysicalFaultMapper, S: PhysicalSense>(
     m: &M,
     idx: Option<u64>,
     kind: u64,
@@ -2641,28 +2664,33 @@ fn physical_device<M: PhysicalFaultMapper>(
     energies: &mut Energies,
     g_energy: &mut Option<GEnergy>,
     max_storage: &mut f64,
+    sense: S,
 ) -> Result<(), M::Error> {
     macro_rules! math {
         ($expr:expr,$index:expr) => {
             $expr.map_err(|(code, message)| m.phys(code, $index, message))?
         };
     }
-    let measured =
-        native_rlc_reading(kind, f, t, parameter, initial, col, x, p).map_err(|message| {
-            m.phys(
-                if message.contains("stored energy") || message.contains("half coefficient") {
-                    if message.ends_with("underflows") {
-                        F::EnergyErasure
-                    } else {
-                        F::EnergyOverflow
-                    }
+    let measured = if S::CONTROLLED {
+        native_controlled_reading(f, t, sense.pair(), parameter, x, p)
+    } else {
+        native_rlc_reading(kind, f, t, parameter, initial, col, x, p)
+    }
+    .map_err(|message| {
+        m.phys(
+            if message.contains("stored energy") || message.contains("half coefficient") {
+                if message.ends_with("underflows") {
+                    F::EnergyErasure
                 } else {
-                    F::Power
-                },
-                idx,
-                message,
-            )
-        })?;
+                    F::EnergyOverflow
+                }
+            } else {
+                F::Power
+            },
+            idx,
+            message,
+        )
+    })?;
     let voltage = measured.voltage;
     let current = measured.current;
     let power = measured.power;
@@ -2683,7 +2711,7 @@ fn physical_device<M: PhysicalFaultMapper>(
             add_stamp(&mut powers.resistor, power, F::Power, "resistor power"),
             idx
         );
-    } else if matches!(kind, 1 | 2) {
+    } else if matches!(kind, 1..=3) {
         math!(
             add_stamp(&mut powers.source, -power, F::Power, "source power"),
             idx
@@ -3232,6 +3260,7 @@ fn audit(
             &mut energies,
             &mut g_energy,
             &mut max_storage,
+            NoSense,
         )?;
     }
     original_scale_scan(&mut m, a, x, scale)?;
@@ -3778,32 +3807,44 @@ impl JobBudgetV1 {
             cancel,
         };
         let mut offset = 0usize;
-        let mut branch = 0usize;
-        for k in 0..devices {
-            m.pay(Some(k), None, 16)?;
-            let r = &records[5 * k as usize..5 * k as usize + 5];
-            let kind = super::context_mna_compile::static_topology(p as u64, r, false)
-                .map_err(|_| m.fail(Some(k), PC::Invariant))?;
-            if !matches!(r[0], 0 | 1 | 2 | 4 | 5) {
-                return Err(m.fail(Some(k), PC::UnsupportedKind { tag: r[0] }));
-            }
-            offset = offset
-                .checked_add(kind.parameter_arity())
-                .filter(|&v| v <= parameters.len())
-                .ok_or_else(|| m.fail(Some(k), PC::Invariant))?;
-            if kind.has_branch() {
-                if kinds.and_then(|v| v.get(branch)).copied() != Some(r[0]) {
-                    return Err(m.fail(Some(k), PC::Invariant));
+        let floor = {
+            let mut controlled = 0_u64;
+            let mut branch = 0usize;
+            for k in 0..devices {
+                m.pay(Some(k), None, 16)?;
+                let r = &records[5 * k as usize..5 * k as usize + 5];
+                let kind = super::context_mna_compile::static_topology(p as u64, r, false)
+                    .map_err(|_| m.fail(Some(k), PC::Invariant))?;
+                if !matches!(r[0], 0..=5) {
+                    return Err(m.fail(Some(k), PC::UnsupportedKind { tag: r[0] }));
                 }
-                branch += 1;
+                if r[0] == 3 {
+                    controlled = controlled
+                        .checked_add(1)
+                        .ok_or_else(|| m.fail(Some(k), PC::Invariant))?;
+                }
+                offset = offset
+                    .checked_add(kind.parameter_arity())
+                    .filter(|&v| v <= parameters.len())
+                    .ok_or_else(|| m.fail(Some(k), PC::Invariant))?;
+                if kind.has_branch() {
+                    if kinds.and_then(|v| v.get(branch)).copied() != Some(r[0]) {
+                        return Err(m.fail(Some(k), PC::Invariant));
+                    }
+                    branch += 1;
+                }
             }
-        }
-        if offset != parameters.len()
-            || branch != kinds.map_or(0, |v| v.len())
-            || p.checked_add(branch) != Some(x.len())
-        {
-            return Err(m.fail(None, PC::Invariant));
-        }
+            if offset != parameters.len()
+                || branch != kinds.map_or(0, |v| v.len())
+                || p.checked_add(branch) != Some(x.len())
+            {
+                return Err(m.fail(None, PC::Invariant));
+            }
+            3 * p as u128
+                + u128::from(tariff + D::COST) * u128::from(devices)
+                + u128::from(CONTROLLED_READING_COST) * u128::from(controlled)
+                + 1
+        };
         m.progress.lengths = [p as u64; 2];
         m.progress.requested = PHYSICAL_ROLES.map(|s| s.bytes(p as u64));
         m.stage = PS::AuditAdmit;
@@ -3812,7 +3853,6 @@ impl JobBudgetV1 {
             kcl: None,
             scale: None,
         };
-        let floor = 3 * p as u128 + u128::from(tariff + D::COST) * u128::from(devices) + 1;
         draft
             .res
             .admit_stage::<2, 0>(
@@ -3885,96 +3925,117 @@ impl JobBudgetV1 {
             }
             let r = &records[5 * k as usize..5 * k as usize + 5];
             let (kind, f, t) = (r[0], r[1] as usize, r[2] as usize);
-            let parameter = if D::COST != 0 {
-                #[cfg(test)]
-                checkpoint(TestPoint::MnaDrivenBeforeCursorAction {
-                    phase: NativeMnaDrivenCursorPhaseV1::Physical,
-                    record: k,
-                    cost: D::COST,
-                    work: m.work.receipt(),
-                });
-                m.pay(Some(k), None, D::COST)?;
-                #[cfg(test)]
-                checkpoint(TestPoint::MnaDrivenAfterCursorAction {
-                    phase: NativeMnaDrivenCursorPhaseV1::Physical,
-                    record: k,
-                    cost: D::COST,
-                    work: m.work.receipt(),
-                });
-                check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
-                #[cfg(test)]
-                checkpoint(TestPoint::MnaDrivenBeforeCursorData {
-                    phase: NativeMnaDrivenCursorPhaseV1::Physical,
-                    record: k,
-                    cost: D::COST,
-                });
-                check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
-                let (_selected, value) = cursor
-                    .select(k, kind, Some(parameters[offset]))
-                    .map_err(|_| m.fail(idx, PC::Invariant))?;
-                #[cfg(test)]
-                checkpoint(TestPoint::MnaDrivenAfterCursorData {
-                    phase: NativeMnaDrivenCursorPhaseV1::Physical,
-                    record: k,
-                    tag: kind,
-                    selected_index: _selected,
-                    effective_bits: value.map(f64::to_bits),
-                });
-                value.ok_or_else(|| m.fail(idx, PC::Invariant))?
-            } else {
-                parameters[offset]
-            };
-            let initial = if matches!(kind, 4 | 5) {
-                parameters[offset + 1]
-            } else {
-                0.
-            };
-            offset += if matches!(kind, 4 | 5) { 2 } else { 1 };
-            let col = if matches!(kind, 1 | 4 | 5) {
-                let c = next;
-                next += 1;
-                Some(c)
-            } else {
-                None
-            };
-            if kind == 1 {
-                let relative = (|| -> Math<f64> {
-                    let v = interval_voltage(x, f, t, p, F::StorageLaw)?;
-                    let defect = v
-                        .minus(Interval::point(parameter), F::StorageLaw)?
-                        .abs_upper();
-                    let scale = upward(
-                        v.abs_upper(),
-                        parameter.abs(),
-                        F::StorageLaw,
-                        "voltage-source local scale",
+            macro_rules! packed_device {
+                ($sense:expr, $controlled:literal) => {{
+                    let parameter = if D::COST != 0 {
+                        #[cfg(test)]
+                        checkpoint(TestPoint::MnaDrivenBeforeCursorAction {
+                            phase: NativeMnaDrivenCursorPhaseV1::Physical,
+                            record: k,
+                            cost: D::COST,
+                            work: m.work.receipt(),
+                        });
+                        m.pay(Some(k), None, D::COST)?;
+                        #[cfg(test)]
+                        checkpoint(TestPoint::MnaDrivenAfterCursorAction {
+                            phase: NativeMnaDrivenCursorPhaseV1::Physical,
+                            record: k,
+                            cost: D::COST,
+                            work: m.work.receipt(),
+                        });
+                        check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
+                        #[cfg(test)]
+                        checkpoint(TestPoint::MnaDrivenBeforeCursorData {
+                            phase: NativeMnaDrivenCursorPhaseV1::Physical,
+                            record: k,
+                            cost: D::COST,
+                        });
+                        check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
+                        let (_selected, value) = cursor
+                            .select(k, kind, Some(parameters[offset]))
+                            .map_err(|_| m.fail(idx, PC::Invariant))?;
+                        #[cfg(test)]
+                        checkpoint(TestPoint::MnaDrivenAfterCursorData {
+                            phase: NativeMnaDrivenCursorPhaseV1::Physical,
+                            record: k,
+                            tag: kind,
+                            selected_index: _selected,
+                            effective_bits: value.map(f64::to_bits),
+                        });
+                        value.ok_or_else(|| m.fail(idx, PC::Invariant))?
+                    } else {
+                        parameters[offset]
+                    };
+                    let initial = if matches!(kind, 4 | 5) {
+                        parameters[offset + 1]
+                    } else {
+                        0.
+                    };
+                    offset += if matches!(kind, 4 | 5) { 2 } else { 1 };
+                    let col = if matches!(kind, 1 | 4 | 5) {
+                        let c = next;
+                        next += 1;
+                        Some(c)
+                    } else {
+                        None
+                    };
+                    if kind == 1 {
+                        let relative = (|| -> Math<f64> {
+                            let v = interval_voltage(x, f, t, p, F::StorageLaw)?;
+                            let defect = v
+                                .minus(Interval::point(parameter), F::StorageLaw)?
+                                .abs_upper();
+                            let scale = upward(
+                                v.abs_upper(),
+                                parameter.abs(),
+                                F::StorageLaw,
+                                "voltage-source local scale",
+                            )?;
+                            guard_relative(
+                                defect,
+                                scale,
+                                F::StorageLaw,
+                                "prescribed voltage source",
+                            )
+                        })()
+                        .map_err(|(_, message)| m.fail(idx, PC::VoltageSourceLaw { message }))?;
+                        max_voltage = max_voltage.max(relative);
+                    }
+                    if $controlled {
+                        check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
+                    }
+                    physical_device(
+                        &m,
+                        idx,
+                        kind,
+                        f,
+                        t,
+                        p,
+                        parameter,
+                        initial,
+                        col,
+                        x,
+                        history,
+                        fixed_grid,
+                        delta_h,
+                        kcl,
+                        scale,
+                        &mut powers,
+                        &mut energies,
+                        &mut g,
+                        &mut max_storage,
+                        $sense,
                     )?;
-                    guard_relative(defect, scale, F::StorageLaw, "prescribed voltage source")
-                })()
-                .map_err(|(_, message)| m.fail(idx, PC::VoltageSourceLaw { message }))?;
-                max_voltage = max_voltage.max(relative);
+                }};
             }
-            physical_device(
-                &m,
-                idx,
-                kind,
-                f,
-                t,
-                p,
-                parameter,
-                initial,
-                col,
-                x,
-                history,
-                fixed_grid,
-                delta_h,
-                kcl,
-                scale,
-                &mut powers,
-                &mut energies,
-                &mut g,
-                &mut max_storage,
-            )?;
+            if kind == 3 {
+                m.pay(idx, None, CONTROLLED_READING_COST)?;
+                check_cancel(cancel).map_err(|error| m.fail(idx, PC::Ledger { error }))?;
+                let sense = ControlledSense([r[3] as usize, r[4] as usize]);
+                packed_device!(sense, true);
+            } else {
+                packed_device!(NoSense, false);
+            }
         }
         if !cursor.finished() {
             return Err(m.fail(None, PC::Invariant));
@@ -4083,6 +4144,57 @@ const PHYSICAL_ACTIVE_BYTES: usize = size_of::<ContextInner>()
     + size_of::<PackedPhysicalDraft>();
 const PHYSICAL_COMMON_BYTES: usize =
     PHYSICAL_ACTIVE_BYTES + size_of::<NativeMnaPhysicalAuditErrorV1>();
+// SourceCheck happens before the Draft exists. The controlled count
+// survives each actual scan action, then is consumed in the floor expression.
+const PHYSICAL_SOURCE_SCAN_OUTER_BYTES: usize = size_of::<ContextInner>()
+    + PHYSICAL_VIEW_BYTES
+    + size_of::<PackedPhysicalMeter>()
+    + size_of::<NativeMnaPhysicalAuditErrorV1>()
+    + size_of::<u64>() // controlled
+    + 2 * size_of::<usize>() // offset, branch
+    + size_of::<std::ops::Range<u64>>()
+    + size_of::<u64>(); // current record
+const PHYSICAL_SOURCE_SCAN_PAID_BYTES: usize = size_of::<&mut PackedPhysicalMeter>()
+    + size_of::<Option<u64>>()
+    + size_of::<Option<PR>>()
+    + size_of::<u64>()
+    + size_of::<&mut WorkPrepayV1>()
+    + size_of::<MutexGuard<'static, LedgerState>>()
+    + size_of::<ResolvedResourcePolicyV1>()
+    + 2 * size_of::<JobEntry>()
+    + 2 * size_of::<E>()
+    + size_of::<[u128; 12]>();
+const PHYSICAL_SOURCE_SCAN_KIND_BYTES: usize = size_of::<&[u64]>()
+    + size_of::<NativeMnaDeviceKind>()
+    + max_role(
+        size_of::<u64>()
+            + size_of::<&[u64]>()
+            + size_of::<bool>()
+            + size_of::<
+                std::result::Result<
+                    NativeMnaDeviceKind,
+                    super::context_mna_compile::StaticSourceIssue,
+                >,
+            >(),
+        max_role(size_of::<Option<u64>>(), size_of::<Option<usize>>()),
+    );
+// After the scan, the range/index and topology result are gone. The
+// floor's u128 partial sum and two product operands are simultaneous;
+// the controlled count is consumed here, before the reservation.
+const PHYSICAL_SOURCE_FLOOR_BYTES: usize = size_of::<ContextInner>()
+    + PHYSICAL_VIEW_BYTES
+    + size_of::<PackedPhysicalMeter>()
+    + size_of::<u64>() // controlled
+    + 2 * size_of::<usize>() // offset, branch
+    + 3 * size_of::<u128>(); // partial sum and two product operands
+const PHYSICAL_SOURCE_SCAN_BYTES: usize = max_role(
+    PHYSICAL_SOURCE_SCAN_OUTER_BYTES
+        + max_role(
+            PHYSICAL_SOURCE_SCAN_PAID_BYTES,
+            PHYSICAL_SOURCE_SCAN_KIND_BYTES,
+        ),
+    PHYSICAL_SOURCE_FLOOR_BYTES,
+);
 const PHYSICAL_ADMIT_BYTES: usize = PHYSICAL_COMMON_BYTES
     + size_of::<MutexGuard<'static, LedgerState>>()
     + 2 * size_of::<ResolvedResourcePolicyV1>()
@@ -4151,6 +4263,164 @@ const PHYSICAL_ARITHMETIC_BYTES: usize = PHYSICAL_LOOP_BYTES
     )
     + size_of::<[u128; 12]>()
     + size_of::<[usize; 12]>();
+// The additional controlled debit precedes the pair. Only the genuine
+// controlled lane retains that pair across cursor authorization/data and
+// the final cancellation check. The normal meter/ledger scope stays shared.
+const PHYSICAL_CONTROLLED_PAID_BYTES: usize = max_role(
+    PHYSICAL_PAID_BYTES + size_of::<&[u64]>() + size_of::<Option<u64>>(),
+    PHYSICAL_PAID_BYTES + size_of::<ControlledSense>(),
+);
+const PHYSICAL_CONTROLLED_CANCEL_CALL_BYTES: usize = size_of::<&AtomicBool>()
+    + max_role(
+        size_of::<Result<(), E>>(),
+        size_of::<E>()
+            + size_of::<&PackedPhysicalMeter>()
+            + size_of::<Option<u64>>()
+            + size_of::<PC>(),
+    );
+// Before the pair exists the source record is still borrowed. At the
+// later cancellation check, the pair and selected parameter/initial/col
+// are live; the source record is no longer needed.
+const PHYSICAL_CONTROLLED_CANCEL_BYTES: usize = PHYSICAL_LOOP_BYTES
+    + PHYSICAL_CONTROLLED_CANCEL_CALL_BYTES
+    + max_role(
+        size_of::<&[u64]>() + size_of::<Option<u64>>(),
+        size_of::<ControlledSense>() + 2 * size_of::<f64>() + size_of::<Option<usize>>(),
+    );
+// One common device body; the pair is moved into its actual typed lane
+// and forwarded by value to the linear measurement helper. No new owner,
+// no extra physical accumulation layer and no storage interval lane here.
+const PHYSICAL_CONTROLLED_DEVICE_ARGS_BYTES: usize = size_of::<&PackedPhysicalMeter>()
+    + size_of::<Option<u64>>()
+    + size_of::<u64>()
+    + 3 * size_of::<usize>()
+    + 3 * size_of::<f64>()
+    + size_of::<Option<usize>>()
+    + size_of::<&[f64]>()
+    + size_of::<Option<PhysicalHistory>>()
+    + size_of::<bool>()
+    + size_of::<&mut [Stamp]>()
+    + size_of::<&mut [f64]>()
+    + size_of::<&mut Powers>()
+    + size_of::<&mut Energies>()
+    + size_of::<&mut Option<GEnergy>>()
+    + size_of::<&mut f64>()
+    + size_of::<ControlledSense>();
+// Actual post-reading common physical paths. The measured record and
+// voltage/current/power are kept while accumulation is in progress;
+// the reading helper's Slot no longer exists.
+const CONTROLLED_MEASURED_BYTES: usize =
+    size_of::<crate::physics::NativeRlcReading>() + 3 * size_of::<f64>();
+const CONTROLLED_FINITE_CALL_BYTES: usize =
+    size_of::<f64>() + size_of::<F>() + size_of::<&str>() + size_of::<Math<f64>>();
+const CONTROLLED_ADD_STAMP_BYTES: usize = size_of::<&mut Stamp>()
+    + size_of::<f64>()
+    + size_of::<F>()
+    + size_of::<&str>()
+    + max_role(
+        // stamp_sum's reborrow, input/label, hi/lo/sum/rem/loss and
+        // its actual finite() call, with no second Stamp owner.
+        size_of::<&mut Stamp>()
+            + size_of::<f64>()
+            + size_of::<&str>()
+            + 5 * size_of::<f64>()
+            + size_of::<f64>()
+            + size_of::<&str>()
+            + size_of::<std::result::Result<f64, String>>(),
+        size_of::<std::result::Result<(), String>>() + size_of::<Math<()>>(),
+    );
+const CONTROLLED_UPWARD_BYTES: usize = 2 * size_of::<f64>()
+    + size_of::<F>()
+    + size_of::<&str>()
+    + max_role(
+        // upper_stamp_sum and Two::sum's a,b,z,v and returned (sum,rem).
+        2 * size_of::<f64>() + 4 * size_of::<f64>() + size_of::<(f64, f64)>(),
+        CONTROLLED_FINITE_CALL_BYTES,
+    );
+const CONTROLLED_MAP_ERROR_BYTES: usize = size_of::<(F, String)>()
+    + size_of::<&PackedPhysicalMeter>()
+    + size_of::<Option<u64>>()
+    + size_of::<PC>();
+const CONTROLLED_KCL_BYTES: usize = size_of::<&PackedPhysicalMeter>()
+    + size_of::<Option<u64>>()
+    + 3 * size_of::<usize>()
+    + size_of::<f64>()
+    + size_of::<&mut [Stamp]>()
+    + size_of::<&mut [f64]>()
+    + size_of::<std::array::IntoIter<(usize, f64), 2>>()
+    + size_of::<(usize, f64)>()
+    + max_role(
+        max_role(CONTROLLED_ADD_STAMP_BYTES, CONTROLLED_UPWARD_BYTES),
+        CONTROLLED_MAP_ERROR_BYTES,
+    );
+const CONTROLLED_POWER_BYTES: usize = max_role(
+    max_role(CONTROLLED_ADD_STAMP_BYTES, CONTROLLED_UPWARD_BYTES),
+    CONTROLLED_MAP_ERROR_BYTES,
+);
+// Interval::times actual alternatives: exact-product proof or
+// four corner products with an owning array iterator, then outward
+// bounds; Interval::error forwards to minus/plus instead. No interval
+// scratch array exists outside this arithmetic call.
+const CONTROLLED_EXACT_PRODUCT_BYTES: usize = 3 * size_of::<f64>()
+    + 3 * size_of::<(bool, u64, usize)>()
+    + size_of::<u128>()
+    + 2 * size_of::<u32>();
+const CONTROLLED_INTERVAL_OUTWARD_BYTES: usize =
+    2 * size_of::<f64>() + size_of::<F>() + CONTROLLED_FINITE_CALL_BYTES + size_of::<Interval>();
+const CONTROLLED_INTERVAL_TIMES_BYTES: usize = 2 * size_of::<Interval>()
+    + size_of::<F>()
+    + max_role(
+        size_of::<f64>() + CONTROLLED_EXACT_PRODUCT_BYTES,
+        max_role(
+            size_of::<[f64; 4]>()
+                + size_of::<std::array::IntoIter<f64, 4>>()
+                + size_of::<f64>()
+                + CONTROLLED_FINITE_CALL_BYTES,
+            size_of::<[f64; 4]>() + 2 * size_of::<f64>() + CONTROLLED_INTERVAL_OUTWARD_BYTES,
+        ),
+    );
+const CONTROLLED_INTERVAL_ERROR_BYTES: usize = size_of::<Interval>() + size_of::<f64>() + size_of::<F>()
+    + 2 * (2 * size_of::<Interval>() + size_of::<F>()) // minus then plus
+    + max_role(
+        // exact_subtract -> finite_sum_with_roundoff: a,b; hi,lo,sum,rem.
+        2 * size_of::<f64>() + 6 * size_of::<f64>()
+            + size_of::<Option<(f64, f64)>>(),
+        CONTROLLED_INTERVAL_OUTWARD_BYTES,
+    );
+const CONTROLLED_ENERGY_BYTES: usize = size_of::<f64>() // h
+    + max_role(
+        3 * size_of::<f64>() + size_of::<&str>() + CONTROLLED_FINITE_CALL_BYTES,
+        size_of::<f64>() // work
+            + max_role(
+                CONTROLLED_POWER_BYTES,
+                max_role(
+                    // Real intermediate Result and captured current/work
+                    // across successive primitive interval operations.
+                    size_of::<Math<Interval>>() + size_of::<&f64>()
+                        + max_role(CONTROLLED_INTERVAL_TIMES_BYTES, CONTROLLED_INTERVAL_ERROR_BYTES),
+                    // Work and primitive precede allow; allow is then
+                    // added to aggregate allowance through upward.
+                    size_of::<f64>() + max_role(
+                        3 * size_of::<f64>() + size_of::<F>() + size_of::<&str>()
+                            + CONTROLLED_FINITE_CALL_BYTES,
+                        size_of::<f64>() + CONTROLLED_POWER_BYTES,
+                    ),
+                ),
+            ),
+    );
+const PHYSICAL_CONTROLLED_ARITHMETIC_BYTES: usize = PHYSICAL_LOOP_BYTES
+    + PHYSICAL_CONTROLLED_DEVICE_ARGS_BYTES
+    + max_role(
+        NATIVE_CONTROLLED_READING_ROLE_BYTES,
+        max_role(
+            CONTROLLED_MEASURED_BYTES
+                + max_role(
+                    CONTROLLED_KCL_BYTES,
+                    max_role(CONTROLLED_POWER_BYTES, CONTROLLED_ENERGY_BYTES),
+                ),
+            size_of::<String>() + size_of::<F>() + size_of::<PC>(),
+        ),
+    );
 // The actual release takes one raw NativeBuffer out of its Draft slot;
 // the other slot remains live. Error unwinding may also have the
 // generic optional pending Arc (always None here). The moved buffer
@@ -4217,10 +4487,16 @@ pub const NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1: [usize; 7] = [
             + size_of::<&NativeMnaEvaluationV1>()
             + size_of::<[usize; 8]>(),
     ),
-    PHYSICAL_ADMIT_BYTES,
+    max_role(PHYSICAL_SOURCE_SCAN_BYTES, PHYSICAL_ADMIT_BYTES),
     PHYSICAL_ALLOCATE_BYTES,
-    PHYSICAL_PAID_BYTES,
-    PHYSICAL_ARITHMETIC_BYTES,
+    max_role(
+        PHYSICAL_CONTROLLED_PAID_BYTES,
+        PHYSICAL_CONTROLLED_CANCEL_BYTES,
+    ),
+    max_role(
+        PHYSICAL_ARITHMETIC_BYTES,
+        PHYSICAL_CONTROLLED_ARITHMETIC_BYTES,
+    ),
     PHYSICAL_ERROR_DROP_BYTES,
     PHYSICAL_RETURN_BYTES,
 ];

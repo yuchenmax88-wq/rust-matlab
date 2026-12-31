@@ -2340,6 +2340,70 @@ pub(crate) struct NativeRlcReading {
     pub(crate) power: f64,
     pub(crate) stored: Option<f64>,
 }
+// Packed physical acceptance uses the same ideal unloaded-sense law as
+// the native linear diagnostic. The signed power is measured at the output.
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) fn native_controlled_reading(
+    from: usize,
+    to: usize,
+    sense: [usize; 2],
+    parameter: f64,
+    x: &[f64],
+    ground: usize,
+) -> Result<NativeRlcReading> {
+    let slot = native_linear_slot(3, from, to, sense, parameter, None, None)?;
+    let voltage = voltage_difference(x, from, to, ground, "unified measured branch voltage")?;
+    let (current, power, _) = linear_reading(&slot, x, ground, voltage)?;
+    Ok(NativeRlcReading {
+        voltage,
+        current,
+        power,
+        stored: None,
+    })
+}
+
+// Actual controlled-only reading call: helper arguments plus the largest
+// disjoint slot construction, voltage/sense arithmetic, or result phase.
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) const NATIVE_CONTROLLED_READING_ROLE_BYTES: usize = {
+    use std::mem::size_of;
+    let args =
+        3 * size_of::<usize>() + size_of::<[usize; 2]>() + size_of::<f64>() + size_of::<&[f64]>();
+    let construct = size_of::<u64>()
+        + 2 * size_of::<usize>()
+        + size_of::<[usize; 2]>()
+        + size_of::<f64>()
+        + size_of::<Option<f64>>()
+        + size_of::<Option<usize>>()
+        + size_of::<Result<Slot<'static>>>()
+        + size_of::<Device>();
+    let voltage = size_of::<&[f64]>()
+        + 3 * size_of::<usize>()
+        + size_of::<&str>()
+        + size_of::<Result<f64>>()
+        + 2 * size_of::<f64>();
+    let arithmetic = size_of::<Slot<'static>>() + size_of::<f64>() // slot and output voltage
+        + size_of::<&Slot<'static>>() + size_of::<&[f64]>() + size_of::<usize>()
+        + size_of::<f64>() // linear_reading's dv
+        + 2 * size_of::<usize>() + size_of::<f64>() // actual sense ports and gain
+        + 2 * size_of::<f64>() // live sensed difference and current
+        + voltage + size_of::<Result<(f64,f64,LinearPowerClass)>>();
+    let output = size_of::<Slot<'static>>()
+        + size_of::<f64>()
+        + size_of::<(f64, f64, LinearPowerClass)>()
+        + size_of::<Result<NativeRlcReading>>();
+    let measured = if arithmetic > output {
+        arithmetic
+    } else {
+        output
+    };
+    args + if construct > measured {
+        construct
+    } else {
+        measured
+    }
+};
+
 #[cfg(feature = "runtime-scalable-value-experimental")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn native_rlc_reading(
