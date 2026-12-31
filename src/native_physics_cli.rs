@@ -645,6 +645,7 @@ fn finite_decimal(raw: &str) -> Option<f64> {
 enum Mode {
     Native,
     Adaptive,
+    EventPlan,
     StrictSeries,
     RefinedSeries,
 }
@@ -656,6 +657,7 @@ impl Mode {
         match self {
             Self::Native => "native-physics",
             Self::Adaptive => "native-physics-adaptive",
+            Self::EventPlan => "native-physics-event-plan",
             Self::StrictSeries => "native-physics-series",
             Self::RefinedSeries => "native-physics-refined-series",
         }
@@ -664,6 +666,7 @@ impl Mode {
 #[derive(Clone, Copy)]
 enum ParsedOptions {
     Adaptive(NativePhysicsAdaptiveFileOptionsV1),
+    EventPlan(NativePhysicsTextEventPlanObservationOptionsV1),
     Single(NativePhysicsOptionsV1, bool),
     Observation(NativePhysicsObservationOptionsV2, bool),
     RefinedObservation(NativePhysicsObservationOptionsV2, bool),
@@ -679,10 +682,14 @@ enum ParsedOptions {
 fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     let series_mode = mode.is_series();
     let adaptive_mode = matches!(mode, Mode::Adaptive);
+    let event_mode = matches!(mode, Mode::EventPlan);
     if args.is_empty() {
         return None;
     }
     let (start, text) = if args.get(1).is_some_and(|s| s == "--format") {
+        if event_mode {
+            return None;
+        }
         (
             3,
             match args.get(2)?.to_str()? {
@@ -746,21 +753,21 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
             continue;
         }
         if flag == "--projected-defect" {
-            if series_mode || adaptive_mode || projected_defect || original_defect {
+            if series_mode || adaptive_mode || event_mode || projected_defect || original_defect {
                 return None;
             }
             projected_defect = true;
             continue;
         }
         if flag == "--original-defect" {
-            if series_mode || adaptive_mode || original_defect || projected_defect {
+            if series_mode || adaptive_mode || event_mode || original_defect || projected_defect {
                 return None;
             }
             original_defect = true;
             continue;
         }
         if flag == "--physical-refinement" {
-            if series_mode || adaptive_mode || physical_refinement {
+            if series_mode || adaptive_mode || event_mode || physical_refinement {
                 return None;
             }
             physical_refinement = true;
@@ -791,7 +798,7 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
             }
             match flag {
                 "--observe" => {
-                    if series_mode || adaptive_mode {
+                    if series_mode || adaptive_mode || event_mode {
                         return None;
                     }
                     single = Some(u64::try_from(numeric(args.get(i)?.to_str()?)?).ok()?);
@@ -847,6 +854,18 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     };
     let input_bytes = u64v(7)?;
     let response_bytes = u64v(8)?;
+    if event_mode {
+        return Some((
+            ParsedOptions::EventPlan(NativePhysicsTextEventPlanObservationOptionsV1 {
+                limits,
+                slots,
+                input_bytes,
+                response_bytes,
+                selection: selection?,
+            }),
+            false,
+        ));
+    }
     if adaptive_mode {
         return Some((
             ParsedOptions::Adaptive(NativePhysicsAdaptiveFileOptionsV1 {
@@ -919,6 +938,9 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
 }
 pub(crate) fn execute(args: &[OsString]) -> u8 {
     execute_mode(args, Mode::Native)
+}
+pub(crate) fn execute_event_plan(args: &[OsString]) -> u8 {
+    execute_mode(args, Mode::EventPlan)
 }
 pub(crate) fn execute_adaptive(args: &[OsString]) -> u8 {
     execute_mode(args, Mode::Adaptive)
@@ -996,6 +1018,9 @@ fn execute_native(path: &Path, options: ParsedOptions, text: bool) -> u8 {
     let stdout = std::io::stdout();
     let mut writer = stdout.lock();
     match options {
+        ParsedOptions::EventPlan(options) => {
+            execute_event_plan_file(path, options, &mut writer, &cancel)
+        }
         ParsedOptions::Adaptive(options) => {
             let result = if text {
                 run_native_physics_text_adaptive_file_v1(path, options, &mut writer, &cancel)
@@ -1145,6 +1170,64 @@ fn execute_native(path: &Path, options: ParsedOptions, text: bool) -> u8 {
                 "native-physics-refined-series",
                 refined_observation_diagnostic
             )
+        }
+    }
+}
+
+#[inline(never)]
+fn execute_event_plan_file(
+    path: &Path,
+    options: NativePhysicsTextEventPlanObservationOptionsV1,
+    writer: &mut dyn std::io::Write,
+    cancel: &AtomicBool,
+) -> u8 {
+    use NativeMnaAdaptiveBeGuardTransitionRosterStatusV1 as S;
+    match run_native_physics_text_event_plan_observation_v1(path, options, writer, cancel) {
+        Ok(r) if r.progress.footer_emitted => match r.progress.status {
+            Some(S::Complete) => 0,
+            Some(S::Stopped(code)) => {
+                eprintln!("native-physics-event-plan status=Stopped reason={code:?}");
+                3
+            }
+            _ => 2,
+        },
+        Ok(_) => 2,
+        Err(e) => {
+            let p = e.progress;
+            if let Some(out) = e.output {
+                eprintln!(
+                    "native-physics-event-plan stage={:?} cause={:?} status={:?} accepted_prefix={} retained_prefix={} emitted_prefix={} response_bytes={} flushed_bytes={}",
+                    out.stage,
+                    out.cause,
+                    p.status,
+                    p.accepted_prefix,
+                    p.retained_prefix,
+                    p.emitted_prefix,
+                    p.response_bytes,
+                    p.flushed_bytes
+                );
+            }
+            if let Some(file) = e.file {
+                let cause = match &file.cause {
+                    NativePhysicsTextEventPlanCauseV1::Ingress { .. } => "Ingress",
+                    NativePhysicsTextEventPlanCauseV1::RosterBind { .. } => "RosterBind",
+                    NativePhysicsTextEventPlanCauseV1::Initial { .. } => "Initial",
+                    NativePhysicsTextEventPlanCauseV1::Begin { .. } => "Begin",
+                    NativePhysicsTextEventPlanCauseV1::RosterBegin { .. } => "RosterBegin",
+                    NativePhysicsTextEventPlanCauseV1::Consumer { .. } => "Consumer",
+                };
+                eprintln!(
+                    "native-physics-event-plan stage={:?} cause={cause} status={:?} accepted_prefix={} retained_prefix={} emitted_prefix={} response_bytes={} flushed_bytes={}",
+                    file.stage,
+                    p.status,
+                    p.accepted_prefix,
+                    p.retained_prefix,
+                    p.emitted_prefix,
+                    p.response_bytes,
+                    p.flushed_bytes
+                );
+            }
+            2
         }
     }
 }

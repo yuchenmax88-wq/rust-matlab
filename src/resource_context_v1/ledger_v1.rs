@@ -2957,6 +2957,41 @@ enum TestPoint {
         progress: NativePhysicsAdaptiveObservationProgressV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsEventPlanObservationBeforeOutputWork {
+        frame: NativePhysicsTextEventPlanObservationFrameV1,
+        work: u128,
+        progress: NativePhysicsTextEventPlanObservationProgressV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsEventPlanObservationAfterOutputWork {
+        frame: NativePhysicsTextEventPlanObservationFrameV1,
+        work: u128,
+        progress: NativePhysicsTextEventPlanObservationProgressV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsEventPlanObservationBeforeRead {
+        ordinal: u64,
+        index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsEventPlanObservationRead {
+        ordinal: u64,
+        index: u64,
+        bits: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsEventPlanObservationBeforeOutputWrite {
+        frame: NativePhysicsTextEventPlanObservationFrameV1,
+        bytes: u64,
+        progress: NativePhysicsTextEventPlanObservationProgressV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsEventPlanObservationAfterOutputWrite {
+        frame: NativePhysicsTextEventPlanObservationFrameV1,
+        bytes: u64,
+        progress: NativePhysicsTextEventPlanObservationProgressV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     NativePhysicsObservationBeforeOutputWork {
         frame: NativePhysicsObservationFrameV2,
         work: u128,
@@ -5872,3 +5907,5 @@ mod n4d2_roster_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n4d3a_text_event_plan_paid_boundary_r;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n4d3b_event_plan_output_paid_boundary_r;

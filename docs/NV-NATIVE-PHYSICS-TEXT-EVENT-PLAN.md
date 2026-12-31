@@ -19,9 +19,9 @@ NVMNATEXT3 is a human-editable, finite declared switching plan for the
 existing native MNA engine. N4d3a parses a real file, binds two real
 V/I drive program generations, authenticates an actual roster, accepts
 a real Initial state, begins the actual endpoint-localizer segment and
-makes the live runner available within a scoped Rust consumer. N4d3b
-will connect this same service to bounded output and a CLI. N4d3a
-does **not** expose a new CLI command or a new output wire schema.
+makes the live runner available within a scoped Rust consumer. N4d3a did **not** expose a new CLI or wire schema; the subsequent
+[N4d3b command and schema5](NV-NATIVE-PHYSICS-EVENT-PLAN-CLI.md)
+now connect this exact service to bounded output.
 
 ## Executed validation and engine architecture
 
@@ -345,7 +345,7 @@ python3 validation/native-text-event-plan-v/make_oracle.py
 NVMNATEXT3 是统一物理内核的**可编辑事件切换工程文件**。N4d3a 把真实
 用户文本、双驱动程序、守卫和切换策略接到已经存在的真实 N4d2 序列，
 提供原生 Rust 作用域内的消费者服务。不是另一套求解器，也不自动跑完
-文件。下一阶段 N4d3b 才接入有界输出和命令行，本版不宣称已提供 CLI。
+文件。N4d3a 阶段没有新增命令行；后续 [N4d3b 命令行与 schema5](NV-NATIVE-PHYSICS-EVENT-PLAN-CLI.md#简体中文) 已接入同一文件服务。
 
 ### 实测验收
 

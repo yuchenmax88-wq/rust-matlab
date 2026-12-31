@@ -400,25 +400,32 @@ fn frame_progress(
 }
 
 #[derive(Clone, Copy)]
-struct StateMeta {
-    state: NativeMnaAcceptedStateDescriptorV1,
-    sample: NativeMnaAdaptiveBeSampleKindV1,
-    lower_knot_index: u64,
-    upper_knot_index: u64,
-    disposition: NativeMnaInitialAcceptanceDispositionV1,
-    nonlinear: NativeMnaNonlinearCountsV1,
-    physical_authorized: u128,
-    physical: NativeMnaPhysicalReceiptV1,
+pub(super) struct StateMeta {
+    pub(super) state: NativeMnaAcceptedStateDescriptorV1,
+    pub(super) sample: NativeMnaAdaptiveBeSampleKindV1,
+    pub(super) lower_knot_index: u64,
+    pub(super) upper_knot_index: u64,
+    pub(super) disposition: NativeMnaInitialAcceptanceDispositionV1,
+    pub(super) nonlinear: NativeMnaNonlinearCountsV1,
+    pub(super) physical_authorized: u128,
+    pub(super) physical: NativeMnaPhysicalReceiptV1,
 }
 fn initial_meta(token: &Token<'_>, r: &NativeMnaDrivenAcceptanceReceiptV1) -> Option<StateMeta> {
-    let d = token.descriptor();
+    instant_meta(token.descriptor(), r, NativeMnaEvaluationMethodV1::Initial)
+}
+pub(super) fn instant_meta(
+    d: NativeMnaDrivenAcceptedStateDescriptorV1,
+    r: &NativeMnaDrivenAcceptanceReceiptV1,
+    method: NativeMnaEvaluationMethodV1,
+) -> Option<StateMeta> {
     let a = &r.acceptance;
     if d.state != a.state
         || d.program != r.program
-        || d.state.step_index != 0
-        || d.state.method != NativeMnaEvaluationMethodV1::Initial
+        || d.state.method != method
+        || (method == NativeMnaEvaluationMethodV1::Initial && d.state.step_index != 0)
         || d.state.h_bits.is_some()
-        || d.state.predecessor_lineage_id.is_some()
+        || (d.state.predecessor_lineage_id.is_some()
+            != (method == NativeMnaEvaluationMethodV1::Event))
         || a.physical.physical.energy.is_some()
     {
         return None;
@@ -451,7 +458,13 @@ fn step_meta(
     summary: &NativeMnaAdaptiveBeStepSummaryV1,
     program: &NativeMnaDriveProgramDescriptorV1,
 ) -> Option<StateMeta> {
-    let d = token.descriptor();
+    step_meta_descriptor(token.descriptor(), summary, program)
+}
+pub(super) fn step_meta_descriptor(
+    d: NativeMnaDrivenAcceptedStateDescriptorV1,
+    summary: &NativeMnaAdaptiveBeStepSummaryV1,
+    program: &NativeMnaDriveProgramDescriptorV1,
+) -> Option<StateMeta> {
     let p = &summary.physical;
     let Some(NativeRlcIntervalEnergyV1::BackwardEuler(e)) = p.energy else {
         return None;
@@ -486,19 +499,19 @@ fn step_meta(
 
 // The raw schema is deliberately distinct from prescribed-time streams.
 const SCOPE: &str = "adaptive-knot-aligned-discrete";
-fn bits(line: &mut Line, x: u64) -> fmt::Result {
+pub(super) fn bits(line: &mut Line, x: u64) -> fmt::Result {
     write!(line, "\"{x:016x}\"")
 }
-fn optional_bits(line: &mut Line, x: Option<u64>) -> fmt::Result {
+pub(super) fn optional_bits(line: &mut Line, x: Option<u64>) -> fmt::Result {
     match x {
         Some(x) => bits(line, x),
         None => line.write_str("null"),
     }
 }
-fn owner(line: &mut Line, id: ResourceOwnerIdV1) -> fmt::Result {
+pub(super) fn owner(line: &mut Line, id: ResourceOwnerIdV1) -> fmt::Result {
     write!(line, "[{},{}]", id.slot, id.generation)
 }
-fn owners(line: &mut Line, ids: &[ResourceOwnerIdV1]) -> fmt::Result {
+pub(super) fn owners(line: &mut Line, ids: &[ResourceOwnerIdV1]) -> fmt::Result {
     line.write_str("[")?;
     for (i, &id) in ids.iter().enumerate() {
         if i != 0 {
@@ -508,20 +521,20 @@ fn owners(line: &mut Line, ids: &[ResourceOwnerIdV1]) -> fmt::Result {
     }
     line.write_str("]")
 }
-fn optional_owner(line: &mut Line, id: Option<ResourceOwnerIdV1>) -> fmt::Result {
+pub(super) fn optional_owner(line: &mut Line, id: Option<ResourceOwnerIdV1>) -> fmt::Result {
     match id {
         Some(id) => owner(line, id),
         None => line.write_str("null"),
     }
 }
-fn work(line: &mut Line, w: &WorkPrepayReceiptV1) -> fmt::Result {
+pub(super) fn work(line: &mut Line, w: &WorkPrepayReceiptV1) -> fmt::Result {
     write!(
         line,
         "{{\"prepaid\":{},\"authorized\":{},\"unused\":{},\"actions\":{},\"refills\":{},\"barriers\":{}}}",
         w.prepaid, w.authorized, w.unused, w.actions, w.refills, w.barriers
     )
 }
-fn optional_work(line: &mut Line, w: Option<&WorkPrepayReceiptV1>) -> fmt::Result {
+pub(super) fn optional_work(line: &mut Line, w: Option<&WorkPrepayReceiptV1>) -> fmt::Result {
     match w {
         Some(w) => work(line, w),
         None => line.write_str("null"),
@@ -575,7 +588,7 @@ fn counters(line: &mut Line, c: NativeMnaAdaptiveBeControllerCountersV1) -> fmt:
         c.issued, c.completed, c.accepted, c.rejected, c.consecutive_rejections
     )
 }
-fn counts(line: &mut Line, n: NativeMnaNonlinearCountsV1) -> fmt::Result {
+pub(super) fn counts(line: &mut Line, n: NativeMnaNonlinearCountsV1) -> fmt::Result {
     write!(
         line,
         "{{\"directions_issued\":{},\"directions_completed\":{},\"trials_issued\":{},\"trials_completed\":{},\"accepted_iterations\":{},\"rejected_trials\":{}}}",
@@ -587,13 +600,13 @@ fn counts(line: &mut Line, n: NativeMnaNonlinearCountsV1) -> fmt::Result {
         n.rejected_trials
     )
 }
-fn sample_label(s: NativeMnaAdaptiveBeSampleKindV1) -> &'static str {
+pub(super) fn sample_label(s: NativeMnaAdaptiveBeSampleKindV1) -> &'static str {
     match s {
         NativeMnaAdaptiveBeSampleKindV1::Exact => "exact",
         NativeMnaAdaptiveBeSampleKindV1::Interpolated => "interpolated",
     }
 }
-fn disposition_label(d: NativeMnaInitialAcceptanceDispositionV1) -> &'static str {
+pub(super) fn disposition_label(d: NativeMnaInitialAcceptanceDispositionV1) -> &'static str {
     match d {
         NativeMnaInitialAcceptanceDispositionV1::RepinnedAdequate => "repinned-adequate",
         NativeMnaInitialAcceptanceDispositionV1::MovedCorrected => "moved-corrected",

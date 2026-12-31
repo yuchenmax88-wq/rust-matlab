@@ -1,0 +1,35 @@
+NVMNATEXT3 2 5 6 2 2 2 4 2
+[topology]
+V 0 gnd
+C 0 gnd
+R 0 gnd
+R 1 gnd
+I gnd 1
+[parameters]
+0 1 V
+1 1 F 1 V
+2 1 ohm
+3 1 ohm
+4 1 A
+[driven]
+0 4
+[left-knots]
+0 s 0.5 s
+[left-amplitudes]
+1 V 1 A
+1 V 5 A
+[right-knots]
+0 s 0.5 s
+[right-amplitudes]
+2 V 2 A
+2 V 2 A
+[initial-guess]
+1 V 1 V -1 A 0 A
+[event-guess]
+1 V 2 V -1 A 0 A
+[initial-segment]
+0 s 0.03125 s 0.125 s 0.125 s 0.5 s 0.001 V 0.001 A 0 1 4 4 1 V rising 2 V 0.0625 s 0
+[transitions]
+0 R 0.03125 s 0.125 s 0.125 s 0.5 s 0.001 V 0.001 A 0 1 4 4 1 V rising 3 V 0.0625 s 0
+1 L 0.03125 s 0.125 s 0.125 s 0.5 s 0.001 V 0.001 A 0 1 4 4 1 V rising 4 V 0.0625 s 0
+[end]

@@ -2,6 +2,8 @@
 #![allow(clippy::result_large_err)]
 use super::*;
 use group_native::EventPlanRows;
+mod observation;
+pub use observation::*;
 type RosterPermit = NativeMnaAdaptiveBeGuardTransitionRosterPermitV1;
 type Roster<'a, 'j> = NativeMnaAdaptiveBeGuardTransitionRosterV1<'a, 'j>;
 type Runner<'r, 'a, 'j> = NativeMnaAdaptiveBeGuardTransitionRosterCursorV1<'r, 'a, 'j>;
@@ -138,6 +140,22 @@ pub trait NativePhysicsTextEventPlanConsumerV1 {
         &mut self,
         session: &mut NativePhysicsTextEventPlanSessionV1<'_, '_, '_, '_, '_>,
     ) -> Result<(), NativePhysicsTextEventPlanConsumerStopV1>;
+}
+trait ScopedConsumer {
+    fn consume_scoped(
+        &mut self,
+        session: &mut Session<'_, '_, '_, '_, '_>,
+        fail: &Failure,
+    ) -> Result<(), NativePhysicsTextEventPlanConsumerStopV1>;
+}
+impl ScopedConsumer for dyn NativePhysicsTextEventPlanConsumerV1 + '_ {
+    fn consume_scoped(
+        &mut self,
+        session: &mut Session<'_, '_, '_, '_, '_>,
+        _fail: &Failure,
+    ) -> Result<(), NativePhysicsTextEventPlanConsumerStopV1> {
+        self.consume(session)
+    }
 }
 pub struct NativePhysicsTextEventPlanSessionV1<'s, 'r, 'a, 'j, 'c> {
     job: &'j JobBudgetV1,
@@ -515,6 +533,17 @@ pub fn run_native_physics_text_event_plan_v1(
     consumer: &mut dyn NativePhysicsTextEventPlanConsumerV1,
     cancel: &AtomicBool,
 ) -> Result<Receipt, RunError> {
+    run_with_shell::<NATIVE_PHYSICS_TEXT_EVENT_PLAN_METADATA_SHELL_BYTES_V1>(
+        path, options, consumer, cancel,
+    )
+}
+#[inline(never)]
+fn run_with_shell<const SHELL: u64>(
+    path: &Path,
+    options: Options,
+    consumer: &mut (impl ScopedConsumer + ?Sized),
+    cancel: &AtomicBool,
+) -> Result<Receipt, RunError> {
     let mut fail = Failure {
         cause: None,
         evidence: None,
@@ -523,7 +552,7 @@ pub fn run_native_physics_text_event_plan_v1(
         summary: None,
         job: None,
     };
-    let completed = run_file(path, options, consumer, cancel, &mut fail).is_ok();
+    let completed = run_file::<SHELL>(path, options, consumer, cancel, &mut fail).is_ok();
     finish_result(&mut fail, completed)
 }
 
@@ -535,21 +564,29 @@ fn finish_result(fail: &mut Failure, completed: bool) -> Result<Receipt, RunErro
     if !completed {
         return Err(fail.finish());
     }
+    Ok(finish_success(fail))
+}
+
+// Shared success materialization; actual live snapshot was already set by
+// finish_consumer before file-owned owners and the runner were released.
+#[inline(never)]
+fn finish_success(fail: &Failure) -> Receipt {
     assert!(fail.cause.is_none(), "successful file has no failure");
-    Ok(Receipt {
+    Receipt {
         evidence: fail.evidence.expect("actual file binding"),
         initial: fail.initial.expect("actual Initial"),
         local_begin: fail.local_begin.expect("actual Begin"),
         summary: fail.summary.expect("actual final phase"),
         job: fail.job.expect("actual live success snapshot"),
-    })
+    }
 }
 
 #[inline(never)]
-fn run_file(
+#[allow(clippy::too_many_arguments)]
+fn run_file<const SHELL: u64>(
     path: &Path,
     options: Options,
-    consumer: &mut dyn NativePhysicsTextEventPlanConsumerV1,
+    consumer: &mut (impl ScopedConsumer + ?Sized),
     cancel: &AtomicBool,
     fail: &mut Failure,
 ) -> Run<()> {
@@ -561,7 +598,7 @@ fn run_file(
             ResourceRequestV1::ExplicitV1(options.limits),
             options.slots,
             cancel,
-            NATIVE_PHYSICS_TEXT_EVENT_PLAN_METADATA_SHELL_BYTES_V1,
+            SHELL,
         )
         .map_err(|e| fail.ledger(Stage::Context, e, None))?;
     #[cfg(test)]
@@ -590,7 +627,7 @@ fn run_ingress(
     permit: &mut RosterPermit,
     path: &Path,
     input_cap: u64,
-    consumer: &mut dyn NativePhysicsTextEventPlanConsumerV1,
+    consumer: &mut (impl ScopedConsumer + ?Sized),
     cancel: &AtomicBool,
     fail: &mut Failure,
 ) -> Run<()> {
@@ -801,7 +838,7 @@ fn run_bound<'a, 'j>(
     initial_guess: &PinnedF64V1<'j>,
     event_guess: &'a PinnedF64V1<'j>,
     evidence: &Evidence,
-    consumer: &mut dyn NativePhysicsTextEventPlanConsumerV1,
+    consumer: &mut (impl ScopedConsumer + ?Sized),
     cancel: &AtomicBool,
     fail: &mut Failure,
 ) -> Run<()> {
@@ -898,13 +935,13 @@ fn prepare_runner<'r, 'a, 'j>(
 #[inline(never)]
 fn invoke_consumer(
     session: &mut Session<'_, '_, '_, '_, '_>,
-    consumer: &mut dyn NativePhysicsTextEventPlanConsumerV1,
+    consumer: &mut (impl ScopedConsumer + ?Sized),
     fail: &mut Failure,
 ) -> Run<bool> {
     if let Err(error) = check_cancel(session.cancel) {
         return Err(cancel_consumer(session, error, fail));
     }
-    Ok(consumer.consume(session).is_err())
+    Ok(consumer.consume_scoped(session, fail).is_err())
 }
 
 #[cold]
@@ -1010,8 +1047,15 @@ pub const NATIVE_PHYSICS_TEXT_EVENT_PLAN_METADATA_ROLES_V1: [usize; 9] = [
         + size_of::<&mut Failure>()
         + size_of::<bool>(),
 ];
+// Ordinary scoped dispatch carries the same actual fat consumer reference,
+// one session reborrow, and one Failure reborrow. No OrdinaryConsumer wrapper,
+// runtime shell field, or Initial/Begin copy survives into the old callback.
+const ORDINARY_SCOPED_CALLBACK_ROLE: usize =
+    BOUND_OUTER + size_of::<Session>() + size_of::<&mut Session>() + size_of::<&Failure>();
 pub const NATIVE_PHYSICS_TEXT_EVENT_PLAN_METADATA_SHELL_BYTES_V1: u64 = {
     let m = host_max(NATIVE_PHYSICS_TEXT_EVENT_PLAN_METADATA_ROLES_V1);
     assert!(m as u128 <= u64::MAX as u128);
+    assert!(ORDINARY_SCOPED_CALLBACK_ROLE <= SESSION_OUTER);
+    assert!(ORDINARY_SCOPED_CALLBACK_ROLE <= m);
     m as u64
 };
