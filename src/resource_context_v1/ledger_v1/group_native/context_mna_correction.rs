@@ -7267,6 +7267,26 @@ pub(crate) fn create_native_physics_text_observation_scheduled_context_v2(
         NATIVE_PHYSICS_TEXT_OBSERVATION_METADATA_SHELL_BYTES_V2,
     )
 }
+pub(crate) fn create_native_physics_refined_observation_scheduled_context_v3(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+    shell: u64,
+) -> Result<
+    (
+        ResourceContextV1,
+        NativeMnaDrivenScheduledPermitV1,
+        NativeMnaPhysicalRefinementPermitV1,
+    ),
+    E,
+> {
+    let (context, permit) = create_scheduled_context_with_shell(request, slots, cancel, shell)?;
+    let repair = NativeMnaPhysicalRefinementPermitV1 {
+        context: Arc::clone(&context.inner),
+    };
+    Ok((context, permit, repair))
+}
+
 fn create_scheduled_context_with_shell(
     request: ResourceRequestV1,
     slots: LedgerSlotsV1,

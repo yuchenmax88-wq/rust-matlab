@@ -289,10 +289,144 @@ fn observation_diagnostic(e: &NativePhysicsObservationRunErrorV2) -> String {
     }
     s
 }
+
+fn optional_stderr<T: std::fmt::Display>(s: &mut String, value: Option<T>) {
+    if let Some(value) = value {
+        let _ = write!(s, "{value}");
+    } else {
+        s.push_str("none");
+    }
+}
+fn refined_observation_diagnostic(e: &NativePhysicsRefinedObservationRunErrorV3) -> String {
+    use NativeMnaDrivenScheduledPhysicalRefinementErrorV1 as SE;
+    use NativeMnaDrivenTrajectoryPhysicalRefinementErrorV1 as TE;
+    use NativeMnaPhysicalRefinementCauseV1 as RC;
+    use NativePhysicsRefinedObservationCauseV3 as C;
+    let p = e.progress;
+    let mut s = match &e.cause {
+        C::Native(cause) => diagnostic_native(
+            e.stage,
+            cause,
+            p.accepted_prefix,
+            p.emitted_prefix,
+            p.response_bytes,
+        ),
+        C::ObserveRange {
+            start,
+            count,
+            unknowns,
+        } => format!(
+            "native-physics stage={:?} cause=ObserveRange accepted_prefix={} emitted_prefix={} response_bytes={} start={start} count={count} unknowns={unknowns}",
+            e.stage, p.accepted_prefix, p.emitted_prefix, p.response_bytes
+        ),
+        C::RefinedTrajectory { error } => {
+            let mut s = format!(
+                "native-physics stage={:?} cause=RefinedTrajectory accepted_prefix={} emitted_prefix={} response_bytes={}",
+                e.stage, p.accepted_prefix, p.emitted_prefix, p.response_bytes
+            );
+            match error {
+                SE::Schedule { error } => schedule_fields(&mut s, error),
+                SE::Advance { selection, error } => {
+                    let reason = match error {
+                        TE::MissingHistory => "MissingHistory".into(),
+                        TE::Prework { error, .. } => acceptance_reason(error),
+                        TE::Lower { error, .. } => match &error.cause {
+                            RC::Lower { error } => acceptance_reason(error),
+                            RC::Eligibility { error, .. } => format!("{:?}", error.code),
+                        },
+                    };
+                    let _ = write!(
+                        s,
+                        " reason={} ordinal={} target_time_bits={:016x}",
+                        reason, selection.ordinal, selection.target_time_bits
+                    );
+                    if let TE::Lower { error, .. } = error {
+                        let cause = match &error.cause {
+                            RC::Lower { .. } => "Lower",
+                            RC::Eligibility { .. } => "Eligibility",
+                        };
+                        let _ = write!(
+                            s,
+                            " refinement_refusal={:?} refinement_cause={cause}",
+                            error.refusal
+                        );
+                        if let Some(ev) = &error.refinement {
+                            let w = &ev.witness;
+                            let _ = write!(
+                                s,
+                                " witness_record={} witness_branch_row={} witness_signed_lower_bits={:016x} witness_signed_upper_bits={:016x} witness_defect_upper_bits={:016x} witness_local_scale_bits={:016x} witness_threshold_bits={:016x} first_audit_stage={:?} first_audit_authorized={} eligibility_authorized=",
+                                w.record,
+                                w.branch_row,
+                                w.signed_lower_bits,
+                                w.signed_upper_bits,
+                                w.defect_upper_bits,
+                                w.local_scale_bits,
+                                w.threshold_bits,
+                                ev.first_audit.stage,
+                                ev.first_audit.work.authorized
+                            );
+                            optional_stderr(&mut s, ev.eligibility_work.map(|w| w.authorized));
+                            let _ = write!(
+                                s,
+                                " repair_direction_issued={} decision_within=",
+                                ev.repair_direction_issued
+                            );
+                            optional_stderr(&mut s, ev.decision_within);
+                            s.push_str(" decision_strict_descent=");
+                            optional_stderr(&mut s, ev.decision_strict_descent);
+                        }
+                        if let RC::Eligibility { work, .. } = &error.cause {
+                            let _ = write!(
+                                s,
+                                " eligibility_failure_authorized={} eligibility_failure_prepaid={}",
+                                work.authorized, work.prepaid
+                            );
+                        }
+                    }
+                }
+            }
+            s
+        }
+    };
+    s.push_str(" active_ordinal=");
+    optional_stderr(&mut s, p.active_ordinal);
+    let _ = write!(
+        s,
+        " state_begin_emitted={} observations_emitted={} repair_expected={} repair_emitted={}",
+        p.state_begin_emitted, p.observations_emitted, p.repair_expected, p.repair_emitted
+    );
+    use NativePhysicsRefinedObservationFrameV3 as F;
+    match e.frame {
+        None => s.push_str(" frame=none"),
+        Some(F::Header) => s.push_str(" frame=header"),
+        Some(F::End) => s.push_str(" frame=end"),
+        Some(F::StateBegin { ordinal }) => {
+            let _ = write!(s, " frame=state_begin frame_ordinal={ordinal}");
+        }
+        Some(F::PhysicalRefinement { ordinal }) => {
+            let _ = write!(s, " frame=physical_refinement frame_ordinal={ordinal}");
+        }
+        Some(F::StateEnd { ordinal }) => {
+            let _ = write!(s, " frame=state_end frame_ordinal={ordinal}");
+        }
+        Some(F::Observations {
+            ordinal,
+            start,
+            count,
+        }) => {
+            let _ = write!(
+                s,
+                " frame=observations frame_ordinal={ordinal} frame_start={start} frame_count={count}"
+            );
+        }
+    }
+    s
+}
 #[derive(Clone, Copy)]
 enum ParsedOptions {
     Single(NativePhysicsOptionsV1),
     Observation(NativePhysicsObservationOptionsV2),
+    RefinedObservation(NativePhysicsObservationOptionsV2),
     Series(
         NativePhysicsObservationOptionsV2,
         NativePhysicsSeriesOptionsV1,
@@ -324,10 +458,18 @@ fn parse(args: &[OsString], series_mode: bool) -> Option<(ParsedOptions, bool)> 
     let mut series_values = [None; 3];
     let mut selection = None;
     let mut single = None;
+    let mut physical_refinement = false;
     let mut i = start;
     while i < args.len() {
         let flag = args[i].to_str()?;
         i += 1;
+        if flag == "--physical-refinement" {
+            if series_mode || physical_refinement {
+                return None;
+            }
+            physical_refinement = true;
+            continue;
+        }
         if matches!(
             flag,
             "--series-index" | "--series-input-bytes" | "--series-output-bytes"
@@ -410,6 +552,9 @@ fn parse(args: &[OsString], series_mode: bool) -> Option<(ParsedOptions, bool)> 
     let input_bytes = u64v(7)?;
     let response_bytes = u64v(8)?;
     let options = if let Some(observe) = single {
+        if physical_refinement {
+            return None;
+        }
         ParsedOptions::Single(NativePhysicsOptionsV1 {
             limits,
             slots,
@@ -435,6 +580,8 @@ fn parse(args: &[OsString], series_mode: bool) -> Option<(ParsedOptions, bool)> 
                 return None;
             }
             ParsedOptions::Series(native, series)
+        } else if physical_refinement {
+            ParsedOptions::RefinedObservation(native)
         } else {
             ParsedOptions::Observation(native)
         }
@@ -525,6 +672,20 @@ fn execute_native(path: &Path, options: ParsedOptions, text: bool) -> u8 {
                 Ok(_) => 0,
                 Err(error) => {
                     eprintln!("{}", observation_diagnostic(&error));
+                    2
+                }
+            }
+        }
+        ParsedOptions::RefinedObservation(options) => {
+            let result = if text {
+                run_native_physics_text_refined_observation_v3(path, options, &mut writer, &cancel)
+            } else {
+                run_native_physics_refined_observation_v3(path, options, &mut writer, &cancel)
+            };
+            match result {
+                Ok(_) => 0,
+                Err(error) => {
+                    eprintln!("{}", refined_observation_diagnostic(&error));
                     2
                 }
             }

@@ -2,8 +2,12 @@
 #![allow(clippy::result_large_err)]
 use super::*;
 mod observation;
+mod refined_observation;
 mod text;
 pub use observation::*;
+#[cfg(test)]
+pub(super) use refined_observation::TEST_NATIVE_PHYSICS_REFINED_CONTEXT_PROBE;
+pub use refined_observation::*;
 use std::{
     fmt::{self, Write as _},
     fs::File,
@@ -935,6 +939,8 @@ fn emit_frame(
 }
 trait HostLane {
     type Options: Copy;
+    type Capability;
+    const REFINED: bool;
     type Progress: Copy + Default;
     type Slot: HostFailure<Self::Progress>;
     type Resolved: Copy;
@@ -945,7 +951,11 @@ trait HostLane {
     fn context<T: Carrier>(
         options: Self::Options,
         cancel: &AtomicBool,
-    ) -> R<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1)>;
+    ) -> R<(
+        ResourceContextV1,
+        NativeMnaDrivenScheduledPermitV1,
+        Self::Capability,
+    )>;
     fn resolve(
         options: Self::Options,
         src: NativeMnaSourceDescriptorV1,
@@ -985,6 +995,27 @@ trait HostLane {
         cancel: &AtomicBool,
         fail: &mut Self::Slot,
     ) -> SmallRun<()>;
+    // Only the refined static lane enters this method. The ordinary
+    // call site remains direct and never constructs a capability borrow.
+    #[allow(clippy::too_many_arguments)]
+    fn pull_refined<'j>(
+        _job: &'j JobBudgetV1,
+        _permit: &mut NativeMnaDrivenScheduledPermitV1,
+        _capability: &Self::Capability,
+        _cursor: &mut NativeMnaDrivenScheduledTrajectoryV1<'_, '_, 'j>,
+        _structure: &NativeMnaStructureV1<'j>,
+        _program: &NativeMnaDriveProgramV1<'_, 'j>,
+        _gm: GmresPolicyV1,
+        _policy: NativeMnaNonlinearPolicyV1,
+        _p: &mut Self::Progress,
+        _opts: Self::Options,
+        _resolved: Self::Resolved,
+        _writer: &mut dyn Write,
+        _cancel: &AtomicBool,
+        _fail: &mut Self::Slot,
+    ) -> SmallRun<PullProgress> {
+        unreachable!("strict lane cannot perform a refined pull")
+    }
     fn footer(
         job: &JobBudgetV1,
         p: &mut Self::Progress,
@@ -994,9 +1025,22 @@ trait HostLane {
         fail: &mut Self::Slot,
     ) -> SmallRun<Self::Receipt>;
 }
+const _: () = {
+    assert!(size_of::<()>() == 0);
+    assert!(
+        size_of::<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1, ())>()
+            == size_of::<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1)>()
+    );
+    assert!(
+        size_of::<R<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1, ())>>()
+            == size_of::<R<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1)>>()
+    );
+};
 struct SingleLane;
 impl HostLane for SingleLane {
     type Options = NativePhysicsOptionsV1;
+    type Capability = ();
+    const REFINED: bool = false;
     type Progress = Progress;
     type Slot = FailureSlot;
     type Resolved = ();
@@ -1017,8 +1061,9 @@ impl HostLane for SingleLane {
     fn context<T: Carrier>(
         options: Self::Options,
         cancel: &AtomicBool,
-    ) -> R<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1)> {
-        T::context(options, cancel)
+    ) -> R<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1, ())> {
+        let (context, permit) = T::context(options, cancel)?;
+        Ok((context, permit, ()))
     }
     fn resolve(
         options: Self::Options,
@@ -1183,7 +1228,7 @@ fn run_inner<T: Carrier, L: HostLane>(
     if !L::valid(options) {
         return Err(fail.simple(p, S::Options, SimpleCause::InvalidOptions, None));
     }
-    let (ctx, mut permit) = L::context::<T>(options, cancel)
+    let (ctx, mut permit, capability) = L::context::<T>(options, cancel)
         .map_err(|error| fail.simple(p, S::Context, SimpleCause::Ledger { error }, None))?;
     let job = ctx
         .open_job(L::limits(options), cancel)
@@ -1326,21 +1371,40 @@ fn run_inner<T: Carrier, L: HostLane>(
         fail,
     )?;
     drop(guess);
-    while let PullProgress::More = pull_and_emit::<L>(
-        &job,
-        &mut permit,
-        &mut cursor,
-        &structure,
-        &program,
-        gm,
-        policy,
-        &mut p,
-        options,
-        resolved,
-        writer,
-        cancel,
-        fail,
-    )? {}
+    if L::REFINED {
+        while let PullProgress::More = L::pull_refined(
+            &job,
+            &mut permit,
+            &capability,
+            &mut cursor,
+            &structure,
+            &program,
+            gm,
+            policy,
+            &mut p,
+            options,
+            resolved,
+            writer,
+            cancel,
+            fail,
+        )? {}
+    } else {
+        while let PullProgress::More = pull_and_emit::<L>(
+            &job,
+            &mut permit,
+            &mut cursor,
+            &structure,
+            &program,
+            gm,
+            policy,
+            &mut p,
+            options,
+            resolved,
+            writer,
+            cancel,
+            fail,
+        )? {}
+    }
     // Keep all genuine retained input owners and cursor live through the footer.
     L::footer(&job, &mut p, options, writer, cancel, fail)
 }
@@ -1859,3 +1923,6 @@ pub const NATIVE_PHYSICS_TEXT_METADATA_SHELL_BYTES_V1: u64 = {
 
 pub(super) const NATIVE_PHYSICS_OBSERVATION_FAILURE_SLOT_BYTES_V2: usize =
     size_of::<observation::ObservationFailureSlot>();
+
+pub(super) const NATIVE_PHYSICS_REFINED_OBSERVATION_FAILURE_SLOT_BYTES_V3: usize =
+    size_of::<refined_observation::ObservationFailureSlot>();

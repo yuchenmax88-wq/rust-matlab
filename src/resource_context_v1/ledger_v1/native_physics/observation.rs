@@ -191,12 +191,12 @@ impl HostFailure<P> for ObservationFailureSlot {
 }
 #[derive(Clone, Copy)]
 pub(super) struct Resolved {
-    start: u64,
-    count: u64,
-    nodes: u64,
+    pub(super) start: u64,
+    pub(super) count: u64,
+    pub(super) nodes: u64,
 }
 struct ObservationLane;
-fn valid(o: ObsOptions) -> bool {
+pub(super) fn valid(o: ObsOptions) -> bool {
     o.slots.jobs == 1
         && o.limits.workers == 1
         && o.limits.disk_bytes == 0
@@ -266,6 +266,13 @@ fn run_observation<T: Carrier>(
             .expect("native observation missing first failure")),
     }
 }
+// Shared exact observation stream, monomorphized by compile-time wire
+// literals and actual lane-specific progress/failure types. No additional
+// schema argument or repair flag exists in the strict functions.
+macro_rules! observation_stream_functions {
+    ($schema:literal, $scope:literal, $header_extra:literal, $end_extra:literal;
+     $before_work:ident, $after_work:ident, $read:ident, $before_write:ident;
+     [$($expected:ident, $emitted:ident)?]) => {
 fn begin(
     job: &JobBudgetV1,
     p: P,
@@ -275,7 +282,7 @@ fn begin(
     fail: &mut ObservationFailureSlot,
 ) -> SmallRun<()> {
     #[cfg(test)]
-    checkpoint(TestPoint::NativePhysicsObservationBeforeOutputWork {
+    checkpoint(TestPoint::$before_work {
         frame,
         work,
         progress: p,
@@ -284,7 +291,7 @@ fn begin(
     job.debit_work(work, cancel)
         .map_err(|e| fail.frame_ledger(p, frame, e, job))?;
     #[cfg(test)]
-    checkpoint(TestPoint::NativePhysicsObservationAfterOutputWork {
+    checkpoint(TestPoint::$after_work {
         frame,
         work,
         progress: p,
@@ -331,7 +338,7 @@ fn write(
     fail: &mut ObservationFailureSlot,
 ) -> SmallRun<()> {
     #[cfg(test)]
-    checkpoint(TestPoint::NativePhysicsObservationBeforeOutputWrite {
+    checkpoint(TestPoint::$before_write {
         frame,
         bytes: line.len as u64,
         progress: *p,
@@ -343,12 +350,14 @@ fn write(
         .map_err(|_| fail.frame(*p, frame, SimpleCause::OutputIo, job))?;
     match frame {
         Frame::StateBegin { .. } => p.state_begin_emitted = true,
+        $(Frame::PhysicalRefinement { .. } => p.$emitted = true,)?
         Frame::Observations { count, .. } => p.observations_emitted += count,
         Frame::StateEnd { .. } => {
             p.emitted_prefix = p.accepted_prefix;
             p.active_ordinal = None;
             p.state_begin_emitted = false;
             p.observations_emitted = 0;
+            $(p.$expected = false; p.$emitted = false;)?
         }
         Frame::Header | Frame::End => {}
     }
@@ -398,7 +407,7 @@ fn observe_chunk(
         .current_as_slice()
         .get(a..b)
         .ok_or_else(|| invariant(fail))?;
-    write!(&mut line,"{{\"schema\":2,\"kind\":\"observations\",\"ordinal\":{ordinal},\"first_index\":{start},\"count\":{count},\"values\":[")
+    write!(&mut line,concat!("{{\"schema\":",$schema,",\"kind\":\"observations\",\"ordinal\":{},\"first_index\":{},\"count\":{},\"values\":["),ordinal,start,count)
         .map_err(|_|fail.frame(*p,frame,SimpleCause::OutputFormat,job))?;
     // 32*(20-digit index + unit + 16-hex bits + finite 25-char decimal
     // and punctuation <108 bytes) + fixed prefix fits the checked 4096 Line.
@@ -407,7 +416,7 @@ fn observe_chunk(
         let index = start + i;
         let value = values[i as usize];
         #[cfg(test)]
-        checkpoint(TestPoint::NativePhysicsObservationRead {
+        checkpoint(TestPoint::$read {
             ordinal,
             index,
             bits: value.to_bits(),
@@ -447,7 +456,7 @@ fn observation_header<T: Carrier>(
 ) -> fmt::Result {
     write!(
         line,
-        "{{\"schema\":2,\"kind\":\"header\",\"scope\":\"native-scheduled-discrete-observations-v2\",\"format\":\"{}\",\"nodes\":{},\"devices\":{},\"unknowns\":{},\"targets\":{},\"observe_start\":{},\"observe_count\":{},\"selection\":\"{}\",\"source_owner_ids\":",
+        concat!("{{\"schema\":",$schema,",\"kind\":\"header\",\"scope\":\"",$scope,"\",\"format\":\"{}\",\"nodes\":{},\"devices\":{},\"unknowns\":{},\"targets\":{},\"observe_start\":{},\"observe_count\":{},\"selection\":\"{}\"", $header_extra, ",\"source_owner_ids\":"),
         T::FORMAT,
         src.nodes,
         src.devices,
@@ -492,6 +501,7 @@ fn state_begin_line(
     receipt: &NativeMnaDrivenAcceptanceReceiptV1,
     older: Option<u64>,
     resolved: Resolved,
+    $($expected: bool,)?
 ) -> fmt::Result {
     let r = &receipt.acceptance;
     let d = &r.state;
@@ -522,7 +532,7 @@ fn state_begin_line(
     let w = &selection.work;
     write!(
         line,
-        "{{\"schema\":2,\"kind\":\"state_begin\",\"ordinal\":{},\"time_bits\":\"{:016x}\",\"time\":{:.17e},\"method_tag\":{},\"method\":\"{}\",\"lineage\":{},\"predecessor\":",
+        concat!("{{\"schema\":",$schema,",\"kind\":\"state_begin\",\"ordinal\":{},\"time_bits\":\"{:016x}\",\"time\":{:.17e},\"method_tag\":{},\"method\":\"{}\",\"lineage\":{},\"predecessor\":"),
         selection.ordinal,
         d.time_bits,
         f64::from_bits(d.time_bits),
@@ -535,11 +545,12 @@ fn state_begin_line(
     optional(line, older)?;
     write!(
         line,
-        ",\"observe_start\":{},\"observe_count\":{},\"sample\":\"{}\",\"disposition\":\"{}\",\"nonlinear\":{{\"directions_issued\":{},\"directions_completed\":{},\"trials_issued\":{},\"trials_completed\":{},\"accepted_iterations\":{},\"rejected_trials\":{}}},\"selection\":{{\"prepaid\":{},\"authorized\":{},\"unused\":{},\"actions\":{},\"refills\":{},\"barriers\":{}}},\"physical\":{{\"max_kcl_a\":{:.17e},\"max_kcl_relative\":{:.17e},\"max_voltage_source_relative\":{:.17e},\"max_storage_relative\":{:.17e},\"source_delivered_w\":{:.17e},\"resistor_absorbed_w\":{:.17e},\"capacitor_absorbed_w\":{:.17e},\"inductor_absorbed_w\":{:.17e},\"power_balance_w\":{:.17e},\"capacitor_stored_j\":{:.17e},\"inductor_stored_j\":{:.17e},\"energy\":",
-        resolved.start,
-        resolved.count,
-        sample,
-        disposition,
+        ",\"observe_start\":{},\"observe_count\":{},\"sample\":\"{}\",\"disposition\":\"{}\"",
+        resolved.start, resolved.count, sample, disposition
+    )?;
+    $(write!(line, ",\"repair_expected\":{}", $expected)?;)?
+    write!(line,
+        ",\"nonlinear\":{{\"directions_issued\":{},\"directions_completed\":{},\"trials_issued\":{},\"trials_completed\":{},\"accepted_iterations\":{},\"rejected_trials\":{}}},\"selection\":{{\"prepaid\":{},\"authorized\":{},\"unused\":{},\"actions\":{},\"refills\":{},\"barriers\":{}}},\"physical\":{{\"max_kcl_a\":{:.17e},\"max_kcl_relative\":{:.17e},\"max_voltage_source_relative\":{:.17e},\"max_storage_relative\":{:.17e},\"source_delivered_w\":{:.17e},\"resistor_absorbed_w\":{:.17e},\"capacitor_absorbed_w\":{:.17e},\"inductor_absorbed_w\":{:.17e},\"power_balance_w\":{:.17e},\"capacitor_stored_j\":{:.17e},\"inductor_stored_j\":{:.17e},\"energy\":",
         n.directions_issued,
         n.directions_completed,
         n.trials_issued,
@@ -576,7 +587,7 @@ fn observation_end_line(
 ) -> fmt::Result {
     writeln!(
         line,
-        "{{\"schema\":2,\"kind\":\"end\",\"scope\":\"native-scheduled-discrete-observations-v2\",\"accepted_prefix\":{},\"emitted_prefix\":{},\"response_before_end\":{},\"work_spent\":{},\"payload_before_end\":{},\"peak_resident_bytes\":{},\"limits\":{{\"resident_bytes\":{},\"work_credits\":{},\"payload_bytes\":{},\"metadata_bytes\":{},\"response_bytes\":{}}},\"verified_external\":false,\"lte\":false,\"active_ordinal\":null,\"state_begin_emitted\":false,\"observations_emitted\":0}}",
+        concat!("{{\"schema\":",$schema,",\"kind\":\"end\",\"scope\":\"",$scope,"\",\"accepted_prefix\":{},\"emitted_prefix\":{},\"response_before_end\":{},\"work_spent\":{},\"payload_before_end\":{},\"peak_resident_bytes\":{},\"limits\":{{\"resident_bytes\":{},\"work_credits\":{},\"payload_bytes\":{},\"metadata_bytes\":{},\"response_bytes\":{}}},\"verified_external\":false,\"lte\":false,\"active_ordinal\":null,\"state_begin_emitted\":false,\"observations_emitted\":0",$end_extra,"}}"),
         p.accepted_prefix,
         p.emitted_prefix,
         p.response_bytes,
@@ -591,8 +602,17 @@ fn observation_end_line(
     )
 }
 
+    };
+}
+pub(super) use observation_stream_functions;
+observation_stream_functions!("2", "native-scheduled-discrete-observations-v2", "", "";
+    NativePhysicsObservationBeforeOutputWork, NativePhysicsObservationAfterOutputWork,
+    NativePhysicsObservationRead, NativePhysicsObservationBeforeOutputWrite; []);
+
 impl HostLane for ObservationLane {
     type Options = ObsOptions;
+    type Capability = ();
+    const REFINED: bool = false;
     type Progress = P;
     type Slot = ObservationFailureSlot;
     type Resolved = Resolved;
@@ -609,9 +629,9 @@ impl HostLane for ObservationLane {
     fn context<T: Carrier>(
         options: ObsOptions,
         cancel: &AtomicBool,
-    ) -> R<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1)> {
+    ) -> R<(ResourceContextV1, NativeMnaDrivenScheduledPermitV1, ())> {
         let req = ResourceRequestV1::ExplicitV1(options.limits);
-        if T::FORMAT == "NVMNATEXT1" {
+        let (context, permit) = if T::FORMAT == "NVMNATEXT1" {
             group_native::create_native_physics_text_observation_scheduled_context_v2(
                 req,
                 options.slots,
@@ -623,7 +643,8 @@ impl HostLane for ObservationLane {
                 options.slots,
                 cancel,
             )
-        }
+        }?;
+        Ok((context, permit, ()))
     }
     fn resolve(
         options: ObsOptions,

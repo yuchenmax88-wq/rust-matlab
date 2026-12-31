@@ -1,0 +1,189 @@
+[
+  {
+    "ordinal": 1,
+    "previous": "0000000000000000",
+    "voltage": "3fffffffffffffff",
+    "current": "4000000000000000",
+    "source": "401fffffffffffff",
+    "resistor": "400ffffffffffffe",
+    "branch": "400fffffffffffff",
+    "change": "3ffffffffffffffe",
+    "damping": "3ffffffffffffffe"
+  },
+  {
+    "ordinal": 2,
+    "previous": "3fffffffffffffff",
+    "voltage": "bfeffffffffffffa",
+    "current": "c008000000000000",
+    "source": "400ffffffffffffa",
+    "resistor": "3feffffffffffff4",
+    "branch": "4007fffffffffffc",
+    "change": "bff8000000000001",
+    "damping": "4011fffffffffffd"
+  },
+  {
+    "ordinal": 3,
+    "previous": "bfeffffffffffffa",
+    "voltage": "4008000000000000",
+    "current": "4010000000000001",
+    "source": "4035000000000000",
+    "resistor": "4022000000000000",
+    "branch": "4028000000000002",
+    "change": "4010000000000001",
+    "damping": "401ffffffffffffc"
+  },
+  {
+    "ordinal": 4,
+    "previous": "4008000000000000",
+    "voltage": "c000000000000000",
+    "current": "c013ffffffffffff",
+    "source": "402c000000000000",
+    "resistor": "4010000000000000",
+    "branch": "4023ffffffffffff",
+    "change": "c004000000000000",
+    "damping": "4029000000000000"
+  },
+  {
+    "ordinal": 5,
+    "previous": "c000000000000000",
+    "voltage": "4008000000000000",
+    "current": "4014000000000001",
+    "source": "4038000000000000",
+    "resistor": "4022000000000000",
+    "branch": "402e000000000002",
+    "change": "4004000000000000",
+    "damping": "4029000000000000"
+  },
+  {
+    "ordinal": 6,
+    "previous": "4008000000000000",
+    "voltage": "c000000000000000",
+    "current": "c013ffffffffffff",
+    "source": "402c000000000000",
+    "resistor": "4010000000000000",
+    "branch": "4023ffffffffffff",
+    "change": "c004000000000000",
+    "damping": "4029000000000000"
+  },
+  {
+    "ordinal": 7,
+    "previous": "c000000000000000",
+    "voltage": "3feffffffffffffc",
+    "current": "4007fffffffffffe",
+    "source": "400ffffffffffffc",
+    "resistor": "3feffffffffffff8",
+    "branch": "4007fffffffffffb",
+    "change": "bff8000000000002",
+    "damping": "4011ffffffffffff"
+  },
+  {
+    "ordinal": 8,
+    "previous": "3feffffffffffffc",
+    "voltage": "3feffffffffffffe",
+    "current": "3cb0000000000000",
+    "source": "3feffffffffffffe",
+    "resistor": "3feffffffffffffc",
+    "branch": "3caffffffffffffe",
+    "change": "3caffffffffffffd",
+    "damping": "3960000000000000"
+  },
+  {
+    "ordinal": 9,
+    "previous": "3feffffffffffffe",
+    "voltage": "c00ffffffffffffe",
+    "current": "c014000000000000",
+    "source": "4041ffffffffffff",
+    "resistor": "402ffffffffffffc",
+    "branch": "4033ffffffffffff",
+    "change": "401dfffffffffffc",
+    "damping": "4028fffffffffffe"
+  },
+  {
+    "ordinal": 10,
+    "previous": "c00ffffffffffffe",
+    "voltage": "4010000000000001",
+    "current": "4020000000000001",
+    "source": "4048000000000002",
+    "resistor": "4030000000000002",
+    "branch": "4040000000000002",
+    "change": "3d00000000000000",
+    "damping": "4040000000000000"
+  },
+  {
+    "ordinal": 11,
+    "previous": "4010000000000001",
+    "voltage": "c00ffffffffffff8",
+    "current": "c01ffffffffffffe",
+    "source": "4047fffffffffffa",
+    "resistor": "402ffffffffffff0",
+    "branch": "403ffffffffffff6",
+    "change": "bd13fffffffffffe",
+    "damping": "403ffffffffffffa"
+  },
+  {
+    "ordinal": 12,
+    "previous": "c00ffffffffffff8",
+    "voltage": "400ffffffffffffe",
+    "current": "401ffffffffffffc",
+    "source": "4047fffffffffffe",
+    "resistor": "402ffffffffffffc",
+    "branch": "403ffffffffffffa",
+    "change": "3d07fffffffffffc",
+    "damping": "403ffffffffffff6"
+  },
+  {
+    "ordinal": 13,
+    "previous": "400ffffffffffffe",
+    "voltage": "0000000000000000",
+    "current": "c010000000000000",
+    "source": "0000000000000000",
+    "resistor": "0000000000000000",
+    "branch": "0000000000000000",
+    "change": "c01ffffffffffffc",
+    "damping": "401ffffffffffffc"
+  },
+  {
+    "ordinal": 14,
+    "previous": "0000000000000000",
+    "voltage": "4013ffffffffffff",
+    "current": "4014000000000000",
+    "source": "4048ffffffffffff",
+    "resistor": "4038fffffffffffe",
+    "branch": "4038ffffffffffff",
+    "change": "4028fffffffffffe",
+    "damping": "4028fffffffffffe"
+  },
+  {
+    "ordinal": 15,
+    "previous": "4013ffffffffffff",
+    "voltage": "c014000000000001",
+    "current": "c024000000000000",
+    "source": "4052c00000000001",
+    "resistor": "4039000000000003",
+    "branch": "4049000000000001",
+    "change": "3d04000000000000",
+    "damping": "4049000000000000"
+  },
+  {
+    "ordinal": 16,
+    "previous": "c014000000000001",
+    "voltage": "3ffffffffffffff0",
+    "current": "401c000000000008",
+    "source": "4031fffffffffff7",
+    "resistor": "400fffffffffffe0",
+    "branch": "402bfffffffffffa",
+    "change": "c025000000000006",
+    "damping": "40387ffffffffffb"
+  },
+  {
+    "ordinal": 17,
+    "previous": "3ffffffffffffff0",
+    "voltage": "bcd8000000000000",
+    "current": "bffffffffffffff0",
+    "source": "3ce8000000000000",
+    "resistor": "39c2000000000000",
+    "branch": "3ce7fffffffffff4",
+    "change": "bfffffffffffffe0",
+    "damping": "3fffffffffffffec"
+  }
+]

@@ -1,0 +1,1 @@
+{"nodes": 100000, "devices": 399999, "unknowns": 200000, "targets": 5, "bytes": 24000112, "sha256": "3e83a101158b2ab9644a08b2e93a7b9e10688e73b8b7d352a2e17903bc46363b", "expected_v": 1, "expected_a": 0, "source_W": 100000, "resistor_W": 100000, "storage_J": 50000.0}

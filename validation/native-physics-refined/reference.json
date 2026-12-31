@@ -1,0 +1,441 @@
+{
+  "drive": [
+    0,
+    4,
+    -4,
+    7,
+    -7,
+    8,
+    -7,
+    4,
+    1,
+    -9,
+    12,
+    -12,
+    12,
+    -4,
+    10,
+    -15,
+    9,
+    -2
+  ],
+  "ideal": [
+    {
+      "ordinal": 0,
+      "time": {
+        "fraction": "0",
+        "bits": "0000000000000000"
+      },
+      "drive": {
+        "fraction": "0",
+        "bits": "0000000000000000"
+      },
+      "voltage": {
+        "fraction": "0",
+        "bits": "0000000000000000"
+      },
+      "branch_current": {
+        "fraction": "0",
+        "bits": "0000000000000000"
+      },
+      "stored": {
+        "fraction": "0",
+        "bits": "0000000000000000"
+      }
+    },
+    {
+      "ordinal": 1,
+      "time": {
+        "fraction": "1",
+        "bits": "3ff0000000000000"
+      },
+      "drive": {
+        "fraction": "4",
+        "bits": "4010000000000000"
+      },
+      "voltage": {
+        "fraction": "2",
+        "bits": "4000000000000000"
+      },
+      "branch_current": {
+        "fraction": "2",
+        "bits": "4000000000000000"
+      },
+      "stored": {
+        "fraction": "2",
+        "bits": "4000000000000000"
+      }
+    },
+    {
+      "ordinal": 2,
+      "time": {
+        "fraction": "2",
+        "bits": "4000000000000000"
+      },
+      "drive": {
+        "fraction": "-4",
+        "bits": "c010000000000000"
+      },
+      "voltage": {
+        "fraction": "-1",
+        "bits": "bff0000000000000"
+      },
+      "branch_current": {
+        "fraction": "-3",
+        "bits": "c008000000000000"
+      },
+      "stored": {
+        "fraction": "1/2",
+        "bits": "3fe0000000000000"
+      }
+    },
+    {
+      "ordinal": 3,
+      "time": {
+        "fraction": "3",
+        "bits": "4008000000000000"
+      },
+      "drive": {
+        "fraction": "7",
+        "bits": "401c000000000000"
+      },
+      "voltage": {
+        "fraction": "3",
+        "bits": "4008000000000000"
+      },
+      "branch_current": {
+        "fraction": "4",
+        "bits": "4010000000000000"
+      },
+      "stored": {
+        "fraction": "9/2",
+        "bits": "4012000000000000"
+      }
+    },
+    {
+      "ordinal": 4,
+      "time": {
+        "fraction": "4",
+        "bits": "4010000000000000"
+      },
+      "drive": {
+        "fraction": "-7",
+        "bits": "c01c000000000000"
+      },
+      "voltage": {
+        "fraction": "-2",
+        "bits": "c000000000000000"
+      },
+      "branch_current": {
+        "fraction": "-5",
+        "bits": "c014000000000000"
+      },
+      "stored": {
+        "fraction": "2",
+        "bits": "4000000000000000"
+      }
+    },
+    {
+      "ordinal": 5,
+      "time": {
+        "fraction": "5",
+        "bits": "4014000000000000"
+      },
+      "drive": {
+        "fraction": "8",
+        "bits": "4020000000000000"
+      },
+      "voltage": {
+        "fraction": "3",
+        "bits": "4008000000000000"
+      },
+      "branch_current": {
+        "fraction": "5",
+        "bits": "4014000000000000"
+      },
+      "stored": {
+        "fraction": "9/2",
+        "bits": "4012000000000000"
+      }
+    },
+    {
+      "ordinal": 6,
+      "time": {
+        "fraction": "6",
+        "bits": "4018000000000000"
+      },
+      "drive": {
+        "fraction": "-7",
+        "bits": "c01c000000000000"
+      },
+      "voltage": {
+        "fraction": "-2",
+        "bits": "c000000000000000"
+      },
+      "branch_current": {
+        "fraction": "-5",
+        "bits": "c014000000000000"
+      },
+      "stored": {
+        "fraction": "2",
+        "bits": "4000000000000000"
+      }
+    },
+    {
+      "ordinal": 7,
+      "time": {
+        "fraction": "7",
+        "bits": "401c000000000000"
+      },
+      "drive": {
+        "fraction": "4",
+        "bits": "4010000000000000"
+      },
+      "voltage": {
+        "fraction": "1",
+        "bits": "3ff0000000000000"
+      },
+      "branch_current": {
+        "fraction": "3",
+        "bits": "4008000000000000"
+      },
+      "stored": {
+        "fraction": "1/2",
+        "bits": "3fe0000000000000"
+      }
+    },
+    {
+      "ordinal": 8,
+      "time": {
+        "fraction": "8",
+        "bits": "4020000000000000"
+      },
+      "drive": {
+        "fraction": "1",
+        "bits": "3ff0000000000000"
+      },
+      "voltage": {
+        "fraction": "1",
+        "bits": "3ff0000000000000"
+      },
+      "branch_current": {
+        "fraction": "0",
+        "bits": "0000000000000000"
+      },
+      "stored": {
+        "fraction": "1/2",
+        "bits": "3fe0000000000000"
+      }
+    },
+    {
+      "ordinal": 9,
+      "time": {
+        "fraction": "9",
+        "bits": "4022000000000000"
+      },
+      "drive": {
+        "fraction": "-9",
+        "bits": "c022000000000000"
+      },
+      "voltage": {
+        "fraction": "-4",
+        "bits": "c010000000000000"
+      },
+      "branch_current": {
+        "fraction": "-5",
+        "bits": "c014000000000000"
+      },
+      "stored": {
+        "fraction": "8",
+        "bits": "4020000000000000"
+      }
+    },
+    {
+      "ordinal": 10,
+      "time": {
+        "fraction": "10",
+        "bits": "4024000000000000"
+      },
+      "drive": {
+        "fraction": "12",
+        "bits": "4028000000000000"
+      },
+      "voltage": {
+        "fraction": "4",
+        "bits": "4010000000000000"
+      },
+      "branch_current": {
+        "fraction": "8",
+        "bits": "4020000000000000"
+      },
+      "stored": {
+        "fraction": "8",
+        "bits": "4020000000000000"
+      }
+    },
+    {
+      "ordinal": 11,
+      "time": {
+        "fraction": "11",
+        "bits": "4026000000000000"
+      },
+      "drive": {
+        "fraction": "-12",
+        "bits": "c028000000000000"
+      },
+      "voltage": {
+        "fraction": "-4",
+        "bits": "c010000000000000"
+      },
+      "branch_current": {
+        "fraction": "-8",
+        "bits": "c020000000000000"
+      },
+      "stored": {
+        "fraction": "8",
+        "bits": "4020000000000000"
+      }
+    },
+    {
+      "ordinal": 12,
+      "time": {
+        "fraction": "12",
+        "bits": "4028000000000000"
+      },
+      "drive": {
+        "fraction": "12",
+        "bits": "4028000000000000"
+      },
+      "voltage": {
+        "fraction": "4",
+        "bits": "4010000000000000"
+      },
+      "branch_current": {
+        "fraction": "8",
+        "bits": "4020000000000000"
+      },
+      "stored": {
+        "fraction": "8",
+        "bits": "4020000000000000"
+      }
+    },
+    {
+      "ordinal": 13,
+      "time": {
+        "fraction": "13",
+        "bits": "402a000000000000"
+      },
+      "drive": {
+        "fraction": "-4",
+        "bits": "c010000000000000"
+      },
+      "voltage": {
+        "fraction": "0",
+        "bits": "0000000000000000"
+      },
+      "branch_current": {
+        "fraction": "-4",
+        "bits": "c010000000000000"
+      },
+      "stored": {
+        "fraction": "0",
+        "bits": "0000000000000000"
+      }
+    },
+    {
+      "ordinal": 14,
+      "time": {
+        "fraction": "14",
+        "bits": "402c000000000000"
+      },
+      "drive": {
+        "fraction": "10",
+        "bits": "4024000000000000"
+      },
+      "voltage": {
+        "fraction": "5",
+        "bits": "4014000000000000"
+      },
+      "branch_current": {
+        "fraction": "5",
+        "bits": "4014000000000000"
+      },
+      "stored": {
+        "fraction": "25/2",
+        "bits": "4029000000000000"
+      }
+    },
+    {
+      "ordinal": 15,
+      "time": {
+        "fraction": "15",
+        "bits": "402e000000000000"
+      },
+      "drive": {
+        "fraction": "-15",
+        "bits": "c02e000000000000"
+      },
+      "voltage": {
+        "fraction": "-5",
+        "bits": "c014000000000000"
+      },
+      "branch_current": {
+        "fraction": "-10",
+        "bits": "c024000000000000"
+      },
+      "stored": {
+        "fraction": "25/2",
+        "bits": "4029000000000000"
+      }
+    },
+    {
+      "ordinal": 16,
+      "time": {
+        "fraction": "16",
+        "bits": "4030000000000000"
+      },
+      "drive": {
+        "fraction": "9",
+        "bits": "4022000000000000"
+      },
+      "voltage": {
+        "fraction": "2",
+        "bits": "4000000000000000"
+      },
+      "branch_current": {
+        "fraction": "7",
+        "bits": "401c000000000000"
+      },
+      "stored": {
+        "fraction": "2",
+        "bits": "4000000000000000"
+      }
+    },
+    {
+      "ordinal": 17,
+      "time": {
+        "fraction": "17",
+        "bits": "4031000000000000"
+      },
+      "drive": {
+        "fraction": "-2",
+        "bits": "c000000000000000"
+      },
+      "voltage": {
+        "fraction": "0",
+        "bits": "0000000000000000"
+      },
+      "branch_current": {
+        "fraction": "-2",
+        "bits": "c000000000000000"
+      },
+      "stored": {
+        "fraction": "0",
+        "bits": "0000000000000000"
+      }
+    }
+  ],
+  "authentic_t8_previous_bits": "3feffffffffffffc",
+  "authentic_t8_exact_voltage_bits": "3feffffffffffffe",
+  "authentic_t8_exact_current_bits": "3cb0000000000000"
+}

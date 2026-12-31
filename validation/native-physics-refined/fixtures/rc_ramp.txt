@@ -1,0 +1,30 @@
+NVMNATEXT1 1 3 4 1 2 6 2
+[topology]
+R 0 gnd# resistor comment
+C 0 gnd
+I gnd 0
+[parameters]
+0 1000 mΩ
+1 1000000 μF 0 V
+2 99000 mA
+[driven]
+2
+[knots]
+0 s
+6000 ms
+[amplitudes]
+1 A
+7000000 µA
+[targets]
+0 s
+1 s
+2 s
+2500 ms
+4 s
+5.5 s
+[methods]
+Initial BE BDF2 BDF2 BE BDF2
+[guess]
+0 V
+0 A
+[end]
