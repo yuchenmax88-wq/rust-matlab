@@ -5,6 +5,8 @@
 use super::*;
 mod transition;
 pub use transition::*;
+mod roster;
+pub use roster::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeMnaAdaptiveBeGuardLocalizerPolicyV1 {

@@ -290,6 +290,10 @@ jobs:
           cargo test --release --locked --offline --test native_adaptive_guard_transition_public_v -- --nocapture --test-threads=1
           cargo test --release --locked --offline --test native_mna_declared_transition_resource_public -- --nocapture --test-threads=1
           cargo test --release --locked --offline --lib n4d1_ -- --nocapture --test-threads=1
+          cargo test --release --locked --offline --test native_adaptive_guard_roster_public_v -- --nocapture --test-threads=1
+          cargo test --release --locked --offline --test native_mna_roster_resource_public -- --nocapture --test-threads=1
+          cargo test --release --locked --offline --lib n4d2_ -- --nocapture --test-threads=1
+          cargo test --release --locked --offline --test native_mna_roster_scale_public_r -- --nocapture --test-threads=1
           cargo test --release --locked --offline --test native_adaptive_guard_transition_scale_public_v -- --ignored --nocapture --test-threads=1
       - name: Record canonical native and size-optimized WASM artifacts
         run: python -I -B validation/check_release_profile_artifacts.py

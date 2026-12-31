@@ -9,6 +9,12 @@ pub struct NativeMnaAdaptiveBeGuardTransitionPermitV1 {
 }
 type TransitionPermit = NativeMnaAdaptiveBeGuardTransitionPermitV1;
 impl TransitionPermit {
+    pub(super) fn endpoint_event_ref(&self) -> &EndpointEventPermit {
+        &self.endpoint_event
+    }
+    pub(super) fn from_endpoint_event(endpoint_event: EndpointEventPermit) -> Self {
+        Self { endpoint_event }
+    }
     pub fn endpoint_event_mut(&mut self) -> &mut EndpointEventPermit {
         &mut self.endpoint_event
     }
@@ -42,6 +48,9 @@ pub struct NativeMnaAdaptiveBeGuardTransitionPendingRestartV1<'j> {
 }
 type PendingRestart<'j> = NativeMnaAdaptiveBeGuardTransitionPendingRestartV1<'j>;
 impl<'j> PendingRestart<'j> {
+    pub(super) fn event_token(&self) -> &Token<'j> {
+        &self.event
+    }
     pub fn event_descriptor(&self) -> NativeMnaDrivenAcceptedStateDescriptorV1 {
         self.event.descriptor()
     }
