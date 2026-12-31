@@ -27,13 +27,22 @@
 
 > **开发版脚本入口已迁移：** `ruat calc` 默认使用普通 F64 类型化运行时（schema 3，可选原生稀疏输入），不回退旧工作区。旧 calc 位置参数导出/CSV 及旧语言语法在此明确拒绝。详见[类型化计算](docs/TYPED-CALC.md#中文说明)和剩余迁移边界。
 
+## 真实离线波形查看器
+
+<p align="center">
+  <img src="docs/assets/native-physics-viewer-rc-voltage.png" alt="真实离线浏览器RC电压波形" width="48%">
+  <img src="docs/assets/native-physics-viewer-extrema.png" alt="真实离线浏览器采样极值" width="48%">
+</p>
+
+公开合成数据的真实浏览器截图。[运行与资源验收、已知边界](docs/NV-NATIVE-PHYSICS-VIEWER.md#中文说明) · [真实CI运行](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52867750915)。
+
 ## 最新研发状态（2026-12-31）
 
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最近GitHub完整验证节点 | [`c156aca`](https://github.com/yuchenmax88-wq/rust-matlab/commit/c156aca589e9cb8bb0607e958efb48f5303bf328)：N2d4b原生工作台选定序列；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52859634784)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52859634756)均通过。 |
-| **离线记录波形查看器（N2d4c候选）** | 独立HTML/WASM，共用Rust规范帧解码，真实视口点/容量/文件范围/取消边界，不重复求解。独立调试及优化207例、实际WASM58例、资源9/9组、默认1210/扩展1248项通过；真实Chromium图形V验收18/18，独立R同文件交互复测待完成。[查看器与验收](docs/NV-NATIVE-PHYSICS-VIEWER.md#中文说明) |
+| **离线记录波形查看器（N2d4c候选）** | 独立HTML/WASM，共用Rust规范帧解码，真实视口点/容量/文件范围/取消边界，不重复求解。独立调试及优化207例、实际WASM58例、资源9/9组、默认1210/扩展1248项通过；真实离线Chromium图形V 18项、资源R 11组通过；Windows/扩展CI状态见对应代码提交。[查看器与验收](docs/NV-NATIVE-PHYSICS-VIEWER.md#中文说明) |
 | **原生工作台选定波形序列服务（N2d4b）** | 每次选定序列复用一次真实V2求解；共享Rust规范帧解码、完整组及失败前缀事务。优化版1MiB 134例，通过真实10万节点300003个观测值的流式提取；资源11/11、默认1206/扩展1244项通过，[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52859634784)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52859634756)均通过。[运行与协议](docs/NV-NATIVE-PHYSICS-SERIES.md#中文说明) |
 | **原生流式多观测量输出（N2d4a）** | 共用统一求解器，可选连续范围/全量。优化版1MiB直接接口57例、331681个独立观测值通过；真实10万节点三步平衡状态共300003个观测值。调试/优化资源8/8组，原单观测输出完全一致；默认1203/扩展1241项通过，[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52853003791)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52853003846)均通过。[运行与协议](docs/NV-NATIVE-PHYSICS-OBSERVATIONS.md#中文说明) |
 | **共享原生库宿主栈优化（N2d3a）** | Debug 2MiB直接调用56/56通过（父版22项溢出），优化版2MiB/1MiB各56/56；Debug 1MiB仍有边界。数值、输出、资源快照一致，资源5组通过；默认1201/扩展1239项通过，[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52846261172)、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52846261098)均通过。[说明](docs/NV-NATIVE-PHYSICS-DIRECT-HOST.md#中文说明) |

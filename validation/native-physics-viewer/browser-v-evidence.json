@@ -1,0 +1,308 @@
+{
+  "actual": "passed",
+  "browser": "159.0.8154.58",
+  "offline": true,
+  "viewport": {
+    "width": 1280,
+    "height": 900
+  },
+  "external": [],
+  "errors": [],
+  "html_sha256": "f7459851a8b530d195cacf41694a50a0863910c9a2afae59c36ea765eea2c8d5",
+  "checks": [
+    {
+      "label": "rc_ramp-binary-all-normal-0-1024",
+      "sha256": "bbee22ed84429726790b482578f64e6203715baaeaf288f1fb0d207ed6539a55",
+      "complete": 6,
+      "retained": 6,
+      "canvas": {
+        "nonblank": 12917,
+        "unique": 165,
+        "draw": {
+          "arc": 6,
+          "fillRect": 0,
+          "lineTo": 12,
+          "moveTo": 11,
+          "stroke": 11,
+          "fill": 6
+        },
+        "width": 1000,
+        "height": 420
+      }
+    },
+    {
+      "label": "rc_ramp-binary-all-normal-1-1024",
+      "sha256": "bbee22ed84429726790b482578f64e6203715baaeaf288f1fb0d207ed6539a55",
+      "complete": 6,
+      "retained": 6,
+      "canvas": {
+        "nonblank": 13294,
+        "unique": 182,
+        "draw": {
+          "arc": 12,
+          "fillRect": 0,
+          "lineTo": 24,
+          "moveTo": 22,
+          "stroke": 22,
+          "fill": 12
+        },
+        "width": 1000,
+        "height": 420
+      }
+    },
+    {
+      "label": "nonmonotonic_resistor-binary-all-normal-0-8",
+      "sha256": "a8c7041d81c312215c52c342f35b92fcd3c44385b2a5faf26d60dc64e986e276",
+      "complete": 18,
+      "retained": 8,
+      "canvas": {
+        "nonblank": 10591,
+        "unique": 83,
+        "draw": {
+          "arc": 20,
+          "fillRect": 0,
+          "lineTo": 31,
+          "moveTo": 28,
+          "stroke": 28,
+          "fill": 20
+        },
+        "width": 1000,
+        "height": 420
+      }
+    },
+    {
+      "label": "nonmonotonic_resistor-binary-all-normal-0-4",
+      "sha256": "a8c7041d81c312215c52c342f35b92fcd3c44385b2a5faf26d60dc64e986e276",
+      "complete": 18,
+      "retained": 4,
+      "canvas": {
+        "nonblank": 10426,
+        "unique": 81,
+        "draw": {
+          "arc": 24,
+          "fillRect": 0,
+          "lineTo": 38,
+          "moveTo": 34,
+          "stroke": 34,
+          "fill": 24
+        },
+        "width": 1000,
+        "height": 420
+      }
+    },
+    {
+      "label": "nonmonotonic_resistor-binary-all-normal-0-12",
+      "sha256": "a8c7041d81c312215c52c342f35b92fcd3c44385b2a5faf26d60dc64e986e276",
+      "complete": 18,
+      "retained": 12,
+      "canvas": {
+        "nonblank": 10759,
+        "unique": 90,
+        "draw": {
+          "arc": 36,
+          "fillRect": 0,
+          "lineTo": 45,
+          "moveTo": 40,
+          "stroke": 40,
+          "fill": 36
+        },
+        "width": 1000,
+        "height": 420
+      }
+    },
+    {
+      "label": "nonmonotonic_resistor-binary-all-normal-0-17",
+      "sha256": "a8c7041d81c312215c52c342f35b92fcd3c44385b2a5faf26d60dc64e986e276",
+      "complete": 18,
+      "retained": 12,
+      "canvas": {
+        "nonblank": 10742,
+        "unique": 87,
+        "draw": {
+          "arc": 48,
+          "fillRect": 0,
+          "lineTo": 52,
+          "moveTo": 46,
+          "stroke": 46,
+          "fill": 48
+        },
+        "width": 1000,
+        "height": 420
+      }
+    },
+    {
+      "label": "nonmonotonic_resistor-binary-all-normal-0-18",
+      "sha256": "a8c7041d81c312215c52c342f35b92fcd3c44385b2a5faf26d60dc64e986e276",
+      "complete": 18,
+      "retained": 18,
+      "canvas": {
+        "nonblank": 18146,
+        "unique": 169,
+        "draw": {
+          "arc": 66,
+          "fillRect": 0,
+          "lineTo": 76,
+          "moveTo": 69,
+          "stroke": 69,
+          "fill": 66
+        },
+        "width": 1000,
+        "height": 420
+      }
+    },
+    {
+      "label": "nonmonotonic_rc-text-all-normal-0-18",
+      "sha256": "0ba4dbe96cf8147bfaded095747e112eccb6b7420da13d4803d43624190dccd7",
+      "complete": 8,
+      "retained": 8,
+      "canvas": {
+        "nonblank": 15495,
+        "unique": 173,
+        "draw": {
+          "arc": 74,
+          "fillRect": 0,
+          "lineTo": 90,
+          "moveTo": 82,
+          "stroke": 82,
+          "fill": 74
+        },
+        "width": 1000,
+        "height": 420
+      }
+    },
+    {
+      "label": "nonmonotonic_rc-text-all-normal-1-18",
+      "sha256": "0ba4dbe96cf8147bfaded095747e112eccb6b7420da13d4803d43624190dccd7",
+      "complete": 8,
+      "retained": 8,
+      "canvas": {
+        "nonblank": 16468,
+        "unique": 241,
+        "draw": {
+          "arc": 82,
+          "fillRect": 0,
+          "lineTo": 104,
+          "moveTo": 95,
+          "stroke": 95,
+          "fill": 82
+        },
+        "width": 1000,
+        "height": 420
+      }
+    },
+    {
+      "label": "ladder100000-binary-all-normal-99999-1024",
+      "sha256": "e14375a65f178e96a75c3401867669fe817ed9a4b4ce36fcc4383dd5e32f3beb",
+      "complete": 3,
+      "retained": 3,
+      "canvas": {
+        "nonblank": 10870,
+        "unique": 97,
+        "draw": {
+          "arc": 85,
+          "fillRect": 0,
+          "lineTo": 113,
+          "moveTo": 103,
+          "stroke": 103,
+          "fill": 85
+        },
+        "width": 1000,
+        "height": 420
+      }
+    },
+    {
+      "label": "ladder100000-binary-all-normal-100000-1024",
+      "sha256": "e14375a65f178e96a75c3401867669fe817ed9a4b4ce36fcc4383dd5e32f3beb",
+      "complete": 3,
+      "retained": 3,
+      "canvas": {
+        "nonblank": 10374,
+        "unique": 84,
+        "draw": {
+          "arc": 88,
+          "fillRect": 0,
+          "lineTo": 122,
+          "moveTo": 111,
+          "stroke": 111,
+          "fill": 88
+        },
+        "width": 1000,
+        "height": 420
+      }
+    },
+    {
+      "label": "ladder100000-binary-all-normal-0-1024",
+      "sha256": "e14375a65f178e96a75c3401867669fe817ed9a4b4ce36fcc4383dd5e32f3beb",
+      "complete": 3,
+      "retained": 3,
+      "canvas": {
+        "nonblank": 10342,
+        "unique": 81,
+        "draw": {
+          "arc": 91,
+          "fillRect": 0,
+          "lineTo": 131,
+          "moveTo": 119,
+          "stroke": 119,
+          "fill": 91
+        },
+        "width": 1000,
+        "height": 420
+      }
+    },
+    {
+      "label": "wrong_unit",
+      "code": 5,
+      "offset": 1911
+    },
+    {
+      "label": "nonmonotonic_resistor-binary-all-normal-0-8",
+      "sha256": "a8c7041d81c312215c52c342f35b92fcd3c44385b2a5faf26d60dc64e986e276",
+      "complete": 18,
+      "retained": 8,
+      "canvas": {
+        "nonblank": 10591,
+        "unique": 83,
+        "draw": {
+          "arc": 99,
+          "fillRect": 0,
+          "lineTo": 138,
+          "moveTo": 125,
+          "stroke": 125,
+          "fill": 99
+        },
+        "width": 1000,
+        "height": 420
+      }
+    },
+    {
+      "label": "nonmonotonic_resistor-binary-all-normal-0-8",
+      "sha256": "a8c7041d81c312215c52c342f35b92fcd3c44385b2a5faf26d60dc64e986e276",
+      "complete": 18,
+      "retained": 8,
+      "canvas": {
+        "nonblank": 10591,
+        "unique": 83,
+        "draw": {
+          "arc": 99,
+          "fillRect": 0,
+          "lineTo": 138,
+          "moveTo": 125,
+          "stroke": 125,
+          "fill": 99
+        },
+        "width": 1000,
+        "height": 420
+      }
+    },
+    {
+      "label": "generation-replacement"
+    },
+    {
+      "label": "invalid-option-no-read"
+    },
+    {
+      "label": "cancel-pending-read"
+    }
+  ]
+}

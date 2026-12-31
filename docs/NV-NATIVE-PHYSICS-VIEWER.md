@@ -1,4 +1,4 @@
-# Offline recorded waveform viewer (N2d4c candidate)
+# Offline recorded waveform viewer (N2d4c, actual browser gate passed)
 
 [English](#open-a-recorded-result) · [简体中文](#中文说明) · [Native observation protocol](NV-NATIVE-PHYSICS-OBSERVATIONS.md) · [Selected series](NV-NATIVE-PHYSICS-SERIES.md)
 
@@ -88,19 +88,42 @@ record was consumed by the pure decoder with exact selected values and
 only three retained points; this is recorded playback validation, not an
 arbitrary nontrivial large solve or a speed comparison.
 
-A cloud environment Chromium launch was attempted but the actual browser
-binary was missing; the official development-only browser download was
-unavailable. The actual graphical Chromium gate is therefore **pending
-remote CI execution**. It is a required Linux quality-workflow step
-using a pinned test-only Playwright package, ordinary runner Chromium
-or its official headless browser, real offline file inputs and
-independent V/R checks. Tests inspect displayed actual values,
-retention, canvas pixels, byte caps, stale generation, cancellation and
-absence of network requests. Screenshots are evidence only after real
-browser assertions. No fabricated screenshot is included in this
-candidate. The isolated test tooling is not a runtime dependency.
+The cloud execution environment had no usable local Chromium binary.
+Actual browser qualification ran on GitHub's Linux runner. The
+[first run](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52865887642)
+passed the 18 V checks, but the independent resource test timed out while
+reselecting the same file after invalid options. The retest uses the actual
+documented Load/replay action, and preserves all previous assertions.
+The [first artifact](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52865887642/artifacts/18289372745)
+retains that failure.
 
-The [first actual Chromium run](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52865887642) passed all 18 independent V graphical/data checks using Chrome 159, with genuine offline screenshots and no external requests. The independent R gate timed out at reselecting the same already-selected local file after an invalid-option replay; the actual Load/replay action is used for this case in the corrected test, retaining all reset/clear/stale assertions and adding observed-state diagnostics. The first-run [artifact](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52865887642/artifacts/18289372745) preserves the passing graphical evidence and failed resource log. The runner lacked Chinese glyphs, so the next test-only runner setup checks its CJK font. The R rerun and full graphical qualification remain pending; no product code or data fixtures changed.
+The [second actual Chromium run](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52867750915)
+on code commit [5f3ee22](https://github.com/yuchenmax88-wq/rust-matlab/commit/5f3ee222623c756a9eeacc915cfaf3e67a7966a0)
+passed its graphical gate: 18 independent V checks and 11 independently
+recorded R groups, Google Chrome 159.0.8154.58, actual local files,
+actual WASM allocations, genuine 100,000-node result, no external
+network requests or browser errors. The two final JSON records are
+stored [here (V)](../validation/native-physics-viewer/browser-v-evidence.json)
+and [here (R)](../validation/native-physics-viewer/browser-r-evidence.json).
+The [genuine artifact](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52867750915/artifacts/18288449985)
+contains all original screenshots, logs and reports; its archive
+SHA256 is `3e5244d60c44b10beaeec1034bbc27982b6b2f128652efa5a487c4bfb1050a42`.
+The runner-only Chinese font and Playwright are test tooling, not
+product runtime dependencies. Standard and opt-in cross-platform
+qualifications remain tracked on this exact code commit.
+
+### Actual offline browser screenshots
+
+<p align="center">
+  <img src="assets/native-physics-viewer-rc-voltage.png" alt="Actual Chromium showing the six recorded RC voltage samples" width="47%">
+  <img src="assets/native-physics-viewer-extrema.png" alt="Actual Chromium showing eight retained real resistor extrema from eighteen states" width="47%">
+</p>
+
+These are unmodified browser screenshots from the second run on
+public synthetic inputs; not illustrations. Exact selected values and
+raw bits remain in the sample detail. Very long axis endpoint numeric
+labels may clip in the current canvas; concise display formatting is
+a small remaining usability improvement, not a change to raw results.
 
 A known upstream numerical limitation remains visible: the independently
 authored non-monotonic dynamic R/C exercise actually refuses
@@ -125,9 +148,8 @@ N2d4c 是原生波形图形查看器候选，使用和上一版相同的 Rust �
 完整；外部记录没有真实原生求解回执的权威性。源求解器失败的动态
 RC 样例仍保留八个真实状态并明确不完整。
 
-当前实际 Rust/WASM 本地验收通过；由于本云端实际 Chromium 二进制
-缺失，改为远端 GitHub CI 实测。首轮真实 Chromium V 图形验收
-18/18 通过，独立 R 在无效选项后重选同一文件时超时，已改用实际
-Load/replay 动作并保留原有清除、取消、旧异步结果和资源断言。另补
-CI 字体检查以避免截图中文缺字。R 复测仍待执行，不冒称已完成全面
-图形验收或 MATLAB 性能对拍。
+实际 Rust/WASM 本地验收通过；远端真实 Chrome 159 浏览器 V 18 项、
+R 11 组均通过，真实本地文件、WASM 资源状态、100,000 节点结果、取消/
+重载/清除均验证，无外部网络请求。上面是第二轮实际截图，中文字体
+正常；长数值刻度可能裁切，精确原始值保留在采样详情中，后续优化显示。
+跨平台完整标准/扩展 CI 状态见对应真实代码提交，不代表 MATLAB 性能对拍。

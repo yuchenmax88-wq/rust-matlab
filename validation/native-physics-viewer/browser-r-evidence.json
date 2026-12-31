@@ -1,0 +1,96 @@
+{
+  "browser": "159.0.8154.58",
+  "actual_local_file_inputs": true,
+  "no_whole_file_reads": true,
+  "network_requests": [],
+  "records": {
+    "rc_exact": {
+      "received": "12063",
+      "processed": "12063",
+      "committed": "12063",
+      "frames": "20",
+      "complete": "6",
+      "retained": "6",
+      "capacity": "240",
+      "bins": "0",
+      "mode": "1",
+      "errorCode": "0",
+      "errorOffset": "0"
+    },
+    "viewport_one_short": {
+      "received": "12063",
+      "processed": "907",
+      "committed": "0",
+      "frames": "0",
+      "complete": "0",
+      "retained": "0",
+      "capacity": "0",
+      "bins": "0",
+      "mode": "0",
+      "errorCode": "13",
+      "errorOffset": "0"
+    },
+    "reduced": {
+      "received": "12063",
+      "processed": "12063",
+      "committed": "12063",
+      "frames": "20",
+      "complete": "6",
+      "retained": "2",
+      "capacity": "160",
+      "bins": "1",
+      "mode": "2",
+      "errorCode": "0",
+      "errorOffset": "0"
+    },
+    "partial_lower_storage": {
+      "received": "14585",
+      "processed": "14585",
+      "committed": "14585",
+      "frames": "25",
+      "complete": "8",
+      "retained": "8",
+      "capacity": "720",
+      "bins": "0",
+      "mode": "1",
+      "errorCode": "8",
+      "errorOffset": "14585"
+    },
+    "trailing": {
+      "received": "12064",
+      "processed": "12064",
+      "committed": "12063",
+      "frames": "20",
+      "complete": "6",
+      "retained": "6",
+      "capacity": "240",
+      "bins": "0",
+      "mode": "1",
+      "errorCode": "5",
+      "errorOffset": "12063"
+    },
+    "scale": {
+      "progress": {
+        "received": "25706320",
+        "processed": "25706320",
+        "committed": "25706320",
+        "frames": "9386",
+        "complete": "3",
+        "retained": "3",
+        "capacity": "120",
+        "bins": "0",
+        "mode": "1",
+        "errorCode": "0",
+        "errorOffset": "0"
+      },
+      "actual_slices": 393,
+      "unknowns": 100001,
+      "targets": 3
+    },
+    "stale_switch": true,
+    "stale_cancel": true,
+    "invalid_ui_releases_actual_wasm": true,
+    "empty_file_releases_actual_wasm": true,
+    "stale_clear_actual_wasm": true
+  }
+}

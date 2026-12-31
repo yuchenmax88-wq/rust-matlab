@@ -1,4 +1,17 @@
-# RUAT v0.8.0 演示
+# Numveris / RUAT 演示 · Demonstrations
+
+## 当前研发：真实离线原生波形查看器
+
+以下为 GitHub Linux 的真实 Chrome 实测截图，公共合成结果文件，并非合成界面或运行 MATLAB。浏览器图形 V 18 项、资源 R 11 组均通过。
+
+<p align="center">
+  <img src="../assets/native-physics-viewer-rc-voltage.png" alt="Actual RC recorded waveform" width="48%">
+  <img src="../assets/native-physics-viewer-extrema.png" alt="Actual sampled extrema" width="48%">
+</p>
+
+[构建和使用当前查看器](../NV-NATIVE-PHYSICS-VIEWER.md) · [真实浏览器验收](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52867750915) · [English / 中文项目主页](../../README.md)。此独立查看器读取真实记录并绘图，不重复求解；跨平台完整验收仍按代码提交跟踪。
+
+## 历史演示：RUAT v0.8.0
 
 **离线科学计算与电路仿真，Rust 内核。** 本页展示 GitHub 公开的 [v0.8.0 源码基线](https://github.com/yuchenmax88-wq/rust-matlab/tree/9f23ee2b8f3d623609634414afc0e81d63ea0218)，不包含尚未发布的功能。
 
