@@ -1,0 +1,189 @@
+{
+  "rc": [
+    {
+      "method": "Initial",
+      "time": 0,
+      "v": "1",
+      "i_c": "-2",
+      "P_R": "2",
+      "P_C": "-2",
+      "E_C": "1/2"
+    },
+    {
+      "method": "BackwardEuler",
+      "time": 2,
+      "v": "1/4",
+      "i_c": "-3/8",
+      "P_R": "3/32",
+      "P_C": "-3/32",
+      "E_C": "1/32",
+      "work_R": "3/16",
+      "delta_E": "-15/32",
+      "be_damping": "9/32"
+    },
+    {
+      "method": "Bdf2",
+      "time": 4,
+      "v": "0",
+      "i_c": "0",
+      "P_R": "0",
+      "P_C": "0",
+      "E_C": "0",
+      "work_R": "0",
+      "delta_E": "-1/32",
+      "defect": "1/32",
+      "g_change": "-1/16",
+      "g_dissipation": "1/16"
+    }
+  ],
+  "matrices": {
+    "rc_initial": {
+      "matrix": [
+        [
+          "2",
+          "1"
+        ],
+        [
+          "1",
+          "0"
+        ]
+      ],
+      "determinant": "-1"
+    },
+    "rc_be": {
+      "matrix": [
+        [
+          "3/2",
+          "1"
+        ],
+        [
+          "-1/2",
+          "1"
+        ]
+      ],
+      "determinant": "2"
+    },
+    "rc_bdf2": {
+      "matrix": [
+        [
+          "3/2",
+          "1"
+        ],
+        [
+          "-3/4",
+          "1"
+        ]
+      ],
+      "determinant": "9/4"
+    },
+    "floating": {
+      "matrix": [
+        [
+          "0"
+        ]
+      ],
+      "determinant": "0"
+    },
+    "parallel_V": {
+      "matrix": [
+        [
+          "0",
+          "1",
+          "1"
+        ],
+        [
+          "1",
+          "0",
+          "0"
+        ],
+        [
+          "1",
+          "0",
+          "0"
+        ]
+      ],
+      "determinant": "0"
+    },
+    "equilibrium_initial": {
+      "matrix": [
+        [
+          "1",
+          "1"
+        ],
+        [
+          "1",
+          "0"
+        ]
+      ],
+      "determinant": "-1"
+    },
+    "equilibrium_be_unproven": {
+      "matrix": [
+        [
+          "1",
+          "1"
+        ],
+        [
+          "-1",
+          "1"
+        ]
+      ],
+      "determinant": "2"
+    },
+    "equilibrium_be_retry": {
+      "matrix": [
+        [
+          "1",
+          "1"
+        ],
+        [
+          "-1/2",
+          "1"
+        ]
+      ],
+      "determinant": "3/2"
+    },
+    "corrected_scalar_all_modes": {
+      "matrix": [
+        [
+          "1"
+        ]
+      ],
+      "determinant": "1"
+    },
+    "physical_refusal_scalar": {
+      "matrix": [
+        [
+          "1"
+        ]
+      ],
+      "determinant": "1"
+    }
+  },
+  "floating_retry": {
+    "before_G": 1,
+    "middle_G": 0,
+    "after_G": 1,
+    "x": 0,
+    "before_lineage": 1,
+    "after_lineage": 2
+  },
+  "base_zero_override": {
+    "base_raw_bits": 9223372036854775808,
+    "effective_G": 2,
+    "J": 2,
+    "x": 0,
+    "P": 0
+  },
+  "scale": {
+    "n": 100000,
+    "nnz": 299998,
+    "strict": 1,
+    "reached": 100000,
+    "selected_open": 100000,
+    "records": 200000,
+    "P_R": "0",
+    "P_source": "0",
+    "energy": "0"
+  }
+}

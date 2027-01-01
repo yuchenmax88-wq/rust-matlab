@@ -6186,6 +6186,15 @@ pub use group_native::{
 mod n5b1b2_open_acceptance_paid_boundary_r;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n5b2a_zero_g_drive_paid_boundary_r;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1, NATIVE_MNA_DRIVEN_OPEN_METADATA_SHELL_BYTES_V1,
+    NativeMnaDrivenOpenAcceptanceCauseV1, NativeMnaDrivenOpenAcceptanceErrorV1,
+    NativeMnaDrivenOpenAcceptanceReceiptV1, NativeMnaDrivenOpenPermitV1,
+    create_native_mna_driven_open_context_v1, quote_native_mna_driven_open_context_v1,
+};
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5b2b_driven_open_acceptance_paid_boundary_r;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{

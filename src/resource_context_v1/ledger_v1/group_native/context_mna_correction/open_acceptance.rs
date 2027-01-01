@@ -195,10 +195,10 @@ impl OpenGate {
     // Each real numeric lower is a sequential scoped borrow; the rank
     // checker never sees a solver-normalized or reconstructed matrix.
     #[inline(never)]
-    fn prove(
+    fn prove<D: DriveLane>(
         &mut self,
         job: &JobBudgetV1,
-        view: NativeMnaEvaluationView<'_, '_>,
+        view: NativeMnaEvaluationView<'_, '_, D>,
         receipt: &NativeMnaNonlinearReceiptV1,
         cancel: &AtomicBool,
     ) -> Result<(), Diagnostic> {
@@ -284,7 +284,7 @@ impl OpenGate {
         Error { diagnostics, cause }
     }
 }
-impl TerminalGate<UndrivenSeal> for OpenGate {
+impl<D: DriveLane> TerminalGate<D> for OpenGate {
     type Stop = ();
     type Center = NoTracking;
     type Repair = NoTracking;
@@ -300,7 +300,7 @@ impl TerminalGate<UndrivenSeal> for OpenGate {
     fn terminal(
         &mut self,
         job: &JobBudgetV1,
-        view: NativeMnaEvaluationView<'_, '_>,
+        view: NativeMnaEvaluationView<'_, '_, D>,
         receipt: &NativeMnaNonlinearReceiptV1,
         _nonzero: Self::Center,
         _policy: NativeMnaNonlinearPolicyV1,
@@ -600,6 +600,415 @@ pub const NATIVE_MNA_OPEN_METADATA_SHELL_BYTES_V1: u64 = {
         max_role(
             SHELL_BYTES as usize,
             max_roles(NATIVE_MNA_OPEN_METADATA_ROLES_V1),
+        ),
+    );
+    assert!(max as u128 <= u64::MAX as u128);
+    max as u64
+};
+
+// The explicit driven-open authority retains one genuine existing driven
+// permit. Neither its mutable transient nor PWL authority is exposed.
+pub struct NativeMnaDrivenOpenPermitV1 {
+    driven: NativeMnaDrivenPermitV1,
+}
+impl std::fmt::Debug for NativeMnaDrivenOpenPermitV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeMnaDrivenOpenPermitV1")
+            .finish_non_exhaustive()
+    }
+}
+const _: () = {
+    assert!(size_of::<NativeMnaDrivenOpenPermitV1>() == size_of::<NativeMnaDrivenPermitV1>());
+    assert!(
+        std::mem::align_of::<NativeMnaDrivenOpenPermitV1>()
+            == std::mem::align_of::<NativeMnaDrivenPermitV1>()
+    );
+};
+pub fn quote_native_mna_driven_open_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> Result<ResourceContextQuoteV1, E> {
+    quote_context_with_shell(
+        request,
+        slots,
+        NATIVE_MNA_DRIVEN_OPEN_METADATA_SHELL_BYTES_V1,
+    )
+}
+pub fn create_native_mna_driven_open_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<(ResourceContextV1, NativeMnaDrivenOpenPermitV1), E> {
+    let context = create_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_DRIVEN_OPEN_METADATA_SHELL_BYTES_V1,
+    )?;
+    let driven = NativeMnaDrivenPermitV1 {
+        transient: NativeMnaTransientPermitV1 {
+            nonlinear: NativeMnaNonlinearPermitV1 {
+                context: Arc::clone(&context.inner),
+            },
+            next_lineage: 1,
+        },
+        pwl: NativeMnaDrivePwlPermitV1 {
+            context: Arc::clone(&context.inner),
+        },
+    };
+    Ok((context, NativeMnaDrivenOpenPermitV1 { driven }))
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaDrivenOpenAcceptanceReceiptV1 {
+    pub acceptance: NativeMnaDrivenAcceptanceReceiptV1,
+    pub previous_lineage_id: Option<u64>,
+    pub older_lineage_id: Option<u64>,
+    pub gauge: NativeMnaVoltageGaugeReceiptV1,
+    pub canonical: NativeMnaOpenCanonicalReceiptV1,
+    pub rank: NativeCscRankReceiptV1,
+}
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // real inline lower or diagnostic refusal, no heap
+pub enum NativeMnaDrivenOpenAcceptanceCauseV1 {
+    Lower(NativeMnaDrivenAcceptanceErrorV1),
+    Diagnostic {
+        completed: NativeMnaInitialAcceptanceCompletedV1,
+        sample: NativeMnaDrivePwlReceiptV1,
+        cause: NativeMnaOpenDiagnosticCauseV1,
+    },
+}
+#[derive(Debug, PartialEq)]
+pub struct NativeMnaDrivenOpenAcceptanceErrorV1 {
+    pub diagnostics: NativeMnaOpenDiagnosticProgressV1,
+    pub cause: NativeMnaDrivenOpenAcceptanceCauseV1,
+}
+use NativeMnaDrivenOpenAcceptanceCauseV1 as DrivenOpenCause;
+use NativeMnaDrivenOpenAcceptanceErrorV1 as DrivenOpenError;
+use NativeMnaDrivenOpenAcceptanceReceiptV1 as DrivenOpenReceipt;
+type DrivenOpenAccepted<'j> = (NativeMnaDrivenAcceptedStateV1<'j>, DrivenOpenReceipt);
+type DrivenOpenResult<T> = Result<T, DrivenOpenError>;
+impl From<NativeMnaDrivenAcceptanceErrorV1> for DrivenOpenError {
+    fn from(error: NativeMnaDrivenAcceptanceErrorV1) -> Self {
+        Self {
+            diagnostics: Progress::default(),
+            cause: DrivenOpenCause::Lower(error),
+        }
+    }
+}
+impl DrivenAcceptanceEnvelope<OpenGate> for DrivenOpenReceipt {
+    fn assembler<'a>(
+        gate: &'a mut OpenGate,
+        program: &'a NativeMnaDriveProgramDescriptorV1,
+        sample: &'a NativeMnaDrivePwlReceiptV1,
+    ) -> impl FnOnce(NativeMnaTransientAcceptanceReceiptV1, Option<u64>, Option<u64>) -> Option<Self> + 'a
+    where
+        OpenGate: 'a,
+        Self: 'a,
+    {
+        let diagnostics = &mut gate.diagnostics;
+        driven_assembler_capture::<_, 3>(
+            move |acceptance: NativeMnaTransientAcceptanceReceiptV1,
+                  previous: Option<u64>,
+                  older: Option<u64>| {
+                let (sample_program, target) = match sample {
+                    NativeMnaDrivePwlReceiptV1::Exact(r) => {
+                        (&r.descriptor.program, r.descriptor.target_time_bits)
+                    }
+                    NativeMnaDrivePwlReceiptV1::Interpolated(r) => {
+                        (&r.descriptor.program, r.descriptor.target_time_bits)
+                    }
+                };
+                // Check only the actual compact published identities, never
+                // rebuild or sample again. The shared controller already compared
+                // the real converged DrivenSeal to the original sample.
+                if sample_program != program
+                    || target != acceptance.state.time_bits
+                    || program.source != acceptance.state.source
+                    || program.structure_owner_ids != acceptance.state.structure_owner_ids
+                    || program.branch_kind_owner_id != acceptance.state.branch_kind_owner_id
+                    || acceptance.state.predecessor_lineage_id != previous
+                {
+                    return None;
+                }
+                // The existing direct proof assembly validates the actual final
+                // descriptor and lineage form before taking any proof receipt.
+                let Receipt {
+                    acceptance,
+                    previous_lineage_id,
+                    older_lineage_id,
+                    gauge,
+                    canonical,
+                    rank,
+                } = diagnostics.assemble(acceptance, previous, older)?;
+                Some(Self {
+                    acceptance: NativeMnaDrivenAcceptanceReceiptV1 {
+                        acceptance,
+                        program: *program,
+                        sample: *sample,
+                    },
+                    previous_lineage_id,
+                    older_lineage_id,
+                    gauge,
+                    canonical,
+                    rank,
+                })
+            },
+        )
+    }
+}
+impl OpenGate {
+    fn finish_driven_failure(self, stop: DrivenStop<()>) -> DrivenOpenError {
+        let diagnostics = self.diagnostics;
+        let cause = match stop {
+            DrivenStop::Lower(error) => DrivenOpenCause::Lower(error),
+            DrivenStop::Eligibility((), completed, sample) => {
+                let cause = match self.result {
+                    TerminalResult::Diagnostic(cause) => cause,
+                    _ => Diagnostic::Invariant,
+                };
+                DrivenOpenCause::Diagnostic {
+                    completed,
+                    sample,
+                    cause,
+                }
+            }
+        };
+        DrivenOpenError { diagnostics, cause }
+    }
+}
+impl JobBudgetV1 {
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_native_mna_driven_open_initial_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenOpenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        initial_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> DrivenOpenResult<DrivenOpenAccepted<'j>> {
+        let permit = &mut permit.driven;
+        let (time, completed) = self.bind_driven_initial(
+            permit,
+            structure,
+            guess,
+            program,
+            initial_time,
+            OpenAuthority,
+            cancel,
+        )?;
+        self.finish_driven_open(
+            permit, structure, guess, program, time, completed, gmres, policy, cancel,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_native_mna_driven_open_be_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenOpenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        target_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> DrivenOpenResult<DrivenOpenAccepted<'j>> {
+        let permit = &mut permit.driven;
+        let (time, completed) = self.bind_driven_be(
+            permit,
+            structure,
+            guess,
+            program,
+            previous,
+            target_time,
+            OpenAuthority,
+            cancel,
+        )?;
+        self.finish_driven_open(
+            permit, structure, guess, program, time, completed, gmres, policy, cancel,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_native_mna_driven_open_bdf2_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenOpenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        older: &NativeMnaDrivenAcceptedStateV1<'j>,
+        target_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> DrivenOpenResult<DrivenOpenAccepted<'j>> {
+        let permit = &mut permit.driven;
+        let (time, completed) = self.bind_driven_bdf2(
+            permit,
+            structure,
+            guess,
+            program,
+            previous,
+            older,
+            target_time,
+            OpenAuthority,
+            cancel,
+        )?;
+        self.finish_driven_open(
+            permit, structure, guess, program, time, completed, gmres, policy, cancel,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn finish_driven_open<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        time: AcceptanceTime<'_>,
+        completed: NativeMnaInitialAcceptanceCompletedV1,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> DrivenOpenResult<DrivenOpenAccepted<'j>> {
+        let mut gate = OpenGate::new();
+        match self.finish_driven_acceptance_gated::<DrivenOpenReceipt, _, _>(
+            permit, structure, guess, program, time, completed, gmres, policy, cancel, &mut gate,
+        ) {
+            Ok(result) => Ok(result),
+            Err(stop) => Err(gate.finish_driven_failure(stop)),
+        }
+    }
+}
+// Actual additional open-driven roles; old ordinary/refined and direct
+// open role arrays retain their previous fixed shape and values.
+const OPEN_DRIVEN_OUTER_DELTA: usize = size_of::<&mut NativeMnaDrivenOpenPermitV1>()
+    + size_of::<&mut NativeMnaDrivenPermitV1>()
+    + size_of::<OpenAuthority>();
+const OPEN_DRIVEN_GATE: usize = GATE;
+const OPEN_DRIVEN_TERMINAL_ARGS: usize = size_of::<&mut OpenGate>()
+    + size_of::<&JobBudgetV1>()
+    + size_of::<NativeMnaEvaluationView<SizedDrivenSeal>>()
+    + size_of::<&NativeMnaNonlinearReceiptV1>()
+    + size_of::<NativeMnaNonlinearPolicyV1>()
+    + size_of::<&AtomicBool>();
+const OPEN_DRIVEN_TERMINAL_OUTER: usize = DRIVEN_OUTER
+    + TRANSIENT_VALIDATED
+    + DRIVEN_RETAINED_SAMPLE
+    + TRANSIENT_INITIAL_PARTS
+    + DRIVEN_PARTS_DELTA
+    + DRIVEN_VIEW_DELTA
+    + NONLINEAR_COMMON
+    + DRIVEN_CURRENT_DELTA
+    + size_of::<NativeMnaNonlinearReceiptV1>()
+    + OPEN_DRIVEN_GATE
+    + OPEN_DRIVEN_TERMINAL_ARGS
+    + OPEN_DRIVEN_OUTER_DELTA;
+const OPEN_DRIVEN_READY_RETURN: usize = size_of::<
+    Result<
+        (
+            PinnedF64V1,
+            NativeMnaInitialAcceptanceDispositionV1,
+            NativeMnaInitialAcceptanceCompletedV1,
+        ),
+        ReadyStop<()>,
+    >,
+>();
+const OPEN_DRIVEN_DROP_SAMPLE: usize = DRIVEN_OUTER
+    + TRANSIENT_VALIDATED
+    + OPEN_DRIVEN_OUTER_DELTA
+    + OPEN_DRIVEN_GATE
+    + size_of::<NativeMnaDrivePwlSampleV1>()
+    + size_of::<NativeMnaDrivePwlReceiptV1>()
+    + OPEN_DRIVEN_READY_RETURN
+    + size_of::<ContextInner>()
+    + NORMAL_PIN_CLEANUP;
+const OPEN_DRIVEN_ASSEMBLER: usize = size_of::<&mut Progress>()
+    + size_of::<&NativeMnaDriveProgramDescriptorV1>()
+    + size_of::<&NativeMnaDrivePwlReceiptV1>();
+const OPEN_DRIVEN_ENVELOPE: usize = max_role(
+    size_of::<Option<DrivenOpenReceipt>>(),
+    size_of::<NativeMnaDrivenAcceptedStateV1>() + size_of::<DrivenOpenReceipt>(),
+);
+const OPEN_DRIVEN_ASSEMBLY: usize = OPEN_DRIVEN_ASSEMBLER
+    +size_of::<&NativeMnaDriveProgramDescriptorV1>()+size_of::<u64>()
+    // The direct proof envelope is consumed before the final driven result;
+    // price both genuinely live phases, not two simultaneous results.
+    +max_role(size_of::<NativeMnaTransientAcceptanceReceiptV1>()+size_of::<Option<Receipt>>(),OPEN_DRIVEN_ENVELOPE);
+const OPEN_DRIVEN_PUBLISH: usize = DRIVEN_OUTER
+    + TRANSIENT_VALIDATED
+    + OPEN_DRIVEN_OUTER_DELTA
+    + OPEN_DRIVEN_GATE
+    + size_of::<NativeMnaDriveProgramDescriptorV1>()
+    + size_of::<NativeMnaDrivePwlReceiptV1>()
+    + size_of::<PinnedF64V1>()
+    + size_of::<NativeMnaAcceptedStateDescriptorV1>()
+    + size_of::<NativeMnaInitialAcceptanceDispositionV1>()
+    + size_of::<[u64; 2]>()
+    + max_role(
+        TRANSIENT_METER + TRANSIENT_PUBLISH_MODE_CHECK + OPEN_DRIVEN_ASSEMBLER,
+        TRANSIENT_BIND + size_of::<WorkPrepayReceiptV1>() + OPEN_DRIVEN_ASSEMBLY,
+    );
+pub const NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1: [usize; 15] = [
+    max_role(
+        NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[0],
+        max_role(
+            NATIVE_MNA_DRIVEN_BE_METADATA_ROLES_V1[0],
+            NATIVE_MNA_DRIVEN_BDF2_METADATA_ROLES_V1[0],
+        ),
+    ) + OPEN_DRIVEN_OUTER_DELTA,
+    NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[1] + OPEN_DRIVEN_OUTER_DELTA + OPEN_DRIVEN_GATE,
+    NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[2] + OPEN_DRIVEN_OUTER_DELTA + OPEN_DRIVEN_GATE,
+    NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[3] + OPEN_DRIVEN_OUTER_DELTA + OPEN_DRIVEN_GATE,
+    OPEN_DRIVEN_TERMINAL_OUTER
+        + max_role(
+            NATIVE_MNA_VOLTAGE_GAUGE_METADATA_ROLES_V1[0] + DRIVEN_AUTH,
+            max_role(
+                max_roles(NATIVE_MNA_VOLTAGE_GAUGE_METADATA_ROLES_V1),
+                GAUGE_RESULT,
+            ),
+        ),
+    OPEN_DRIVEN_TERMINAL_OUTER + CSC_LOCAL + max_role(CSC_VALIDATION_METADATA_BYTES_V1, CSC_RETURN),
+    OPEN_DRIVEN_TERMINAL_OUTER
+        + RANK_LOCAL
+        + max_role(max_roles(NATIVE_CSC_RANK_METADATA_ROLES_V1), RANK_RETURN),
+    OPEN_DRIVEN_TERMINAL_OUTER + max_role(DRIVEN_PHYSICAL, PHY_RETURN),
+    OPEN_DRIVEN_TERMINAL_OUTER
+        + max_role(
+            STOP_RETURN,
+            size_of::<Diagnostic>() + size_of::<DrivenOpenError>(),
+        ),
+    NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[5] + OPEN_DRIVEN_OUTER_DELTA + OPEN_DRIVEN_GATE,
+    NATIVE_MNA_DRIVEN_METADATA_ROLES_V1[7]
+        + OPEN_DRIVEN_OUTER_DELTA
+        + OPEN_DRIVEN_GATE
+        + max_role(size_of::<DrivenStop<()>>(), size_of::<DrivenOpenError>()),
+    OPEN_DRIVEN_DROP_SAMPLE,
+    OPEN_DRIVEN_PUBLISH,
+    DRIVEN_OUTER
+        + TRANSIENT_VALIDATED
+        + OPEN_DRIVEN_OUTER_DELTA
+        + OPEN_DRIVEN_GATE
+        + max_role(
+            OPEN_DRIVEN_ENVELOPE,
+            size_of::<DrivenOpenError>()
+                + size_of::<PinnedF64V1>()
+                + size_of::<ContextInner>()
+                + NORMAL_PIN_CLEANUP,
+        ),
+    size_of::<ResourceContextV1>()
+        + size_of::<NativeMnaDrivenOpenPermitV1>()
+        + size_of::<ResourceContextQuoteV1>(),
+];
+pub const NATIVE_MNA_DRIVEN_OPEN_METADATA_SHELL_BYTES_V1: u64 = {
+    let max = max_role(
+        NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1 as usize,
+        max_role(
+            SHELL_BYTES as usize,
+            max_roles(NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1),
         ),
     );
     assert!(max as u128 <= u64::MAX as u128);

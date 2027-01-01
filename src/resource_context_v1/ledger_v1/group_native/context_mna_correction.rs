@@ -5547,66 +5547,91 @@ pub struct NativeMnaDrivenBdf2AcceptanceReceiptV1 {
 }
 // Only the final inline envelope differs. All actual source sampling,
 // nonlinear/physical work and publication use the same transaction.
-trait DrivenAcceptanceEnvelope: Sized {
-    fn assemble(
-        acceptance: NativeMnaTransientAcceptanceReceiptV1,
-        program: NativeMnaDriveProgramDescriptorV1,
-        sample: NativeMnaDrivePwlReceiptV1,
-        previous: Option<u64>,
-        older: Option<u64>,
-    ) -> Option<Self>;
+// A publication assembler borrows only its actual live operands. Old paths
+// capture exactly the two refs already used by their former inline closure;
+// new gated receipts may additionally borrow a real proof slot.
+trait DrivenAcceptanceEnvelope<G>: Sized {
+    fn assembler<'a>(
+        _gate: &'a mut G,
+        program: &'a NativeMnaDriveProgramDescriptorV1,
+        sample: &'a NativeMnaDrivePwlReceiptV1,
+    ) -> impl FnOnce(NativeMnaTransientAcceptanceReceiptV1, Option<u64>, Option<u64>) -> Option<Self> + 'a
+    where
+        G: 'a,
+        Self: 'a;
 }
-impl DrivenAcceptanceEnvelope for NativeMnaDrivenAcceptanceReceiptV1 {
-    fn assemble(
-        acceptance: NativeMnaTransientAcceptanceReceiptV1,
-        program: NativeMnaDriveProgramDescriptorV1,
-        sample: NativeMnaDrivePwlReceiptV1,
-        previous: Option<u64>,
-        older: Option<u64>,
-    ) -> Option<Self> {
-        if older.is_some()
-            || acceptance.state.predecessor_lineage_id != previous
-            || match acceptance.state.method {
-                NativeMnaEvaluationMethodV1::Initial => previous.is_some(),
-                NativeMnaEvaluationMethodV1::BackwardEuler | NativeMnaEvaluationMethodV1::Event => {
-                    previous.is_none()
+fn driven_assembler_capture<F, const N: usize>(f: F) -> F {
+    const {
+        assert!(size_of::<F>() == size_of::<[usize; N]>());
+    }
+    f
+}
+impl<G> DrivenAcceptanceEnvelope<G> for NativeMnaDrivenAcceptanceReceiptV1 {
+    fn assembler<'a>(
+        _gate: &'a mut G,
+        program: &'a NativeMnaDriveProgramDescriptorV1,
+        sample: &'a NativeMnaDrivePwlReceiptV1,
+    ) -> impl FnOnce(NativeMnaTransientAcceptanceReceiptV1, Option<u64>, Option<u64>) -> Option<Self> + 'a
+    where
+        G: 'a,
+        Self: 'a,
+    {
+        driven_assembler_capture::<_, 2>(
+            move |acceptance: NativeMnaTransientAcceptanceReceiptV1,
+                  previous: Option<u64>,
+                  older: Option<u64>| {
+                if older.is_some()
+                    || acceptance.state.predecessor_lineage_id != previous
+                    || match acceptance.state.method {
+                        NativeMnaEvaluationMethodV1::Initial => previous.is_some(),
+                        NativeMnaEvaluationMethodV1::BackwardEuler
+                        | NativeMnaEvaluationMethodV1::Event => previous.is_none(),
+                        _ => true,
+                    }
+                {
+                    return None;
                 }
-                _ => true,
-            }
-        {
-            return None;
-        }
-        Some(Self {
-            acceptance,
-            program,
-            sample,
-        })
+                Some(Self {
+                    acceptance,
+                    program: *program,
+                    sample: *sample,
+                })
+            },
+        )
     }
 }
-impl DrivenAcceptanceEnvelope for NativeMnaDrivenBdf2AcceptanceReceiptV1 {
-    fn assemble(
-        acceptance: NativeMnaTransientAcceptanceReceiptV1,
-        program: NativeMnaDriveProgramDescriptorV1,
-        sample: NativeMnaDrivePwlReceiptV1,
-        previous: Option<u64>,
-        older: Option<u64>,
-    ) -> Option<Self> {
-        if acceptance.state.method != NativeMnaEvaluationMethodV1::Bdf2
-            || acceptance.state.predecessor_lineage_id != previous
-        {
-            return None;
-        }
-        let previous_lineage_id = previous?;
-        let older_lineage_id = older?;
-        Some(Self {
-            acceptance: NativeMnaDrivenAcceptanceReceiptV1 {
-                acceptance,
-                program,
-                sample,
+impl<G> DrivenAcceptanceEnvelope<G> for NativeMnaDrivenBdf2AcceptanceReceiptV1 {
+    fn assembler<'a>(
+        _gate: &'a mut G,
+        program: &'a NativeMnaDriveProgramDescriptorV1,
+        sample: &'a NativeMnaDrivePwlReceiptV1,
+    ) -> impl FnOnce(NativeMnaTransientAcceptanceReceiptV1, Option<u64>, Option<u64>) -> Option<Self> + 'a
+    where
+        G: 'a,
+        Self: 'a,
+    {
+        driven_assembler_capture::<_, 2>(
+            move |acceptance: NativeMnaTransientAcceptanceReceiptV1,
+                  previous: Option<u64>,
+                  older: Option<u64>| {
+                if acceptance.state.method != NativeMnaEvaluationMethodV1::Bdf2
+                    || acceptance.state.predecessor_lineage_id != previous
+                {
+                    return None;
+                }
+                let previous_lineage_id = previous?;
+                let older_lineage_id = older?;
+                Some(Self {
+                    acceptance: NativeMnaDrivenAcceptanceReceiptV1 {
+                        acceptance,
+                        program: *program,
+                        sample: *sample,
+                    },
+                    previous_lineage_id,
+                    older_lineage_id,
+                })
             },
-            previous_lineage_id,
-            older_lineage_id,
-        })
+        )
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -5851,27 +5876,14 @@ impl JobBudgetV1 {
         ),
         NativeMnaDrivenAcceptanceErrorV1,
     > {
-        use NativeMnaDrivenAcceptanceErrorV1 as DE;
-        let (time, completed) = self.bind_mna_acceptance::<DE, _, _, _>(
-            &permit.transient,
+        let (time, completed) = self.bind_driven_initial(
+            permit,
             structure,
             guess,
-            AcceptanceRequest::Initial { time: initial_time },
+            program,
+            initial_time,
             NoRepairAuthority,
             cancel,
-            |guard| {
-                self.authenticate_driven_program(structure, program, guard)
-                    .map_err(|error| DE::Program { error })
-            },
-            |_sr| {
-                #[cfg(test)]
-                checkpoint(TestPoint::MnaDrivenAcceptanceAfterBind {
-                    program_owner_ids: program.descriptor().drive_owner_ids,
-                    structure_owner_ids: _sr.owner_ids,
-                    branch_kind_owner_id: _sr.branch_kind_owner_id,
-                });
-                true
-            },
         )?;
         self.finish_driven_acceptance(
             permit, structure, guess, program, time, completed, gmres, policy, cancel,
@@ -6076,6 +6088,47 @@ impl JobBudgetV1 {
         }
     }
     #[allow(clippy::too_many_arguments)]
+    fn bind_driven_initial<'j, A: RepairBindAuthority>(
+        &'j self,
+        permit: &NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        initial_time: f64,
+        authority: A,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (AcceptanceTime<'j>, NativeMnaInitialAcceptanceCompletedV1),
+        NativeMnaDrivenAcceptanceErrorV1,
+    > {
+        use NativeMnaDrivenAcceptanceErrorV1 as DE;
+        self.bind_mna_acceptance::<DE, _, _, _>(
+            &permit.transient,
+            structure,
+            guess,
+            AcceptanceRequest::Initial { time: initial_time },
+            authority,
+            cancel,
+            |guard| {
+                if A::OPEN {
+                    self.authenticate_driven_program_open(structure, program, guard)
+                } else {
+                    self.authenticate_driven_program(structure, program, guard)
+                }
+                .map_err(|error| DE::Program { error })
+            },
+            |_sr| {
+                #[cfg(test)]
+                checkpoint(TestPoint::MnaDrivenAcceptanceAfterBind {
+                    program_owner_ids: program.descriptor().drive_owner_ids,
+                    structure_owner_ids: _sr.owner_ids,
+                    branch_kind_owner_id: _sr.branch_kind_owner_id,
+                });
+                true
+            },
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
     fn bind_driven_be<'a, 'j, A: RepairBindAuthority>(
         &'j self,
         permit: &NativeMnaDrivenPermitV1,
@@ -6106,8 +6159,12 @@ impl JobBudgetV1 {
             authority,
             cancel,
             move |guard| {
-                self.authenticate_driven_program(structure, program, guard)
-                    .map_err(|error| DE::Program { error })?;
+                if A::OPEN {
+                    self.authenticate_driven_program_open(structure, program, guard)
+                } else {
+                    self.authenticate_driven_program(structure, program, guard)
+                }
+                .map_err(|error| DE::Program { error })?;
                 if previous_program != program.descriptor_ref() {
                     return Err(DE::Acceptance {
                         error: NativeMnaInitialAcceptanceErrorV1 {
@@ -6172,8 +6229,12 @@ impl JobBudgetV1 {
                 // base histories and their genuine adjacent pair. Authenticate
                 // current program, then compare both private wrapper identities
                 // in the same previous-before-older order; no numeric reads.
-                self.authenticate_driven_program(structure, program, guard)
-                    .map_err(|error| DE::Program { error })?;
+                if A::OPEN {
+                    self.authenticate_driven_program_open(structure, program, guard)
+                } else {
+                    self.authenticate_driven_program(structure, program, guard)
+                }
+                .map_err(|error| DE::Program { error })?;
                 let wrong_program = |operand| DE::Acceptance {
                     error: NativeMnaInitialAcceptanceErrorV1 {
                         stage: AS::Bind,
@@ -6211,7 +6272,7 @@ impl JobBudgetV1 {
     // history pin in AcceptanceTime, never an extra accepted wrapper or
     // old sample. All driven entry points execute this one body.
     #[allow(clippy::too_many_arguments)]
-    fn finish_driven_acceptance<'j, R: DrivenAcceptanceEnvelope>(
+    fn finish_driven_acceptance<'j, R: DrivenAcceptanceEnvelope<NoTerminalGate>>(
         &'j self,
         permit: &mut NativeMnaDrivenPermitV1,
         structure: &NativeMnaStructureV1<'j>,
@@ -6241,7 +6302,7 @@ impl JobBudgetV1 {
         })
     }
     #[allow(clippy::too_many_arguments)]
-    fn finish_driven_acceptance_gated<'j, R: DrivenAcceptanceEnvelope, G, S>(
+    fn finish_driven_acceptance_gated<'j, R: DrivenAcceptanceEnvelope<G>, G, S>(
         &'j self,
         permit: &mut NativeMnaDrivenPermitV1,
         structure: &NativeMnaStructureV1<'j>,
@@ -6306,7 +6367,7 @@ impl JobBudgetV1 {
             disposition,
             completed,
             cancel,
-            |acceptance, prev, older| R::assemble(acceptance, program, sample_receipt, prev, older),
+            R::assembler(gate, &program, &sample_receipt),
             |state, receipt| (NativeMnaDrivenAcceptedStateV1 { state, program }, receipt),
         )
         .map_err(|e| DrivenStop::Lower(wrap(e)))
