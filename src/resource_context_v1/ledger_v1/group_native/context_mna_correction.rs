@@ -12,6 +12,7 @@ use super::context_mna_solve::accumulate_row_max;
 use super::context_mna_structure::{NativeMnaEvaluationParts, NativeMnaEvaluationView, RowUnits};
 use super::*;
 mod adaptive_be;
+mod general_acceptance;
 mod open_acceptance;
 mod timed_event_schedule;
 use crate::physics::normalized_value;
@@ -20,6 +21,7 @@ use crate::value_foundation::{
     views::{NativeBinaryF64, StridedLayout},
 };
 pub use adaptive_be::*;
+pub use general_acceptance::*;
 pub use open_acceptance::*;
 pub use timed_event_schedule::*;
 
@@ -1538,6 +1540,56 @@ impl CompletedSolveReceipts {
         }
     }
 }
+/// Private direction identity and actual paid evidence shared by both backends.
+trait DirectionPrefix<D: DriveLane> {
+    fn origin_job(&self) -> &JobBudgetV1;
+    fn origin_x_owner_id(&self) -> ResourceOwnerIdV1;
+    fn origin_f_owner_id(&self) -> ResourceOwnerIdV1;
+    fn equation(&self) -> EquationKey<D>;
+    fn direction_owner(&self) -> ResourceOwnerIdV1;
+    fn paid(&self) -> NativeMnaCorrectionPaidV1;
+    fn projection(&self) -> Option<GmresExactProjectionReceiptV1> {
+        None
+    }
+    fn defect(&self) -> Option<GmresExactDefectReceiptV1> {
+        None
+    }
+    fn paid_after_scale(
+        &self,
+        scale: Option<NativeMnaDampingReceiptV1>,
+    ) -> NativeMnaCorrectionPaidV1 {
+        NativeMnaCorrectionPaidV1 {
+            candidate_scale: scale.map(|r| r.prepaid),
+            ..self.paid()
+        }
+    }
+}
+impl<D: DriveLane> DirectionPrefix<D> for SolvedReceiptPrefix<'_, D> {
+    fn origin_job(&self) -> &JobBudgetV1 {
+        self.origin_job
+    }
+    fn origin_x_owner_id(&self) -> ResourceOwnerIdV1 {
+        self.origin_x_owner_id
+    }
+    fn origin_f_owner_id(&self) -> ResourceOwnerIdV1 {
+        self.origin_f_owner_id
+    }
+    fn equation(&self) -> EquationKey<D> {
+        self.equation
+    }
+    fn direction_owner(&self) -> ResourceOwnerIdV1 {
+        self.solver.owner
+    }
+    fn paid(&self) -> NativeMnaCorrectionPaidV1 {
+        self.receipts.paid()
+    }
+    fn projection(&self) -> Option<GmresExactProjectionReceiptV1> {
+        self.projection
+    }
+    fn defect(&self) -> Option<GmresExactDefectReceiptV1> {
+        self.defect_refinement
+    }
+}
 /// Actual ownership or a short borrow of a previously solved direction.
 /// No extra pin or Arc is acquired for the borrowed variant.
 enum DirectionLease<'a, 'j> {
@@ -1897,7 +1949,7 @@ impl JobBudgetV1 {
         evaluation: NativeMnaEvaluationView<'_, 'j, D>,
         delta: DirectionLease<'_, 'j>,
         damping: f64,
-        prefix: &SolvedReceiptPrefix<'j, D>,
+        prefix: &impl DirectionPrefix<D>,
         cancel: &AtomicBool,
     ) -> A<(
         PinnedF64V1<'j>,
@@ -1905,7 +1957,7 @@ impl JobBudgetV1 {
         F64AllocationReceiptV1,
     )> {
         // The solve prefix has already authenticated the real input and
-        // GMRES output, and paid its full disjoint work. Refuse accidental
+        // the actual backend output, and paid its full disjoint work. Refuse accidental
         // stale/wrong reuse without scans, admission or new allocations.
         {
             // Owner IDs are context-local. First bind genuine job/owner
@@ -1920,17 +1972,17 @@ impl JobBudgetV1 {
                 }};
             }
             let desc = evaluation.descriptor_ref();
-            if !std::ptr::eq(self, prefix.origin_job)
+            if !std::ptr::eq(self, prefix.origin_job())
                 || !local!(delta.pin())
                 || !view_local(self, evaluation)
                 || !view_matches(evaluation, desc)
-                || EquationKey::from_desc(desc, evaluation.drive()) != prefix.equation
-                || delta.pin().owner_id() != prefix.solver.owner
-                || evaluation.iterate().owner_id() != prefix.origin_x_owner_id
-                || evaluation.residual().owner_id() != prefix.origin_f_owner_id
+                || EquationKey::from_desc(desc, evaluation.drive()) != prefix.equation()
+                || delta.pin().owner_id() != prefix.direction_owner()
+                || evaluation.iterate().owner_id() != prefix.origin_x_owner_id()
+                || evaluation.residual().owner_id() != prefix.origin_f_owner_id()
                 || evaluation.structure().receipt_ref().owner_ids != desc.structure_owner_ids
-                || desc.x_owner_id != prefix.origin_x_owner_id
-                || desc.output_owner_ids[0] != prefix.origin_f_owner_id
+                || desc.x_owner_id != prefix.origin_x_owner_id()
+                || desc.output_owner_ids[0] != prefix.origin_f_owner_id()
             {
                 return Err(NativeMnaCorrectionErrorV1 {
                     stage: St::Validate,
@@ -2969,14 +3021,18 @@ impl<'j, 'c> NonlinearMeter<'j, 'c> {
         })
     }
 }
-fn nonlinear_policy(
+fn nonlinear_policy<S>(
     job: &JobBudgetV1,
     n: u64,
     policy: NativeMnaNonlinearPolicyV1,
-    gmres: GmresPolicyV1,
     cancel: &AtomicBool,
     p: &mut NonlinearProgress,
-) -> NA<()> {
+    check_backend: impl FnOnce(
+        u64,
+        &NonlinearProgress,
+        WorkPrepayReceiptV1,
+    ) -> Result<(), ControllerStop<S>>,
+) -> Result<(), ControllerStop<S>> {
     let mut m = NonlinearMeter::new(job, cancel, NSt::Validate, 128, p)?;
     m.pay(p, None, 128)?;
     let invalid = |operand, raw: f64| {
@@ -2990,10 +3046,10 @@ fn nonlinear_policy(
         )
     };
     if !(policy.initial_damping > 0. && policy.initial_damping <= 1.) {
-        return Err(invalid(NInput::InitialDamping, policy.initial_damping));
+        return Err(invalid(NInput::InitialDamping, policy.initial_damping).into());
     }
     if !(policy.minimum_damping > 0. && policy.minimum_damping <= policy.initial_damping) {
-        return Err(invalid(NInput::MinimumDamping, policy.minimum_damping));
+        return Err(invalid(NInput::MinimumDamping, policy.minimum_damping).into());
     }
     for (operand, value, strict) in [
         (NInput::AmpereTolerance, policy.tolerance.absolute_a, false),
@@ -3002,18 +3058,10 @@ fn nonlinear_policy(
         (NInput::VoltMeritScale, policy.scales.scale_v, true),
     ] {
         if !value.is_finite() || value < 0. || (strict && value == 0.) {
-            return Err(invalid(operand, value));
+            return Err(invalid(operand, value).into());
         }
     }
-    gmres_policy(n, gmres).map_err(|error| {
-        p.fail(
-            NSt::Validate,
-            NCause::GmresPolicy {
-                error,
-                work: m.receipt(),
-            },
-        )
-    })?;
+    check_backend(n, p, m.receipt())?;
     let total = p.add(NSt::Validate, p.work.validate, m.receipt().prepaid)?;
     m.seal(p)?;
     p.work.validate = total;
@@ -3189,26 +3237,24 @@ fn nonlinear_trial_schedule<M: RepairTracking>(
     Ok((index, lambda, backtracks))
 }
 fn nonlinear_direction_completed<D: DriveLane>(
-    prefix: &SolvedReceiptPrefix<'_, D>,
+    prefix: &impl DirectionPrefix<D>,
     p: &mut NonlinearProgress,
 ) -> NA<()> {
     let stage = NSt::Direction;
     let prior = p.work;
+    let paid = prefix.paid();
+    let required = |v: Option<u128>| v.ok_or_else(|| p.fail(stage, NCause::Invariant));
     let work = NativeMnaNonlinearWorkV1 {
-        original_csc: p.add(stage, prior.original_csc, prefix.original_csc_prepaid)?,
-        negative_rhs: p.add(stage, prior.negative_rhs, prefix.negative_rhs.work_credits)?,
-        normalization: p.add(
+        original_csc: p.add(stage, prior.original_csc, required(paid.original_csc)?)?,
+        negative_rhs: p.add(stage, prior.negative_rhs, required(paid.negative_rhs)?)?,
+        normalization: p.add(stage, prior.normalization, paid.normalization.unwrap_or(0))?,
+        normalized_csc: p.add(
             stage,
-            prior.normalization,
-            prefix.normalization.work.prepaid,
+            prior.normalized_csc,
+            paid.normalized_csc.unwrap_or(0),
         )?,
-        normalized_csc: p.add(stage, prior.normalized_csc, prefix.normalized_csc_prepaid)?,
-        solver: p.add(stage, prior.solver, prefix.solver.work.prepaid)?,
-        original_audit: p.add(
-            stage,
-            prior.original_audit,
-            prefix.original_audit.work.prepaid,
-        )?,
+        solver: p.add(stage, prior.solver, required(paid.solver)?)?,
+        original_audit: p.add(stage, prior.original_audit, required(paid.original_audit)?)?,
         ..prior
     };
     let count = p
@@ -3218,8 +3264,8 @@ fn nonlinear_direction_completed<D: DriveLane>(
         .ok_or_else(|| p.fail(stage, NCause::Invariant))?;
     p.work = work;
     p.counts.directions_completed = count;
-    p.last_completed_projection = prefix.projection;
-    p.last_completed_defect_refinement = prefix.defect_refinement;
+    p.last_completed_projection = prefix.projection();
+    p.last_completed_defect_refinement = prefix.defect();
     Ok(())
 }
 fn nonlinear_application_completed(
@@ -3537,6 +3583,57 @@ trait TerminalGate<D: DriveLane> {
     }
     fn failed_terminal(&self) -> Option<NativeMnaNonlinearReceiptV1> {
         None
+    }
+}
+/// A static direction provider; legacy APIs instantiate only the original GMRES lane.
+trait DirectionBackend<D: DriveLane, G: TerminalGate<D>> {
+    type Policy: Copy;
+    type Prefix<'j>: DirectionPrefix<D>;
+    fn validate(
+        gate: &mut G,
+        n: u64,
+        linear: Self::Policy,
+        policy: NativeMnaNonlinearPolicyV1,
+        p: &NonlinearProgress,
+        work: WorkPrepayReceiptV1,
+    ) -> Result<(), ControllerStop<G::Stop>>;
+    fn solve<'j>(
+        gate: &mut G,
+        job: &'j JobBudgetV1,
+        view: NativeMnaEvaluationView<'_, 'j, D>,
+        linear: Self::Policy,
+        trial: &NativeMnaCorrectionPolicyV1,
+        p: &NonlinearProgress,
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedF64V1<'j>, Self::Prefix<'j>), ControllerStop<G::Stop>>;
+}
+struct LegacyDirectionBackend;
+impl<D: DriveLane, G: TerminalGate<D>> DirectionBackend<D, G> for LegacyDirectionBackend {
+    type Policy = GmresPolicyV1;
+    type Prefix<'j> = SolvedReceiptPrefix<'j, D>;
+    fn validate(
+        _: &mut G,
+        n: u64,
+        linear: Self::Policy,
+        _: NativeMnaNonlinearPolicyV1,
+        p: &NonlinearProgress,
+        work: WorkPrepayReceiptV1,
+    ) -> Result<(), ControllerStop<G::Stop>> {
+        gmres_policy(n, linear)
+            .map_err(|error| p.fail(NSt::Validate, NCause::GmresPolicy { error, work }))?;
+        Ok(())
+    }
+    fn solve<'j>(
+        _: &mut G,
+        job: &'j JobBudgetV1,
+        view: NativeMnaEvaluationView<'_, 'j, D>,
+        linear: Self::Policy,
+        trial: &NativeMnaCorrectionPolicyV1,
+        p: &NonlinearProgress,
+        cancel: &AtomicBool,
+    ) -> Result<(PinnedF64V1<'j>, Self::Prefix<'j>), ControllerStop<G::Stop>> {
+        job.correct_mna_solve_prefix(view, linear, trial, cancel)
+            .map_err(|e| p.fail(NSt::Direction, NCause::Correction(e)).into())
     }
 }
 struct NoTerminalGate;
@@ -3862,6 +3959,26 @@ impl JobBudgetV1 {
         cancel: &AtomicBool,
         gate: &mut G,
     ) -> Result<Converged<'a, 'j, D>, ControllerStop<G::Stop>> {
+        self.solve_mna_terminal_backend::<D, G, LegacyDirectionBackend>(
+            permit, initial, gmres, policy, cancel, gate,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn solve_mna_terminal_backend<
+        'a,
+        'j,
+        D: DriveLane,
+        G: TerminalGate<D>,
+        B: DirectionBackend<D, G>,
+    >(
+        &'j self,
+        permit: &mut NativeMnaNonlinearPermitV1,
+        initial: NativeMnaEvaluationView<'a, 'j, D>,
+        linear: B::Policy,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+        gate: &mut G,
+    ) -> Result<Converged<'a, 'j, D>, ControllerStop<G::Stop>> {
         let mut p = NonlinearProgress::default();
         let entry = |error| {
             p.fail(
@@ -3892,7 +4009,14 @@ impl JobBudgetV1 {
             })?;
         let structure = initial.structure();
         let mode = initial.mode();
-        nonlinear_policy(self, desc.source.unknowns, policy, gmres, cancel, &mut p)?;
+        nonlinear_policy(
+            self,
+            desc.source.unknowns,
+            policy,
+            cancel,
+            &mut p,
+            |n, p, work| B::validate(gate, n, linear, policy, p, work),
+        )?;
         let (initial_check, first_nonzero) =
             nonlinear_initial::<D, G>(self, initial, policy.tolerance, cancel, &mut p)?;
         let mut current = Current::Initial(initial);
@@ -3934,15 +4058,16 @@ impl JobBudgetV1 {
             });
             #[cfg(not(test))]
             let _ = index;
-            let (delta, prefix) = self
-                .correct_mna_solve_prefix(
-                    current.view(structure, mode),
-                    gmres,
-                    &trial_policy,
-                    cancel,
-                )
-                .map_err(|e| p.fail(NSt::Direction, NCause::Correction(e)))?;
-            nonlinear_direction_completed(&prefix, &mut p)?;
+            let (delta, prefix) = B::solve(
+                gate,
+                self,
+                current.view(structure, mode),
+                linear,
+                &trial_policy,
+                &p,
+                cancel,
+            )?;
+            nonlinear_direction_completed::<D>(&prefix, &mut p)?;
             let mut previous = None;
             let mut backtracks = 0;
             loop {
@@ -5206,9 +5331,39 @@ impl JobBudgetV1 {
         structure: &NativeMnaStructureV1<'j>,
         guess: &PinnedF64V1<'j>,
         time: &AcceptanceTime<'_>,
-        mut completed: NativeMnaInitialAcceptanceCompletedV1,
+        completed: NativeMnaInitialAcceptanceCompletedV1,
         drive: D,
         gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+        gate: &mut G,
+    ) -> Result<
+        (
+            PinnedF64V1<'j>,
+            NativeMnaInitialAcceptanceDispositionV1,
+            NativeMnaInitialAcceptanceCompletedV1,
+        ),
+        ReadyStop<G::Stop>,
+    > {
+        self.solve_acceptance_ready_backend::<D, G, LegacyDirectionBackend>(
+            permit, structure, guess, time, completed, drive, gmres, policy, cancel, gate,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn solve_acceptance_ready_backend<
+        'j,
+        D: DriveLane,
+        G: TerminalGate<D>,
+        B: DirectionBackend<D, G>,
+    >(
+        &'j self,
+        permit: &mut NativeMnaTransientPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        time: &AcceptanceTime<'_>,
+        mut completed: NativeMnaInitialAcceptanceCompletedV1,
+        drive: D,
+        linear: B::Policy,
         policy: NativeMnaNonlinearPolicyV1,
         cancel: &AtomicBool,
         gate: &mut G,
@@ -5233,10 +5388,10 @@ impl JobBudgetV1 {
         if G::ACTIVE {
             gate.configure(time);
         }
-        let terminal = match self.solve_mna_terminal_gated(
+        let terminal = match self.solve_mna_terminal_backend::<D, G, B>(
             &mut permit.nonlinear,
             initial_view,
-            gmres,
+            linear,
             policy,
             cancel,
             gate,

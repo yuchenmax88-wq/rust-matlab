@@ -100,6 +100,7 @@ cargo build --locked --offline --release --bin ruat
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最新完整远端CI检查点 | [8224829](https://github.com/yuchenmax88-wq/rust-matlab/commit/82248297d76b47baa766da8604c045225e479c9b) 的[标准Linux/Windows CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53160500465)及[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53160500514)均通过，含真实离线Chromium 21项及明确审核后的9MiB原生产物门禁。 |
+| **统一通用MNA接受（N6a2）** | 同一Initial/BE/BDF2控制器中复用原始CSC LU修正、终态满秩与严格物理验收；真实十万未知量35万器件，1,758/1,796项本地测试零失败。[接口及证据](docs/NV-NATIVE-MNA-GENERAL-ACCEPTANCE.md#简体中文) |
 | **通用非对称稀疏LU（N6a1）** | 实际因子复用、精确/普通主元、原始CSC审计，真实连接十万未知量及双右端，1,745/1,783项本地测试零失败。[后端及证据](docs/NV-NATIVE-CSC-LU.md#简体中文) |
 | **schema7开关定时计划离线查看器（N5b2g）** | 统一Rust解码、真实Event前态证明与抽样，40万真实观测，1,728/1,766项本地测试零失败。[查看器和证据](docs/NV-NATIVE-MNA-OPEN-TIMED-PLAN-VIEWER.md#简体中文) |
 | **原生Text5开路CLI与schema7（N5b2f）** | 真实文本文件及带证明的流式输出，十万节点40万观测值，1,711/1,749项本地测试零失败。[可运行示例与证据](docs/NV-NATIVE-TEXT-OPEN-TIMED-PLAN.md#简体中文) |

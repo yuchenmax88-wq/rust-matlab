@@ -6218,6 +6218,17 @@ pub use group_native::{
 mod n5b1b1_voltage_gauge_paid_boundary_r;
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
+    NATIVE_MNA_GENERAL_METADATA_ROLES_V1, NATIVE_MNA_GENERAL_METADATA_SHELL_BYTES_V1,
+    NativeMnaGeneralAcceptanceCauseV1, NativeMnaGeneralAcceptanceErrorV1,
+    NativeMnaGeneralAcceptanceReceiptV1, NativeMnaGeneralDiagnosticCauseV1,
+    NativeMnaGeneralDirectionCauseV1, NativeMnaGeneralDirectionFailureV1,
+    NativeMnaGeneralDirectionProgressV1, NativeMnaGeneralDirectionReceiptV1,
+    NativeMnaGeneralLinearPolicyV1, NativeMnaGeneralPermitV1, NativeMnaGeneralPolicyCodeV1,
+    NativeMnaGeneralPolicyErrorV1, create_native_mna_general_context_v1,
+    quote_native_mna_general_context_v1,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
     NATIVE_MNA_OPEN_METADATA_ROLES_V1, NATIVE_MNA_OPEN_METADATA_SHELL_BYTES_V1,
     NativeMnaOpenAcceptanceCauseV1, NativeMnaOpenAcceptanceErrorV1,
     NativeMnaOpenAcceptanceReceiptV1, NativeMnaOpenCanonicalReceiptV1,
@@ -6255,6 +6266,8 @@ mod n5b2f1_open_timed_plan_paid_boundary_r;
 mod n5b2f2_open_timed_plan_output_paid_boundary_r;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n6a1_csc_lu_paid_boundary_r;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n6a2_mna_general_paid_boundary_r;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{

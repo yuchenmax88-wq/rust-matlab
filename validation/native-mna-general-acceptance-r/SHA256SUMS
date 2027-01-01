@@ -1,0 +1,5 @@
+b9deada3f7d8f6593be0f0d2b4516c296cdb9b26b1a3196f206314b12417b3f5  ../../src/resource_context_v1/ledger_v1/n6a2_mna_general_paid_boundary_r.rs
+7515b0512c7a30922c49077fb18169bde222fb206966af37c10dd68ac4e7fa64  ../../tests/native_mna_general_acceptance_resource_public_r.rs
+1a44b47483bb1f5e17a309be5bc8fdc0d1eb7651bf9a08027345e014c08c2d66  PREREG-SHA256SUMS
+95730738d9decffac0ef13b04a4cc1a73c0d2f21a1182713b53f5ba988d0eacc  PRIVATE-PREREG.rs
+3e59f7d1f90ade41a6078fbc1432f7d1a1075668195451b211f5c155c707b89a  R-prereg.md

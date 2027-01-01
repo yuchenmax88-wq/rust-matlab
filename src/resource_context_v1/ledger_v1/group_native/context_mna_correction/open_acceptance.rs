@@ -13,7 +13,7 @@ impl std::fmt::Debug for NativeMnaOpenPermitV1 {
             .finish_non_exhaustive()
     }
 }
-struct OpenAuthority;
+pub(super) struct OpenAuthority;
 impl RepairBindAuthority for OpenAuthority {
     const ACTIVE: bool = false;
     const OPEN: bool = true;
@@ -115,12 +115,70 @@ impl From<NativeMnaInitialAcceptanceErrorV1> for Error {
         }
     }
 }
-fn actual_matrix(d: &NativeMnaEvaluationDescriptorV1, m: &NativeCscDescriptorV1) -> bool {
+pub(super) fn actual_matrix(
+    d: &NativeMnaEvaluationDescriptorV1,
+    m: &NativeCscDescriptorV1,
+) -> bool {
     m.shape.rows == d.source.unknowns
         && m.shape.cols == d.source.unknowns
         && m.nnz == d.numeric_nnz
         && [m.ptr_owner, m.row_owner] == d.numeric_coordinate_owner_ids
         && m.value_owner == d.output_owner_ids[2]
+}
+/// Shared authentic terminal gauge and original CSC admission. No rank backend here.
+pub(super) fn prove_open_prefix<'a, 'j, D: DriveLane>(
+    job: &'a JobBudgetV1,
+    view: NativeMnaEvaluationView<'a, 'j, D>,
+    receipt: &NativeMnaNonlinearReceiptV1,
+    cancel: &AtomicBool,
+    gauge_progress: &mut Option<NativeMnaVoltageGaugeReceiptV1>,
+    canonical_progress: &mut Option<Canonical>,
+) -> Result<CanonicalCscViewV1<'a>, Diagnostic> {
+    let descriptor = view.descriptor_ref();
+    if *descriptor != receipt.final_eval_descriptor {
+        return Err(Diagnostic::Invariant);
+    }
+    #[cfg(test)]
+    checkpoint(TestPoint::NativeMnaOpenBeforeGauge {
+        descriptor: *descriptor,
+    });
+    let gauge = job
+        .gauge_mna_view(view, cancel)
+        .map_err(Diagnostic::Gauge)?;
+    let outcome = gauge.outcome;
+    *gauge_progress = Some(gauge);
+    #[cfg(test)]
+    checkpoint(TestPoint::NativeMnaOpenAfterGauge { outcome });
+    if !matches!(outcome, NativeMnaVoltageGaugeOutcomeV1::Referenced { .. }) {
+        return Err(Diagnostic::Floating);
+    }
+    if gauge.descriptor != *descriptor {
+        return Err(Diagnostic::Invariant);
+    }
+    #[cfg(test)]
+    checkpoint(TestPoint::NativeMnaOpenBeforeCanonical {
+        descriptor: *descriptor,
+    });
+    let n = descriptor.source.unknowns;
+    let mut prepaid = 0;
+    let canonical = job
+        .validate_csc_accounted_into(
+            CscShapeV1 { rows: n, cols: n },
+            view.col_ptr(),
+            view.row_idx(),
+            view.jacobian_values(),
+            cancel,
+            &mut prepaid,
+        )
+        .map_err(|error| Diagnostic::Canonical { error, prepaid })?;
+    let matrix = canonical.descriptor();
+    *canonical_progress = Some(Canonical { matrix, prepaid });
+    #[cfg(test)]
+    checkpoint(TestPoint::NativeMnaOpenAfterCanonical { matrix, prepaid });
+    if !actual_matrix(descriptor, &matrix) {
+        return Err(Diagnostic::Invariant);
+    }
+    Ok(canonical)
 }
 impl Progress {
     fn complete(&self, d: &NativeMnaEvaluationDescriptorV1) -> bool {
@@ -202,51 +260,16 @@ impl OpenGate {
         receipt: &NativeMnaNonlinearReceiptV1,
         cancel: &AtomicBool,
     ) -> Result<(), Diagnostic> {
-        let descriptor = view.descriptor_ref();
-        if *descriptor != receipt.final_eval_descriptor {
-            return Err(Diagnostic::Invariant);
-        }
-        #[cfg(test)]
-        checkpoint(TestPoint::NativeMnaOpenBeforeGauge {
-            descriptor: *descriptor,
-        });
-        let gauge = job
-            .gauge_mna_view(view, cancel)
-            .map_err(Diagnostic::Gauge)?;
-        let outcome = gauge.outcome;
-        self.diagnostics.gauge = Some(gauge);
-        #[cfg(test)]
-        checkpoint(TestPoint::NativeMnaOpenAfterGauge { outcome });
-        if !matches!(outcome, NativeMnaVoltageGaugeOutcomeV1::Referenced { .. }) {
-            return Err(Diagnostic::Floating);
-        }
-        if gauge.descriptor != *descriptor {
-            return Err(Diagnostic::Invariant);
-        }
         {
-            #[cfg(test)]
-            checkpoint(TestPoint::NativeMnaOpenBeforeCanonical {
-                descriptor: *descriptor,
-            });
-            let n = descriptor.source.unknowns;
-            let mut prepaid = 0;
-            let canonical = job
-                .validate_csc_accounted_into(
-                    CscShapeV1 { rows: n, cols: n },
-                    view.col_ptr(),
-                    view.row_idx(),
-                    view.jacobian_values(),
-                    cancel,
-                    &mut prepaid,
-                )
-                .map_err(|error| Diagnostic::Canonical { error, prepaid })?;
+            let canonical = prove_open_prefix(
+                job,
+                view,
+                receipt,
+                cancel,
+                &mut self.diagnostics.gauge,
+                &mut self.diagnostics.canonical,
+            )?;
             let matrix = canonical.descriptor();
-            self.diagnostics.canonical = Some(Canonical { matrix, prepaid });
-            #[cfg(test)]
-            checkpoint(TestPoint::NativeMnaOpenAfterCanonical { matrix, prepaid });
-            if !actual_matrix(descriptor, &matrix) {
-                return Err(Diagnostic::Invariant);
-            }
             #[cfg(test)]
             checkpoint(TestPoint::NativeMnaOpenBeforeRank { matrix });
             let rank = job
@@ -520,16 +543,16 @@ const TERMINAL_OUTER: usize = TRANSIENT_OUTER
     + GATE
     + TERMINAL_ARGS
     + OUTER_DELTA;
-const GAUGE_RESULT: usize = size_of::<
+pub(super) const GAUGE_RESULT: usize = size_of::<
     Result<NativeMnaVoltageGaugeReceiptV1, NativeMnaVoltageGaugeErrorV1>,
 >() + size_of::<NativeMnaVoltageGaugeOutcomeV1>()
     + size_of::<&NativeMnaEvaluationDescriptorV1>();
-const CSC_LOCAL: usize = size_of::<CscShapeV1>()
+pub(super) const CSC_LOCAL: usize = size_of::<CscShapeV1>()
     + size_of::<u64>()
     + size_of::<u128>()
     + size_of::<&mut u128>()
     + size_of::<&NativeMnaEvaluationDescriptorV1>();
-const CSC_RETURN: usize = size_of::<Result<CanonicalCscViewV1, CscErrorV1>>()
+pub(super) const CSC_RETURN: usize = size_of::<Result<CanonicalCscViewV1, CscErrorV1>>()
     + size_of::<NativeCscDescriptorV1>()
     + size_of::<NativeMnaOpenCanonicalReceiptV1>();
 const RANK_LOCAL: usize = size_of::<CanonicalCscViewV1>()
@@ -538,10 +561,11 @@ const RANK_LOCAL: usize = size_of::<CanonicalCscViewV1>()
     + size_of::<u128>();
 const RANK_RETURN: usize = size_of::<Result<NativeCscRankReceiptV1, NativeCscRankErrorV1>>()
     + size_of::<NativeCscRankOutcomeV1>();
-const PHY_RETURN: usize = size_of::<
+pub(super) const PHY_RETURN: usize = size_of::<
     Result<NativeMnaPhysicalAuditReceiptV1, NativeMnaPhysicalAuditErrorV1>,
 >() + size_of::<bool>();
-const STOP_RETURN: usize = max_role(size_of::<ControllerStop<()>>(), size_of::<ReadyStop<()>>());
+pub(super) const STOP_RETURN: usize =
+    max_role(size_of::<ControllerStop<()>>(), size_of::<ReadyStop<()>>());
 const OPEN_ENVELOPE: usize = max_role(size_of::<Receipt>(), size_of::<Option<Receipt>>());
 const OPEN_PUBLISH: usize = size_of::<PinnedF64V1>()
     + size_of::<NativeMnaAcceptedStateDescriptorV1>()
