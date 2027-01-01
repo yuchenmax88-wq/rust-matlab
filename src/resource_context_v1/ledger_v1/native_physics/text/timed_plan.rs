@@ -3,8 +3,18 @@
 //! is separately admitted scratch with a real capacity and RAII lifetime.
 #![allow(clippy::result_large_err)]
 use super::*;
+mod general_plan;
 mod observation;
 mod open_plan;
+pub use general_plan::{
+    NATIVE_PHYSICS_TEXT_GENERAL_TIMED_PLAN_METADATA_ROLES_V1,
+    NATIVE_PHYSICS_TEXT_GENERAL_TIMED_PLAN_METADATA_SHELL_BYTES_V1,
+    NativePhysicsTextGeneralTimedPlanCauseV1, NativePhysicsTextGeneralTimedPlanConsumerV1,
+    NativePhysicsTextGeneralTimedPlanOptionsV1, NativePhysicsTextGeneralTimedPlanReceiptV1,
+    NativePhysicsTextGeneralTimedPlanRunErrorV1, NativePhysicsTextGeneralTimedPlanSessionV1,
+    quote_native_physics_text_general_timed_plan_context_v1,
+    run_native_physics_text_general_timed_plan_v1,
+};
 use group_native::{ScopedPlanRows, scoped_plan_rows_role};
 pub use observation::*;
 pub use open_plan::{

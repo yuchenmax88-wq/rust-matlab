@@ -142,6 +142,16 @@ jobs:
             target/viewer-browser-proof/browser-ci.log
             target/viewer-browser-proof/**/*.png
             target/viewer-browser-proof/**/*.json
+      - name: Verify Text6 general timed file service and generated 100000-unknown carrier
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B validation/native-text-general-timed-plan-v/generate.py
+          (cd validation/native-text-general-timed-plan-v; awk '$2 ~ /^(fixtures\/|reference\.json$)/' SHA256SUMS | sha256sum -c -)
+          cargo test --release --locked --offline --test native_physics_text_general_timed_plan_public_v -- --ignored --nocapture --test-threads=1
+          cargo test --release --locked --offline --test native_physics_text_general_timed_plan_public_v --test native_physics_text_general_timed_plan_resource_public_r -- --nocapture --test-threads=1
+          cargo test --release --locked --offline --lib n6a7a_r_ -- --nocapture --test-threads=1
       - name: Verify general timed automatic roster and actual 100000 unknowns
         if: runner.os == 'Linux'
         shell: bash

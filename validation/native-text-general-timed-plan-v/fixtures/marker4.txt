@@ -1,0 +1,56 @@
+NVMNATEXT4 2 8 8 3 7 2 2 0
+[topology]
+G 0 gnd
+G 1 gnd
+VCCS 0 gnd 1 gnd
+VCCS 1 gnd 0 gnd
+G 0 gnd
+G 1 gnd
+I gnd 0
+I gnd 1
+[parameters]
+0 1 S
+1 1 S
+2 2 S
+3 1 S
+4 0 S
+5 0 S
+6 0 A
+7 0 A
+[programs]
+0 4 2
+[driven]
+4 5 6 7
+[knots]
+0 s 4 s
+[amplitudes]
+1 S 1 S 0 A 0 A
+1 S 1 S 0 A 0 A
+1 4 4
+[driven]
+4 5 6 7
+[knots]
+0 s 1.5 s 2 s 4 s
+[amplitudes]
+-0 S 0 S 0 A 0 A
+-0 S 0 S 0 A 0 A
+-0 S 0 S 6 A 4 A
+-0 S 0 S 6 A 4 A
+2 4 2
+[driven]
+4 5 6 7
+[knots]
+0 s 4 s
+[amplitudes]
+-0 S 0 S 9 A 6 A
+-0 S 0 S 9 A 6 A
+[targets]
+0 s 1 s 1 s 2 s 2 s 3 s 4 s
+[methods]
+Initial BE Event BE Event BE BDF2
+[transitions]
+2 1
+4 2
+[guess]
+0 V 0 V
+[end]
