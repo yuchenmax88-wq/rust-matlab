@@ -679,3 +679,76 @@ jobs:
             target/open-viewer-browser-proof/browser-ci.log
             target/open-viewer-browser-proof/actual-cli-score.jsonl
             target/open-viewer-browser-proof/recorded-oracle.jsonl
+  native-general-viewer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare Rust
+        run: rustup toolchain install stable-x86_64-unknown-linux-gnu --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
+      - name: Verify actual schema8 preview and standalone offline viewer
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: stable-x86_64-unknown-linux-gnu
+        run: |
+          set -euo pipefail
+          out="$PWD/target/general-viewer-browser-proof"
+          raw="$out/corpus"
+          mkdir -p "$raw"
+          cargo build --locked --offline --release
+          cargo run --locked --offline --example offline
+          bin="$PWD/target/release/ruat"
+          v=validation/native-general-timed-plan-preview-v
+          r=validation/native-general-timed-plan-preview-r
+          python -B validation/native-text-general-timed-plan-v/generate.py
+          python -B validation/native-text-general-timed-plan-observation-v/score.py "$bin" "$raw" --source "$PWD" --scale | tee "$out/actual-cli-score.jsonl"
+          (cd "$raw"; sha256sum -c "$GITHUB_WORKSPACE/validation/native-text-general-timed-plan-observation-v/ACTUAL-RAW-SHA256SUMS")
+          bash "$v/produce_long.sh" "$bin" "$raw" | tee "$out/actual-long-producer.log"
+          cmp "$raw/general_long.ndjson" "$v/fixtures/general_long.ndjson"
+          python -B "$v/viewer_oracle.py" "$v/fixtures" "$out/browser_cases.json" --long "$raw/general_long.ndjson" --full "$raw/scale-0-100000.ndjson"
+          export NV_N6A7D_LONG_RAW="$raw/general_long.ndjson" NV_SCHEMA8_VIEW_V_CORPUS="$raw"
+          cargo test --locked --offline --release --lib n6a7d_r_exact_ -- --test-threads=1
+          cargo test --locked --offline --release --test native_general_timed_plan_preview_public_v --test native_general_timed_plan_preview_layout_r --test native_general_timed_plan_preview_resource_public_r -- --test-threads=1
+          cargo test --locked --offline --release --test native_general_timed_plan_preview_public_v --test native_general_timed_plan_preview_resource_public_r -- --ignored --test-threads=1
+          node "$v/verify_wasm.mjs" target/native-physics-viewer.wasm "$out/browser_cases.json" "$v/fixtures" "$raw"
+          node "$r/verify_resource_wasm_r.mjs" target/native-physics-viewer.wasm "$r/fixtures" "$raw/general_long.ndjson"
+          pw="$RUNNER_TEMP/nv-general-viewer-playwright"
+          npm install --ignore-scripts --no-audit --no-fund --save-exact --prefix "$pw" playwright@1.62.1
+          export PLAYWRIGHT_MODULE="$pw/node_modules/playwright/index.mjs"
+          browser=
+          for name in google-chrome-stable google-chrome chromium; do
+            candidate="$(command -v "$name" || true)"
+            if [[ -n "$candidate" && -x "$candidate" ]] && "$candidate" --version; then browser="$candidate"; break; fi
+          done
+          if [[ -z "$browser" ]]; then
+            export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/nv-general-viewer-browsers"
+            "$pw/node_modules/.bin/playwright" install chromium --only-shell
+            mapfile -t shells < <(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome-headless-shell -executable)
+            [[ "${#shells[@]}" == 1 ]]
+            browser="${shells[0]}"
+          fi
+          export CHROMIUM_PATH="$browser"
+          "$CHROMIUM_PATH" --version
+          if [[ -z "$(fc-list :lang=zh family)" ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+            fc-cache -f
+          fi
+          node "$v/browser_v.mjs" "$PWD/target/NativePhysicsViewer.html" "$out/browser_cases.json" "$v/fixtures" "$raw" "$out/browser" 2>&1 | tee "$out/browser-ci.log"
+          node "$v/browser_prefix_cancel_v.mjs" "$PWD/target/NativePhysicsViewer.html" "$v/fixtures" "$raw" "$out/browser-prefix" 2>&1 | tee "$out/browser-prefix-ci.log"
+      - name: Upload actual general viewer evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-general-timed-viewer-browser-evidence
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            target/general-viewer-browser-proof/browser/
+            target/general-viewer-browser-proof/browser-prefix/
+            target/general-viewer-browser-proof/browser-ci.log
+            target/general-viewer-browser-proof/browser-prefix-ci.log
+            target/general-viewer-browser-proof/actual-cli-score.jsonl
+            target/general-viewer-browser-proof/actual-long-producer.log

@@ -214,18 +214,20 @@ struct FactorFields {
     authorized: u128,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Ratio {
-    row: u64,
-    num: u64,
-    den: u64,
-    ne: i32,
-    de: i32,
+pub struct NativePhysicsGeneralTimedPlanRecordedRatioV1 {
+    pub row: u64,
+    pub num: u64,
+    pub den: u64,
+    pub ne: i32,
+    pub de: i32,
 }
+use NativePhysicsGeneralTimedPlanRecordedRatioV1 as Ratio;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AuditFields {
+pub enum NativePhysicsGeneralTimedPlanRecordedAuditFieldsV1 {
     Rounded(u64, u64),
     Exact(Ratio, Ratio),
 }
+use NativePhysicsGeneralTimedPlanRecordedAuditFieldsV1 as AuditFields;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SolveFields {
     owner: Owner,
@@ -256,6 +258,7 @@ struct Pending {
     attempted: Option<u64>,
     prefix: Prefix,
     active: Option<ActiveSummary>,
+    detail: Option<Detail>,
     slots: [u32; 21],
     len: u8,
 }
@@ -269,6 +272,12 @@ struct GeneralExtra {
 }
 #[derive(Clone, Copy)]
 struct General;
+mod detail;
+pub use detail::*;
+use detail::{
+    CscCause, DefectCause, F64Cause, GaugeCause, LuCause,
+    NativePhysicsGeneralTimedPlanRecordedDetailV1 as Detail, OriginalCause, Paid,
+};
 fn profile(p: &mut Parser<'_>) -> Parsed<Profile> {
     match p.string()? {
         b"ordinary_f64" => Ok(Profile::OrdinaryF64),
@@ -889,6 +898,7 @@ fn prefix_frame<'a>(p: &mut Parser<'a>, core: &mut FrameCore<General>) -> Parsed
         attempted,
         prefix,
         active: None,
+        detail: None,
         slots: [0; 21],
         len: 0,
     };
@@ -921,7 +931,7 @@ fn prefix_frame<'a>(p: &mut Parser<'a>, core: &mut FrameCore<General>) -> Parsed
     })
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LedgerCode {
+pub enum NativePhysicsGeneralTimedPlanRecordedLedgerCodeV1 {
     Policy,
     Cancelled,
     Unavailable,
@@ -941,6 +951,7 @@ enum LedgerCode {
     Alloc,
     Capacity,
 }
+use NativePhysicsGeneralTimedPlanRecordedLedgerCodeV1 as LedgerCode;
 impl LedgerCode {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -967,7 +978,7 @@ impl LedgerCode {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Phase {
+pub enum NativePhysicsGeneralTimedPlanRecordedPhaseV1 {
     Entry,
     Admission,
     Native,
@@ -977,6 +988,7 @@ enum Phase {
     PrepareShell,
     Commit,
 }
+use NativePhysicsGeneralTimedPlanRecordedPhaseV1 as Phase;
 impl Phase {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -993,7 +1005,7 @@ impl Phase {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CscCode {
+pub enum NativePhysicsGeneralTimedPlanRecordedCscCodeV1 {
     ForeignContext,
     WrongJob,
     CountOverflow,
@@ -1008,6 +1020,7 @@ enum CscCode {
     NonFinite,
     ExplicitZero,
 }
+use NativePhysicsGeneralTimedPlanRecordedCscCodeV1 as CscCode;
 impl CscCode {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1029,12 +1042,13 @@ impl CscCode {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CscOperand {
+pub enum NativePhysicsGeneralTimedPlanRecordedCscOperandV1 {
     Pointer,
     RowIndex,
     Values,
     Shape,
 }
+use NativePhysicsGeneralTimedPlanRecordedCscOperandV1 as CscOperand;
 impl CscOperand {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1047,12 +1061,13 @@ impl CscOperand {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum F64Code {
+pub enum NativePhysicsGeneralTimedPlanRecordedF64CodeV1 {
     ForeignContext,
     WrongJob,
     Range,
     NonFinite,
 }
+use NativePhysicsGeneralTimedPlanRecordedF64CodeV1 as F64Code;
 impl F64Code {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1065,12 +1080,13 @@ impl F64Code {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum F64Operand {
+pub enum NativePhysicsGeneralTimedPlanRecordedF64OperandV1 {
     Source,
     Destination,
     Scalar,
     Result,
 }
+use NativePhysicsGeneralTimedPlanRecordedF64OperandV1 as F64Operand;
 impl F64Operand {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1083,7 +1099,7 @@ impl F64Operand {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LuStage {
+pub enum NativePhysicsGeneralTimedPlanRecordedLuStageV1 {
     Bind,
     Validate,
     Metadata,
@@ -1112,6 +1128,7 @@ enum LuStage {
     Prepare,
     Commit,
 }
+use NativePhysicsGeneralTimedPlanRecordedLuStageV1 as LuStage;
 impl LuStage {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1147,7 +1164,7 @@ impl LuStage {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LuCode {
+pub enum NativePhysicsGeneralTimedPlanRecordedLuCodeV1 {
     ForeignContext,
     WrongJob,
     WrongSource,
@@ -1166,6 +1183,7 @@ enum LuCode {
     ResidualRejected,
     Invariant,
 }
+use NativePhysicsGeneralTimedPlanRecordedLuCodeV1 as LuCode;
 impl LuCode {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1191,7 +1209,7 @@ impl LuCode {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LuRole {
+pub enum NativePhysicsGeneralTimedPlanRecordedLuRoleV1 {
     FactorIndex,
     FactorValue,
     EliminateIndex,
@@ -1199,6 +1217,7 @@ enum LuRole {
     Output,
     RowPlan,
 }
+use NativePhysicsGeneralTimedPlanRecordedLuRoleV1 as LuRole;
 impl LuRole {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1213,7 +1232,7 @@ impl LuRole {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DefectStage {
+pub enum NativePhysicsGeneralTimedPlanRecordedDefectStageV1 {
     Bind,
     Validate,
     Layout,
@@ -1233,6 +1252,7 @@ enum DefectStage {
     OutputPrepare,
     Commit,
 }
+use NativePhysicsGeneralTimedPlanRecordedDefectStageV1 as DefectStage;
 impl DefectStage {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1259,7 +1279,7 @@ impl DefectStage {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DefectCode {
+pub enum NativePhysicsGeneralTimedPlanRecordedDefectCodeV1 {
     ForeignContext,
     WrongJob,
     Shape,
@@ -1267,6 +1287,7 @@ enum DefectCode {
     NonFinite,
     Invariant,
 }
+use NativePhysicsGeneralTimedPlanRecordedDefectCodeV1 as DefectCode;
 impl DefectCode {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1281,11 +1302,12 @@ impl DefectCode {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DefectNumeric {
+pub enum NativePhysicsGeneralTimedPlanRecordedDefectNumericV1 {
     DefectBelowRange,
     DefectAboveRange,
     Invariant,
 }
+use NativePhysicsGeneralTimedPlanRecordedDefectNumericV1 as DefectNumeric;
 impl DefectNumeric {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1297,7 +1319,7 @@ impl DefectNumeric {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DefectOperand {
+pub enum NativePhysicsGeneralTimedPlanRecordedDefectOperandV1 {
     Pointer,
     RowIndex,
     Values,
@@ -1306,6 +1328,7 @@ enum DefectOperand {
     Plan,
     Output,
 }
+use NativePhysicsGeneralTimedPlanRecordedDefectOperandV1 as DefectOperand;
 impl DefectOperand {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1321,10 +1344,11 @@ impl DefectOperand {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DefectRole {
+pub enum NativePhysicsGeneralTimedPlanRecordedDefectRoleV1 {
     RowPlan,
     PackedRows,
 }
+use NativePhysicsGeneralTimedPlanRecordedDefectRoleV1 as DefectRole;
 impl DefectRole {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1335,11 +1359,12 @@ impl DefectRole {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PolicyCode {
+pub enum NativePhysicsGeneralTimedPlanRecordedPolicyCodeV1 {
     TerminalMustCertified,
     UnsupportedDirectionProfile,
     InvalidSolveTolerance,
 }
+use NativePhysicsGeneralTimedPlanRecordedPolicyCodeV1 as PolicyCode;
 impl PolicyCode {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1351,7 +1376,7 @@ impl PolicyCode {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum GaugeStage {
+pub enum NativePhysicsGeneralTimedPlanRecordedGaugeStageV1 {
     Entry,
     Bind,
     Validate,
@@ -1367,6 +1392,7 @@ enum GaugeStage {
     ScratchRelease,
     Seal,
 }
+use NativePhysicsGeneralTimedPlanRecordedGaugeStageV1 as GaugeStage;
 impl GaugeStage {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1389,10 +1415,11 @@ impl GaugeStage {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum GaugeRole {
+pub enum NativePhysicsGeneralTimedPlanRecordedGaugeRoleV1 {
     Parent,
     Rank,
 }
+use NativePhysicsGeneralTimedPlanRecordedGaugeRoleV1 as GaugeRole;
 impl GaugeRole {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1403,7 +1430,7 @@ impl GaugeRole {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CorrectionCode {
+pub enum NativePhysicsGeneralTimedPlanRecordedCorrectionCodeV1 {
     ForeignContext,
     WrongJob,
     WrongSource,
@@ -1420,6 +1447,7 @@ enum CorrectionCode {
     ToleranceExceeded,
     Invariant,
 }
+use NativePhysicsGeneralTimedPlanRecordedCorrectionCodeV1 as CorrectionCode;
 impl CorrectionCode {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1443,7 +1471,7 @@ impl CorrectionCode {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CorrectionOperand {
+pub enum NativePhysicsGeneralTimedPlanRecordedCorrectionOperandV1 {
     Topology,
     Parameters,
     Structure,
@@ -1462,6 +1490,7 @@ enum CorrectionOperand {
     VoltMeritScale,
     Evaluation,
 }
+use NativePhysicsGeneralTimedPlanRecordedCorrectionOperandV1 as CorrectionOperand;
 impl CorrectionOperand {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1487,12 +1516,13 @@ impl CorrectionOperand {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CorrectionRole {
+pub enum NativePhysicsGeneralTimedPlanRecordedCorrectionRoleV1 {
     RowScale,
     NormalizedValues,
     NormalizedRhs,
     OriginalAuditRows,
 }
+use NativePhysicsGeneralTimedPlanRecordedCorrectionRoleV1 as CorrectionRole;
 impl CorrectionRole {
     fn read(p: &mut Parser<'_>) -> Parsed<Self> {
         match p.string()? {
@@ -1530,11 +1560,14 @@ fn needcap(p: &mut Parser<'_>) -> Parsed<(Option<u128>, Option<u128>)> {
         option_field(p, b",\"cap\":", |p| p.uint())?,
     ))
 }
-fn paid(p: &mut Parser<'_>) -> Parsed<u128> {
+fn paid(p: &mut Parser<'_>) -> Parsed<Paid> {
     let pre = key_u128(p, b",\"prepaid\":")?;
     let a = key_u128(p, b",\"authorized\":")?;
     protocol(pre >= a)?;
-    Ok(pre)
+    Ok(Paid {
+        prepaid: pre,
+        authorized: a,
+    })
 }
 record!(
     struct Site {
@@ -1560,48 +1593,71 @@ fn site(p: &mut Parser<'_>) -> Parsed<Site> {
 fn raw(p: &mut Parser<'_>) -> Parsed<Option<u64>> {
     key_opt_bits(p, b",\"raw_word\":", false)
 }
-fn defect(p: &mut Parser<'_>) -> Parsed<()> {
-    field(p, b",\"stage\":", DefectStage::read)?;
-    match field(p, b",\"cause\":", |p| p.string())? {
+fn defect(p: &mut Parser<'_>) -> Parsed<(DefectStage, DefectCause)> {
+    let stage = field(p, b",\"stage\":", DefectStage::read)?;
+    let cause = match field(p, b",\"cause\":", |p| p.string())? {
         b"input" => {
-            field(p, b",\"code\":", DefectCode::read)?;
-            field(p, b",\"operand\":", DefectOperand::read)?;
+            let code = field(p, b",\"code\":", DefectCode::read)?;
+            let operand = field(p, b",\"operand\":", DefectOperand::read)?;
             null(p, b",\"role\":")?;
             null(p, b",\"phase\":")?;
-            field(p, b",\"site\":", site)?;
-            raw(p)?;
-            needcap(p)?;
+            let site = field(p, b",\"site\":", site)?;
+            let raw_word = raw(p)?;
+            let (need, cap) = needcap(p)?;
+            DefectCause::Input {
+                code,
+                operand,
+                site,
+                raw_word,
+                need,
+                cap,
+            }
         }
         b"ledger" => {
-            field(p, b",\"code\":", LedgerCode::read)?;
+            let code = field(p, b",\"code\":", LedgerCode::read)?;
             null(p, b",\"operand\":")?;
-            option_field(p, b",\"role\":", DefectRole::read)?;
-            option_field(p, b",\"phase\":", Phase::read)?;
-            field(p, b",\"site\":", site)?;
+            let role = option_field(p, b",\"role\":", DefectRole::read)?;
+            let phase = option_field(p, b",\"phase\":", Phase::read)?;
+            let site = field(p, b",\"site\":", site)?;
             null(p, b",\"raw_word\":")?;
-            needcap(p)?;
+            let (need, cap) = needcap(p)?;
+            DefectCause::Ledger {
+                code,
+                role,
+                phase,
+                site,
+                need,
+                cap,
+            }
         }
         b"numeric" => {
-            field(p, b",\"code\":", DefectNumeric::read)?;
+            let code = field(p, b",\"code\":", DefectNumeric::read)?;
             null(p, b",\"operand\":")?;
             null(p, b",\"role\":")?;
             null(p, b",\"phase\":")?;
-            field(p, b",\"site\":", site)?;
+            let site = field(p, b",\"site\":", site)?;
             null(p, b",\"raw_word\":")?;
             null(p, b",\"need\":")?;
             null(p, b",\"cap\":")?;
+            DefectCause::Numeric { code, site }
         }
         _ => return Err(Code::Protocol),
-    }
-    Ok(())
+    };
+    Ok((stage, cause))
 }
-fn lu_error(p: &mut Parser<'_>, h: &Header, pol: Policy, solving: bool, cap: u64) -> Parsed<u128> {
+fn lu_error(
+    p: &mut Parser<'_>,
+    h: &Header,
+    pol: Policy,
+    solving: bool,
+    cap: u64,
+) -> Parsed<Detail> {
     let stage = field(p, b"{\"stage\":", LuStage::read)?;
     let s = field(p, b",\"site\":", site)?;
     p.lit(b",\"operation\":")?;
     p.label(if solving { b"solve" } else { b"factor" })?;
     p.lit(b",\"cause\":{\"kind\":")?;
-    match p.string()? {
+    let cause = match p.string()? {
         b"input" => {
             let c = field(p, b",\"code\":", LuCode::read)?;
             let raw_word = raw(p)?;
@@ -1616,10 +1672,16 @@ fn lu_error(p: &mut Parser<'_>, h: &Header, pol: Policy, solving: bool, cap: u64
                         && need == Some(u128::from(cap) + 1),
                 )?;
             }
+            LuCause::Input {
+                code: c,
+                raw_word,
+                need,
+                cap: limit,
+            }
         }
         b"numeric" => {
             let c = field(p, b",\"code\":", LuCode::read)?;
-            raw(p)?;
+            let raw_word = raw(p)?;
             let bound = option_field(p, b",\"bound_bits\":", |p| {
                 p.lit(b"[")?;
                 let a = p.bits()?;
@@ -1639,73 +1701,136 @@ fn lu_error(p: &mut Parser<'_>, h: &Header, pol: Policy, solving: bool, cap: u64
             if c == LuCode::SingularZeroColumn {
                 protocol(!solving && stage == LuStage::PivotScan)?;
             }
+            LuCause::Numeric {
+                code: c,
+                raw_word,
+                bound_bits: bound,
+            }
         }
         b"ledger" => {
-            option_field(p, b",\"role\":", LuRole::read)?;
-            option_field(p, b",\"phase\":", Phase::read)?;
-            field(p, b",\"code\":", LedgerCode::read)?;
-            needcap(p)?;
+            let role = option_field(p, b",\"role\":", LuRole::read)?;
+            let phase = option_field(p, b",\"phase\":", Phase::read)?;
+            let code = field(p, b",\"code\":", LedgerCode::read)?;
+            let (need, cap) = needcap(p)?;
+            LuCause::Ledger {
+                role,
+                phase,
+                code,
+                need,
+                cap,
+            }
         }
         b"defect" => {
             protocol(solving)?;
-            defect(p)?;
+            let (stage, cause) = defect(p)?;
+            LuCause::Defect { stage, cause }
         }
         b"residual" => {
             protocol(solving && stage == LuStage::AuditRows)?;
             p.lit(b",\"evidence\":")?;
-            audit(p, h, pol, Some(s.row.ok_or(Code::Protocol)?))?;
-            protocol(key_bits(p, b",\"tolerance_bits\":")? == pol.relative_tolerance_bits)?;
+            let audit = audit(p, h, pol, Some(s.row.ok_or(Code::Protocol)?))?;
+            let tolerance_bits = key_bits(p, b",\"tolerance_bits\":")?;
+            protocol(tolerance_bits == pol.relative_tolerance_bits)?;
+            LuCause::Residual {
+                audit,
+                tolerance_bits,
+            }
         }
         _ => return Err(Code::Protocol),
-    }
+    };
     p.lit(b"}")?;
-    let w = paid(p)?;
+    let paid = paid(p)?;
     p.lit(b"}")?;
-    Ok(w)
-}
-fn csc_error(p: &mut Parser<'_>, is_csc: bool) -> Parsed<u128> {
-    let class = field(p, b",\"class\":", |p| p.string())?;
-    match class {
-        b"input" => {
-            if is_csc {
-                field(p, b",\"code\":", CscCode::read)?;
-                field(p, b",\"operand\":", CscOperand::read)?;
-            } else {
-                field(p, b",\"code\":", F64Code::read)?;
-                field(p, b",\"operand\":", F64Operand::read)?;
-            }
-            key_opt(p, b",\"index\":")?;
-            if is_csc {
-                key_opt(p, b",\"column\":")?;
-            }
-            raw(p)?;
-            needcap(p)?;
+    Ok(if solving {
+        Detail::Solve {
+            stage,
+            site: s,
+            cause,
+            paid,
         }
-        b"ledger" => {
-            field(p, b",\"code\":", LedgerCode::read)?;
-            null(p, b",\"operand\":")?;
-            null(p, b",\"index\":")?;
-            if is_csc {
-                null(p, b",\"column\":")?;
-            }
-            null(p, b",\"raw_word\":")?;
-            needcap(p)?;
-        }
-        _ => return Err(Code::Protocol),
-    }
-    if is_csc {
-        key_u128(p, b",\"prepaid\":")
     } else {
-        Ok(0)
+        Detail::Factor {
+            stage,
+            site: s,
+            cause,
+            paid,
+        }
+    })
+}
+fn csc_error(p: &mut Parser<'_>, is_csc: bool) -> Parsed<Detail> {
+    let class = field(p, b",\"class\":", |p| p.string())?;
+    if is_csc {
+        let cause = match class {
+            b"input" => {
+                let code = field(p, b",\"code\":", CscCode::read)?;
+                let operand = field(p, b",\"operand\":", CscOperand::read)?;
+                let index = key_opt(p, b",\"index\":")?;
+                let column = key_opt(p, b",\"column\":")?;
+                let raw_word = raw(p)?;
+                let (need, cap) = needcap(p)?;
+                CscCause::Input {
+                    code,
+                    operand,
+                    index,
+                    column,
+                    raw_word,
+                    need,
+                    cap,
+                }
+            }
+            b"ledger" => {
+                let code = field(p, b",\"code\":", LedgerCode::read)?;
+                null(p, b",\"operand\":")?;
+                null(p, b",\"index\":")?;
+                null(p, b",\"column\":")?;
+                null(p, b",\"raw_word\":")?;
+                let (need, cap) = needcap(p)?;
+                CscCause::Ledger { code, need, cap }
+            }
+            _ => return Err(Code::Protocol),
+        };
+        Ok(Detail::Canonical {
+            cause,
+            prepaid: key_u128(p, b",\"prepaid\":")?,
+        })
+    } else {
+        let cause = match class {
+            b"input" => {
+                let code = field(p, b",\"code\":", F64Code::read)?;
+                let operand = field(p, b",\"operand\":", F64Operand::read)?;
+                let index = key_opt(p, b",\"index\":")?;
+                let raw_word = raw(p)?;
+                let (need, cap) = needcap(p)?;
+                F64Cause::Input {
+                    code,
+                    operand,
+                    index,
+                    raw_word,
+                    need,
+                    cap,
+                }
+            }
+            b"ledger" => {
+                let code = field(p, b",\"code\":", LedgerCode::read)?;
+                null(p, b",\"operand\":")?;
+                null(p, b",\"index\":")?;
+                null(p, b",\"raw_word\":")?;
+                let (need, cap) = needcap(p)?;
+                F64Cause::Ledger { code, need, cap }
+            }
+            _ => return Err(Code::Protocol),
+        };
+        Ok(Detail::NegativeRhs { cause })
     }
 }
-fn original_error(p: &mut Parser<'_>, h: &Header) -> Parsed<u128> {
+fn original_error(p: &mut Parser<'_>, h: &Header) -> Parsed<Detail> {
     let class = field(p, b",\"class\":", |p| p.string())?;
-    if matches!(class, b"ledger" | b"native") {
-        field(p, b",\"code\":", LedgerCode::read)?;
+    let code = if matches!(class, b"ledger" | b"native") {
+        Some(field(p, b",\"code\":", LedgerCode::read)?)
     } else {
         null(p, b",\"code\":")?;
-    }
+        None
+    };
     let row = key_opt(p, b",\"row\":")?;
     let column = key_opt(p, b",\"column\":")?;
     let slot = key_opt(p, b",\"slot\":")?;
@@ -1785,37 +1910,82 @@ fn original_error(p: &mut Parser<'_>, h: &Header) -> Parsed<u128> {
             _ => return Err(Code::Protocol),
         }
     }
-    paid(p)
+    let cause = match class {
+        b"ledger" => OriginalCause::Ledger {
+            code: code.ok_or(Code::Protocol)?,
+            index,
+        },
+        b"native" => OriginalCause::Native {
+            code: code.ok_or(Code::Protocol)?,
+            role,
+            phase: phase.ok_or(Code::Protocol)?,
+            requested_bytes: requested.ok_or(Code::Protocol)?,
+            actual_capacity_bytes: cap,
+        },
+        b"arithmetic" => OriginalCause::Arithmetic { row, column, slot },
+        b"row_unit" => OriginalCause::RowUnit {
+            row: row.ok_or(Code::Protocol)?,
+        },
+        b"residual" => OriginalCause::Residual {
+            row: row.ok_or(Code::Protocol)?,
+            unit: u.ok_or(Code::Protocol)?,
+            lower_bits: lo.ok_or(Code::Protocol)?,
+            upper_bits: hi.ok_or(Code::Protocol)?,
+            scale_lower_bits: scale.ok_or(Code::Protocol)?,
+            threshold_bits: threshold.ok_or(Code::Protocol)?,
+        },
+        _ => return Err(Code::Protocol),
+    };
+    Ok(Detail::OriginalAudit {
+        cause,
+        paid: paid(p)?,
+    })
 }
-fn gauge_error(p: &mut Parser<'_>, h: &Header) -> Parsed<u128> {
-    field(p, b",\"error\":{\"stage\":", GaugeStage::read)?;
-    key_opt(p, b",\"record\":")?;
-    key_opt(p, b",\"node\":")?;
-    key_opt(p, b",\"index\":")?;
-    match field(p, b",\"class\":", |p| p.string())? {
+fn gauge_error(p: &mut Parser<'_>, h: &Header) -> Parsed<Detail> {
+    let stage = field(p, b",\"error\":{\"stage\":", GaugeStage::read)?;
+    let record = key_opt(p, b",\"record\":")?;
+    let node = key_opt(p, b",\"node\":")?;
+    let index = key_opt(p, b",\"index\":")?;
+    let class = field(p, b",\"class\":", |p| p.string())?;
+    let cause = match class {
         b"authentication_input" => {
-            field(p, b",\"code\":", CorrectionCode::read)?;
-            field(p, b",\"operand\":", CorrectionOperand::read)?;
+            let code = field(p, b",\"code\":", CorrectionCode::read)?;
+            let operand = field(p, b",\"operand\":", CorrectionOperand::read)?;
             null(p, b",\"role\":")?;
             null(p, b",\"phase\":")?;
-            raw(p)?;
-            needcap(p)?;
+            let raw_word = raw(p)?;
+            let (need, cap) = needcap(p)?;
+            GaugeCause::AuthenticationInput {
+                code,
+                operand,
+                raw_word,
+                need,
+                cap,
+            }
         }
         b"ledger" => {
-            field(p, b",\"code\":", LedgerCode::read)?;
+            let code = field(p, b",\"code\":", LedgerCode::read)?;
             null(p, b",\"operand\":")?;
             null(p, b",\"role\":")?;
             null(p, b",\"phase\":")?;
             null(p, b",\"raw_word\":")?;
-            needcap(p)?;
+            let (need, cap) = needcap(p)?;
+            GaugeCause::Ledger { code, need, cap }
         }
         b"native" => {
-            field(p, b",\"code\":", LedgerCode::read)?;
+            let code = field(p, b",\"code\":", LedgerCode::read)?;
             null(p, b",\"operand\":")?;
-            option_field(p, b",\"role\":", GaugeRole::read)?;
-            field(p, b",\"phase\":", Phase::read)?;
+            let role = option_field(p, b",\"role\":", GaugeRole::read)?;
+            let phase = field(p, b",\"phase\":", Phase::read)?;
             null(p, b",\"raw_word\":")?;
-            needcap(p)?;
+            let (need, cap) = needcap(p)?;
+            GaugeCause::Native {
+                code,
+                role,
+                phase,
+                need,
+                cap,
+            }
         }
         b"representation" | b"invariant" => {
             for k in [
@@ -1829,57 +1999,65 @@ fn gauge_error(p: &mut Parser<'_>, h: &Header) -> Parsed<u128> {
             ] {
                 null(p, k)?;
             }
+            if class == b"representation" {
+                GaugeCause::Representation
+            } else {
+                GaugeCause::Invariant
+            }
         }
         _ => return Err(Code::Protocol),
-    }
-    protocol(key_u(p, b",\"open_devices\":")? <= h.devices)?;
-    let w = paid(p)?;
+    };
+    let open_devices = key_u(p, b",\"open_devices\":")?;
+    protocol(open_devices <= h.devices)?;
+    let paid = paid(p)?;
     p.lit(b"}")?;
-    Ok(w)
+    Ok(Detail::Gauge {
+        stage,
+        record,
+        node,
+        index,
+        cause,
+        open_devices,
+        paid,
+    })
 }
-fn cause(p: &mut Parser<'_>, h: &Header, pol: Policy, lane: Lane) -> Parsed<(DetailCause, u128)> {
+fn cause(p: &mut Parser<'_>, h: &Header, pol: Policy, lane: Lane) -> Parsed<Detail> {
     p.lit(b"{\"kind\":")?;
     let v = match p.string()? {
-        b"policy" => {
-            field(p, b",\"code\":", PolicyCode::read)?;
-            raw(p)?;
-            (DetailCause::Policy, paid(p)?)
-        }
-        b"canonical" => (DetailCause::Canonical, csc_error(p, true)?),
-        b"negative_rhs" => (DetailCause::NegativeRhs, csc_error(p, false)?),
+        b"policy" => Detail::Policy {
+            code: field(p, b",\"code\":", PolicyCode::read)?,
+            raw_word: raw(p)?,
+            paid: paid(p)?,
+        },
+        b"canonical" => csc_error(p, true)?,
+        b"negative_rhs" => csc_error(p, false)?,
         b"factor" => {
             p.lit(b",\"error\":")?;
-            (
-                DetailCause::Factor,
-                lu_error(
-                    p,
-                    h,
-                    pol,
-                    false,
-                    if lane == Lane::Direction {
-                        pol.correction.fill_slots
-                    } else {
-                        pol.terminal.fill_slots
-                    },
-                )?,
-            )
+            lu_error(
+                p,
+                h,
+                pol,
+                false,
+                if lane == Lane::Direction {
+                    pol.correction.fill_slots
+                } else {
+                    pol.terminal.fill_slots
+                },
+            )?
         }
         b"solve" => {
             p.lit(b",\"error\":")?;
-            (
-                DetailCause::Solve,
-                lu_error(p, h, pol, true, pol.correction.fill_slots)?,
-            )
+            lu_error(p, h, pol, true, pol.correction.fill_slots)?
         }
-        b"original_audit" => (DetailCause::OriginalAudit, original_error(p, h)?),
+        b"original_audit" => original_error(p, h)?,
         b"ledger" => {
-            field(p, b",\"code\":", LedgerCode::read)?;
-            needcap(p)?;
-            (DetailCause::Ledger, 0)
+            let code = field(p, b",\"code\":", LedgerCode::read)?;
+            let (need, cap) = needcap(p)?;
+            Detail::Ledger { code, need, cap }
         }
-        b"invariant" => (DetailCause::Invariant, 0),
-        b"gauge" => (DetailCause::Gauge, gauge_error(p, h)?),
-        b"floating" => (DetailCause::Floating, 0),
+        b"invariant" => Detail::Invariant,
+        b"gauge" => gauge_error(p, h)?,
+        b"floating" => Detail::Floating,
         _ => return Err(Code::Protocol),
     };
     p.lit(b"}")?;
@@ -1908,8 +2086,8 @@ fn active_frame<'a>(p: &mut Parser<'a>, core: &mut FrameCore<General>) -> Parsed
     let g = pre.gauge.is_some();
     let c = pre.canonical.is_some();
     let f = pre.terminal_rank.is_some();
-    let result = e.map(|x| x.0);
-    let mut w = e.map_or(0, |x| x.1);
+    let result = e.as_ref().map(Detail::kind);
+    let mut w = e.as_ref().map_or(0, Detail::prepaid);
     protocol(
         d.is_some() == (lane == Lane::Direction)
             && e.is_some() == matches!(lane, Lane::Policy | Lane::Direction | Lane::Diagnostic),
@@ -1986,6 +2164,7 @@ fn active_frame<'a>(p: &mut Parser<'a>, core: &mut FrameCore<General>) -> Parsed
         active_direction_present: d.is_some(),
     };
     pending.active = Some(active);
+    pending.detail = e;
     core.extra.pending = Some(pending);
     core.charge_output(sum_work(&[768, w])?)?;
     Ok(GeneralEvent::LinearFailureActive {
@@ -2255,16 +2434,38 @@ impl Wire for General {
 pub struct NativePhysicsGeneralTimedPlanRecordedFrameDecoderV1(FrameCore<General>);
 type GeneralFrame = NativePhysicsGeneralTimedPlanRecordedFrameDecoderV1;
 impl GeneralFrame {
+    pub fn linear_policy_ref(&self) -> Option<&Policy> {
+        self.0.extra.policy.as_ref()
+    }
+    pub fn last_proof_ref(&self) -> Option<&GeneralProof> {
+        self.0.last_proof.as_ref()
+    }
+    pub fn active_proof_ref(&self) -> Option<(u64, &GeneralProof)> {
+        let active = self.0.active.as_ref()?;
+        Some((active.state.ordinal, active.proof.as_ref()?))
+    }
+    pub fn failure_prefix_ref(&self) -> Option<(Option<u64>, &Prefix)> {
+        let pending = self.0.extra.pending.as_ref()?;
+        Some((pending.attempted, &pending.prefix))
+    }
+    pub fn failure_active_ref(&self) -> Option<(Option<u64>, &ActiveSummary)> {
+        let pending = self.0.extra.pending.as_ref()?;
+        Some((pending.attempted, pending.active.as_ref()?))
+    }
+    pub fn failure_detail_ref(&self) -> Option<&Detail> {
+        self.0.extra.pending.as_ref()?.detail.as_ref()
+    }
+
     pub fn new(index: u64) -> Self {
         Self(FrameCore::new(index))
     }
     pub fn progress(&self) -> GeneralProgress {
-        let e = self.0.extra;
+        let e = &self.0.extra;
         GeneralProgress {
             common: self.0.progress(),
             proof_frames: e.proof_frames,
             failure_prefix_seen: e.pending.is_some(),
-            failure_active_seen: e.pending.is_some_and(|p| p.active.is_some()),
+            failure_active_seen: e.pending.as_ref().is_some_and(|p| p.active.is_some()),
         }
     }
     pub fn header(&self) -> Option<Header> {
@@ -2293,16 +2494,38 @@ impl GeneralFrame {
 pub struct NativePhysicsGeneralTimedPlanRecordedDecoderV1(StreamCore<General>);
 type GeneralStream = NativePhysicsGeneralTimedPlanRecordedDecoderV1;
 impl GeneralStream {
+    pub fn linear_policy_ref(&self) -> Option<&Policy> {
+        self.0.core.extra.policy.as_ref()
+    }
+    pub fn last_proof_ref(&self) -> Option<&GeneralProof> {
+        self.0.core.last_proof.as_ref()
+    }
+    pub fn active_proof_ref(&self) -> Option<(u64, &GeneralProof)> {
+        let active = self.0.core.active.as_ref()?;
+        Some((active.state.ordinal, active.proof.as_ref()?))
+    }
+    pub fn failure_prefix_ref(&self) -> Option<(Option<u64>, &Prefix)> {
+        let pending = self.0.core.extra.pending.as_ref()?;
+        Some((pending.attempted, &pending.prefix))
+    }
+    pub fn failure_active_ref(&self) -> Option<(Option<u64>, &ActiveSummary)> {
+        let pending = self.0.core.extra.pending.as_ref()?;
+        Some((pending.attempted, pending.active.as_ref()?))
+    }
+    pub fn failure_detail_ref(&self) -> Option<&Detail> {
+        self.0.core.extra.pending.as_ref()?.detail.as_ref()
+    }
+
     pub fn new(options: Options) -> R<Self> {
         StreamCore::new(options).map(Self)
     }
     pub fn progress(&self) -> GeneralStreamProgress {
-        let e = self.0.core.extra;
+        let e = &self.0.core.extra;
         GeneralStreamProgress {
             common: self.0.progress(),
             proof_frames: e.proof_frames,
             failure_prefix_seen: e.pending.is_some(),
-            failure_active_seen: e.pending.is_some_and(|p| p.active.is_some()),
+            failure_active_seen: e.pending.as_ref().is_some_and(|p| p.active.is_some()),
         }
     }
     pub fn header(&self) -> Option<Header> {
@@ -2363,7 +2586,13 @@ const GENERAL_RECEIPT_PARSE: usize = size_of::<DirectionFields>()
     + 2 * size_of::<Ratio>()
     + GENERAL_RATIO_COMPARE;
 const GENERAL_NEED_CAP: usize = size_of::<(Option<u128>, Option<u128>)>();
-const GENERAL_LU_ERROR: usize = size_of::<LuStage>()
+const GENERAL_LU_ERROR: usize = size_of::<Detail>()
+    + size_of::<LuCause>()
+    + size_of::<DefectCause>()
+    + size_of::<(DefectStage, DefectCause)>()
+    + size_of::<Paid>()
+    + size_of::<Option<u64>>()
+    + size_of::<LuStage>()
     + size_of::<Site>()
     + size_of::<LuCode>()
     + GENERAL_NEED_CAP
@@ -2371,7 +2600,11 @@ const GENERAL_LU_ERROR: usize = size_of::<LuStage>()
     + size_of::<AuditFields>()
     + 2 * size_of::<Ratio>()
     + GENERAL_RATIO_COMPARE;
-const GENERAL_ORIGINAL_ERROR: usize = size_of::<&[u8]>()
+const GENERAL_ORIGINAL_ERROR: usize = size_of::<Detail>()
+    + size_of::<OriginalCause>()
+    + size_of::<Option<LedgerCode>>()
+    + size_of::<Paid>()
+    + size_of::<&[u8]>()
     + 9 * size_of::<Option<u64>>()
     + size_of::<Option<u128>>()
     + size_of::<Option<CorrectionRole>>()
@@ -2382,7 +2615,15 @@ const GENERAL_DIAGNOSTIC: usize = max_role(
     GENERAL_LU_ERROR,
     max_role(
         GENERAL_ORIGINAL_ERROR,
-        size_of::<Site>() + GENERAL_NEED_CAP + 7 * size_of::<&[u8]>(),
+        size_of::<Detail>()
+            + max_role(
+                size_of::<GaugeCause>(),
+                max_role(size_of::<CscCause>(), size_of::<F64Cause>()),
+            )
+            + size_of::<Paid>()
+            + size_of::<Site>()
+            + GENERAL_NEED_CAP
+            + 7 * size_of::<&[u8]>(),
     ),
 );
 const GENERAL_HEADER_PHASE: usize = size_of::<Policy>()
@@ -2409,7 +2650,8 @@ const GENERAL_ACTIVE_PHASE: usize = 2 * size_of::<Pending>()
     + size_of::<ActiveSummary>()
     + size_of::<Policy>()
     + size_of::<Option<DirectionFields>>()
-    + size_of::<Option<(DetailCause, u128)>>()
+    + size_of::<Option<Detail>>()
+    + size_of::<Result<Detail, Code>>()
     + size_of::<Option<DetailCause>>()
     + GENERAL_RECEIPT_PARSE
     + GENERAL_OWNER_SCOPE
@@ -2423,6 +2665,23 @@ const GENERAL_FAILURE_PHASE: usize = 2 * size_of::<GeneralFailure>()
     + size_of::<GeneralProgress>();
 const GENERAL_POINT_PHASE: usize =
     size_of::<Option<GeneralProof>>() + size_of::<GeneralProof>() + size_of::<GeneralProgress>();
+// Borrowed projection getters return only this small Option tuple; no Extra copy.
+const GENERAL_GETTER_PHASE: usize = max_role(
+    size_of::<Option<(u64, &GeneralProof)>>(),
+    max_role(
+        size_of::<Option<(Option<u64>, &Prefix)>>(),
+        max_role(
+            size_of::<Option<(Option<u64>, &ActiveSummary)>>(),
+            max_role(
+                size_of::<Option<&Detail>>(),
+                max_role(
+                    size_of::<Option<&Policy>>(),
+                    size_of::<Option<&GeneralProof>>(),
+                ),
+            ),
+        ),
+    ),
+);
 const GENERAL_PARSE_DATA: usize = PARSE_DATA
     + max_role(
         GENERAL_HEADER_PHASE,
@@ -2432,7 +2691,10 @@ const GENERAL_PARSE_DATA: usize = PARSE_DATA
                 GENERAL_PREFIX_PHASE,
                 max_role(
                     GENERAL_ACTIVE_PHASE,
-                    max_role(GENERAL_FAILURE_PHASE, GENERAL_POINT_PHASE),
+                    max_role(
+                        GENERAL_FAILURE_PHASE,
+                        max_role(GENERAL_POINT_PHASE, GENERAL_GETTER_PHASE),
+                    ),
                 ),
             ),
         ),

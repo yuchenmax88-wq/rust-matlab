@@ -93,10 +93,12 @@ src/native_physics_cli.rs
 src/native_physics_preview.rs
 src/native_physics_preview/event_plan.rs
 src/native_physics_preview/timed_plan.rs
+src/native_physics_preview/timed_plan/n6a7d_resource.rs
 src/native_physics_series.rs
 src/native_physics_series/event_plan_recorded.rs
 src/native_physics_series/timed_plan_recorded.rs
 src/native_physics_series/timed_plan_recorded/general.rs
+src/native_physics_series/timed_plan_recorded/general/detail.rs
 src/native_physics_series/timed_plan_recorded/general/n6a7c_resource.rs
 src/native_physics_series/timed_plan_recorded/open.rs
 src/numeric.rs

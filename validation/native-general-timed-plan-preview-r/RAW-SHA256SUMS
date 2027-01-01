@@ -1,0 +1,10 @@
+43386030dac41e4222a6889bdf7cf794ddbbdd97b0fd3da2240be40c379a92e4  validation/native-general-timed-plan-preview-r/fixtures/coupled-0-2-certified-pivots-none-exact-componentwise.ndjson
+5935ac049b7beb912aa3e243cec97f26e33880fe50137016db88fd68c8870f79  validation/native-general-timed-plan-preview-r/fixtures/coupled-1-1-signed-zero-policy.ndjson
+aba78011a45257b9cb31cdaf04399cf4dcb9d25471e82eb543aa22df4e58debd  validation/native-general-timed-plan-preview-r/fixtures/event_fill-0-4.ndjson
+dff2cac4e4aefbd9f4545b7ad9816386ea4420d1bcbf25a26b9cc8bf948d918b  validation/native-general-timed-plan-preview-r/fixtures/exact_solve_refusal-0-1.ndjson
+23c2bfa22ab5a28cbf05ff4f8ed941bf9d49f3730602eb3f40723f41f232f2e6  validation/native-general-timed-plan-preview-r/fixtures/exterior-0-1.ndjson
+f04fac8bf686d77eb6b36965589a21f322dfe1e70aa193732d25de554a2e1df7  validation/native-general-timed-plan-preview-r/fixtures/floating-0-1.ndjson
+574b86dd4fc32d2d48bc9f555889de746c9302fc8a6cea87703510a1dcfe6af5  validation/native-general-timed-plan-preview-r/fixtures/legacy-old_long.ndjson
+db604473496c47bc190cba7cddc9b468482a520feaf2b3d7a2b16f0eae5af8d1  validation/native-general-timed-plan-preview-r/fixtures/legacy-pure_g-0-1.ndjson
+45db8919a8b96f2056178d328e9f8a64e267dddff9408df62b05e381e4ae5731  validation/native-general-timed-plan-preview-r/fixtures/singular-0-1.ndjson
+aa93ad8558f0333844cc19a01d7ee5130c7bc0d23b877aadd13deff75317d921  validation/native-general-timed-plan-preview-r/fixtures/uncertified-0-2.ndjson

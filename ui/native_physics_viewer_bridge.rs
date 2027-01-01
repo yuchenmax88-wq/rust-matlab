@@ -609,30 +609,43 @@ type OpenTimedPreview = NativePhysicsOpenTimedPlanPreviewV1;
 enum TimedSlot {
     Strict(TimedPreview),
     Open(OpenTimedPreview),
+    General(NativePhysicsGeneralTimedPlanPreviewV1),
 }
 impl TimedSlot {
     fn strict(&self) -> Option<&TimedPreview> {
         match self {
             Self::Strict(p) => Some(p),
-            Self::Open(_) => None,
+            Self::Open(_) | Self::General(_) => None,
         }
     }
     fn strict_mut(&mut self) -> Option<&mut TimedPreview> {
         match self {
             Self::Strict(p) => Some(p),
-            Self::Open(_) => None,
+            Self::Open(_) | Self::General(_) => None,
         }
     }
     fn open(&self) -> Option<&OpenTimedPreview> {
         match self {
             Self::Open(p) => Some(p),
-            Self::Strict(_) => None,
+            Self::Strict(_) | Self::General(_) => None,
         }
     }
     fn open_mut(&mut self) -> Option<&mut OpenTimedPreview> {
         match self {
             Self::Open(p) => Some(p),
-            Self::Strict(_) => None,
+            Self::Strict(_) | Self::General(_) => None,
+        }
+    }
+    fn general(&self) -> Option<&NativePhysicsGeneralTimedPlanPreviewV1> {
+        match self {
+            Self::General(p) => Some(p),
+            _ => None,
+        }
+    }
+    fn general_mut(&mut self) -> Option<&mut NativePhysicsGeneralTimedPlanPreviewV1> {
+        match self {
+            Self::General(p) => Some(p),
+            _ => None,
         }
     }
 }
@@ -1362,3 +1375,6 @@ pub extern "C" fn nv_view_open_timed_failure_field(field: u32) -> u64 {
             .map_or(0, |f| open_failure_field(f, field))
     })
 }
+
+#[path = "native_physics_viewer_bridge/general.rs"]
+mod general;

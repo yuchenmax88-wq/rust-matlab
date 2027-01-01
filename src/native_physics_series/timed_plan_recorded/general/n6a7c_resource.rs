@@ -361,10 +361,10 @@ fn n6a7c_r_actual_detail_order_and_no_advisory_point() {
     assert!(core.finish().is_ok());
 }
 
-// Append to private general/n6a7c_resource.rs after product uses reviewed phase terms.
-// Independent role identity by sums of actual concrete types rather than product constants.
+// N6a7c exact schema8 role equation superseded by the N6a7d exact phase equation:
+// same semantic roles, now including actual typed Detail and borrowed query phases.
 #[test]
-fn n6a7c_r_exact_general_role_phases() {
+fn n6a7d_r_exact_general_role_phases() {
     // Common parser envelope is separately asserted exactly for legacy in public R.
     let shared_owner_scope = [
         3 * size_of::<Option<State>>(),        // scope arguments
@@ -395,7 +395,14 @@ fn n6a7c_r_exact_general_role_phases() {
     .sum::<usize>();
     let need_cap = size_of::<(Option<u128>, Option<u128>)>();
     let lu_error = [
-        size_of::<LuStage>() + size_of::<Site>(),
+        size_of::<Detail>()
+            + size_of::<LuCause>()
+            + size_of::<DefectCause>()
+            + size_of::<(DefectStage, DefectCause)>()
+            + size_of::<Paid>()
+            + size_of::<Option<u64>>()
+            + size_of::<LuStage>()
+            + size_of::<Site>(),
         size_of::<LuCode>() + need_cap,
         size_of::<Option<[u64; 2]>>(),
         size_of::<AuditFields>() + 2 * size_of::<Ratio>() + ratio_compare,
@@ -403,7 +410,11 @@ fn n6a7c_r_exact_general_role_phases() {
     .iter()
     .sum::<usize>();
     let original_error = [
-        size_of::<&[u8]>(),
+        size_of::<Detail>()
+            + size_of::<OriginalCause>()
+            + size_of::<Option<LedgerCode>>()
+            + size_of::<Paid>()
+            + size_of::<&[u8]>(),
         9 * size_of::<Option<u64>>(), // 4 site, 4 bounds, actual capacity
         size_of::<Option<u128>>(),    // requested bytes
         size_of::<Option<CorrectionRole>>(),
@@ -413,10 +424,34 @@ fn n6a7c_r_exact_general_role_phases() {
     ]
     .iter()
     .sum::<usize>();
+    let family = [
+        size_of::<GaugeCause>(),
+        size_of::<CscCause>(),
+        size_of::<F64Cause>(),
+    ]
+    .into_iter()
+    .max()
+    .unwrap();
     let diagnostic = [
         lu_error,
         original_error,
-        size_of::<Site>() + need_cap + 7 * size_of::<&[u8]>(),
+        size_of::<Detail>()
+            + family
+            + size_of::<Paid>()
+            + size_of::<Site>()
+            + need_cap
+            + 7 * size_of::<&[u8]>(),
+    ]
+    .into_iter()
+    .max()
+    .unwrap();
+    let query = [
+        size_of::<Option<(u64, &GeneralProof)>>(),
+        size_of::<Option<(Option<u64>, &Prefix)>>(),
+        size_of::<Option<(Option<u64>, &ActiveSummary)>>(),
+        size_of::<Option<&Detail>>(),
+        size_of::<Option<&Policy>>(),
+        size_of::<Option<&GeneralProof>>(),
     ]
     .into_iter()
     .max()
@@ -452,7 +487,8 @@ fn n6a7c_r_exact_general_role_phases() {
             + size_of::<ActiveSummary>()
             + size_of::<Policy>()
             + size_of::<Option<DirectionFields>>()
-            + size_of::<Option<(DetailCause, u128)>>()
+            + size_of::<Option<Detail>>()
+            + size_of::<Result<Detail, Code>>()
             + size_of::<Option<DetailCause>>()
             + receipt_parse
             + shared_owner_scope
@@ -469,6 +505,7 @@ fn n6a7c_r_exact_general_role_phases() {
         size_of::<Option<GeneralProof>>()
             + size_of::<GeneralProof>()
             + size_of::<GeneralProgress>(),
+        query,
     ];
     let data = PARSE_DATA + phases.into_iter().max().unwrap();
     assert_eq!(GENERAL_PARSE_DATA, data);

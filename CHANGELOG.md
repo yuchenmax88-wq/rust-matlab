@@ -8,6 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N6a7d1：schema8共享预览、真实长程49状态/24事件、45项实际WASM对照与类型化诊断，1,860/1,898零失败。真实Chromium待远端CI。[接口与证据](docs/NV-NATIVE-GENERAL-TIMED-PLAN-VIEWER.md)。
 - N6a7c：schema8单一Rust增量解码，真实40万观测逐索引验证与真实原子失败，1,853/1,891零失败。[接口与证据](docs/NV-NATIVE-GENERAL-TIMED-PLAN-RECORDED.md)。
 - N6a7b：通用Text6命令行实际schema8证明和诊断，真实40万观测12,514帧，1,842/1,880零失败。[接口与证据](docs/NV-NATIVE-TEXT-GENERAL-TIMED-OBSERVATION.md)。
 - N6a7a：真实Text6工程文件、单一共享上下文、显式线性策略及自动事件名单。独立真实十万未知量，1,827/1,865零失败。[接口及证据](docs/NV-NATIVE-TEXT-GENERAL-TIMED-PLAN.md)。

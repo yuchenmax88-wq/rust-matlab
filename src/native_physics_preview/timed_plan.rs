@@ -616,7 +616,9 @@ impl<L: PreviewLane> PreviewCore<L> {
             .map_or_else(StreamProgress::default, L::progress)
     }
     pub fn progress(&self) -> Progress {
-        let d = self.decoded();
+        self.progress_from(self.decoded())
+    }
+    fn progress_from(&self, d: StreamProgress) -> Progress {
         let s = &self.sampler;
         Progress {
             decoded: d.decoded,
@@ -874,3 +876,276 @@ pub const NATIVE_PHYSICS_OPEN_TIMED_PLAN_PREVIEW_METADATA_BYTES_V1: u64 = {
     assert!(m as u128 <= u64::MAX as u128);
     m as u64
 };
+
+// Schema8 uses the same sampler and generic preview core; only the typed point
+// carries the recorded proof of its actual group and immediate Event witness.
+use crate::native_physics_series::{
+    NATIVE_PHYSICS_GENERAL_TIMED_PLAN_RECORDED_METADATA_ROLES_V1 as GENERAL_DECODER_ROLES,
+    NativePhysicsGeneralTimedPlanRecordedConsumerV1 as GeneralConsumer,
+    NativePhysicsGeneralTimedPlanRecordedDecoderV1 as GeneralDecoder,
+    NativePhysicsGeneralTimedPlanRecordedDetailV1 as GeneralDetail,
+    NativePhysicsGeneralTimedPlanRecordedEventV1 as GeneralEvent,
+    NativePhysicsGeneralTimedPlanRecordedFailureActiveV1 as GeneralActive,
+    NativePhysicsGeneralTimedPlanRecordedFailurePrefixV1 as GeneralPrefix,
+    NativePhysicsGeneralTimedPlanRecordedFailureV1 as GeneralFailure,
+    NativePhysicsGeneralTimedPlanRecordedPolicyV1 as GeneralPolicy,
+    NativePhysicsGeneralTimedPlanRecordedProofV1 as GeneralProof,
+    NativePhysicsGeneralTimedPlanRecordedStreamProgressV1 as GeneralDecoderProgress,
+};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativePhysicsGeneralTimedPlanPreviewPointV1 {
+    pub point: Point,
+    pub proof: GeneralProof,
+    pub event_before_proof: Option<GeneralProof>,
+}
+type GeneralPoint = NativePhysicsGeneralTimedPlanPreviewPointV1;
+impl PlotSample for GeneralPoint {
+    fn ordinal(self) -> u64 {
+        self.point.ordinal
+    }
+    fn value_bits(self) -> u64 {
+        self.point.value_bits
+    }
+}
+#[derive(Clone, Copy)]
+struct GeneralBefore {
+    base: Before,
+    proof: GeneralProof,
+}
+impl TimedPlotPoint for GeneralPoint {
+    type Before = GeneralBefore;
+    fn base(self) -> Point {
+        self.point
+    }
+    fn last(self) -> GeneralBefore {
+        GeneralBefore {
+            base: self.point.before(),
+            proof: self.proof,
+        }
+    }
+    fn base_before(b: GeneralBefore) -> Before {
+        b.base
+    }
+}
+impl GeneralConsumer for Sampler<GeneralPoint> {
+    fn consume(&mut self, event: GeneralEvent<'_>) -> Result<(), Stop> {
+        let outcome = match event {
+            GeneralEvent::Header { .. } => self.admit_header(),
+            GeneralEvent::Point { point: p, proof } => self.project_base(p).and_then(|point| {
+                let event_before_proof = if point.event_before.is_some() {
+                    Some(self.last.ok_or(Code::Protocol)?.proof)
+                } else {
+                    None
+                };
+                self.admit_point(GeneralPoint {
+                    point,
+                    proof,
+                    event_before_proof,
+                })
+            }),
+            GeneralEvent::StateBegin { .. }
+            | GeneralEvent::LinearProof { .. }
+            | GeneralEvent::LinearFailurePrefix { .. }
+            | GeneralEvent::LinearFailureActive { .. }
+            | GeneralEvent::Failure(_)
+            | GeneralEvent::End(_) => Ok(()),
+        };
+        outcome.map_err(|code| {
+            self.failure = Some(code);
+            Stop
+        })
+    }
+}
+struct GeneralLane;
+impl PreviewLane for GeneralLane {
+    type Point = GeneralPoint;
+    type Decoder = GeneralDecoder;
+    type Failure = GeneralFailure;
+    fn new_decoder(options: DecoderOptions) -> Result<Self::Decoder, DecoderError> {
+        GeneralDecoder::new(options)
+    }
+    fn header(d: &Self::Decoder) -> Option<Header> {
+        d.header()
+    }
+    fn end(d: &Self::Decoder) -> Option<End> {
+        d.end()
+    }
+    fn failure(d: &Self::Decoder) -> Option<Self::Failure> {
+        d.failure()
+    }
+    fn progress(d: &Self::Decoder) -> StreamProgress {
+        d.progress().common
+    }
+    fn feed(
+        d: &mut Self::Decoder,
+        chunk: &[u8],
+        sampler: &mut Sampler<GeneralPoint>,
+        cancel: &AtomicBool,
+    ) -> Result<(), DecoderError> {
+        d.feed(chunk, sampler, cancel)
+    }
+    fn finish(d: &mut Self::Decoder, cancel: &AtomicBool) -> Result<End, DecoderError> {
+        d.finish(cancel)
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NativePhysicsGeneralTimedPlanPreviewProgressV1 {
+    pub common: Progress,
+    pub proof_frames: u64,
+    pub failure_prefix_seen: bool,
+    pub failure_active_seen: bool,
+}
+type GeneralProgress = NativePhysicsGeneralTimedPlanPreviewProgressV1;
+#[repr(transparent)]
+pub struct NativePhysicsGeneralTimedPlanPreviewV1(PreviewCore<GeneralLane>);
+type GeneralPreview = NativePhysicsGeneralTimedPlanPreviewV1;
+impl GeneralPreview {
+    pub fn new(options: Options) -> Self {
+        Self(PreviewCore::new(options))
+    }
+    pub fn status(&self) -> Status {
+        self.0.status()
+    }
+    pub fn error(&self) -> Option<Error> {
+        self.0.error()
+    }
+    pub fn header(&self) -> Option<Header> {
+        self.0.header()
+    }
+    pub fn end(&self) -> Option<End> {
+        self.0.end()
+    }
+    pub fn failure(&self) -> Option<GeneralFailure> {
+        self.0.failure()
+    }
+    pub fn point(&self, index: u32) -> Option<GeneralPoint> {
+        self.0.point(index)
+    }
+    pub fn progress(&self) -> GeneralProgress {
+        match self.0.decoder.as_ref() {
+            Some(d) => {
+                let d = d.progress();
+                GeneralProgress {
+                    common: self.0.progress_from(d.common),
+                    proof_frames: d.proof_frames,
+                    failure_prefix_seen: d.failure_prefix_seen,
+                    failure_active_seen: d.failure_active_seen,
+                }
+            }
+            None => GeneralProgress {
+                common: self.0.progress_from(StreamProgress::default()),
+                ..GeneralProgress::default()
+            },
+        }
+    }
+    pub fn linear_policy_ref(&self) -> Option<&GeneralPolicy> {
+        self.0.decoder.as_ref()?.linear_policy_ref()
+    }
+    pub fn last_proof_ref(&self) -> Option<&GeneralProof> {
+        self.0.decoder.as_ref()?.last_proof_ref()
+    }
+    pub fn active_proof_ref(&self) -> Option<(u64, &GeneralProof)> {
+        self.0.decoder.as_ref()?.active_proof_ref()
+    }
+    pub fn failure_prefix_ref(&self) -> Option<(Option<u64>, &GeneralPrefix)> {
+        self.0.decoder.as_ref()?.failure_prefix_ref()
+    }
+    pub fn failure_active_ref(&self) -> Option<(Option<u64>, &GeneralActive)> {
+        self.0.decoder.as_ref()?.failure_active_ref()
+    }
+    pub fn failure_detail_ref(&self) -> Option<&GeneralDetail> {
+        self.0.decoder.as_ref()?.failure_detail_ref()
+    }
+    pub fn refuse_oversized_chunk(&mut self, len: u32) -> Status {
+        self.0.refuse_oversized_chunk(len)
+    }
+    pub fn feed(&mut self, chunk: &[u8], cancel: &AtomicBool) -> Status {
+        self.0.feed(chunk, cancel)
+    }
+    pub fn finish(&mut self, cancel: &AtomicBool) -> Status {
+        self.0.finish(cancel)
+    }
+    pub fn cancel(&mut self) -> Status {
+        self.0.cancel()
+    }
+}
+pub const NATIVE_PHYSICS_GENERAL_TIMED_PLAN_PREVIEW_POINT_BYTES_V1: usize =
+    size_of::<GeneralPoint>();
+pub const NATIVE_PHYSICS_GENERAL_TIMED_PLAN_PREVIEW_INLINE_BYTES_V1: usize =
+    size_of::<GeneralPreview>();
+const GENERAL_P: usize = size_of::<GeneralPreview>();
+const GENERAL_REF: usize =
+    size_of::<&mut GeneralPreview>() + size_of::<&[u8]>() + size_of::<&AtomicBool>();
+const GENERAL_STREAM: usize = GENERAL_DECODER_ROLES[1] - size_of::<GeneralDecoder>();
+const GENERAL_DELIVERY: usize = GENERAL_DECODER_ROLES[2] - size_of::<GeneralDecoder>();
+const GENERAL_CALLBACK: usize = size_of::<Group<GeneralPoint>>()
+    + size_of::<Samples<GeneralPoint>>()
+    + 3 * size_of::<GeneralPoint>()
+    + size_of::<DecodedPoint>()
+    + size_of::<GeneralProof>()
+    + size_of::<Point>()
+    + size_of::<Before>()
+    + size_of::<GeneralBefore>()
+    + size_of::<Option<GeneralBefore>>()
+    + size_of::<Option<GeneralProof>>()
+    + size_of::<[GeneralPoint; 4]>()
+    + 3 * size_of::<[u32; 2]>()
+    + 4 * size_of::<usize>()
+    + 4 * size_of::<u64>();
+// One returned getter value at a time, no second decoded state or sample storage.
+const fn general_max(a: usize, b: usize) -> usize {
+    if a > b { a } else { b }
+}
+const GENERAL_QUERY: usize = size_of::<&GeneralPreview>()
+    + general_max(
+        size_of::<Option<GeneralPoint>>(),
+        general_max(
+            size_of::<Option<GeneralFailure>>(),
+            general_max(
+                size_of::<GeneralProgress>()
+                    + size_of::<GeneralDecoderProgress>()
+                    + size_of::<StreamProgress>(),
+                general_max(
+                    size_of::<Option<(u64, &GeneralProof)>>(),
+                    general_max(
+                        size_of::<Option<(Option<u64>, &GeneralPrefix)>>(),
+                        general_max(
+                            size_of::<Option<(Option<u64>, &GeneralActive)>>(),
+                            general_max(
+                                size_of::<Option<&GeneralDetail>>(),
+                                size_of::<Option<&GeneralPolicy>>(),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    );
+pub const NATIVE_PHYSICS_GENERAL_TIMED_PLAN_PREVIEW_METADATA_ROLES_V1: [usize; 4] = [
+    GENERAL_P + size_of::<Options>() + size_of::<GeneralDecoder>() + size_of::<Error>(),
+    GENERAL_P
+        + GENERAL_STREAM
+        + GENERAL_REF
+        + size_of::<DecoderError>()
+        + size_of::<GeneralDecoderProgress>(),
+    GENERAL_P
+        + GENERAL_DELIVERY
+        + GENERAL_REF
+        + size_of::<Vec<GeneralPoint>>()
+        + size_of::<Header>()
+        + 3 * size_of::<usize>()
+        + size_of::<u64>(),
+    general_max(
+        GENERAL_P + GENERAL_DELIVERY + GENERAL_REF + GENERAL_CALLBACK,
+        GENERAL_P + GENERAL_QUERY,
+    ),
+];
+pub const NATIVE_PHYSICS_GENERAL_TIMED_PLAN_PREVIEW_METADATA_BYTES_V1: u64 = {
+    let r = NATIVE_PHYSICS_GENERAL_TIMED_PLAN_PREVIEW_METADATA_ROLES_V1;
+    let m = general_max(general_max(r[0], r[1]), general_max(r[2], r[3]));
+    assert!(m as u128 <= u64::MAX as u128);
+    m as u64
+};
+
+#[cfg(test)]
+mod n6a7d_resource;
