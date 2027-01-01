@@ -23,6 +23,8 @@ use std::{
 };
 #[cfg(test)]
 pub(super) use text::TEST_NATIVE_PHYSICS_EVENT_PLAN_CONTEXT_PROBE;
+#[cfg(test)]
+pub(super) use text::TEST_NATIVE_PHYSICS_TIMED_PLAN_CONTEXT_PROBE;
 pub use text::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

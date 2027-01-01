@@ -1,10 +1,14 @@
 //! Bounded single-pass authored text ingress into the actual native owners.
 use super::*;
 mod event_plan;
+mod timed_plan;
 use crate::{physics::NativeMnaDeviceKind as Kind, units::ordinary_atom_scale};
 #[cfg(test)]
 pub(in crate::resource_context_v1::ledger_v1) use event_plan::TEST_NATIVE_PHYSICS_EVENT_PLAN_CONTEXT_PROBE;
 pub use event_plan::*;
+#[cfg(test)]
+pub(in crate::resource_context_v1::ledger_v1) use timed_plan::TEST_NATIVE_PHYSICS_TIMED_PLAN_CONTEXT_PROBE;
+pub use timed_plan::*;
 
 // Parsing and owner initialization use only the errors they can actually
 // produce. Do not carry an unrelated, large trajectory error on every token
@@ -419,6 +423,15 @@ fn tag(
     job: &JobBudgetV1,
     cancel: &AtomicBool,
 ) -> Parse<Kind> {
+    tag_profile::<false>(records, record, offset, job, cancel)
+}
+fn tag_profile<const TIMED: bool>(
+    records: &PinnedU64V1<'_>,
+    record: u64,
+    offset: u64,
+    job: &JobBudgetV1,
+    cancel: &AtomicBool,
+) -> Parse<Kind> {
     let index = usize::try_from(record)
         .ok()
         .and_then(|x| x.checked_mul(5))
@@ -429,7 +442,7 @@ fn tag(
         .get(index)
         .ok_or(TextError::TextCount { offset })?;
     Kind::from_tag(raw)
-        .filter(|&kind| kind != Kind::Conductance)
+        .filter(|&kind| TIMED || kind != Kind::Conductance)
         .ok_or(TextError::TextCount { offset })
 }
 fn parameter_units(kind: Kind) -> (&'static str, Option<&'static str>) {
@@ -445,12 +458,12 @@ fn parameter_units(kind: Kind) -> (&'static str, Option<&'static str>) {
         Kind::Diode => ("A", Some("V")),
     }
 }
-struct U64Initializer<'a> {
+struct U64Initializer<'a, const TIMED: bool = false> {
     cursor: &'a mut TextCursor,
     stage: S,
     nodes: u64,
 }
-impl NativeInitializer for U64Initializer<'_> {
+impl<const TIMED: bool> NativeInitializer for U64Initializer<'_, TIMED> {
     type Element = u64;
     type Failure = TextError;
     fn ledger(e: E) -> TextError {
@@ -480,6 +493,7 @@ impl NativeInitializer for U64Initializer<'_> {
                         b"VCVS" => 7,
                         b"CCCS" => 8,
                         b"CCVS" => 9,
+                        b"G" if TIMED => 10,
                         _ => return Err(TextError::TextSyntax { offset: t.offset }),
                     };
                     let kind = Kind::from_tag(k).ok_or(TextError::Invariant)?;
@@ -515,6 +529,7 @@ impl NativeInitializer for U64Initializer<'_> {
                         b"Initial" => 0,
                         b"BE" => 1,
                         b"BDF2" => 2,
+                        b"Event" if TIMED => 3,
                         _ => return Err(TextError::TextSyntax { offset: t.offset }),
                     };
                     push(out, n, m, job, cancel)?;
@@ -528,14 +543,14 @@ impl NativeInitializer for U64Initializer<'_> {
         Ok(())
     }
 }
-struct F64Initializer<'a, 'j, const END: bool = true> {
+struct F64Initializer<'a, 'j, const END: bool = true, const TIMED: bool = false> {
     cursor: &'a mut TextCursor,
     stage: S,
     nodes: u64,
     records: Option<&'a PinnedU64V1<'j>>,
     ordinals: Option<&'a PinnedU64V1<'j>>,
 }
-impl<const END: bool> NativeInitializer for F64Initializer<'_, '_, END> {
+impl<const END: bool, const TIMED: bool> NativeInitializer for F64Initializer<'_, '_, END, TIMED> {
     type Element = f64;
     type Failure = TextError;
     fn ledger(e: E) -> TextError {
@@ -553,7 +568,11 @@ impl<const END: bool> NativeInitializer for F64Initializer<'_, '_, END> {
         if self.stage == S::Parameters {
             let records = self.records.ok_or(TextError::Invariant)?;
             for i in 0..records.as_slice().len() as u64 / 5 {
-                let kind = tag(records, i, c.next, job, cancel)?;
+                let kind = if TIMED {
+                    tag_profile::<true>(records, i, c.next, job, cancel)?
+                } else {
+                    tag(records, i, c.next, job, cancel)?
+                };
                 let (ordinal, offset) = c.unsigned(job, self.stage, TokenRole::Number, cancel)?;
                 if ordinal != i || kind.parameter_arity() as u64 > n - out.len() as u64 {
                     return Err(TextError::TextCount { offset });
@@ -596,9 +615,15 @@ impl<const END: bool> NativeInitializer for F64Initializer<'_, '_, END> {
                             .checked_rem(ordinals.as_slice().len())
                             .ok_or_else(bad)?;
                         let ord = *ordinals.as_slice().get(k).ok_or_else(bad)?;
-                        match tag(records, ord, t.offset, job, cancel)? {
+                        let kind = if TIMED {
+                            tag_profile::<true>(records, ord, t.offset, job, cancel)?
+                        } else {
+                            tag(records, ord, t.offset, job, cancel)?
+                        };
+                        match kind {
                             Kind::Voltage => "V",
                             Kind::Current => "A",
+                            Kind::Conductance if TIMED => "S",
                             _ => return Err(bad()),
                         }
                     }
@@ -727,34 +752,7 @@ impl Carrier for TextCursor {
         nodes: u64,
         cancel: &AtomicBool,
     ) -> IngressRun<PinnedU64V1<'j>> {
-        self.marker(job, stage, mark(stage), cancel)
-            .map_err(|e| failed(stage, e))?;
-        let out = job
-            .allocate_transaction(
-                sec.words,
-                sec.words * 8,
-                u128::from(sec.words),
-                U64Initializer {
-                    cursor: self,
-                    stage,
-                    nodes,
-                },
-                cancel,
-                &mut None,
-            )
-            .map_err(|e| failed(stage, e))?;
-        let pin = PinnedU64V1 {
-            job,
-            key: out.key,
-            owner: TrackedU64V1 { inner: out.owner },
-        };
-        #[cfg(test)]
-        checkpoint(TestPoint::NativePhysicsTextSectionCommitted {
-            stage,
-            owner: pin.owner_id(),
-            capacity_bytes: pin.capacity_bytes(),
-        });
-        Ok(pin)
+        self.u64s_profile::<false>(job, sec, stage, nodes, cancel)
     }
     #[allow(clippy::too_many_arguments)] // Explicit authentic section context and job.
     fn f64s<'j>(
@@ -780,8 +778,61 @@ impl Carrier for TextCursor {
     }
 }
 impl TextCursor {
+    fn u64s_profile<'j, const TIMED: bool>(
+        &mut self,
+        job: &'j JobBudgetV1,
+        sec: Section,
+        stage: S,
+        nodes: u64,
+        cancel: &AtomicBool,
+    ) -> IngressRun<PinnedU64V1<'j>> {
+        self.marker(job, stage, mark(stage), cancel)
+            .map_err(|e| failed(stage, e))?;
+        let out = job
+            .allocate_transaction(
+                sec.words,
+                sec.words * 8,
+                u128::from(sec.words),
+                U64Initializer::<TIMED> {
+                    cursor: self,
+                    stage,
+                    nodes,
+                },
+                cancel,
+                &mut None,
+            )
+            .map_err(|e| failed(stage, e))?;
+        let pin = PinnedU64V1 {
+            job,
+            key: out.key,
+            owner: TrackedU64V1 { inner: out.owner },
+        };
+        #[cfg(test)]
+        checkpoint(TestPoint::NativePhysicsTextSectionCommitted {
+            stage,
+            owner: pin.owner_id(),
+            capacity_bytes: pin.capacity_bytes(),
+        });
+        Ok(pin)
+    }
     #[allow(clippy::too_many_arguments)] // Explicit authentic section context and job.
     fn f64s_named<'j, const END: bool>(
+        &mut self,
+        job: &'j JobBudgetV1,
+        sec: Section,
+        stage: S,
+        marker: &[u8],
+        nodes: u64,
+        records: Option<&PinnedU64V1<'j>>,
+        ordinals: Option<&PinnedU64V1<'j>>,
+        cancel: &AtomicBool,
+    ) -> IngressRun<PinnedF64V1<'j>> {
+        self.f64s_named_profile::<END, false>(
+            job, sec, stage, marker, nodes, records, ordinals, cancel,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn f64s_named_profile<'j, const END: bool, const TIMED: bool>(
         &mut self,
         job: &'j JobBudgetV1,
         sec: Section,
@@ -799,7 +850,7 @@ impl TextCursor {
                 sec.words,
                 sec.words * 8,
                 u128::from(sec.words),
-                F64Initializer::<END> {
+                F64Initializer::<END, TIMED> {
                     cursor: self,
                     stage,
                     nodes,

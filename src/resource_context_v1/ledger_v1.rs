@@ -2923,6 +2923,40 @@ enum TestPoint {
         work: WorkPrepayReceiptV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTimedPlanBeforeProgramPinsPush {
+        program_index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTimedPlanAfterProgramPinsPush {
+        program_index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTimedPlanBeforeProgramBind {
+        program_index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTimedPlanAfterProgramBind {
+        program_index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTimedPlanBeforeBoundProgramPush {
+        program_index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTimedPlanAfterBoundProgramPush {
+        program_index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTimedPlanBeforeRowPush {
+        transition_index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTimedPlanAfterRowPush {
+        transition_index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTimedPlanBeforeConsumer,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     NativePhysicsFailureRecorded {
         stage: NativePhysicsStageV1,
         accepted_prefix: u64,
@@ -5993,3 +6027,6 @@ mod n5a3a_timed_event_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n5a3b1_timed_roster_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5a3b2a_timed_plan_paid_boundary_r;

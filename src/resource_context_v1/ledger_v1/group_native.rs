@@ -2456,7 +2456,9 @@ pub use context_mna_solve::*;
 mod event_plan_rows;
 #[cfg(test)]
 pub(super) use event_plan_rows::TEST_EVENT_PLAN_ROWS_RESERVE_EXTRA;
-pub(super) use event_plan_rows::{EVENT_PLAN_ROWS_ROLE, EventPlanRows};
+pub(super) use event_plan_rows::{
+    EVENT_PLAN_ROWS_ROLE, EventPlanRows, ScopedPlanRows, scoped_plan_rows_role,
+};
 mod context_mna_correction;
 pub use context_mna_correction::*;
 mod context_mna_drive;

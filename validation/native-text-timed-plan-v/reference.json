@@ -1,0 +1,208 @@
+{
+  "rows": [
+    {
+      "ordinal": 0,
+      "time": 0,
+      "method": "Initial",
+      "program_index": 1,
+      "values": [
+        "2",
+        "1",
+        "2",
+        "1",
+        "0",
+        "0"
+      ],
+      "drive_I": [
+        "2",
+        "1",
+        "2",
+        "1"
+      ],
+      "G": "1",
+      "power_W": "10",
+      "capacitor_stored_j": "1"
+    },
+    {
+      "ordinal": 1,
+      "time": 1,
+      "method": "BE",
+      "program_index": 1,
+      "values": [
+        "3",
+        "2",
+        "3",
+        "2",
+        "0",
+        "0"
+      ],
+      "drive_I": [
+        "3",
+        "2",
+        "3",
+        "2"
+      ],
+      "G": "1",
+      "power_W": "26",
+      "capacitor_stored_j": "1"
+    },
+    {
+      "ordinal": 2,
+      "time": 1,
+      "method": "Event",
+      "program_index": 0,
+      "values": [
+        "4",
+        "3",
+        "4",
+        "3",
+        "0",
+        "0"
+      ],
+      "drive_I": [
+        "2",
+        "3/2",
+        "2",
+        "3/2"
+      ],
+      "G": "1/2",
+      "power_W": "25",
+      "capacitor_stored_j": "1"
+    },
+    {
+      "ordinal": 3,
+      "time": 2,
+      "method": "BE",
+      "program_index": 0,
+      "values": [
+        "5",
+        "4",
+        "5",
+        "4",
+        "0",
+        "0"
+      ],
+      "drive_I": [
+        "5/2",
+        "2",
+        "5/2",
+        "2"
+      ],
+      "G": "1/2",
+      "power_W": "41",
+      "capacitor_stored_j": "1"
+    },
+    {
+      "ordinal": 4,
+      "time": 2,
+      "method": "Event",
+      "program_index": 1,
+      "values": [
+        "4",
+        "3",
+        "4",
+        "3",
+        "0",
+        "0"
+      ],
+      "drive_I": [
+        "4",
+        "3",
+        "4",
+        "3"
+      ],
+      "G": "1",
+      "power_W": "50",
+      "capacitor_stored_j": "1"
+    },
+    {
+      "ordinal": 5,
+      "time": 3,
+      "method": "BE",
+      "program_index": 1,
+      "values": [
+        "5",
+        "4",
+        "5",
+        "4",
+        "0",
+        "0"
+      ],
+      "drive_I": [
+        "5",
+        "4",
+        "5",
+        "4"
+      ],
+      "G": "1",
+      "power_W": "82",
+      "capacitor_stored_j": "1"
+    },
+    {
+      "ordinal": 6,
+      "time": 4,
+      "method": "BDF2",
+      "program_index": 1,
+      "values": [
+        "6",
+        "5",
+        "6",
+        "5",
+        "0",
+        "0"
+      ],
+      "drive_I": [
+        "6",
+        "5",
+        "6",
+        "5"
+      ],
+      "G": "1",
+      "power_W": "122",
+      "capacitor_stored_j": "1"
+    },
+    {
+      "ordinal": 7,
+      "time": 4,
+      "method": "Event",
+      "program_index": 2,
+      "values": [
+        "6",
+        "5",
+        "6",
+        "5",
+        "0",
+        "0"
+      ],
+      "drive_I": [
+        "6",
+        "5",
+        "6",
+        "5"
+      ],
+      "G": "1",
+      "power_W": "122",
+      "capacitor_stored_j": "1"
+    }
+  ],
+  "program_shapes": [
+    [
+      8,
+      3
+    ],
+    [
+      4,
+      2
+    ],
+    [
+      4,
+      2
+    ],
+    [
+      1,
+      1
+    ]
+  ],
+  "large_rows": 100000,
+  "actual_scale_pulls": 4
+}

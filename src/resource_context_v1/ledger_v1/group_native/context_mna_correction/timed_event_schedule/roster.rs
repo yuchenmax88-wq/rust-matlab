@@ -781,12 +781,20 @@ pub fn create_native_mna_driven_timed_event_roster_context_v1(
     slots: LedgerSlotsV1,
     cancel: &AtomicBool,
 ) -> Result<(ResourceContextV1, RP), E> {
-    let (context, scheduled) = create_scheduled_context_with_shell(
+    create_native_mna_driven_timed_event_roster_context_with_shell_v1(
         request,
         slots,
         cancel,
         NATIVE_MNA_DRIVEN_TIMED_EVENT_ROSTER_METADATA_SHELL_BYTES_V1,
-    )?;
+    )
+}
+pub(in crate::resource_context_v1::ledger_v1) fn create_native_mna_driven_timed_event_roster_context_with_shell_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+    shell: u64,
+) -> Result<(ResourceContextV1, RP), E> {
+    let (context, scheduled) = create_scheduled_context_with_shell(request, slots, cancel, shell)?;
     Ok((
         context,
         RP {

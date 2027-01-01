@@ -3,8 +3,10 @@
 use super::*;
 type Row<'a, 'j> = NativeMnaAdaptiveBeGuardTransitionRosterRowV1<'a, 'j>;
 const ROW_SCRATCH: [RoleSpec; 1] = [RoleSpec::new(NativePrimitive::U8, false)];
-pub(in crate::resource_context_v1::ledger_v1) struct EventPlanRows<'a, 'j> {
-    rows: Option<Vec<Row<'a, 'j>>>,
+pub(in crate::resource_context_v1::ledger_v1) type EventPlanRows<'a, 'j> =
+    ScopedPlanRows<'j, Row<'a, 'j>>;
+pub(in crate::resource_context_v1::ledger_v1) struct ScopedPlanRows<'j, T> {
+    rows: Option<Vec<T>>,
     res: PhaseReservation<'j, 1>,
     requested: u64,
     actual: u64,
@@ -15,13 +17,16 @@ std::thread_local! {
     pub(in crate::resource_context_v1::ledger_v1) static TEST_EVENT_PLAN_ROWS_RESERVE_EXTRA:
         std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
-impl<'a, 'j> EventPlanRows<'a, 'j> {
+impl<'j, T> ScopedPlanRows<'j, T> {
     pub(in crate::resource_context_v1::ledger_v1) fn new(
         job: &'j JobBudgetV1,
         count: u64,
         cancel: &AtomicBool,
     ) -> R<Self> {
-        let requested = u64::try_from(u128::from(count) * size_of::<Row>() as u128)
+        if size_of::<T>() == 0 {
+            return Err(invariant());
+        }
+        let requested = u64::try_from(u128::from(count) * size_of::<T>() as u128)
             .map_err(|_| situated(C::Representation, Some(D::ResidentBytes), None))?;
         let mut draft = Self {
             rows: Some(Vec::new()),
@@ -62,7 +67,7 @@ impl<'a, 'j> EventPlanRows<'a, 'j> {
                 None,
             )
         })?;
-        let reported = rows.capacity() as u128 * size_of::<Row>() as u128;
+        let reported = rows.capacity() as u128 * size_of::<T>() as u128;
         let actual = u64::try_from(reported).ok();
         draft.actual = actual.unwrap_or(0);
         #[cfg(test)]
@@ -87,7 +92,7 @@ impl<'a, 'j> EventPlanRows<'a, 'j> {
     }
     pub(in crate::resource_context_v1::ledger_v1) fn push(
         &mut self,
-        row: Row<'a, 'j>,
+        row: T,
         cancel: &AtomicBool,
     ) -> R<()> {
         let rows = self.rows.as_mut().expect("live row draft");
@@ -104,7 +109,7 @@ impl<'a, 'j> EventPlanRows<'a, 'j> {
         checkpoint(TestPoint::NativePhysicsEventPlanRowsAfterPush { index });
         Ok(())
     }
-    pub(in crate::resource_context_v1::ledger_v1) fn as_slice(&self) -> &[Row<'a, 'j>] {
+    pub(in crate::resource_context_v1::ledger_v1) fn as_slice(&self) -> &[T] {
         self.rows.as_deref().expect("live row draft")
     }
     pub(in crate::resource_context_v1::ledger_v1) fn requested_bytes(&self) -> u64 {
@@ -114,7 +119,7 @@ impl<'a, 'j> EventPlanRows<'a, 'j> {
         self.actual
     }
 }
-impl Drop for EventPlanRows<'_, '_> {
+impl<T> Drop for ScopedPlanRows<'_, T> {
     fn drop(&mut self) {
         // PhaseReservation itself has no Drop. Actual destruction first.
         drop(self.rows.take());
@@ -132,16 +137,19 @@ impl Drop for EventPlanRows<'_, '_> {
         }
     }
 }
-pub(in crate::resource_context_v1::ledger_v1) const EVENT_PLAN_ROWS_ROLE: usize =
-    size_of::<EventPlanRows>()
+pub(in crate::resource_context_v1::ledger_v1) const fn scoped_plan_rows_role<T>() -> usize {
+    size_of::<ScopedPlanRows<T>>()
         + size_of::<RoleRecord>()
         + size_of::<StageFailure>()
         + size_of::<MutexGuard<'static, LedgerState>>()
         + size_of::<ReservationEntry>() * 2
         + size_of::<JobEntry>() * 2
         + size_of::<RoleSpec>()
-        + size_of::<Row>()
+        + size_of::<T>()
         + size_of::<Option<u64>>()
         + size_of::<u128>()
         + size_of::<Result<(), E>>()
-        + size_of::<std::collections::TryReserveError>();
+        + size_of::<std::collections::TryReserveError>()
+}
+pub(in crate::resource_context_v1::ledger_v1) const EVENT_PLAN_ROWS_ROLE: usize =
+    scoped_plan_rows_role::<Row>();

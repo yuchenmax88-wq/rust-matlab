@@ -131,6 +131,12 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --release --locked --offline --test native_mna_conductance_drive_public_v -- --ignored --nocapture --test-threads=1
+      - name: Verify actual 100000 authored Text4 file plan rows
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked --offline --test native_physics_text_timed_plan_public_v -- --ignored --nocapture --test-threads=1
       - name: Verify actual 100000 authored rows with sparse native timed roster
         if: runner.os == 'Linux'
         shell: bash

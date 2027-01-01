@@ -1,0 +1,33 @@
+NVMNATEXT4 1 3 4 2 3 1 3 0
+[topology]
+V 0 gnd
+C 0 gnd
+G 0 gnd
+[parameters]
+0 1 V
+1 1 F 1 V
+2 1 S
+[programs]
+0 2 2
+[driven]
+0 2
+[knots]
+0 s 1 s
+[amplitudes]
+1 V 1 S 1 V 1 S
+1 2 2
+[driven]
+0 2
+[knots]
+0 s 1 s
+[amplitudes]
+2 V 2 S 2 V 2 S
+[targets]
+0 s 1 s 1 s
+[methods]
+Initial BE Event
+[transitions]
+2 1
+[guess]
+1 V -1 A 0 A
+[end]
