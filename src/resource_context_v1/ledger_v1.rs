@@ -3706,6 +3706,92 @@ enum TestPoint {
         prepared: bool,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaVoltageGaugeBeforeAction {
+        stage: NativeMnaVoltageGaugeStageV1,
+        site: NativeMnaVoltageGaugeSiteV1,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaVoltageGaugeAfterAction {
+        stage: NativeMnaVoltageGaugeStageV1,
+        site: NativeMnaVoltageGaugeSiteV1,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaVoltageGaugeDeviceRead {
+        record: u64,
+        tag: u64,
+        parameter_offset: u64,
+        raw_base_bits: u64,
+        effective_bits: u64,
+        mode: NativeMnaEvaluationMethodV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaVoltageGaugeEdge {
+        record: u64,
+        from: u64,
+        to: u64,
+        merged: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaVoltageGaugeGroundRoot {
+        root: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaVoltageGaugeNodeCheck {
+        node: u64,
+        root: u64,
+        ground_root: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaVoltageGaugeBeforeNative {
+        role: NativeMnaVoltageGaugeRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaVoltageGaugeAfterNative {
+        role: NativeMnaVoltageGaugeRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaVoltageGaugeBeforeScratchDrop {
+        role: NativeMnaVoltageGaugeRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaVoltageGaugeAfterScratchDrop {
+        role: NativeMnaVoltageGaugeRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaVoltageGaugeAfterScratchRelease {
+        role: NativeMnaVoltageGaugeRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaVoltageGaugeAfterRollback,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaVoltageGaugeBeforeSeal {
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaVoltageGaugeAfterSeal {
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaEvaluationOpenConductanceNoOp {
+        record: u64,
+        raw_bits: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaPhysicalOpenConductanceNoOp {
+        record: u64,
+        raw_bits: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     NativeCscRankBeforeAction {
         stage: NativeCscRankStageV1,
         site: NativeCscRankSiteV1,
@@ -6046,6 +6132,14 @@ pub use group_native::{
 };
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n5b1a_csc_rank_paid_boundary_r;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NATIVE_MNA_VOLTAGE_GAUGE_METADATA_ROLES_V1, NativeMnaVoltageGaugeCauseV1,
+    NativeMnaVoltageGaugeErrorV1, NativeMnaVoltageGaugeOutcomeV1, NativeMnaVoltageGaugeReceiptV1,
+    NativeMnaVoltageGaugeRoleV1, NativeMnaVoltageGaugeSiteV1, NativeMnaVoltageGaugeStageV1,
+};
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5b1b1_voltage_gauge_paid_boundary_r;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{

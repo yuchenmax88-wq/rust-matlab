@@ -74,6 +74,7 @@ pub enum NativeMnaInputCodeV1 {
     CoefficientOverflow,
     CoefficientErasure,
     NonPositiveConductance,
+    NegativeConductance,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaInvariantCodeV1 {
@@ -97,7 +98,7 @@ impl NativeMnaStructureRoleV1 {
         Self::BranchKinds,
     ];
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct NativeMnaSourceDescriptorV1 {
     pub nodes: u64,
     pub devices: u64,
@@ -108,6 +109,47 @@ pub struct NativeMnaSourceDescriptorV1 {
     pub storage_devices: u64,
     pub source_owner_ids: [ResourceOwnerIdV1; 2],
     pub family: NativeMnaStructureFamilyV1,
+    /// Actual paid source scan found an exactly zero conductance.
+    pub has_open_conductance: bool,
+}
+#[allow(dead_code)]
+struct PreviousSourceDescriptorLayout {
+    pub nodes: u64,
+    pub devices: u64,
+    pub unknowns: u64,
+    /// Independent voltage sources and dependent voltage-imposing branches.
+    pub voltage_sources: u64,
+    pub branch_unknowns: u64,
+    pub storage_devices: u64,
+    pub source_owner_ids: [ResourceOwnerIdV1; 2],
+    pub family: NativeMnaStructureFamilyV1,
+}
+
+const _: () = {
+    assert!(
+        size_of::<PreviousSourceDescriptorLayout>() == size_of::<NativeMnaSourceDescriptorV1>()
+    );
+    assert!(
+        std::mem::align_of::<PreviousSourceDescriptorLayout>()
+            == std::mem::align_of::<NativeMnaSourceDescriptorV1>()
+    );
+};
+impl std::fmt::Debug for NativeMnaSourceDescriptorV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut d = f.debug_struct("NativeMnaSourceDescriptorV1");
+        d.field("nodes", &self.nodes)
+            .field("devices", &self.devices)
+            .field("unknowns", &self.unknowns)
+            .field("voltage_sources", &self.voltage_sources)
+            .field("branch_unknowns", &self.branch_unknowns)
+            .field("storage_devices", &self.storage_devices)
+            .field("source_owner_ids", &self.source_owner_ids)
+            .field("family", &self.family);
+        if self.has_open_conductance {
+            d.field("has_open_conductance", &true);
+        }
+        d.finish()
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeMnaSourceReceiptV1 {
@@ -452,7 +494,7 @@ impl JobBudgetV1 {
         parameters: &'j PinnedF64V1<'j>,
         cancel: &AtomicBool,
     ) -> A<NativeMnaSourceV1<'j>> {
-        self.bind_native_mna_source_profile::<false>(nodes, records, parameters, cancel)
+        self.bind_native_mna_source_profile::<false, false>(nodes, records, parameters, cancel)
     }
 
     /// Opt in to the native shared catalog including positive finite
@@ -465,10 +507,22 @@ impl JobBudgetV1 {
         parameters: &'j PinnedF64V1<'j>,
         cancel: &AtomicBool,
     ) -> A<NativeMnaSourceV1<'j>> {
-        self.bind_native_mna_source_profile::<true>(nodes, records, parameters, cancel)
+        self.bind_native_mna_source_profile::<true, false>(nodes, records, parameters, cancel)
     }
 
-    fn bind_native_mna_source_profile<'j, const ALLOW_G: bool>(
+    /// Opt in to diagnostic nonnegative conductance, including either signed
+    /// zero. Open sources require a separate accepted-state admission profile.
+    pub fn bind_native_mna_source_v3<'j>(
+        &'j self,
+        nodes: u64,
+        records: &'j PinnedU64V1<'j>,
+        parameters: &'j PinnedF64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> A<NativeMnaSourceV1<'j>> {
+        self.bind_native_mna_source_profile::<true, true>(nodes, records, parameters, cancel)
+    }
+
+    fn bind_native_mna_source_profile<'j, const ALLOW_G: bool, const ALLOW_OPEN: bool>(
         &'j self,
         nodes: u64,
         records: &'j PinnedU64V1<'j>,
@@ -532,6 +586,7 @@ impl JobBudgetV1 {
         let mut branch_unknowns = 0u64;
         let mut storage_devices = 0u64;
         let mut diode_devices = 0u64;
+        let mut has_open_conductance = false;
         let mut offset = 0usize;
         let mut max_branch_reference: Option<(u64, u64)> = None;
         for index in 0..devices {
@@ -587,7 +642,16 @@ impl JobBudgetV1 {
                 } else if kind == NativeMnaDeviceKind::Resistor && word <= 0. {
                     Some(Code::NonPositiveResistance)
                 } else if kind == NativeMnaDeviceKind::Conductance && word <= 0. {
-                    Some(Code::NonPositiveConductance)
+                    if ALLOW_OPEN {
+                        if word < 0. {
+                            Some(Code::NegativeConductance)
+                        } else {
+                            has_open_conductance = true;
+                            None
+                        }
+                    } else {
+                        Some(Code::NonPositiveConductance)
+                    }
                 } else if kind.is_storage() && ordinal == 0 && word <= 0. {
                     Some(Code::NonPositiveStorage)
                 } else if kind == NativeMnaDeviceKind::Diode && word <= 0. {
@@ -660,6 +724,7 @@ impl JobBudgetV1 {
             branch_unknowns,
             storage_devices,
             source_owner_ids: [records.owner_id(), parameters.owner_id()],
+            has_open_conductance,
             family: if storage_devices == 0 {
                 NativeMnaStructureFamilyV1::Static
             } else {
@@ -1216,6 +1281,7 @@ pub const MNA_STRUCTURE_METADATA_ROLES_V1: [usize; 3] = [
         + 2 * size_of::<PinEntry>()
         + 2 * size_of::<OwnerEntry>()
         + size_of::<u64>() // paid diode count
+        + size_of::<bool>() // actual paid zero-conductance flag
         + size_of::<Option<(u64,u64)>>() // deferred actual maximum branch reference
         + size_of::<[usize; 32]>(),
     COMMON

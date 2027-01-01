@@ -4276,6 +4276,7 @@ pub enum NativeMnaInitialAcceptanceCodeV1 {
     InvalidHistoryPhase,
     WrongPredecessor,
     SameProgram,
+    OpenAdmissionRequired,
 }
 #[derive(Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)] // actual typed lower result, no untracked heap
@@ -4871,6 +4872,15 @@ impl JobBudgetV1 {
                 .fail(
                     AS::Bind,
                     initial_input(AO::Structure, ACode::WrongSource, None),
+                    None,
+                )
+                .into());
+        }
+        if sr.source.has_open_conductance {
+            return Err(completed
+                .fail(
+                    AS::Bind,
+                    initial_input(AO::Structure, ACode::OpenAdmissionRequired, None),
                     None,
                 )
                 .into());

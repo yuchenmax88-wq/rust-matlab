@@ -180,6 +180,7 @@ src/resource_context_v1/ledger_v1/group_native/context_mna_drive.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_evaluation.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_solve.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_structure.rs
+src/resource_context_v1/ledger_v1/group_native/context_mna_voltage_gauge.rs
 src/resource_context_v1/ledger_v1/group_native/context_resource_r.rs
 src/resource_context_v1/ledger_v1/group_native/context_rlc.rs
 src/resource_context_v1/ledger_v1/group_native/context_rlc_adaptive.rs
@@ -220,6 +221,7 @@ src/resource_context_v1/ledger_v1/n5a3b1_timed_roster_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n5a3b2a_timed_plan_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n5a3b2b_timed_plan_output_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n5b1a_csc_rank_paid_boundary_r.rs
+src/resource_context_v1/ledger_v1/n5b1b1_voltage_gauge_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/native_physics.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_file.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_observation.rs

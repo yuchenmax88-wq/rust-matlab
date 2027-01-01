@@ -2844,6 +2844,11 @@ fn physical_device<M: PhysicalFaultMapper, S: PhysicalSense>(
             $expr.map_err(|(code, message)| m.phys(code, $index, message))?
         };
     }
+    if kind == 10 && parameter == 0. {
+        // Exact open branch has no KCL, power, storage, or interval work.
+        // In particular no irrelevant terminal voltage need be represented.
+        return Ok(());
+    }
     let measured = if S::CONTROLLED {
         match kind {
             7 => native_vcvs_reading(f, t, sense.pair(), parameter, col, x, p),
@@ -4447,6 +4452,13 @@ impl JobBudgetV1 {
                             &mut max_storage,
                             $sense,
                         )?;
+                        #[cfg(test)]
+                        if kind == 10 && parameter == 0. {
+                            checkpoint(TestPoint::MnaPhysicalOpenConductanceNoOp {
+                                record: k,
+                                raw_bits: parameter.to_bits(),
+                            });
+                        }
                     }
                 }};
             }

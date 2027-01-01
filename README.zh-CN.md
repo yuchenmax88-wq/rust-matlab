@@ -91,6 +91,7 @@ cargo build --locked --offline --release --bin ruat
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最新完整远端CI检查点 | [6fd4759](https://github.com/yuchenmax88-wq/rust-matlab/commit/6fd47591448ec76e16e03cb51643022be5fe24b3)：N4b 原生离散守卫定位器；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665794)与[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665729)均通过。 |
+| **真实零电导及浮动参考诊断（N5b1b1）** | V3真实开路零电流/功率、不补假导纳，按真实方程模式判断电压依赖。92组独立参考、两项真实十万节点V规模，1,615/1,653项本地测试零失败。零电导接受状态仍明确拒绝待下一轮。[接口及证据](docs/NV-NATIVE-MNA-VOLTAGE-GAUGE.md#简体中文) |
 | **通用原生稀疏CSC非奇异证书（N5b1a）** | 真实认证CSC的单例精确消元与严格有向弱链式对角占优；证明/真实奇异/不可证明明确区分。118组独立精确秩参考、三项真实十万阶规模实测，1,600/1,638项本地测试零失败。[接口及证据](docs/NV-NATIVE-CSC-RANK.md#简体中文) |
 | **离线定时事件波形查看（N5a3b2d）** | 同一Rust/WASM schema6解码、普通/Event有界采样、真实事件前后见证。真实49状态24事件，1,592/1,630项本地测试和新ABI通过，真实离线Chromium 18项场景通过。[查看器及证据](docs/NV-NATIVE-MNA-TIMED-PLAN-VIEWER.md#简体中文) |
 | **原生schema6真实记录流式解码（N5a3b2c）** | 统一Rust有界解析，完整选择点交付及真实同刻事件/BE/BDF2谱系和失败。七份真实记录与十万节点12,510帧完整流。1,583/1,621项测试零失败。[记录接口与证据](docs/NV-NATIVE-MNA-TIMED-PLAN-RECORDED.md#简体中文) |

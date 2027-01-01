@@ -982,6 +982,7 @@ enum Lane {
     MnaCorrection(NativeMnaCorrectionRoleV1),
     Defect(NativeCscDefectRoleV1),
     CscRank(NativeCscRankRoleV1),
+    MnaVoltageGauge(NativeMnaVoltageGaugeRoleV1),
     MnaPhysical(NativeMnaPhysicalAuditRoleV1),
     DrivePwl,
     Rlc(NativeRlcPhaseV1, NativeRlcStageV1, NativeRlcRoleV1),
@@ -1031,6 +1032,12 @@ impl RoleOp {
     fn csc_rank(public_role: NativeCscRankRoleV1, role: usize) -> Self {
         Self {
             lane: Lane::CscRank(public_role),
+            role,
+        }
+    }
+    fn mna_voltage_gauge(public_role: NativeMnaVoltageGaugeRoleV1, role: usize) -> Self {
+        Self {
+            lane: Lane::MnaVoltageGauge(public_role),
             role,
         }
     }
@@ -1095,6 +1102,13 @@ impl RoleOp {
                 requested_elements,
                 requested_bytes,
             }),
+            Lane::MnaVoltageGauge(role) => {
+                checkpoint(TestPoint::NativeMnaVoltageGaugeBeforeNative {
+                    role,
+                    requested_elements,
+                    requested_bytes,
+                })
+            }
             Lane::MnaCorrection(role) => checkpoint(TestPoint::MnaCorrectionBeforeNative {
                 role,
                 requested_elements,
@@ -1184,6 +1198,16 @@ impl RoleOp {
                 actual_capacity_bytes,
                 ptr,
             }),
+            Lane::MnaVoltageGauge(role) => {
+                checkpoint(TestPoint::NativeMnaVoltageGaugeAfterNative {
+                    role,
+                    requested_elements,
+                    requested_bytes,
+                    actual_capacity_elements,
+                    actual_capacity_bytes,
+                    ptr,
+                })
+            }
             Lane::MnaCorrection(role) => checkpoint(TestPoint::MnaCorrectionAfterNative {
                 role,
                 requested_elements,
@@ -1276,6 +1300,7 @@ impl RoleOp {
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterMaterialization { role }),
             Lane::CscRank(_) => {}
+            Lane::MnaVoltageGauge(_) => {}
             Lane::MnaCorrection(_) => {}
             Lane::MnaEvaluation(_) => {}
             Lane::MnaStructure(stage, role) => {
@@ -1327,6 +1352,7 @@ impl RoleOp {
             | Lane::MnaCorrection(..)
             | Lane::Defect(..)
             | Lane::CscRank(..)
+            | Lane::MnaVoltageGauge(..)
             | Lane::Rlc(..) => {
                 unreachable!("GMRES/MNA have own paid scratch initialization")
             }
@@ -1364,6 +1390,7 @@ impl RoleOp {
             | Lane::MnaCorrection(..)
             | Lane::Defect(..)
             | Lane::CscRank(..)
+            | Lane::MnaVoltageGauge(..)
             | Lane::Rlc(..) => {
                 unreachable!("GMRES/MNA have own paid scratch initialization")
             }
@@ -1401,6 +1428,7 @@ impl RoleOp {
             | Lane::MnaCorrection(..)
             | Lane::Defect(..)
             | Lane::CscRank(..)
+            | Lane::MnaVoltageGauge(..)
             | Lane::Rlc(..) => {
                 unreachable!("GMRES/MNA have own paid scratch initialization")
             }
@@ -1419,6 +1447,9 @@ impl RoleOp {
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeScratchDrop { role }),
             Lane::CscRank(role) => checkpoint(TestPoint::NativeCscRankBeforeScratchDrop { role }),
+            Lane::MnaVoltageGauge(role) => {
+                checkpoint(TestPoint::NativeMnaVoltageGaugeBeforeScratchDrop { role })
+            }
             Lane::MnaCorrection(_) => {}
             Lane::MnaEvaluation(_) => {}
             Lane::MnaStructure(stage, role) => {
@@ -1445,6 +1476,9 @@ impl RoleOp {
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterScratchDrop { role }),
             Lane::CscRank(role) => checkpoint(TestPoint::NativeCscRankAfterScratchDrop { role }),
+            Lane::MnaVoltageGauge(role) => {
+                checkpoint(TestPoint::NativeMnaVoltageGaugeAfterScratchDrop { role })
+            }
             Lane::MnaCorrection(_) => {}
             Lane::MnaEvaluation(_) => {}
             Lane::MnaStructure(stage, role) => {
@@ -1471,6 +1505,9 @@ impl RoleOp {
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterScratchRelease { role }),
             Lane::CscRank(role) => checkpoint(TestPoint::NativeCscRankAfterScratchRelease { role }),
+            Lane::MnaVoltageGauge(role) => {
+                checkpoint(TestPoint::NativeMnaVoltageGaugeAfterScratchRelease { role })
+            }
             Lane::MnaCorrection(role) => {
                 checkpoint(TestPoint::MnaCorrectionAfterScratchRelease { role })
             }
@@ -1503,6 +1540,7 @@ impl RoleOp {
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeOwnerShell { role }),
             Lane::CscRank(_) => unreachable!("rank has only scratch"),
+            Lane::MnaVoltageGauge(_) => unreachable!("rank has only scratch"),
             Lane::MnaCorrection(role) => {
                 checkpoint(TestPoint::MnaCorrectionBeforeOwnerShell { role })
             }
@@ -1534,6 +1572,7 @@ impl RoleOp {
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterOwnerShell { role }),
             Lane::CscRank(_) => unreachable!("rank has only scratch"),
+            Lane::MnaVoltageGauge(_) => unreachable!("rank has only scratch"),
             Lane::MnaCorrection(role) => {
                 checkpoint(TestPoint::MnaCorrectionAfterOwnerShell { role })
             }
@@ -1565,6 +1604,7 @@ impl RoleOp {
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterVecDrop { role, prepared }),
             Lane::CscRank(_) => unreachable!("rank uses explicit actual scratch rollback"),
+            Lane::MnaVoltageGauge(_) => unreachable!("rank uses explicit actual scratch rollback"),
             Lane::MnaCorrection(_) => {}
             Lane::MnaEvaluation(_) => {}
             Lane::MnaStructure(stage, role) => checkpoint(TestPoint::MnaStructureAfterVecDrop {
@@ -1702,6 +1742,7 @@ fn fill_shared<T: NativeElement, const N: usize>(
             | Lane::MnaCorrection(..)
             | Lane::Defect(..)
             | Lane::CscRank(..)
+            | Lane::MnaVoltageGauge(..)
             | Lane::MnaPhysical(..)
             | Lane::DrivePwl
             | Lane::Rlc(..) => {
@@ -2505,3 +2546,5 @@ mod context_csc_defect;
 pub use context_csc_defect::*;
 mod context_csc_rank;
 pub use context_csc_rank::*;
+mod context_mna_voltage_gauge;
+pub use context_mna_voltage_gauge::*;

@@ -1,0 +1,2599 @@
+[
+  {
+    "name": "R_Static",
+    "n": 1,
+    "mode": "Static",
+    "topology": [
+      0,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      2.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "R_Initial",
+    "n": 1,
+    "mode": "Initial",
+    "topology": [
+      0,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      2.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "R_BackwardEuler",
+    "n": 1,
+    "mode": "BackwardEuler",
+    "topology": [
+      0,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      2.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "R_Bdf2",
+    "n": 1,
+    "mode": "Bdf2",
+    "topology": [
+      0,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      2.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "R_Event",
+    "n": 1,
+    "mode": "Event",
+    "topology": [
+      0,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      2.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "G_positive_Static",
+    "n": 1,
+    "mode": "Static",
+    "topology": [
+      10,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.5
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "G_positive_Initial",
+    "n": 1,
+    "mode": "Initial",
+    "topology": [
+      10,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.5
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "G_positive_BackwardEuler",
+    "n": 1,
+    "mode": "BackwardEuler",
+    "topology": [
+      10,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.5
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "G_positive_Bdf2",
+    "n": 1,
+    "mode": "Bdf2",
+    "topology": [
+      10,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.5
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "G_positive_Event",
+    "n": 1,
+    "mode": "Event",
+    "topology": [
+      10,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.5
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "G_positive_zero_Static",
+    "n": 1,
+    "mode": "Static",
+    "topology": [
+      10,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 1,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "G_positive_zero_Initial",
+    "n": 1,
+    "mode": "Initial",
+    "topology": [
+      10,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 1,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "G_positive_zero_BackwardEuler",
+    "n": 1,
+    "mode": "BackwardEuler",
+    "topology": [
+      10,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 1,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "G_positive_zero_Bdf2",
+    "n": 1,
+    "mode": "Bdf2",
+    "topology": [
+      10,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 1,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "G_positive_zero_Event",
+    "n": 1,
+    "mode": "Event",
+    "topology": [
+      10,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 1,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "G_negative_zero_Static",
+    "n": 1,
+    "mode": "Static",
+    "topology": [
+      10,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      -0.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 1,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "G_negative_zero_Initial",
+    "n": 1,
+    "mode": "Initial",
+    "topology": [
+      10,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      -0.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 1,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "G_negative_zero_BackwardEuler",
+    "n": 1,
+    "mode": "BackwardEuler",
+    "topology": [
+      10,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      -0.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 1,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "G_negative_zero_Bdf2",
+    "n": 1,
+    "mode": "Bdf2",
+    "topology": [
+      10,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      -0.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 1,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "G_negative_zero_Event",
+    "n": 1,
+    "mode": "Event",
+    "topology": [
+      10,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      -0.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 1,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "V_Static",
+    "n": 1,
+    "mode": "Static",
+    "topology": [
+      1,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "V_Initial",
+    "n": 1,
+    "mode": "Initial",
+    "topology": [
+      1,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "V_BackwardEuler",
+    "n": 1,
+    "mode": "BackwardEuler",
+    "topology": [
+      1,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "V_Bdf2",
+    "n": 1,
+    "mode": "Bdf2",
+    "topology": [
+      1,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "V_Event",
+    "n": 1,
+    "mode": "Event",
+    "topology": [
+      1,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "I_no_reference_Static",
+    "n": 1,
+    "mode": "Static",
+    "topology": [
+      2,
+      1,
+      0,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "I_no_reference_Initial",
+    "n": 1,
+    "mode": "Initial",
+    "topology": [
+      2,
+      1,
+      0,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "I_no_reference_BackwardEuler",
+    "n": 1,
+    "mode": "BackwardEuler",
+    "topology": [
+      2,
+      1,
+      0,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "I_no_reference_Bdf2",
+    "n": 1,
+    "mode": "Bdf2",
+    "topology": [
+      2,
+      1,
+      0,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "I_no_reference_Event",
+    "n": 1,
+    "mode": "Event",
+    "topology": [
+      2,
+      1,
+      0,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "diode_Static",
+    "n": 1,
+    "mode": "Static",
+    "topology": [
+      6,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      1.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "diode_Initial",
+    "n": 1,
+    "mode": "Initial",
+    "topology": [
+      6,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      1.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "diode_BackwardEuler",
+    "n": 1,
+    "mode": "BackwardEuler",
+    "topology": [
+      6,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      1.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "diode_Bdf2",
+    "n": 1,
+    "mode": "Bdf2",
+    "topology": [
+      6,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      1.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "diode_Event",
+    "n": 1,
+    "mode": "Event",
+    "topology": [
+      6,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      1.0
+    ],
+    "unknowns": 1,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "C_all_modes_Initial",
+    "n": 1,
+    "mode": "Initial",
+    "topology": [
+      4,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "C_all_modes_BackwardEuler",
+    "n": 1,
+    "mode": "BackwardEuler",
+    "topology": [
+      4,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "C_all_modes_Bdf2",
+    "n": 1,
+    "mode": "Bdf2",
+    "topology": [
+      4,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "C_all_modes_Event",
+    "n": 1,
+    "mode": "Event",
+    "topology": [
+      4,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "L_fixed_current_modes_Initial",
+    "n": 1,
+    "mode": "Initial",
+    "topology": [
+      5,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "L_fixed_current_modes_BackwardEuler",
+    "n": 1,
+    "mode": "BackwardEuler",
+    "topology": [
+      5,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "L_fixed_current_modes_Bdf2",
+    "n": 1,
+    "mode": "Bdf2",
+    "topology": [
+      5,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "L_fixed_current_modes_Event",
+    "n": 1,
+    "mode": "Event",
+    "topology": [
+      5,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "VCCS_sense_only_Static",
+    "n": 2,
+    "mode": "Static",
+    "topology": [
+      3,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      -2.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 2,
+    "ground": 0,
+    "node": 1,
+    "component": 1
+  },
+  {
+    "name": "VCCS_sense_only_Initial",
+    "n": 2,
+    "mode": "Initial",
+    "topology": [
+      3,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      -2.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 2,
+    "ground": 0,
+    "node": 1,
+    "component": 1
+  },
+  {
+    "name": "VCCS_sense_only_BackwardEuler",
+    "n": 2,
+    "mode": "BackwardEuler",
+    "topology": [
+      3,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      -2.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 2,
+    "ground": 0,
+    "node": 1,
+    "component": 1
+  },
+  {
+    "name": "VCCS_sense_only_Bdf2",
+    "n": 2,
+    "mode": "Bdf2",
+    "topology": [
+      3,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      -2.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 2,
+    "ground": 0,
+    "node": 1,
+    "component": 1
+  },
+  {
+    "name": "VCCS_sense_only_Event",
+    "n": 2,
+    "mode": "Event",
+    "topology": [
+      3,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      -2.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 2,
+    "ground": 0,
+    "node": 1,
+    "component": 1
+  },
+  {
+    "name": "VCCS_zero_gain_Static",
+    "n": 2,
+    "mode": "Static",
+    "topology": [
+      3,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      -0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 2,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "VCCS_zero_gain_Initial",
+    "n": 2,
+    "mode": "Initial",
+    "topology": [
+      3,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      -0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 2,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "VCCS_zero_gain_BackwardEuler",
+    "n": 2,
+    "mode": "BackwardEuler",
+    "topology": [
+      3,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      -0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 2,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "VCCS_zero_gain_Bdf2",
+    "n": 2,
+    "mode": "Bdf2",
+    "topology": [
+      3,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      -0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 2,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "VCCS_zero_gain_Event",
+    "n": 2,
+    "mode": "Event",
+    "topology": [
+      3,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      -0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 0,
+    "merged": 0,
+    "checked": 1,
+    "ground": 2,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "VCVS_output_and_sense_Static",
+    "n": 2,
+    "mode": "Static",
+    "topology": [
+      7,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      -2.0
+    ],
+    "unknowns": 3,
+    "records": 1,
+    "open": 0,
+    "edges": 2,
+    "merged": 2,
+    "checked": 2,
+    "ground": 1,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "VCVS_output_and_sense_Initial",
+    "n": 2,
+    "mode": "Initial",
+    "topology": [
+      7,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      -2.0
+    ],
+    "unknowns": 3,
+    "records": 1,
+    "open": 0,
+    "edges": 2,
+    "merged": 2,
+    "checked": 2,
+    "ground": 1,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "VCVS_output_and_sense_BackwardEuler",
+    "n": 2,
+    "mode": "BackwardEuler",
+    "topology": [
+      7,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      -2.0
+    ],
+    "unknowns": 3,
+    "records": 1,
+    "open": 0,
+    "edges": 2,
+    "merged": 2,
+    "checked": 2,
+    "ground": 1,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "VCVS_output_and_sense_Bdf2",
+    "n": 2,
+    "mode": "Bdf2",
+    "topology": [
+      7,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      -2.0
+    ],
+    "unknowns": 3,
+    "records": 1,
+    "open": 0,
+    "edges": 2,
+    "merged": 2,
+    "checked": 2,
+    "ground": 1,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "VCVS_output_and_sense_Event",
+    "n": 2,
+    "mode": "Event",
+    "topology": [
+      7,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      -2.0
+    ],
+    "unknowns": 3,
+    "records": 1,
+    "open": 0,
+    "edges": 2,
+    "merged": 2,
+    "checked": 2,
+    "ground": 1,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "VCVS_zero_gain_Static",
+    "n": 2,
+    "mode": "Static",
+    "topology": [
+      7,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 3,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "VCVS_zero_gain_Initial",
+    "n": 2,
+    "mode": "Initial",
+    "topology": [
+      7,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 3,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "VCVS_zero_gain_BackwardEuler",
+    "n": 2,
+    "mode": "BackwardEuler",
+    "topology": [
+      7,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 3,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "VCVS_zero_gain_Bdf2",
+    "n": 2,
+    "mode": "Bdf2",
+    "topology": [
+      7,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 3,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "VCVS_zero_gain_Event",
+    "n": 2,
+    "mode": "Event",
+    "topology": [
+      7,
+      1,
+      2,
+      0,
+      2
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 3,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 1,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "CCVS_self_current_output_Static",
+    "n": 1,
+    "mode": "Static",
+    "topology": [
+      9,
+      0,
+      1,
+      0,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "CCVS_self_current_output_Initial",
+    "n": 1,
+    "mode": "Initial",
+    "topology": [
+      9,
+      0,
+      1,
+      0,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "CCVS_self_current_output_BackwardEuler",
+    "n": 1,
+    "mode": "BackwardEuler",
+    "topology": [
+      9,
+      0,
+      1,
+      0,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "CCVS_self_current_output_Bdf2",
+    "n": 1,
+    "mode": "Bdf2",
+    "topology": [
+      9,
+      0,
+      1,
+      0,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "CCVS_self_current_output_Event",
+    "n": 1,
+    "mode": "Event",
+    "topology": [
+      9,
+      0,
+      1,
+      0,
+      18446744073709551615
+    ],
+    "params": [
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 1,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "CCCS_no_reference_Static",
+    "n": 2,
+    "mode": "Static",
+    "topology": [
+      1,
+      0,
+      2,
+      18446744073709551615,
+      18446744073709551615,
+      8,
+      1,
+      2,
+      0,
+      18446744073709551615
+    ],
+    "params": [
+      0.0,
+      1.0
+    ],
+    "unknowns": 3,
+    "records": 2,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 2,
+    "ground": 0,
+    "node": 1,
+    "component": 1
+  },
+  {
+    "name": "CCCS_no_reference_Initial",
+    "n": 2,
+    "mode": "Initial",
+    "topology": [
+      1,
+      0,
+      2,
+      18446744073709551615,
+      18446744073709551615,
+      8,
+      1,
+      2,
+      0,
+      18446744073709551615
+    ],
+    "params": [
+      0.0,
+      1.0
+    ],
+    "unknowns": 3,
+    "records": 2,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 2,
+    "ground": 0,
+    "node": 1,
+    "component": 1
+  },
+  {
+    "name": "CCCS_no_reference_BackwardEuler",
+    "n": 2,
+    "mode": "BackwardEuler",
+    "topology": [
+      1,
+      0,
+      2,
+      18446744073709551615,
+      18446744073709551615,
+      8,
+      1,
+      2,
+      0,
+      18446744073709551615
+    ],
+    "params": [
+      0.0,
+      1.0
+    ],
+    "unknowns": 3,
+    "records": 2,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 2,
+    "ground": 0,
+    "node": 1,
+    "component": 1
+  },
+  {
+    "name": "CCCS_no_reference_Bdf2",
+    "n": 2,
+    "mode": "Bdf2",
+    "topology": [
+      1,
+      0,
+      2,
+      18446744073709551615,
+      18446744073709551615,
+      8,
+      1,
+      2,
+      0,
+      18446744073709551615
+    ],
+    "params": [
+      0.0,
+      1.0
+    ],
+    "unknowns": 3,
+    "records": 2,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 2,
+    "ground": 0,
+    "node": 1,
+    "component": 1
+  },
+  {
+    "name": "CCCS_no_reference_Event",
+    "n": 2,
+    "mode": "Event",
+    "topology": [
+      1,
+      0,
+      2,
+      18446744073709551615,
+      18446744073709551615,
+      8,
+      1,
+      2,
+      0,
+      18446744073709551615
+    ],
+    "params": [
+      0.0,
+      1.0
+    ],
+    "unknowns": 3,
+    "records": 2,
+    "open": 0,
+    "edges": 1,
+    "merged": 1,
+    "checked": 2,
+    "ground": 0,
+    "node": 1,
+    "component": 1
+  },
+  {
+    "name": "R_island_open_ground_current_Static",
+    "n": 2,
+    "mode": "Static",
+    "topology": [
+      0,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      10,
+      1,
+      2,
+      18446744073709551615,
+      18446744073709551615,
+      2,
+      2,
+      0,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      0.0,
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 3,
+    "open": 1,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 2,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "R_island_open_ground_current_Initial",
+    "n": 2,
+    "mode": "Initial",
+    "topology": [
+      0,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      10,
+      1,
+      2,
+      18446744073709551615,
+      18446744073709551615,
+      2,
+      2,
+      0,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      0.0,
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 3,
+    "open": 1,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 2,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "R_island_open_ground_current_BackwardEuler",
+    "n": 2,
+    "mode": "BackwardEuler",
+    "topology": [
+      0,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      10,
+      1,
+      2,
+      18446744073709551615,
+      18446744073709551615,
+      2,
+      2,
+      0,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      0.0,
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 3,
+    "open": 1,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 2,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "R_island_open_ground_current_Bdf2",
+    "n": 2,
+    "mode": "Bdf2",
+    "topology": [
+      0,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      10,
+      1,
+      2,
+      18446744073709551615,
+      18446744073709551615,
+      2,
+      2,
+      0,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      0.0,
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 3,
+    "open": 1,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 2,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "R_island_open_ground_current_Event",
+    "n": 2,
+    "mode": "Event",
+    "topology": [
+      0,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      10,
+      1,
+      2,
+      18446744073709551615,
+      18446744073709551615,
+      2,
+      2,
+      0,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      0.0,
+      0.0
+    ],
+    "unknowns": 2,
+    "records": 3,
+    "open": 1,
+    "edges": 1,
+    "merged": 1,
+    "checked": 1,
+    "ground": 2,
+    "node": 0,
+    "component": 0
+  },
+  {
+    "name": "G0_controls_and_grounded_C_Initial",
+    "n": 3,
+    "mode": "Initial",
+    "topology": [
+      10,
+      0,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      7,
+      1,
+      3,
+      0,
+      1,
+      4,
+      2,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      3,
+      2,
+      3,
+      0,
+      3
+    ],
+    "params": [
+      -0.0,
+      2.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    "unknowns": 5,
+    "records": 4,
+    "open": 1,
+    "edges": 3,
+    "merged": 3,
+    "checked": 3,
+    "ground": 1,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "G0_controls_and_grounded_C_BackwardEuler",
+    "n": 3,
+    "mode": "BackwardEuler",
+    "topology": [
+      10,
+      0,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      7,
+      1,
+      3,
+      0,
+      1,
+      4,
+      2,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      3,
+      2,
+      3,
+      0,
+      3
+    ],
+    "params": [
+      -0.0,
+      2.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    "unknowns": 5,
+    "records": 4,
+    "open": 1,
+    "edges": 3,
+    "merged": 3,
+    "checked": 3,
+    "ground": 1,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "G0_controls_and_grounded_C_Bdf2",
+    "n": 3,
+    "mode": "Bdf2",
+    "topology": [
+      10,
+      0,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      7,
+      1,
+      3,
+      0,
+      1,
+      4,
+      2,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      3,
+      2,
+      3,
+      0,
+      3
+    ],
+    "params": [
+      -0.0,
+      2.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    "unknowns": 5,
+    "records": 4,
+    "open": 1,
+    "edges": 3,
+    "merged": 3,
+    "checked": 3,
+    "ground": 1,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "G0_controls_and_grounded_C_Event",
+    "n": 3,
+    "mode": "Event",
+    "topology": [
+      10,
+      0,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      7,
+      1,
+      3,
+      0,
+      1,
+      4,
+      2,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      3,
+      2,
+      3,
+      0,
+      3
+    ],
+    "params": [
+      -0.0,
+      2.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    "unknowns": 5,
+    "records": 4,
+    "open": 1,
+    "edges": 3,
+    "merged": 3,
+    "checked": 3,
+    "ground": 1,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "rank_ties_redundant_Static",
+    "n": 4,
+    "mode": "Static",
+    "topology": [
+      0,
+      2,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      3,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      2,
+      4,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      1,
+      4,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "unknowns": 4,
+    "records": 5,
+    "open": 0,
+    "edges": 5,
+    "merged": 4,
+    "checked": 4,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "rank_ties_redundant_Initial",
+    "n": 4,
+    "mode": "Initial",
+    "topology": [
+      0,
+      2,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      3,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      2,
+      4,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      1,
+      4,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "unknowns": 4,
+    "records": 5,
+    "open": 0,
+    "edges": 5,
+    "merged": 4,
+    "checked": 4,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "rank_ties_redundant_BackwardEuler",
+    "n": 4,
+    "mode": "BackwardEuler",
+    "topology": [
+      0,
+      2,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      3,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      2,
+      4,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      1,
+      4,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "unknowns": 4,
+    "records": 5,
+    "open": 0,
+    "edges": 5,
+    "merged": 4,
+    "checked": 4,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "rank_ties_redundant_Bdf2",
+    "n": 4,
+    "mode": "Bdf2",
+    "topology": [
+      0,
+      2,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      3,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      2,
+      4,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      1,
+      4,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "unknowns": 4,
+    "records": 5,
+    "open": 0,
+    "edges": 5,
+    "merged": 4,
+    "checked": 4,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "rank_ties_redundant_Event",
+    "n": 4,
+    "mode": "Event",
+    "topology": [
+      0,
+      2,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      0,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      3,
+      1,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      2,
+      4,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      1,
+      4,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "unknowns": 4,
+    "records": 5,
+    "open": 0,
+    "edges": 5,
+    "merged": 4,
+    "checked": 4,
+    "ground": 0,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "nonminimal_root_Static",
+    "n": 4,
+    "mode": "Static",
+    "topology": [
+      0,
+      1,
+      2,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      2,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      0,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      1,
+      4,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "unknowns": 4,
+    "records": 4,
+    "open": 0,
+    "edges": 4,
+    "merged": 4,
+    "checked": 4,
+    "ground": 1,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "nonminimal_root_Initial",
+    "n": 4,
+    "mode": "Initial",
+    "topology": [
+      0,
+      1,
+      2,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      2,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      0,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      1,
+      4,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "unknowns": 4,
+    "records": 4,
+    "open": 0,
+    "edges": 4,
+    "merged": 4,
+    "checked": 4,
+    "ground": 1,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "nonminimal_root_BackwardEuler",
+    "n": 4,
+    "mode": "BackwardEuler",
+    "topology": [
+      0,
+      1,
+      2,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      2,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      0,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      1,
+      4,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "unknowns": 4,
+    "records": 4,
+    "open": 0,
+    "edges": 4,
+    "merged": 4,
+    "checked": 4,
+    "ground": 1,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "nonminimal_root_Bdf2",
+    "n": 4,
+    "mode": "Bdf2",
+    "topology": [
+      0,
+      1,
+      2,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      2,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      0,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      1,
+      4,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "unknowns": 4,
+    "records": 4,
+    "open": 0,
+    "edges": 4,
+    "merged": 4,
+    "checked": 4,
+    "ground": 1,
+    "node": null,
+    "component": null
+  },
+  {
+    "name": "nonminimal_root_Event",
+    "n": 4,
+    "mode": "Event",
+    "topology": [
+      0,
+      1,
+      2,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      2,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      0,
+      3,
+      18446744073709551615,
+      18446744073709551615,
+      0,
+      1,
+      4,
+      18446744073709551615,
+      18446744073709551615
+    ],
+    "params": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "unknowns": 4,
+    "records": 4,
+    "open": 0,
+    "edges": 4,
+    "merged": 4,
+    "checked": 4,
+    "ground": 1,
+    "node": null,
+    "component": null
+  }
+]

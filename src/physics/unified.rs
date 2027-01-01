@@ -1605,6 +1605,11 @@ fn linear_stamp(
     let drop = || voltage_difference(x, p, q, ground, "unified branch voltage");
     match slot.device {
         Device::Resistor(parameter) | Device::Conductance(parameter) => {
+            // The exact open law contributes no current or derivative. Do not
+            // evaluate an irrelevant terminal voltage difference.
+            if matches!(slot.device, Device::Conductance(_)) && parameter == 0. {
+                return Ok(());
+            }
             // Both are one passive two-terminal stamp. The direct conductance
             // never constructs an inverse resistance; retain the historical
             // reciprocal and low-limb arithmetic verbatim for resistance.

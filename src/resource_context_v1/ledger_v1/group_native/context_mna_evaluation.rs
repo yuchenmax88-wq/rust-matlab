@@ -779,6 +779,13 @@ fn stamp_devices<D: DriveLane>(
             };
             return Err(physics(m, code, Some(index), None, None, None));
         }
+        #[cfg(test)]
+        if device.kind == 10 && device.parameter == 0. {
+            checkpoint(TestPoint::MnaEvaluationOpenConductanceNoOp {
+                record: index,
+                raw_bits: device.parameter.to_bits(),
+            });
+        }
         offset = end;
     }
     if next != n || offset != src.parameters.len() || !cursor.finished() {
