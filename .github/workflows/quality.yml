@@ -153,7 +153,21 @@ jobs:
           cargo test --release --locked --offline --test native_physics_text_general_timed_plan_observation_public_v --test native_physics_text_general_timed_plan_observation_resource_public_r -- --nocapture --test-threads=1
           cargo test --release --locked --offline --lib n6a7b_r_ -- --nocapture --test-threads=1
           cargo build --release --locked --offline
-          python -B validation/native-text-general-timed-plan-observation-v/score.py "$(realpath target/release/ruat)" "$(mktemp -d target/schema8-ci-proof.XXXX)" --source "$(pwd)" --scale
+          mkdir -p target/schema8-ci-proof
+          python -B validation/native-text-general-timed-plan-observation-v/score.py "$(realpath target/release/ruat)" "$(realpath target/schema8-ci-proof)" --source "$(pwd)" --scale
+          (cd target/schema8-ci-proof; sha256sum -c ../../validation/native-text-general-timed-plan-observation-v/ACTUAL-RAW-SHA256SUMS)
+      - name: Verify schema8 typed incremental decoder and actual 400000 observations
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NV_SCHEMA8_V_CORPUS="$(realpath target/schema8-ci-proof)"
+          cargo test --release --locked --offline --test native_general_timed_plan_recorded_public_v -- --ignored --nocapture --test-threads=1
+          cargo test --release --locked --offline --test native_general_timed_plan_recorded_public_v --test native_general_timed_plan_recorded_resource_public_r -- --nocapture --test-threads=1
+          cargo test --release --locked --offline --lib n6a7c_r_ -- --nocapture --test-threads=1
+          for idx in 0 50000 99999; do
+            NV_N6A7C_INDEX=$idx cargo test --release --locked --offline --lib n6a7c_r_true_100k_stream_no_dom -- --ignored --nocapture --test-threads=1 < "$NV_SCHEMA8_V_CORPUS/scale-0-100000.ndjson"
+          done
       - name: Verify Text6 general timed file service and generated 100000-unknown carrier
         if: runner.os == 'Linux'
         shell: bash

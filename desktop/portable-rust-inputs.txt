@@ -96,6 +96,8 @@ src/native_physics_preview/timed_plan.rs
 src/native_physics_series.rs
 src/native_physics_series/event_plan_recorded.rs
 src/native_physics_series/timed_plan_recorded.rs
+src/native_physics_series/timed_plan_recorded/general.rs
+src/native_physics_series/timed_plan_recorded/general/n6a7c_resource.rs
 src/native_physics_series/timed_plan_recorded/open.rs
 src/numeric.rs
 src/ode.rs

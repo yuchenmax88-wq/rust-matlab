@@ -2,7 +2,7 @@
 use super::{
     Code, NATIVE_PHYSICS_SERIES_FRAME_BYTES_V1, NativePhysicsRecordedOwnerV1 as Owner,
     NativePhysicsSeriesUnitV1 as Unit, Parsed, Parser, actual_unit, parse_bool, physical, protocol,
-    recorded_counts, recorded_finite, recorded_owner, recorded_work, unit,
+    recorded_counts_completed, recorded_finite, recorded_owner, recorded_work, unit,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -970,6 +970,7 @@ struct FrameCore<P: Wire> {
     failure: Option<P::Failure>,
     output_work: u128,
     last_proof: P::LastProof,
+    extra: P::Extra,
 }
 impl<P: Wire> FrameCore<P> {
     pub fn new(index: u64) -> Self {
@@ -984,6 +985,7 @@ impl<P: Wire> FrameCore<P> {
             failure: None,
             output_work: 0,
             last_proof: P::LastProof::default(),
+            extra: P::Extra::default(),
         }
     }
     pub fn progress(&self) -> Progress {
@@ -1053,13 +1055,15 @@ impl<P: Wire> FrameCore<P> {
         p.lit(b",\"kind\":")?;
         let kind = p.string()?;
         protocol(self.failure.is_none() || kind == b"end")?;
+        P::allow_kind(&self.extra, kind)?;
         let event = match kind {
             b"header" => {
                 protocol(self.header.is_none())?;
                 let h = header::<P>(&mut p, self.index)?;
+                P::header_extra(&mut p, &h, &mut self.extra)?;
                 self.header = Some(h);
-                self.charge_output(256)?;
-                Some(P::header(h))
+                self.charge_output(P::HEADER_TARIFF)?;
+                Some(P::header(h, &self.extra))
             }
             b"state_begin" => {
                 let (state, nonlinear_json, physical_json, proof) = self.admit_state(&mut p)?;
@@ -1095,6 +1099,7 @@ impl<P: Wire> FrameCore<P> {
                     self.last_proof,
                     self.progress.complete_event_prefix,
                 )?;
+                P::failure_extra(f, &mut self.extra)?;
                 self.failure = Some(f);
                 self.progress.failure_seen = true;
                 self.charge_output(P::FAILURE_TARIFF)?;
@@ -1102,10 +1107,11 @@ impl<P: Wire> FrameCore<P> {
                 Some(P::failure_event(f))
             }
             b"end" => {
+                P::before_end(self)?;
                 self.charge_output(192)?;
                 Some(P::end(self.admit_end(&mut p)?))
             }
-            _ => return Err(Code::Protocol),
+            _ => P::extra_frame(kind, &mut p, self)?,
         };
         p.lit(b"}")?;
         p.done()?;
@@ -1250,7 +1256,8 @@ impl<P: Wire> FrameCore<P> {
         };
         p.lit(b",\"nonlinear\":")?;
         let start = p.at;
-        recorded_counts(p)?;
+        let completed = recorded_counts_completed(p)?;
+        P::counts(&mut self.extra, completed)?;
         let nonlinear_json =
             std::str::from_utf8(&p.raw[start..p.at]).map_err(|_| Code::FrameSyntax)?;
         let physical_authorized = key_u128(p, b",\"physical_authorized\":")?;
@@ -1312,6 +1319,7 @@ impl<P: Wire> FrameCore<P> {
     fn read_observations(&mut self, p: &mut Parser<'_>) -> Parsed<u64> {
         let h = self.header.ok_or(Code::Protocol)?;
         let active = self.active.as_mut().ok_or(Code::Protocol)?;
+        protocol(P::proof_ready(active.proof))?;
         protocol(key_u(p, b",\"ordinal\":")? == active.state.ordinal)?;
         let first = key_u(p, b",\"first_index\":")?;
         let count = key_u(p, b",\"count\":")?;
@@ -1361,6 +1369,7 @@ impl<P: Wire> FrameCore<P> {
     fn finish_state<'a>(&mut self, p: &mut Parser<'a>) -> Parsed<P::Event<'a>> {
         let h = self.header.ok_or(Code::Protocol)?;
         let a = self.active.ok_or(Code::Protocol)?;
+        protocol(P::proof_ready(a.proof))?;
         protocol(
             key_u(p, b",\"ordinal\":")? == a.state.ordinal
                 && key_u(p, b",\"observe_count\":")? == h.observe_count
@@ -1656,6 +1665,33 @@ impl<P: Wire> StreamCore<P> {
 }
 // One canonical parser and transaction/stream assembler for both explicit schemas.
 trait Wire: Copy {
+    type Extra: Copy + Default;
+    const HEADER_TARIFF: u128 = 256;
+    fn header_extra(_: &mut Parser<'_>, _: &Header, _: &mut Self::Extra) -> Parsed<()> {
+        Ok(())
+    }
+    fn counts(_: &mut Self::Extra, _: u64) -> Parsed<()> {
+        Ok(())
+    }
+    fn allow_kind(_: &Self::Extra, _: &[u8]) -> Parsed<()> {
+        Ok(())
+    }
+    fn proof_ready(_: Self::Proof) -> bool {
+        true
+    }
+    fn extra_frame<'a>(
+        _: &[u8],
+        _: &mut Parser<'a>,
+        _: &mut FrameCore<Self>,
+    ) -> Parsed<Option<Self::Event<'a>>> {
+        Err(Code::Protocol)
+    }
+    fn failure_extra(_: Self::Failure, _: &mut Self::Extra) -> Parsed<()> {
+        Ok(())
+    }
+    fn before_end(_: &FrameCore<Self>) -> Parsed<()> {
+        Ok(())
+    }
     type Cause: Copy;
     type Code: Copy;
     type Stage: Copy;
@@ -1693,7 +1729,7 @@ trait Wire: Copy {
     fn proof_work(proof: Self::Proof) -> Parsed<u128>;
     fn failure_work(f: Self::Failure) -> Parsed<u128>;
     fn last(proof: Self::Proof) -> Self::LastProof;
-    fn header<'a>(h: Header) -> Self::Event<'a>;
+    fn header<'a>(h: Header, extra: &Self::Extra) -> Self::Event<'a>;
     fn state_begin<'a>(
         state: State,
         nonlinear_json: &'a str,
@@ -1725,6 +1761,7 @@ impl Strict {
     }
 }
 impl Wire for Strict {
+    type Extra = ();
     type Cause = FailureCause;
     type Code = FailureCode;
     type Stage = LowerStage;
@@ -1797,7 +1834,7 @@ impl Wire for Strict {
         Ok(0)
     }
     fn last(_: ()) {}
-    fn header<'a>(h: Header) -> Event<'a> {
+    fn header<'a>(h: Header, _: &()) -> Event<'a> {
         Event::Header(h)
     }
     fn state_begin<'a>(
@@ -1904,6 +1941,8 @@ use NativePhysicsTimedPlanRecordedDecoderV1 as Decoder;
 use NativePhysicsTimedPlanRecordedFrameDecoderV1 as FrameDecoder;
 mod open;
 pub use open::*;
+mod general;
+pub use general::*;
 
 pub const NATIVE_PHYSICS_TIMED_PLAN_RECORDED_FRAME_DECODER_INLINE_BYTES_V1: usize =
     size_of::<FrameDecoder>();

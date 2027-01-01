@@ -100,6 +100,7 @@ cargo build --locked --offline --release --bin ruat
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最新完整远端CI检查点 | [9c54604](https://github.com/yuchenmax88-wq/rust-matlab/commit/9c5460426b844c1471b4d839c5bcfe874b17c094) 的[标准Linux/Windows CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53176732633)及[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53176732645)均通过，含真实动态通用MNA规模及完整LTO私有测试。 |
+| **通用schema8增量解码器（N6a7c）** | 单一有界读取器、真实40万观测三个选定索引、原子证明/失败，1,853/1,891项零失败。[接口及证据](docs/NV-NATIVE-GENERAL-TIMED-PLAN-RECORDED.md#简体中文) |
 | **通用Text6 schema8命令行（N6a7b）** | 真实LU证明与类型化诊断、40万观测12,514帧，两套独立十万规模，1,842/1,880项零失败。[命令及证据](docs/NV-NATIVE-TEXT-GENERAL-TIMED-OBSERVATION.md#简体中文) |
 | **通用Text6定时工程文件（N6a7a）** | 可编辑SI文件接入同一通用内核，显式线性策略，独立两套真实十万未知量验证，1,827/1,865项零失败。[接口及证据](docs/NV-NATIVE-TEXT-GENERAL-TIMED-PLAN.md#简体中文) |
 | **通用MNA自动定时Event名单（N6a6）** | 实际右程序自动查找、共享单一求解操作，真实十万未知量及独立10万借用名单行，1,812/1,850项本地测试零失败。[接口及证据](docs/NV-NATIVE-MNA-DRIVEN-GENERAL-TIMED-ROSTER.md#简体中文) |

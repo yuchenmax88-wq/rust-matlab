@@ -1072,6 +1072,9 @@ fn recorded_work(p: &mut Parser<'_>) -> Parsed<RecordedWork> {
     })
 }
 fn recorded_counts(p: &mut Parser<'_>) -> Parsed<()> {
+    recorded_counts_completed(p).map(|_| ())
+}
+fn recorded_counts_completed(p: &mut Parser<'_>) -> Parsed<u64> {
     p.lit(b"{\"directions_issued\":")?;
     let directions_issued = p.u64()?;
     p.lit(b",\"directions_completed\":")?;
@@ -1091,7 +1094,8 @@ fn recorded_counts(p: &mut Parser<'_>) -> Parsed<()> {
             && accepted
                 .checked_add(rejected)
                 .is_some_and(|n| n <= trials_completed),
-    )
+    )?;
+    Ok(directions_completed)
 }
 fn recorded_finite(bits: u64) -> Parsed<f64> {
     let value = f64::from_bits(bits);

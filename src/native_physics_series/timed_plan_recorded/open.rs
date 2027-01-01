@@ -447,7 +447,7 @@ fn rank_proof(p: &mut Parser<'_>) -> Parsed<OpenRankProof> {
         _ => Err(Code::Protocol),
     }
 }
-fn gauge_bounds(h: &Header, count: u64) -> Parsed<(u128, u128)> {
+pub(super) fn gauge_bounds(h: &Header, count: u64) -> Parsed<(u128, u128)> {
     let m = inc(h.nodes)?;
     let depth = u128::from(1 + m.ilog2());
     let m = u128::from(m);
@@ -467,7 +467,7 @@ fn canonical_fee(h: &Header, z: u64) -> u128 {
     let n = u128::from(h.unknowns);
     2 * (n + 1) + n + 4 * u128::from(z)
 }
-fn live_owner(
+pub(super) fn live_owner(
     h: &Header,
     owner: Owner,
     next: Option<State>,
@@ -486,7 +486,7 @@ fn live_owner(
         })
         || right.is_some_and(|ids| ids.iter().any(|v| v.slot == owner.slot))
 }
-fn check_canonical(
+pub(super) fn check_canonical(
     c: OpenCanonical,
     h: &Header,
     next: Option<State>,
@@ -514,7 +514,7 @@ fn check_canonical(
     }
     Ok(())
 }
-fn key_owner(p: &mut Parser<'_>, k: &[u8]) -> Parsed<Owner> {
+pub(super) fn key_owner(p: &mut Parser<'_>, k: &[u8]) -> Parsed<Owner> {
     p.lit(k)?;
     recorded_owner(p)
 }
@@ -555,7 +555,7 @@ fn proof_canonical(p: OpenProof) -> OpenCanonical {
         value_owner: p.csc_value_owner,
     }
 }
-fn gauge_prefix(p: &mut Parser<'_>) -> Parsed<OpenGauge> {
+pub(super) fn gauge_prefix(p: &mut Parser<'_>) -> Parsed<OpenGauge> {
     p.lit(b"{\"outcome\":")?;
     let outcome = match p.string()? {
         b"referenced" => OpenGaugeOutcome::Referenced {
@@ -577,7 +577,7 @@ fn gauge_prefix(p: &mut Parser<'_>) -> Parsed<OpenGauge> {
         authorized,
     })
 }
-fn canonical_prefix(p: &mut Parser<'_>) -> Parsed<OpenCanonical> {
+pub(super) fn canonical_prefix(p: &mut Parser<'_>) -> Parsed<OpenCanonical> {
     let nnz = key_u(p, b"{\"nnz\":")?;
     let prepaid = key_u128(p, b",\"prepaid\":")?;
     let ptr_owner = key_owner(p, b",\"ptr_owner\":")?;
@@ -885,12 +885,13 @@ fn check_diagnostic(
     }
     Ok(())
 }
-fn sum_work(values: &[u128]) -> Parsed<u128> {
+pub(super) fn sum_work(values: &[u128]) -> Parsed<u128> {
     values
         .iter()
         .try_fold(0u128, |a, b| a.checked_add(*b).ok_or(Code::Protocol))
 }
 impl Wire for Open {
+    type Extra = ();
     type Cause = OpenFailureCause;
     type Code = OpenFailureCode;
     type Stage = OpenLowerStage;
@@ -1045,7 +1046,7 @@ impl Wire for Open {
     fn last(q: OpenProof) -> Option<OpenProof> {
         Some(q)
     }
-    fn header<'a>(h: Header) -> OpenEvent<'a> {
+    fn header<'a>(h: Header, _: &()) -> OpenEvent<'a> {
         OpenEvent::Header(h)
     }
     fn state_begin<'a>(
