@@ -844,7 +844,29 @@ impl JobBudgetV1 {
         policy: NativeMnaNonlinearPolicyV1,
         cancel: &AtomicBool,
     ) -> DrivenOpenResult<DrivenOpenAccepted<'j>> {
-        let permit = &mut permit.driven;
+        self.accept_driven_open_initial_inner(
+            &mut permit.driven,
+            structure,
+            guess,
+            program,
+            initial_time,
+            gmres,
+            policy,
+            cancel,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn accept_driven_open_initial_inner<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        initial_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> DrivenOpenResult<DrivenOpenAccepted<'j>> {
         let (time, completed) = self.bind_driven_initial(
             permit,
             structure,
@@ -871,7 +893,31 @@ impl JobBudgetV1 {
         policy: NativeMnaNonlinearPolicyV1,
         cancel: &AtomicBool,
     ) -> DrivenOpenResult<DrivenOpenAccepted<'j>> {
-        let permit = &mut permit.driven;
+        self.accept_driven_open_be_inner(
+            &mut permit.driven,
+            structure,
+            guess,
+            program,
+            previous,
+            target_time,
+            gmres,
+            policy,
+            cancel,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn accept_driven_open_be_inner<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        target_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> DrivenOpenResult<DrivenOpenAccepted<'j>> {
         let (time, completed) = self.bind_driven_be(
             permit,
             structure,
@@ -900,7 +946,33 @@ impl JobBudgetV1 {
         policy: NativeMnaNonlinearPolicyV1,
         cancel: &AtomicBool,
     ) -> DrivenOpenResult<DrivenOpenAccepted<'j>> {
-        let permit = &mut permit.driven;
+        self.accept_driven_open_bdf2_inner(
+            &mut permit.driven,
+            structure,
+            guess,
+            program,
+            previous,
+            older,
+            target_time,
+            gmres,
+            policy,
+            cancel,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn accept_driven_open_bdf2_inner<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        older: &NativeMnaDrivenAcceptedStateV1<'j>,
+        target_time: f64,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> DrivenOpenResult<DrivenOpenAccepted<'j>> {
         let (time, completed) = self.bind_driven_bdf2(
             permit,
             structure,
@@ -938,7 +1010,37 @@ impl JobBudgetV1 {
         ),
         NativeMnaDrivenOpenEventAcceptanceErrorV1,
     > {
-        let permit = &mut permit.driven;
+        self.accept_driven_open_event_inner(
+            &mut permit.driven,
+            structure,
+            guess,
+            old_program,
+            right_program,
+            previous,
+            gmres,
+            policy,
+            cancel,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn accept_driven_open_event_inner<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        old_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        right_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaDrivenAcceptedStateV1<'j>,
+            NativeMnaDrivenOpenEventAcceptanceReceiptV1,
+        ),
+        NativeMnaDrivenOpenEventAcceptanceErrorV1,
+    > {
         let (time, completed) = self.bind_driven_event(
             permit,
             structure,

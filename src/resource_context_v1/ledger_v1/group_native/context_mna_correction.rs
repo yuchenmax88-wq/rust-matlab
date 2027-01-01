@@ -6538,6 +6538,18 @@ pub enum NativeMnaDrivenTrajectoryPhysicalRefinementErrorV1 {
     },
 }
 
+#[inline]
+fn commit_driven_elapsed<'j>(
+    trajectory: &mut NativeMnaDrivenTrajectoryV1<'j>,
+    next: NativeMnaDrivenAcceptedStateV1<'j>,
+) -> Option<NativeMnaDrivenRetiredStateV1<'j>> {
+    let previous = std::mem::replace(&mut trajectory.current, next);
+    trajectory
+        .older
+        .replace(previous)
+        .map(|state| NativeMnaDrivenRetiredStateV1 { state })
+}
+
 // Shared direct orchestration only. The lower methods perform all numeric work;
 // the ordinary expansion has no repair argument and no forwarding function.
 macro_rules! driven_trajectory_advance {
@@ -6603,11 +6615,7 @@ macro_rules! driven_trajectory_advance {
         // The lower lineage is now irrevocably committed. Only genuine
         // ownership moves follow. The old older stays alive in the returned
         // retired wrapper, never dropped inside this transaction.
-        let previous = std::mem::replace(&mut $trajectory.current, next);
-        let retired = $trajectory
-            .older
-            .replace(previous)
-            .map(|state| NativeMnaDrivenRetiredStateV1 { state });
+        let retired = commit_driven_elapsed($trajectory, next);
         Ok($advance { receipt, retired })
         }};
 }

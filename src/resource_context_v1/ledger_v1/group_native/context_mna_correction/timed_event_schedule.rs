@@ -5,6 +5,8 @@ use super::*;
 
 mod roster;
 pub use roster::*;
+mod open_timed;
+pub use open_timed::*;
 
 #[derive(Debug)]
 pub struct NativeMnaDrivenTimedEventPermitV1 {
@@ -97,6 +99,30 @@ impl From<NativeMnaDrivenScheduleErrorV1> for TE {
     }
 }
 
+// Only these errors can occur before a timed selector. The shared
+// authentication profile maps them to the actual strict/open envelope.
+#[derive(Debug)]
+#[allow(clippy::large_enum_variant)]
+enum TimedNextError {
+    Schedule(NativeMnaDrivenScheduleErrorV1),
+    Program(NativeMnaDriveErrorV1),
+}
+type TimedNext = Option<(u64, (u64, u64))>;
+
+impl From<NativeMnaDrivenScheduleErrorV1> for TimedNextError {
+    fn from(error: NativeMnaDrivenScheduleErrorV1) -> Self {
+        Self::Schedule(error)
+    }
+}
+impl From<TimedNextError> for TE {
+    fn from(error: TimedNextError) -> Self {
+        match error {
+            TimedNextError::Schedule(error) => Self::Schedule { error },
+            TimedNextError::Program(error) => Self::Program { error },
+        }
+    }
+}
+
 pub(super) fn validate_timed_pair(
     progress: ScheduleProgress,
     preceding: Option<(u64, u64)>,
@@ -151,20 +177,18 @@ fn method_tag(method: NativeMnaEvaluationMethodV1) -> Option<u64> {
 fn invariant() -> NativeMnaDrivenScheduleErrorV1 {
     ScheduleProgress::default().fail(SS::Bind, SC::Invariant, None)
 }
-fn wrong_program() -> TE {
-    TE::Program {
-        error: NativeMnaDriveErrorV1 {
-            stage: NativeMnaDriveStageV1::Bind,
-            cause: NativeMnaDriveCauseV1::Input {
-                operand: NativeMnaDriveOperandV1::Program,
-                code: NativeMnaDriveCodeV1::WrongSource,
-                index: None,
-                raw_word: None,
-            },
-            completed: NativeMnaDriveCompletedV1::default(),
-            active_work: None,
+fn wrong_program() -> TimedNextError {
+    TimedNextError::Program(NativeMnaDriveErrorV1 {
+        stage: NativeMnaDriveStageV1::Bind,
+        cause: NativeMnaDriveCauseV1::Input {
+            operand: NativeMnaDriveOperandV1::Program,
+            code: NativeMnaDriveCodeV1::WrongSource,
+            index: None,
+            raw_word: None,
         },
-    }
+        completed: NativeMnaDriveCompletedV1::default(),
+        active_work: None,
+    })
 }
 
 impl JobBudgetV1 {
@@ -230,7 +254,7 @@ impl JobBudgetV1 {
     // No numerical value is read, no extra lineage or token is manufactured.
     fn timed_auth_token(
         &self,
-        permit: &NativeMnaDrivenTimedEventPermitV1,
+        permit: &NativeMnaDrivenScheduledPermitV1,
         token: &NativeMnaDrivenAcceptedStateV1<'_>,
         sr: &NativeMnaStructureReceiptV1,
         guard: &mut LedgerState,
@@ -244,7 +268,7 @@ impl JobBudgetV1 {
             || d.structure_owner_ids != sr.owner_ids
             || d.branch_kind_owner_id != sr.branch_kind_owner_id
             || d.lineage_id == 0
-            || d.lineage_id >= permit.scheduled.trajectory.driven.transient.next_lineage
+            || d.lineage_id >= permit.trajectory.driven.transient.next_lineage
             || !f64::from_bits(d.time_bits).is_finite()
             || d.x_owner_id != x.owner_id()
             || d.capacity_bytes != x.capacity_bytes()
@@ -275,8 +299,26 @@ impl JobBudgetV1 {
         program: &NativeMnaDriveProgramV1<'_, '_>,
         cancel: &AtomicBool,
     ) -> T<Option<(u64, (u64, u64))>> {
-        let mut guard = self.schedule_entry(&permit.scheduled, cancel)?;
-        self.authenticate_schedule_profile::<true>(cursor.inner.schedule, &mut guard)?;
+        self.timed_next_profile::<false>(
+            &permit.scheduled,
+            &cursor.inner,
+            structure,
+            program,
+            cancel,
+        )
+        .map_err(TE::from)
+    }
+
+    fn timed_next_profile<const OPEN: bool>(
+        &self,
+        permit: &NativeMnaDrivenScheduledPermitV1,
+        cursor: &NativeMnaDrivenScheduledTrajectoryV1<'_, '_, '_>,
+        structure: &NativeMnaStructureV1<'_>,
+        program: &NativeMnaDriveProgramV1<'_, '_>,
+        cancel: &AtomicBool,
+    ) -> Result<TimedNext, TimedNextError> {
+        let mut guard = self.schedule_entry(permit, cancel)?;
+        self.authenticate_schedule_profile::<true>(cursor.schedule, &mut guard)?;
         self.authenticate_mna_structure_pins(structure, &mut guard)
             .map_err(|(_, error)| {
                 ScheduleProgress::default().fail(
@@ -285,13 +327,13 @@ impl JobBudgetV1 {
                     None,
                 )
             })?;
-        let trajectory = &cursor.inner.trajectory;
+        let trajectory = &cursor.trajectory;
         let current = &trajectory.current;
         let d = &current.state.descriptor;
         let sr = structure.receipt_ref();
         self.timed_auth_token(permit, current, sr, &mut guard)?;
         let tag = method_tag(d.method).ok_or_else(invariant)?;
-        if d.step_index >= cursor.inner.schedule.descriptor.count {
+        if d.step_index >= cursor.schedule.descriptor.count {
             return Err(invariant().into());
         }
         let phase_ok = match trajectory.older.as_ref() {
@@ -329,14 +371,18 @@ impl JobBudgetV1 {
         if !phase_ok {
             return Err(invariant().into());
         }
-        self.authenticate_driven_program(structure, program, &mut guard)
-            .map_err(|error| TE::Program { error })?;
+        if OPEN {
+            self.authenticate_driven_program_open(structure, program, &mut guard)
+        } else {
+            self.authenticate_driven_program(structure, program, &mut guard)
+        }
+        .map_err(TimedNextError::Program)?;
         if &current.program != program.descriptor_ref() {
             return Err(wrong_program());
         }
         let next = d.step_index.checked_add(1).ok_or_else(invariant)?;
-        if next == cursor.inner.schedule.descriptor.count {
-            if d.time_bits != cursor.inner.schedule.descriptor.last_time_bits {
+        if next == cursor.schedule.descriptor.count {
+            if d.time_bits != cursor.schedule.descriptor.last_time_bits {
                 return Err(invariant().into());
             }
             return Ok(None);
@@ -483,13 +529,7 @@ impl JobBudgetV1 {
             .map_err(|error| TE::Event { selection, error })?;
         // Actual Event publication has committed. Only infallible moves
         // follow: no attempted next BE, cancellation or second payment.
-        let previous = NativeMnaDrivenRetiredStateV1 {
-            state: std::mem::replace(&mut trajectory.current, next),
-        };
-        let retired = trajectory
-            .older
-            .take()
-            .map(|state| NativeMnaDrivenRetiredStateV1 { state });
+        let (previous, retired) = commit_timed_event(trajectory, next);
         Ok(TP::Event {
             selection,
             acceptance,
@@ -497,6 +537,25 @@ impl JobBudgetV1 {
             retired,
         })
     }
+}
+
+// The lower Event has irrevocably published; no possible failure follows.
+#[inline]
+fn commit_timed_event<'j>(
+    trajectory: &mut NativeMnaDrivenTrajectoryV1<'j>,
+    next: NativeMnaDrivenAcceptedStateV1<'j>,
+) -> (
+    NativeMnaDrivenRetiredStateV1<'j>,
+    Option<NativeMnaDrivenRetiredStateV1<'j>>,
+) {
+    let previous = NativeMnaDrivenRetiredStateV1 {
+        state: std::mem::replace(&mut trajectory.current, next),
+    };
+    let retired = trajectory
+        .older
+        .take()
+        .map(|state| NativeMnaDrivenRetiredStateV1 { state });
+    (previous, retired)
 }
 
 pub fn quote_native_mna_driven_timed_event_context_v1(

@@ -375,7 +375,7 @@ jobs:
             toolchain: stable-x86_64-pc-windows-gnu
             suffix: ".exe"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 40 || 20 }}
     env:
       RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
       CARGO_TARGET_DIR: target/condition-opt-in

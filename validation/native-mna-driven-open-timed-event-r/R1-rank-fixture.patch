@@ -1,0 +1,87 @@
+--- a/tests/native_mna_driven_open_timed_event_resource_public_r.rs
++++ b/tests/native_mna_driven_open_timed_event_resource_public_r.rs
+@@ -112,17 +112,17 @@
+             .import_u64(&[10, 0, 1, X, X, 4, 0, 1, X, X, 2, 1, 0, X, X], &NO)
+             .unwrap()
+             .0;
+-        let par = $j.import_f64(&[1., 1., 0., 99.], &NO).unwrap().0;
++        let par = $j.import_f64(&[1., 0.5, 0., 99.], &NO).unwrap().0;
+         let src = $j.bind_native_mna_source_v2(1, &raw, &par, &NO).unwrap();
+         let $a = $j.compile_native_mna_structure_v1(&src, &NO).unwrap();
+         let ord = $j.import_u64(&[0, 2], &NO).unwrap().0;
+         let t = $j.import_f64(&[0., 1., 2., 3.], &NO).unwrap().0;
+         let vl = $j
+-            .import_f64(&[1., 2., 1., 2., 1., 2., 1., 2.], &NO)
++            .import_f64(&[2., 2.5, 2., 2.5, 2., 2.5, 2., 2.5], &NO)
+             .unwrap()
+             .0;
+         let vr = $j
+-            .import_f64(&[2., 4., 2., 4., 2., 5., 2., 7.], &NO)
++            .import_f64(&[2., 4., 2., 4., 2., 4.5, 2., 6.5], &NO)
+             .unwrap()
+             .0;
+         let ($left, _) = $j
+@@ -131,11 +131,11 @@
+         let ($right, _) = $j
+             .bind_native_mna_drive_program_v2(&$a, &ord, &t, &vr, &NO)
+             .unwrap();
+-        let $gi = $j.import_f64(&[0., 2.], &NO).unwrap().0;
+-        let $gb = $j.import_f64(&[1., 1.], &NO).unwrap().0;
++        let $gi = $j.import_f64(&[0., 2.5], &NO).unwrap().0;
++        let $gb = $j.import_f64(&[1., 0.5], &NO).unwrap().0;
+         let $ge = $j.import_f64(&[1., 2.], &NO).unwrap().0;
+-        let $g2 = $j.import_f64(&[2., 1.], &NO).unwrap().0;
+-        let $g3 = $j.import_f64(&[3., 1.], &NO).unwrap().0;
++        let $g2 = $j.import_f64(&[2., 0.5], &NO).unwrap().0;
++        let $g3 = $j.import_f64(&[3., 0.5], &NO).unwrap().0;
+     };
+ }
+ #[inline(never)]
+@@ -382,8 +382,8 @@
+             .map(NativeMnaDrivenRetiredStateV1::descriptor),
+         older
+     );
+-    assert_eq!(previous.as_slice(), &[1., 1.]);
+-    assert_eq!(retired.as_ref().unwrap().as_slice(), &[0., 2.]);
++    assert_eq!(previous.as_slice(), &[1., 0.5]);
++    assert_eq!(retired.as_ref().unwrap().as_slice(), &[0., 2.5]);
+     let now = tr.current_descriptor();
+     assert_eq!(now.program, right.descriptor());
+     assert_eq!(now.state.method, NativeMnaEvaluationMethodV1::Event);
+@@ -690,7 +690,7 @@
+         .import_u64(&[10, 0, 1, X, X, 4, 0, 1, X, X, 2, 1, 0, X, X], &NO)
+         .unwrap()
+         .0;
+-    let fp = other.import_f64(&[1., 1., 0., 99.], &NO).unwrap().0;
++    let fp = other.import_f64(&[1., 0.5, 0., 99.], &NO).unwrap().0;
+     let fs = other.bind_native_mna_source_v2(1, &fr, &fp, &NO).unwrap();
+     let foreign = other.compile_native_mna_structure_v1(&fs, &NO).unwrap();
+     assert_eq!(foreign.receipt(), a.receipt());
+--- a/src/resource_context_v1/ledger_v1/n5b2d_open_timed_event_paid_boundary_r.rs
++++ b/src/resource_context_v1/ledger_v1/n5b2d_open_timed_event_paid_boundary_r.rs
+@@ -101,12 +101,12 @@
+             .import_u64(&[10, 0, 1, X, X, 4, 0, 1, X, X, 2, 1, 0, X, X], &no)
+             .unwrap()
+             .0;
+-        let par = j.import_f64(&[1., 1., 0., 99.], &no).unwrap().0;
++        let par = j.import_f64(&[1., 0.5, 0., 99.], &no).unwrap().0;
+         let src = j.bind_native_mna_source_v2(1, &raw, &par, &no).unwrap();
+         let a = j.compile_native_mna_structure_v1(&src, &no).unwrap();
+         let o = j.import_u64(&[0, 2], &no).unwrap().0;
+         let ts = j.import_f64(&[0., 1.], &no).unwrap().0;
+-        let lv = j.import_f64(&[1., 2., 1., 2.], &no).unwrap().0;
++        let lv = j.import_f64(&[2., 2.5, 2., 2.5], &no).unwrap().0;
+         let rv = j.import_f64(&[2., 4., 2., 4.], &no).unwrap().0;
+         let (left, _) = j
+             .bind_native_mna_drive_program_v2(&a, &o, &ts, &lv, &no)
+@@ -114,8 +114,8 @@
+         let (right, _) = j
+             .bind_native_mna_drive_program_v2(&a, &o, &ts, &rv, &no)
+             .unwrap();
+-        let gi = j.import_f64(&[0., 2.], &no).unwrap().0;
+-        let gb = j.import_f64(&[1., 1.], &no).unwrap().0;
++        let gi = j.import_f64(&[0., 2.5], &no).unwrap().0;
++        let gb = j.import_f64(&[1., 0.5], &no).unwrap().0;
+         let ge = j.import_f64(&[1., 2.], &no).unwrap().0;
+         let gm = GmresPolicyV1 {
+             restart: 2,

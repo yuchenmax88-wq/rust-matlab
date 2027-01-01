@@ -6061,6 +6061,16 @@ pub use group_native::{
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
+    NATIVE_MNA_DRIVEN_OPEN_TIMED_EVENT_METADATA_ROLES_V1,
+    NATIVE_MNA_DRIVEN_OPEN_TIMED_EVENT_METADATA_SHELL_BYTES_V1,
+    NativeMnaDrivenOpenTimedEventErrorV1, NativeMnaDrivenOpenTimedEventInitialReceiptV1,
+    NativeMnaDrivenOpenTimedEventPermitV1, NativeMnaDrivenOpenTimedEventPullV1,
+    NativeMnaDrivenOpenTimedEventTrajectoryV1,
+    create_native_mna_driven_open_timed_event_context_v1,
+    quote_native_mna_driven_open_timed_event_context_v1,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
     NATIVE_MNA_DRIVEN_PHYSICAL_REFINEMENT_METADATA_ROLES_V1,
     NATIVE_MNA_DRIVEN_PHYSICAL_REFINEMENT_METADATA_SHELL_BYTES_V1,
     NATIVE_MNA_DRIVEN_SCHEDULED_PHYSICAL_REFINEMENT_METADATA_ROLES_V1,
@@ -6199,6 +6209,10 @@ pub use group_native::{
 mod n5b2b_driven_open_acceptance_paid_boundary_r;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n5b2c_driven_open_event_paid_boundary_r;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5b2d_open_timed_event_gate_boundary_r;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5b2d_open_timed_event_paid_boundary_r;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
