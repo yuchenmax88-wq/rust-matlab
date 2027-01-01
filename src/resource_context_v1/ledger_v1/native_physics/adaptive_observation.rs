@@ -430,6 +430,15 @@ pub(super) fn instant_meta(
     {
         return None;
     }
+    Some(acceptance_meta(d, r))
+}
+// All formatting metadata comes from the real accepted receipt; the old
+// instant and new timed elapsed paths share this extraction.
+fn acceptance_meta(
+    d: NativeMnaDrivenAcceptedStateDescriptorV1,
+    r: &NativeMnaDrivenAcceptanceReceiptV1,
+) -> StateMeta {
+    let a = &r.acceptance;
     let (sample, lower_knot_index, upper_knot_index) = match &r.sample {
         NativeMnaDrivePwlReceiptV1::Exact(s) => (
             NativeMnaAdaptiveBeSampleKindV1::Exact,
@@ -442,7 +451,7 @@ pub(super) fn instant_meta(
             s.descriptor.upper_knot_index,
         ),
     };
-    Some(StateMeta {
+    StateMeta {
         state: d.state,
         sample,
         lower_knot_index,
@@ -451,7 +460,49 @@ pub(super) fn instant_meta(
         nonlinear: a.nonlinear.counts,
         physical_authorized: a.physical.work.authorized,
         physical: a.physical.physical,
-    })
+    }
+}
+pub(super) fn timed_acceptance_meta(
+    d: NativeMnaDrivenAcceptedStateDescriptorV1,
+    r: &NativeMnaDrivenAcceptanceReceiptV1,
+) -> Option<StateMeta> {
+    use NativeMnaEvaluationMethodV1 as M;
+    let method = d.state.method;
+    if d.state != r.acceptance.state || d.program != r.program {
+        return None;
+    }
+    let sample_ok = match &r.sample {
+        NativeMnaDrivePwlReceiptV1::Exact(s) => {
+            s.descriptor.program == d.program && s.descriptor.target_time_bits == d.state.time_bits
+        }
+        NativeMnaDrivePwlReceiptV1::Interpolated(s) => {
+            s.descriptor.program == d.program
+                && s.descriptor.target_time_bits == d.state.time_bits
+                && s.descriptor.lower_knot_index.checked_add(1)
+                    == Some(s.descriptor.upper_knot_index)
+        }
+    };
+    if !sample_ok {
+        return None;
+    }
+    if matches!(method, M::Initial | M::Event) {
+        return instant_meta(d, r, method);
+    }
+    if !d.state.h_bits.is_some_and(|bits| {
+        let h = f64::from_bits(bits);
+        h.is_finite() && h > 0.
+    }) || d.state.predecessor_lineage_id.is_none()
+    {
+        return None;
+    }
+    match (method, r.acceptance.physical.physical.energy) {
+        (M::BackwardEuler, Some(NativeRlcIntervalEnergyV1::BackwardEuler(_)))
+        | (
+            M::Bdf2,
+            Some(NativeRlcIntervalEnergyV1::Bdf2(_) | NativeRlcIntervalEnergyV1::VariableBdf2(_)),
+        ) => Some(acceptance_meta(d, r)),
+        _ => None,
+    }
 }
 fn step_meta(
     token: &Token<'_>,

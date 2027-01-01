@@ -2957,6 +2957,41 @@ enum TestPoint {
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     NativePhysicsTimedPlanBeforeConsumer,
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTimedPlanObservationBeforeOutputWork {
+        frame: NativePhysicsTextTimedPlanObservationFrameV1,
+        work: u128,
+        progress: NativePhysicsTextTimedPlanObservationProgressV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTimedPlanObservationAfterOutputWork {
+        frame: NativePhysicsTextTimedPlanObservationFrameV1,
+        work: u128,
+        progress: NativePhysicsTextTimedPlanObservationProgressV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTimedPlanObservationBeforeOutputWrite {
+        frame: NativePhysicsTextTimedPlanObservationFrameV1,
+        bytes: u64,
+        progress: NativePhysicsTextTimedPlanObservationProgressV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTimedPlanObservationAfterOutputWrite {
+        frame: NativePhysicsTextTimedPlanObservationFrameV1,
+        bytes: u64,
+        progress: NativePhysicsTextTimedPlanObservationProgressV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTimedPlanObservationBeforeRead {
+        ordinal: u64,
+        index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsTimedPlanObservationRead {
+        ordinal: u64,
+        index: u64,
+        bits: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     NativePhysicsFailureRecorded {
         stage: NativePhysicsStageV1,
         accepted_prefix: u64,
@@ -6030,3 +6065,6 @@ mod n5a3b1_timed_roster_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n5a3b2a_timed_plan_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5a3b2b_timed_plan_output_paid_boundary_r;

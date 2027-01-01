@@ -3,7 +3,9 @@
 //! is separately admitted scratch with a real capacity and RAII lifetime.
 #![allow(clippy::result_large_err)]
 use super::*;
+mod observation;
 use group_native::{ScopedPlanRows, scoped_plan_rows_role};
+pub use observation::*;
 
 type RosterPermit = NativeMnaDrivenTimedEventRosterPermitV1;
 type Roster<'a, 'j> = NativeMnaDrivenTimedEventRosterV1<'a, 'j>;
@@ -130,6 +132,22 @@ pub trait NativePhysicsTextTimedPlanConsumerV1 {
         &mut self,
         session: &mut NativePhysicsTextTimedPlanSessionV1<'_, '_, '_, '_, '_>,
     ) -> Result<(), NativePhysicsTextTimedPlanConsumerStopV1>;
+}
+trait ScopedConsumer {
+    fn consume_scoped(
+        &mut self,
+        session: &mut Session<'_, '_, '_, '_, '_>,
+        fail: &Failure,
+    ) -> Result<(), NativePhysicsTextTimedPlanConsumerStopV1>;
+}
+impl ScopedConsumer for dyn NativePhysicsTextTimedPlanConsumerV1 + '_ {
+    fn consume_scoped(
+        &mut self,
+        session: &mut Session<'_, '_, '_, '_, '_>,
+        _fail: &Failure,
+    ) -> Result<(), NativePhysicsTextTimedPlanConsumerStopV1> {
+        self.consume(session)
+    }
 }
 
 // Phase A owns actual native pins. They are frozen before Phase B borrows
@@ -594,7 +612,10 @@ pub fn run_native_physics_text_timed_plan_v1(
     cancel: &AtomicBool,
 ) -> Result<Receipt, RunError> {
     let mut fail = Failure::default();
-    let completed = run_file(path, options, consumer, cancel, &mut fail).is_ok();
+    let completed = run_file::<NATIVE_PHYSICS_TEXT_TIMED_PLAN_METADATA_SHELL_BYTES_V1>(
+        path, options, consumer, cancel, &mut fail,
+    )
+    .is_ok();
     finish(&mut fail, completed)
 }
 #[inline(never)]
@@ -611,10 +632,10 @@ fn finish(fail: &mut Failure, completed: bool) -> Result<Receipt, RunError> {
 }
 
 #[inline(never)]
-fn run_file(
+fn run_file<const SHELL: u64>(
     path: &Path,
     options: Options,
-    consumer: &mut dyn NativePhysicsTextTimedPlanConsumerV1,
+    consumer: &mut (impl ScopedConsumer + ?Sized),
     cancel: &AtomicBool,
     fail: &mut Failure,
 ) -> Run<()> {
@@ -626,7 +647,7 @@ fn run_file(
             ResourceRequestV1::ExplicitV1(options.limits),
             options.slots,
             cancel,
-            NATIVE_PHYSICS_TEXT_TIMED_PLAN_METADATA_SHELL_BYTES_V1,
+            SHELL,
         )
         .map_err(|e| fail.ledger(Stage::Context, e, None))?;
     #[cfg(test)]
@@ -655,7 +676,7 @@ fn run_ingress(
     permit: &mut RosterPermit,
     path: &Path,
     input_cap: u64,
-    consumer: &mut dyn NativePhysicsTextTimedPlanConsumerV1,
+    consumer: &mut (impl ScopedConsumer + ?Sized),
     cancel: &AtomicBool,
     fail: &mut Failure,
 ) -> Run<()> {
@@ -730,7 +751,7 @@ fn run_schedule<'a, 'j>(
     structure: &'a NativeMnaStructureV1<'j>,
     pins: &PinRows<'j>,
     bound: &'a BoundRows<'a, 'j>,
-    consumer: &mut dyn NativePhysicsTextTimedPlanConsumerV1,
+    consumer: &mut (impl ScopedConsumer + ?Sized),
     cancel: &AtomicBool,
     fail: &mut Failure,
 ) -> Run<()> {
@@ -837,7 +858,7 @@ fn run_bound<'r, 'a, 'j>(
     programs: &'r [BoundProgram<'a, 'j>],
     guess: &PinnedF64V1<'j>,
     evidence: &Evidence,
-    consumer: &mut dyn NativePhysicsTextTimedPlanConsumerV1,
+    consumer: &mut (impl ScopedConsumer + ?Sized),
     cancel: &AtomicBool,
     fail: &mut Failure,
 ) -> Run<()> {
@@ -892,7 +913,7 @@ fn prepare_runner<'r, 'a, 'j>(
 #[inline(never)]
 fn invoke_consumer(
     session: &mut Session<'_, '_, '_, '_, '_>,
-    consumer: &mut dyn NativePhysicsTextTimedPlanConsumerV1,
+    consumer: &mut (impl ScopedConsumer + ?Sized),
     fail: &mut Failure,
 ) -> Run<bool> {
     #[cfg(test)]
@@ -901,7 +922,7 @@ fn invoke_consumer(
         fail.summary = Some(session.summary());
         return Err(fail.ledger(Stage::Consumer, error, Some(session.job)));
     }
-    Ok(consumer.consume(session).is_err())
+    Ok(consumer.consume_scoped(session, fail).is_err())
 }
 #[inline(never)]
 fn finish_consumer(

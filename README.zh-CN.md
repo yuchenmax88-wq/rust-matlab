@@ -82,6 +82,7 @@ cargo build --locked --offline --release --bin ruat
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最新完整远端CI检查点 | [6fd4759](https://github.com/yuchenmax88-wq/rust-matlab/commit/6fd47591448ec76e16e03cb51643022be5fe24b3)：N4b 原生离散守卫定位器；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665794)与[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665729)均通过。 |
+| **直接运行时间事件工程：原生CLI及schema6（N5a3b2b）** | 实际命令及有界真实提交状态；实际十万连通节点、三十万器件、四十万个逐值验证观测及33点真实范围。1,564/1,602项本地测试零失败。[命令与实际结果](docs/NV-NATIVE-MNA-TIMED-PLAN-CLI.md#简体中文) |
 | **可编辑Text4时间事件工程宿主（N5a3b2a）** | 版本化原生文件服务，独立程序集合无固定数量，真实有界解析与EOF，同一MNA及真实当前状态预测。实际四程序/三事件RC与十万计划行，1,553/1,591项测试零失败。[格式及证据](docs/NV-NATIVE-MNA-TEXT-TIMED-PLAN.md#简体中文) |
 | **不可变稀疏事件程序表（N5a3b1）** | 一次绑定真实稀疏程序表，单次选择，Event才执行实际有界查询，统一求解器及真实程序代次。实际十万计划行仅三条稀疏事件（仅前几步真实执行）。1,539/1,577项本地测试零失败。[原生接口和证据](docs/NV-NATIVE-MNA-TIMED-ROSTER.md#简体中文) |
 | **精确时间事件计划（N5a3a）** | 原生不可变计划schema 2，真实单次选择与统一Event/BE/BDF2；储能连续、真实历史和跨上下文认证。实际扫描十万计划行（执行前几次真实步进，不是十万步仿真）。1,524/1,562项本地测试零失败。[接口及证据](docs/NV-NATIVE-MNA-TIMED-EVENT.md#简体中文) |
