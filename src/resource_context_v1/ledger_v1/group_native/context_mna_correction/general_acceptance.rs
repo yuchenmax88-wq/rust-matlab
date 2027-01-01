@@ -1154,7 +1154,28 @@ impl JobBudgetV1 {
         policy: NativeMnaNonlinearPolicyV1,
         cancel: &AtomicBool,
     ) -> Result<DrivenGeneralAccepted<'j>, DrivenGeneralError> {
-        let permit = &mut permit.driven;
+        self.accept_driven_general_initial_inner(
+            &mut permit.driven,
+            structure,
+            guess,
+            program,
+            initial_time,
+            linear,
+            policy,
+            cancel,
+        )
+    }
+    pub(super) fn accept_driven_general_initial_inner<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        initial_time: f64,
+        linear: LinearPolicy,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<DrivenGeneralAccepted<'j>, DrivenGeneralError> {
         let (time, completed) = self
             .bind_driven_initial(
                 permit,
@@ -1184,7 +1205,30 @@ impl JobBudgetV1 {
         policy: NativeMnaNonlinearPolicyV1,
         cancel: &AtomicBool,
     ) -> Result<DrivenGeneralAccepted<'j>, DrivenGeneralError> {
-        let permit = &mut permit.driven;
+        self.accept_driven_general_be_inner(
+            &mut permit.driven,
+            structure,
+            guess,
+            program,
+            previous,
+            target_time,
+            linear,
+            policy,
+            cancel,
+        )
+    }
+    pub(super) fn accept_driven_general_be_inner<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        target_time: f64,
+        linear: LinearPolicy,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<DrivenGeneralAccepted<'j>, DrivenGeneralError> {
         let (time, completed) = self
             .bind_driven_be(
                 permit,
@@ -1216,7 +1260,32 @@ impl JobBudgetV1 {
         policy: NativeMnaNonlinearPolicyV1,
         cancel: &AtomicBool,
     ) -> Result<DrivenGeneralAccepted<'j>, DrivenGeneralError> {
-        let permit = &mut permit.driven;
+        self.accept_driven_general_bdf2_inner(
+            &mut permit.driven,
+            structure,
+            guess,
+            program,
+            previous,
+            older,
+            target_time,
+            linear,
+            policy,
+            cancel,
+        )
+    }
+    pub(super) fn accept_driven_general_bdf2_inner<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        older: &NativeMnaDrivenAcceptedStateV1<'j>,
+        target_time: f64,
+        linear: LinearPolicy,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<DrivenGeneralAccepted<'j>, DrivenGeneralError> {
         let (time, completed) = self
             .bind_driven_bdf2(
                 permit,
@@ -1540,7 +1609,30 @@ impl JobBudgetV1 {
         policy: NativeMnaNonlinearPolicyV1,
         cancel: &AtomicBool,
     ) -> Result<(NativeMnaDrivenAcceptedStateV1<'j>, GeneralEventReceipt), GeneralEventError> {
-        let permit = &mut permit.driven;
+        self.accept_driven_general_event_inner(
+            &mut permit.driven,
+            structure,
+            guess,
+            old_program,
+            right_program,
+            previous,
+            linear,
+            policy,
+            cancel,
+        )
+    }
+    pub(super) fn accept_driven_general_event_inner<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        old_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        right_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        linear: LinearPolicy,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<(NativeMnaDrivenAcceptedStateV1<'j>, GeneralEventReceipt), GeneralEventError> {
         let (time, completed) = self
             .bind_driven_event(
                 permit,

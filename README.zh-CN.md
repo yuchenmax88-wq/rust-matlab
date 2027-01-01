@@ -99,7 +99,8 @@ cargo build --locked --offline --release --bin ruat
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最新完整远端CI检查点 | [1617266](https://github.com/yuchenmax88-wq/rust-matlab/commit/16172665bf03559bc59d9703139b76e7dfb37845) 的[标准Linux/Windows CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53172944907)及[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53172944794)均通过，含真实通用MNA规模及完整LTO私有测试。 |
+| 最新完整远端CI检查点 | [9c54604](https://github.com/yuchenmax88-wq/rust-matlab/commit/9c5460426b844c1471b4d839c5bcfe874b17c094) 的[标准Linux/Windows CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53176732633)及[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53176732645)均通过，含真实动态通用MNA规模及完整LTO私有测试。 |
+| **通用MNA定时轨迹（N6a5）** | 实际v2调度、每次单一操作、同一通用LU、Event及BE/BDF2历史，真实十万未知量，1,799/1,837项本地测试零失败。[接口及证据](docs/NV-NATIVE-MNA-DRIVEN-GENERAL-TIMED-EVENT.md#简体中文) |
 | **通用MNA同刻驱动Event（N6a4）** | 实际一次右侧采样，认证原始CSC及C/L连续性，真实十万未知量/449999器件，1,787/1,825项本地测试零失败。[接口及证据](docs/NV-NATIVE-MNA-DRIVEN-GENERAL-EVENT.md#简体中文) |
 | **通用MNA动态驱动（N6a3）** | 实际一次V/I/G采样贯穿统一通用LU及终态物理验收，真实十万未知量/100001选定I/G，1,773/1,811项本地测试零失败。[接口及证据](docs/NV-NATIVE-MNA-DRIVEN-GENERAL-ACCEPTANCE.md#简体中文) |
 | **统一通用MNA接受（N6a2）** | 同一Initial/BE/BDF2控制器中复用原始CSC LU修正、终态满秩与严格物理验收；真实十万未知量35万器件，1,758/1,796项本地测试零失败。[接口及证据](docs/NV-NATIVE-MNA-GENERAL-ACCEPTANCE.md#简体中文) |

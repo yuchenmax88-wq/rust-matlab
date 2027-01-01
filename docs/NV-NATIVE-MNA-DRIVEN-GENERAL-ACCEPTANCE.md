@@ -16,7 +16,7 @@ The independent [Fraction V corpus](../validation/native-mna-driven-general-acce
 
 ### Local executed gates
 
-Default 1,773 and expanded 1,811 tests, zero failures; 77 explicitly ignored. Fifteen new public/private focused tests passed Debug, optimized O3 and direct optimized 1 MiB (private test-harness O3 without LTO; public and canonical product retain original release LTO). Two independent genuine connected 100,000-unknown validations, including separately executed ignored V scale, and prior N6a1 LU and N6a2 actual MNA scales passed. All 49 acceptance, strict three Clippy settings, actual schema7 400,000 observations, 29 exact prior raw files, recorded WASM/Node and 173 historical raw groups plus actual long schema5/6 passed. Native canonical artifact 8,252,824 bytes under the 9 MiB packaging guard (SHA `dbfc4308b0e4791aefe04315a8f09ff4742dec00296868318462cd70c7fcd39a`). Exact new remote CI is separate.
+Default 1,773 and expanded 1,811 tests, zero failures; 77 explicitly ignored. Fifteen new public/private focused tests passed Debug, optimized O3 and direct optimized 1 MiB (private test-harness O3 without LTO; public and canonical product retain original release LTO). Two independent genuine connected 100,000-unknown validations, including separately executed ignored V scale, and prior N6a1 LU and N6a2 actual MNA scales passed. All 49 acceptance, strict three Clippy settings, actual schema7 400,000 observations, 29 exact prior raw files, recorded WASM/Node and 173 historical raw groups plus actual long schema5/6 passed. Native canonical artifact 8,252,824 bytes under the 9 MiB packaging guard (SHA `dbfc4308b0e4791aefe04315a8f09ff4742dec00296868318462cd70c7fcd39a`). The exact N6a3 source subsequently passed [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53176732633) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53176732645), including the full-LTO private gate.
 
 ## 简体中文
 
@@ -26,4 +26,4 @@ Default 1,773 and expanded 1,811 tests, zero failures; 77 explicitly ignored. Fi
 
 ### 实测
 
-默认1,773、扩展1,811项测试零失败，77项明确忽略。15项新增公开/私有专项通过Debug/O3/直接优化版1MiB（私有测试编译O3但不启用LTO；正式产品与公开验收保持原发布LTO配置），独立V/R两套真实十万未知量连接电路（V忽略大型单独实测），及此前独立稀疏LU和通用MNA十万规模通过。49验收、三套严格Clippy、schema7实际40万观测与29份旧原始文件逐字节、WASM/Node、173组历史原始输出及长schema5/6通过。原生构建产物8,252,824字节，符合9MiB包装限制；新提交远端CI另验。
+默认1,773、扩展1,811项测试零失败，77项明确忽略。15项新增公开/私有专项通过Debug/O3/直接优化版1MiB（私有测试编译O3但不启用LTO；正式产品与公开验收保持原发布LTO配置），独立V/R两套真实十万未知量连接电路（V忽略大型单独实测），及此前独立稀疏LU和通用MNA十万规模通过。49验收、三套严格Clippy、schema7实际40万观测与29份旧原始文件逐字节、WASM/Node、173组历史原始输出及长schema5/6通过。原生构建产物8,252,824字节，符合9MiB包装限制；对应N6a3源码远端标准和扩展CI均已通过，含完整LTO私有门禁。
