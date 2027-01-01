@@ -112,6 +112,21 @@ jobs:
             node "$eventv/verify_wasm.mjs" target/native-physics-viewer.wasm "$eventv/browser_cases.json" "$eventv/fixtures" || failed=1
             node "$eventv/browser_v.mjs" "$viewer" "$eventv/browser_cases.json" "$eventv/fixtures" validation/native-physics-viewer/rc.ndjson "$out/event-v" || failed=1
             node "$eventr/browser-event-plan-resource-r.mjs" "$viewer" "$eventr/fixtures" "$out/event-r" || failed=1
+            # Schema6: actual timed CLI producer, independently scored long trace,
+            # real Rust WASM and actual offline browser through the local file input.
+            timedv="validation/native-timed-plan-preview-v"
+            timedr="validation/native-timed-plan-preview-r"
+            target/release/ruat native-physics-timed-plan "$timedv/twentyfour_timed_events.txt" --observe-all \
+              --resident-bytes 134217728 --work-credits 1000000000 \
+              --payload-bytes 33554432 --metadata-bytes 8000000 \
+              --owner-slots 128 --pin-slots 256 --reservation-slots 64 \
+              --input-bytes 65536 --response-bytes 16777216 \
+              > "$out/twentyfour_timed_events.ndjson"
+            cmp "$out/twentyfour_timed_events.ndjson" "$timedv/fixtures/twentyfour_timed_events.ndjson"
+            python -B "$timedv/score.py" "$out/twentyfour_timed_events.ndjson"
+            node "$timedv/verify_wasm.mjs" target/native-physics-viewer.wasm "$timedv/browser_cases.json" "$timedv/fixtures" || failed=1
+            node "$timedr/verify_timed_plan_resource_wasm_r.mjs" target/native-physics-viewer.wasm validation/native-timed-plan-recorded-v/fixtures "$timedr/fixtures/twentyfour_timed_events.ndjson" validation/native-event-plan-preview-r/fixtures || failed=1
+            node "$timedv/browser_v.mjs" "$viewer" "$timedv/browser_cases.json" "$timedv/fixtures" validation/native-physics-viewer/rc.ndjson "$out/timed-v" || failed=1
             exit "$failed"
           ) 2>&1 | tee "$out/browser-ci.log"
       - name: Upload native physics viewer browser evidence

@@ -1,0 +1,1243 @@
+{
+  "knots": [
+    0,
+    8,
+    16,
+    24,
+    32
+  ],
+  "triangle": [
+    0,
+    8,
+    0,
+    8,
+    0
+  ],
+  "rows": [
+    {
+      "ordinal": 0,
+      "time": 0,
+      "method": "Initial",
+      "program": 0,
+      "h": null,
+      "values": [
+        "2",
+        "1",
+        "2",
+        "1",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "2",
+        "1",
+        "2",
+        "1"
+      ],
+      "g": "1",
+      "power": "10",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 1,
+      "time": 1,
+      "method": "BE",
+      "program": 0,
+      "h": 1,
+      "values": [
+        "3",
+        "2",
+        "3",
+        "2",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "3",
+        "2",
+        "3",
+        "2"
+      ],
+      "g": "1",
+      "power": "26",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 2,
+      "time": 1,
+      "method": "Event",
+      "program": 1,
+      "h": null,
+      "values": [
+        "4",
+        "3",
+        "4",
+        "3",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "2",
+        "3/2",
+        "2",
+        "3/2"
+      ],
+      "g": "1/2",
+      "power": "25",
+      "stored_capacitor_j": "1",
+      "before": 1
+    },
+    {
+      "ordinal": 3,
+      "time": 2,
+      "method": "BE",
+      "program": 1,
+      "h": 1,
+      "values": [
+        "5",
+        "4",
+        "5",
+        "4",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "5/2",
+        "2",
+        "5/2",
+        "2"
+      ],
+      "g": "1/2",
+      "power": "41",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 4,
+      "time": 2,
+      "method": "Event",
+      "program": 0,
+      "h": null,
+      "values": [
+        "4",
+        "3",
+        "4",
+        "3",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "4",
+        "3",
+        "4",
+        "3"
+      ],
+      "g": "1",
+      "power": "50",
+      "stored_capacitor_j": "1",
+      "before": 3
+    },
+    {
+      "ordinal": 5,
+      "time": 3,
+      "method": "BE",
+      "program": 0,
+      "h": 1,
+      "values": [
+        "5",
+        "4",
+        "5",
+        "4",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "5",
+        "4",
+        "5",
+        "4"
+      ],
+      "g": "1",
+      "power": "82",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 6,
+      "time": 3,
+      "method": "Event",
+      "program": 1,
+      "h": null,
+      "values": [
+        "6",
+        "5",
+        "6",
+        "5",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "3",
+        "5/2",
+        "3",
+        "5/2"
+      ],
+      "g": "1/2",
+      "power": "61",
+      "stored_capacitor_j": "1",
+      "before": 5
+    },
+    {
+      "ordinal": 7,
+      "time": 4,
+      "method": "BE",
+      "program": 1,
+      "h": 1,
+      "values": [
+        "7",
+        "6",
+        "7",
+        "6",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "7/2",
+        "3",
+        "7/2",
+        "3"
+      ],
+      "g": "1/2",
+      "power": "85",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 8,
+      "time": 4,
+      "method": "Event",
+      "program": 0,
+      "h": null,
+      "values": [
+        "6",
+        "5",
+        "6",
+        "5",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "6",
+        "5",
+        "6",
+        "5"
+      ],
+      "g": "1",
+      "power": "122",
+      "stored_capacitor_j": "1",
+      "before": 7
+    },
+    {
+      "ordinal": 9,
+      "time": 5,
+      "method": "BE",
+      "program": 0,
+      "h": 1,
+      "values": [
+        "7",
+        "6",
+        "7",
+        "6",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "7",
+        "6",
+        "7",
+        "6"
+      ],
+      "g": "1",
+      "power": "170",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 10,
+      "time": 5,
+      "method": "Event",
+      "program": 1,
+      "h": null,
+      "values": [
+        "8",
+        "7",
+        "8",
+        "7",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "4",
+        "7/2",
+        "4",
+        "7/2"
+      ],
+      "g": "1/2",
+      "power": "113",
+      "stored_capacitor_j": "1",
+      "before": 9
+    },
+    {
+      "ordinal": 11,
+      "time": 6,
+      "method": "BE",
+      "program": 1,
+      "h": 1,
+      "values": [
+        "9",
+        "8",
+        "9",
+        "8",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "9/2",
+        "4",
+        "9/2",
+        "4"
+      ],
+      "g": "1/2",
+      "power": "145",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 12,
+      "time": 6,
+      "method": "Event",
+      "program": 0,
+      "h": null,
+      "values": [
+        "8",
+        "7",
+        "8",
+        "7",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "8",
+        "7",
+        "8",
+        "7"
+      ],
+      "g": "1",
+      "power": "226",
+      "stored_capacitor_j": "1",
+      "before": 11
+    },
+    {
+      "ordinal": 13,
+      "time": 7,
+      "method": "BE",
+      "program": 0,
+      "h": 1,
+      "values": [
+        "9",
+        "8",
+        "9",
+        "8",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "9",
+        "8",
+        "9",
+        "8"
+      ],
+      "g": "1",
+      "power": "290",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 14,
+      "time": 7,
+      "method": "Event",
+      "program": 1,
+      "h": null,
+      "values": [
+        "10",
+        "9",
+        "10",
+        "9",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "5",
+        "9/2",
+        "5",
+        "9/2"
+      ],
+      "g": "1/2",
+      "power": "181",
+      "stored_capacitor_j": "1",
+      "before": 13
+    },
+    {
+      "ordinal": 15,
+      "time": 8,
+      "method": "BE",
+      "program": 1,
+      "h": 1,
+      "values": [
+        "11",
+        "10",
+        "11",
+        "10",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "11/2",
+        "5",
+        "11/2",
+        "5"
+      ],
+      "g": "1/2",
+      "power": "221",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 16,
+      "time": 8,
+      "method": "Event",
+      "program": 0,
+      "h": null,
+      "values": [
+        "10",
+        "9",
+        "10",
+        "9",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "10",
+        "9",
+        "10",
+        "9"
+      ],
+      "g": "1",
+      "power": "362",
+      "stored_capacitor_j": "1",
+      "before": 15
+    },
+    {
+      "ordinal": 17,
+      "time": 9,
+      "method": "BE",
+      "program": 0,
+      "h": 1,
+      "values": [
+        "9",
+        "8",
+        "9",
+        "8",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "9",
+        "8",
+        "9",
+        "8"
+      ],
+      "g": "1",
+      "power": "290",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 18,
+      "time": 9,
+      "method": "Event",
+      "program": 1,
+      "h": null,
+      "values": [
+        "10",
+        "9",
+        "10",
+        "9",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "5",
+        "9/2",
+        "5",
+        "9/2"
+      ],
+      "g": "1/2",
+      "power": "181",
+      "stored_capacitor_j": "1",
+      "before": 17
+    },
+    {
+      "ordinal": 19,
+      "time": 10,
+      "method": "BE",
+      "program": 1,
+      "h": 1,
+      "values": [
+        "9",
+        "8",
+        "9",
+        "8",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "9/2",
+        "4",
+        "9/2",
+        "4"
+      ],
+      "g": "1/2",
+      "power": "145",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 20,
+      "time": 10,
+      "method": "Event",
+      "program": 0,
+      "h": null,
+      "values": [
+        "8",
+        "7",
+        "8",
+        "7",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "8",
+        "7",
+        "8",
+        "7"
+      ],
+      "g": "1",
+      "power": "226",
+      "stored_capacitor_j": "1",
+      "before": 19
+    },
+    {
+      "ordinal": 21,
+      "time": 11,
+      "method": "BE",
+      "program": 0,
+      "h": 1,
+      "values": [
+        "7",
+        "6",
+        "7",
+        "6",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "7",
+        "6",
+        "7",
+        "6"
+      ],
+      "g": "1",
+      "power": "170",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 22,
+      "time": 11,
+      "method": "Event",
+      "program": 1,
+      "h": null,
+      "values": [
+        "8",
+        "7",
+        "8",
+        "7",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "4",
+        "7/2",
+        "4",
+        "7/2"
+      ],
+      "g": "1/2",
+      "power": "113",
+      "stored_capacitor_j": "1",
+      "before": 21
+    },
+    {
+      "ordinal": 23,
+      "time": 12,
+      "method": "BE",
+      "program": 1,
+      "h": 1,
+      "values": [
+        "7",
+        "6",
+        "7",
+        "6",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "7/2",
+        "3",
+        "7/2",
+        "3"
+      ],
+      "g": "1/2",
+      "power": "85",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 24,
+      "time": 12,
+      "method": "Event",
+      "program": 0,
+      "h": null,
+      "values": [
+        "6",
+        "5",
+        "6",
+        "5",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "6",
+        "5",
+        "6",
+        "5"
+      ],
+      "g": "1",
+      "power": "122",
+      "stored_capacitor_j": "1",
+      "before": 23
+    },
+    {
+      "ordinal": 25,
+      "time": 13,
+      "method": "BE",
+      "program": 0,
+      "h": 1,
+      "values": [
+        "5",
+        "4",
+        "5",
+        "4",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "5",
+        "4",
+        "5",
+        "4"
+      ],
+      "g": "1",
+      "power": "82",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 26,
+      "time": 13,
+      "method": "Event",
+      "program": 1,
+      "h": null,
+      "values": [
+        "6",
+        "5",
+        "6",
+        "5",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "3",
+        "5/2",
+        "3",
+        "5/2"
+      ],
+      "g": "1/2",
+      "power": "61",
+      "stored_capacitor_j": "1",
+      "before": 25
+    },
+    {
+      "ordinal": 27,
+      "time": 14,
+      "method": "BE",
+      "program": 1,
+      "h": 1,
+      "values": [
+        "5",
+        "4",
+        "5",
+        "4",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "5/2",
+        "2",
+        "5/2",
+        "2"
+      ],
+      "g": "1/2",
+      "power": "41",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 28,
+      "time": 14,
+      "method": "Event",
+      "program": 0,
+      "h": null,
+      "values": [
+        "4",
+        "3",
+        "4",
+        "3",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "4",
+        "3",
+        "4",
+        "3"
+      ],
+      "g": "1",
+      "power": "50",
+      "stored_capacitor_j": "1",
+      "before": 27
+    },
+    {
+      "ordinal": 29,
+      "time": 15,
+      "method": "BE",
+      "program": 0,
+      "h": 1,
+      "values": [
+        "3",
+        "2",
+        "3",
+        "2",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "3",
+        "2",
+        "3",
+        "2"
+      ],
+      "g": "1",
+      "power": "26",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 30,
+      "time": 15,
+      "method": "Event",
+      "program": 1,
+      "h": null,
+      "values": [
+        "4",
+        "3",
+        "4",
+        "3",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "2",
+        "3/2",
+        "2",
+        "3/2"
+      ],
+      "g": "1/2",
+      "power": "25",
+      "stored_capacitor_j": "1",
+      "before": 29
+    },
+    {
+      "ordinal": 31,
+      "time": 16,
+      "method": "BE",
+      "program": 1,
+      "h": 1,
+      "values": [
+        "3",
+        "2",
+        "3",
+        "2",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "3/2",
+        "1",
+        "3/2",
+        "1"
+      ],
+      "g": "1/2",
+      "power": "13",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 32,
+      "time": 16,
+      "method": "Event",
+      "program": 0,
+      "h": null,
+      "values": [
+        "2",
+        "1",
+        "2",
+        "1",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "2",
+        "1",
+        "2",
+        "1"
+      ],
+      "g": "1",
+      "power": "10",
+      "stored_capacitor_j": "1",
+      "before": 31
+    },
+    {
+      "ordinal": 33,
+      "time": 17,
+      "method": "BE",
+      "program": 0,
+      "h": 1,
+      "values": [
+        "3",
+        "2",
+        "3",
+        "2",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "3",
+        "2",
+        "3",
+        "2"
+      ],
+      "g": "1",
+      "power": "26",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 34,
+      "time": 17,
+      "method": "Event",
+      "program": 1,
+      "h": null,
+      "values": [
+        "4",
+        "3",
+        "4",
+        "3",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "2",
+        "3/2",
+        "2",
+        "3/2"
+      ],
+      "g": "1/2",
+      "power": "25",
+      "stored_capacitor_j": "1",
+      "before": 33
+    },
+    {
+      "ordinal": 35,
+      "time": 18,
+      "method": "BE",
+      "program": 1,
+      "h": 1,
+      "values": [
+        "5",
+        "4",
+        "5",
+        "4",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "5/2",
+        "2",
+        "5/2",
+        "2"
+      ],
+      "g": "1/2",
+      "power": "41",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 36,
+      "time": 18,
+      "method": "Event",
+      "program": 0,
+      "h": null,
+      "values": [
+        "4",
+        "3",
+        "4",
+        "3",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "4",
+        "3",
+        "4",
+        "3"
+      ],
+      "g": "1",
+      "power": "50",
+      "stored_capacitor_j": "1",
+      "before": 35
+    },
+    {
+      "ordinal": 37,
+      "time": 19,
+      "method": "BE",
+      "program": 0,
+      "h": 1,
+      "values": [
+        "5",
+        "4",
+        "5",
+        "4",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "5",
+        "4",
+        "5",
+        "4"
+      ],
+      "g": "1",
+      "power": "82",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 38,
+      "time": 19,
+      "method": "Event",
+      "program": 1,
+      "h": null,
+      "values": [
+        "6",
+        "5",
+        "6",
+        "5",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "3",
+        "5/2",
+        "3",
+        "5/2"
+      ],
+      "g": "1/2",
+      "power": "61",
+      "stored_capacitor_j": "1",
+      "before": 37
+    },
+    {
+      "ordinal": 39,
+      "time": 20,
+      "method": "BE",
+      "program": 1,
+      "h": 1,
+      "values": [
+        "7",
+        "6",
+        "7",
+        "6",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "7/2",
+        "3",
+        "7/2",
+        "3"
+      ],
+      "g": "1/2",
+      "power": "85",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 40,
+      "time": 20,
+      "method": "Event",
+      "program": 0,
+      "h": null,
+      "values": [
+        "6",
+        "5",
+        "6",
+        "5",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "6",
+        "5",
+        "6",
+        "5"
+      ],
+      "g": "1",
+      "power": "122",
+      "stored_capacitor_j": "1",
+      "before": 39
+    },
+    {
+      "ordinal": 41,
+      "time": 21,
+      "method": "BE",
+      "program": 0,
+      "h": 1,
+      "values": [
+        "7",
+        "6",
+        "7",
+        "6",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "7",
+        "6",
+        "7",
+        "6"
+      ],
+      "g": "1",
+      "power": "170",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 42,
+      "time": 21,
+      "method": "Event",
+      "program": 1,
+      "h": null,
+      "values": [
+        "8",
+        "7",
+        "8",
+        "7",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "4",
+        "7/2",
+        "4",
+        "7/2"
+      ],
+      "g": "1/2",
+      "power": "113",
+      "stored_capacitor_j": "1",
+      "before": 41
+    },
+    {
+      "ordinal": 43,
+      "time": 22,
+      "method": "BE",
+      "program": 1,
+      "h": 1,
+      "values": [
+        "9",
+        "8",
+        "9",
+        "8",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "9/2",
+        "4",
+        "9/2",
+        "4"
+      ],
+      "g": "1/2",
+      "power": "145",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 44,
+      "time": 22,
+      "method": "Event",
+      "program": 0,
+      "h": null,
+      "values": [
+        "8",
+        "7",
+        "8",
+        "7",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "8",
+        "7",
+        "8",
+        "7"
+      ],
+      "g": "1",
+      "power": "226",
+      "stored_capacitor_j": "1",
+      "before": 43
+    },
+    {
+      "ordinal": 45,
+      "time": 23,
+      "method": "BE",
+      "program": 0,
+      "h": 1,
+      "values": [
+        "9",
+        "8",
+        "9",
+        "8",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "9",
+        "8",
+        "9",
+        "8"
+      ],
+      "g": "1",
+      "power": "290",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 46,
+      "time": 23,
+      "method": "Event",
+      "program": 1,
+      "h": null,
+      "values": [
+        "10",
+        "9",
+        "10",
+        "9",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "5",
+        "9/2",
+        "5",
+        "9/2"
+      ],
+      "g": "1/2",
+      "power": "181",
+      "stored_capacitor_j": "1",
+      "before": 45
+    },
+    {
+      "ordinal": 47,
+      "time": 24,
+      "method": "BE",
+      "program": 1,
+      "h": 1,
+      "values": [
+        "11",
+        "10",
+        "11",
+        "10",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "11/2",
+        "5",
+        "11/2",
+        "5"
+      ],
+      "g": "1/2",
+      "power": "221",
+      "stored_capacitor_j": "1",
+      "before": null
+    },
+    {
+      "ordinal": 48,
+      "time": 24,
+      "method": "Event",
+      "program": 0,
+      "h": null,
+      "values": [
+        "10",
+        "9",
+        "10",
+        "9",
+        "0",
+        "0"
+      ],
+      "drive": [
+        "10",
+        "9",
+        "10",
+        "9"
+      ],
+      "g": "1",
+      "power": "362",
+      "stored_capacitor_j": "1",
+      "before": 47
+    }
+  ]
+}

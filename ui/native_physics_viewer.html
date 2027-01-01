@@ -32,10 +32,11 @@ summary{font-weight:650;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:an
 <style>[hidden]{display:none!important}#recorded-mode,#event-axis{min-height:36px;max-width:100%;font:inherit;padding:6px;background:white;border:1px solid #b6c8cf;border-radius:6px}#event-legend{margin:10px 0;font-weight:650}#event-summary{background:#f2f6fb;border-left:4px solid #7b3fb4;padding:10px 12px;border-radius:4px;overflow-wrap:anywhere}</style>
 <main>
 <section aria-labelledby="input-title"><h2 id="input-title">1 · Open a native schema-2/3 result</h2>
-<label for="recorded-mode">Recorded schema · 记录格式<select id="recorded-mode"><option value="legacy" selected>Native schema 2/3</option><option value="event-plan">Event plan schema 5</option></select></label>
+<label for="recorded-mode">Recorded schema · 记录格式<select id="recorded-mode"><option value="legacy" selected>Native schema 2/3</option><option value="event-plan">Event plan schema 5</option><option value="timed-plan">Native timed plan schema 6</option></select></label>
 <label for="file-input"><span id="recorded-file-label">Raw schema-2/3 NDJSON result</span><input id="file-input" type="file" accept=".ndjson,.jsonl,.txt,application/x-ndjson"></label>
 <p id="legacy-hint" class="hint">Use the raw <code>native-physics --observe-all</code> or range result, not the selected-series projection. Reloading a selected index re-reads this same file.</p>
 <p id="event-hint" class="hint" hidden>Use the raw <code>native-physics-event-plan --observe-all</code> or range result. Explicit schema 5 only; recorded event plan, not an authenticated solver receipt. 事件计划记录，不进行数值求解。</p>
+<p id="timed-hint" class="hint" hidden>Use the raw <code>native-physics-timed-plan --observe-all</code> or range result. Explicit schema 6; recorded scheduled plan, not an authenticated solver receipt. 定时工程记录，不进行数值求解。</p>
 <div class="fields">
 <label for="selected-index">Unknown index · 变量编号<input id="selected-index" type="text" inputmode="numeric" value="0"></label>
 <label for="input-cap">Input byte cap<input id="input-cap" type="text" inputmode="numeric" value="134217728"></label>
@@ -50,7 +51,7 @@ summary{font-weight:650;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:an
 <p id="progress"></p><p id="metadata"></p>
 <p id="repair-summary" aria-label="Recorded physical refinement summary / 记录的物理修正摘要"></p>
 <p id="event-summary" aria-label="Recorded event plan status / 事件计划记录摘要" hidden></p>
-<div id="event-legend" class="hint" hidden><span style="color:#1768ac">● Ordinary committed · 已提交 (<b id="legend-ordinary">0</b>)</span>　<span style="color:#a85b00">△ Retained candidate · 候选 (<b id="legend-candidate">0</b>)</span>　<span style="color:#7b3fb4">◆ Event · 同时刻事件 (<b id="legend-event">0</b>)</span></div>
+<div id="event-legend" class="hint" hidden><span id="schema5-legend"><span style="color:#1768ac">● Ordinary committed · 已提交 (<b id="legend-ordinary">0</b>)</span>　<span style="color:#a85b00">△ Retained candidate · 候选 (<b id="legend-candidate">0</b>)</span>　<span style="color:#7b3fb4">◆ Event · 同时刻事件 (<b id="legend-event">0</b>)</span></span><span id="schema6-legend" hidden><span style="color:#1768ac">● Ordinary committed · 已提交 (<b id="timed-ordinary">0</b>)</span>　<span style="color:#7b3fb4">◆ Event right · 事件后 (<b id="timed-event">0</b>)</span>　<span style="color:#7b3fb4">○ Event before · 事件前 (<b id="timed-before">0</b>)</span></span></div>
 <label id="event-axis-label" for="event-axis" hidden>Horizontal axis · 横轴<select id="event-axis"><option value="time" selected>Recorded time (s)</option><option value="ordinal">Wire ordinal · 记录序号</option></select></label>
 <canvas id="plot" width="1000" height="420" aria-label="Recorded waveform, time in seconds and selected voltage or current"></canvas>
 <p id="plot-note" class="hint">No recorded points yet.</p></section>
@@ -69,6 +70,7 @@ const fileInput=byId("file-input"), selectedIndex=byId("selected-index"), inputC
   sampleIndex=byId("sample-index"), detail=byId("sample-detail");
 const recordedMode=byId("recorded-mode"),eventAxis=byId("event-axis"),eventSummary=byId("event-summary"),eventLegend=byId("event-legend");
 const isEventMode=()=>recordedMode.value==="event-plan";
+const isTimedMode=()=>recordedMode.value==="timed-plan";
 const ctx=plot.getContext("2d");
 const unsigned=x=>BigInt.asUintN(64,x);
 const max64=18446744073709551615n, max32=4294967295n;
@@ -92,7 +94,7 @@ function decimalInput(text,max,min=0n){
   const n=BigInt(normalized);if(n<min||n>max)throw new Error("Outside unsigned range");return n;
 }
 function clearAttrs(node,keys){for(const key of keys)delete node.dataset[key];}
-function clearDetail(){clearAttrs(detail,["ordinal","index","unit","timeBits","valueBits","role","side","committed","action","lineage","predecessor","stepIndex","ownerSlot","ownerGeneration","method","hBits"]);detail.textContent="No retained sample.";}
+function clearDetail(){clearAttrs(detail,["ordinal","index","unit","timeBits","valueBits","role","side","committed","action","lineage","predecessor","stepIndex","ownerSlot","ownerGeneration","method","hBits","olderLineage","driveOwners","beforeOrdinal","beforeLineage","beforeTimeBits","beforeValueBits","beforeMethod","beforeDriveOwners"]);detail.textContent="No retained sample.";}
 function clearPlot(){
   visible=false;ctx.clearRect(0,0,plot.width,plot.height);note.textContent="No recorded points yet.";clearDetail();
 }
@@ -101,8 +103,8 @@ const repairKeys=["schema","completedRepairs","lastPresent","ordinal","timeBits"
   "firstOwnerSlot","firstOwnerGeneration","finalOwnerSlot","finalOwnerGeneration","eligibilityAuthorized"];
 function clearRepair(){clearAttrs(repairNode,repairKeys);repairNode.textContent="";}
 function clearMetadata(){
-  clearAttrs(metadata,["index","unit","targets","observeStart","observeCount","diodeDevices","rowCount","leftKnots","rightKnots","initialTimeBits","nodes","devices","unknowns"]);metadata.textContent="";
-  eventSummary.textContent="";clearAttrs(eventSummary,["status","nextOrdinal","reportedEvent","reportedBegin","actionPresent","action","failure","outcome","endPresent"]);
+  clearAttrs(metadata,["index","unit","targets","observeStart","observeCount","diodeDevices","rowCount","leftKnots","rightKnots","initialTimeBits","nodes","devices","unknowns","scheduleCount","programCount","initialProgramIndex","eventRows"]);metadata.textContent="";
+  eventSummary.textContent="";clearAttrs(eventSummary,["status","nextOrdinal","reportedEvent","reportedBegin","actionPresent","action","failure","outcome","endPresent","failureClass","failureCause","failureCode","lowerStage","attemptedOrdinal","currentStepIndex"]);
   clearRepair();
 }
 function repairSummary(){
@@ -129,7 +131,8 @@ function repairSummary(){
   repairNode.textContent=text;
 }
 function zeroProgress(code=0){
-  clearAttrs(progressNode,eventCounterKeys);
+  clearAttrs(progressNode,eventCounterKeys);clearAttrs(progressNode,timedCounterKeys);
+  timedLegendCounts(0n,0n);
   eventLegendCounts(0n,0n,0n);
   for(const key of counters)progressNode.dataset[key]="0";
   progressNode.dataset.errorCode=String(code);progressNode.dataset.errorOffset="0";
@@ -137,12 +140,14 @@ function zeroProgress(code=0){
 }
 function showStatus(kind,text){statusNode.dataset.status=kind;statusNode.textContent=text;}
 function invalidOptions(message){
+  if(isTimedMode())return timedInvalidOptions(message);
   if(isEventMode())return eventInvalidOptions(message);
   engine.nv_view_reset(0n,0,0n,0n,0n);
   clearPlot();clearMetadata();zeroProgress(1);showStatus("invalid","Invalid options: "+message+" · No file data read.");
   cancelButton.disabled=true;
 }
 function progress(){
+  if(isTimedMode())return timedProgress();
   if(isEventMode())return eventProgress();
   const values=counters.map((_,i)=>unsigned(engine.nv_view_progress_field(i)));
   counters.forEach((key,i)=>progressNode.dataset[key]=values[i].toString());
@@ -155,6 +160,7 @@ function progress(){
     (code?" · "+(errors[code]||"Unknown error")+" @ "+offset:"");
 }
 function header(){
+  if(isTimedMode())return timedHeader();
   if(isEventMode())return eventHeader();
   clearMetadata();
   if(!engine.nv_view_header_present())return;
@@ -173,6 +179,7 @@ function header(){
 }
 const field=(slot,id)=>unsigned(engine.nv_view_point_field(slot,id));
 function sample(){
+  if(isTimedMode())return timedSample();
   if(isEventMode())return eventSample();
   clearDetail();if(!visible||!engine)return;
   let slot;try{slot=Number(decimalInput(sampleIndex.value,max32));}catch{return;}
@@ -192,6 +199,7 @@ function axis(value,lo,hi){
   return Math.max(0,Math.min(1,(value/scale-lower)/(upper-lower)));
 }
 async function render(token){
+  if(isTimedMode())return renderEvent(token,true);
   if(isEventMode())return renderEvent(token);
   clearPlot();
   const n=engine.nv_view_point_count()>>>0;
@@ -228,6 +236,7 @@ async function render(token){
   visible=true;sample();
 }
 async function terminal(token,extra=""){
+  if(isTimedMode())return timedTerminal(token,extra);
   if(isEventMode())return eventTerminal(token,extra);
   if(generation!==token)return;
   progress();header();
@@ -240,6 +249,7 @@ async function terminal(token,extra=""){
 }
 async function replay(){
   const token={};generation=token;clearPlot();clearMetadata();zeroProgress();
+  if(isTimedMode())return replayEvent(token,true);
   if(isEventMode())return replayEvent(token);
   if(!engine){showStatus("idle","Viewer not ready.");return;}
   const file=fileInput.files[0];if(!file){engine.nv_view_reset(0n,0,0n,0n,0n);showStatus("idle","Choose a native schema-2/3 result.");cancelButton.disabled=true;return;}
@@ -280,6 +290,7 @@ async function replay(){
 // real Rust/WASM view of fully validated recorded frames. No JSON parser.
 const eventStatuses=["reading","complete-recorded","stopped-recorded","error-recorded","incomplete","invalid","cancelled"];
 const eventLabels=["Reading recorded event plan…","Complete recorded event plan","Stopped recorded event plan","Error recorded event plan","Incomplete recorded event plan","Invalid recorded event plan","Cancelled recorded event playback"];
+const timedLabels=["Reading recorded timed plan…","Complete recorded timed plan","Stopped recorded timed plan","Error recorded timed plan","Incomplete recorded timed plan","Invalid recorded timed plan","Cancelled recorded timed playback"];
 const eventErrors=["","InvalidOptions","InputLimit","FrameExtent","FrameSyntax","Protocol","Selection","Value","Incomplete","Consumer","Cancelled","ViewportLimit","Allocation","FileExtent"];
 const recordedStatuses=["absent","SegmentReady","EndpointReady","RestartPending","Complete","Stopped"];
 const stopReasons=["","Finished","RefinedIntervalClear","InvalidStepBounds","InvalidTolerance","InvalidEnd","InvalidAttemptLimits","ProgramExterior","MinStep","UnrepresentableGrid","AttemptLimit","RejectLimit","LowerFailure","DecisionFailure","ControllerFailure","Invariant","InvalidGuardCoordinate","InvalidGuardUnit","InvalidGuardThreshold","GuardCrossing","GuardFailure","InvalidLocalizationWidth","LocalizationLimit","LocalizationPlanFailure","LocalizationDecisionFailure"];
@@ -352,16 +363,101 @@ function eventSample(){
     " · Unknown "+p[2]+" · t = "+decimal(numberFromBits(p[1]))+" s · Value = "+decimal(numberFromBits(p[4]))+" "+u+
     " · time_bits 0x"+hex(p[1])+" · value_bits 0x"+hex(p[4]);
 }
+
+const timedCounterKeys=["received","validated","frames","reportedAccepted","reportedEvent","complete","completeEvent","deliveredEvents","deliveredPoints","buffered","retained","capacity","binShift","mode","deliveredOrdinary","deliveredEvent","sampledOrdinary","sampledEvent","endDecoded","finished","activeOrdinalPresent","activeOrdinal","observationsInActive","failureSeen","lastCommittedTimePresent","lastCommittedTimeBits"];
+const tp=i=>unsigned(engine.nv_view_timed_progress_field(i));
+const th=i=>unsigned(engine.nv_view_timed_header_field(i));
+const tf=(i,j)=>unsigned(engine.nv_view_timed_point_field(i,j));
+const te=i=>unsigned(engine.nv_view_timed_end_field(i));
+const tx=i=>unsigned(engine.nv_view_timed_failure_field(i));
+const timedMethods=["initial","be","bdf2","event"];
+const timedClasses=["","Auth","RosterSelect","Schedule","Program","Initial","Input","Advance","Event"];
+const timedCauses=["","Ledger","Schedule","Drive","Input","WrongPermitContext","Invariant","Acceptance","Program","Sample","MissingHistory","OldProgram","RightProgram"];
+const timedCodes=["","ForeignContext","WrongJob","WrongSource","Empty","Shape","Overflow","OutOfRange","NotIncreasing","UnsupportedDevice","NonFinite","NoKnot","NonPositiveConductance","LengthMismatch","InvalidMethodTag","InvalidMethodPhase","EventTimeMismatch","ForeignRoster","CountOverflow","BorrowedBytesOverflow","MissingRow","ExtraRow","MisalignedRow","SameProgram","Invariant","MissingRightProgram","UnexpectedRightProgram"];
+const timedStages=["","entry","bind","metadata","scan","select","seal","ordinals","times","values","time_validation","lookup","row","bracket","next_knot","validate_time","sample","evaluate","solve","physical","repin","publish"];
+function timedLegendCounts(ordinary,event){
+ byId("timed-ordinary").textContent=ordinary.toString();byId("timed-event").textContent=event.toString();byId("timed-before").textContent=event.toString();
+}
+function timedInvalidOptions(message){
+ engine.nv_view_timed_reset(0n,0,0n,0n,0n);
+ clearPlot();clearMetadata();zeroProgress(1);showStatus("invalid","Invalid timed plan options: "+message+" · No file data read.");cancelButton.disabled=true;
+}
+function timedProgress(){
+ const v=timedCounterKeys.map((_,i)=>tp(i));
+ timedCounterKeys.forEach((k,i)=>progressNode.dataset[k]=v[i].toString());
+ timedLegendCounts(v[16],v[17]);
+ const code=engine.nv_view_timed_error_code(),offset=unsigned(engine.nv_view_timed_error_offset());
+ progressNode.dataset.errorCode=String(code);progressNode.dataset.errorOffset=offset.toString();
+ progressNode.textContent="Read "+v[0]+" B · Validated "+v[1]+" B / "+v[2]+" frames · Buffered "+v[9]+" B"+
+ " · Reported committed "+v[3]+" / Event "+v[4]+" · Complete groups "+v[5]+" / Event "+v[6]+
+ " · Delivered callbacks "+v[7]+" / points "+v[8]+" · Retained "+v[10]+" · Viewport capacity "+v[11]+" B · "+modes[Number(v[13])]+
+ (v[12]?" · Ordinal bin "+(v[12]===64n?"single bin":"2^"+v[12]):"")+
+ (v[20]?" · Incomplete active ordinal "+v[21]+" / observations "+v[22]:"")+
+ (code?" · "+(eventErrors[code]||"Unknown error")+" @ "+offset:"");
+}
+function timedHeader(){
+ clearMetadata();
+ if(!engine.nv_view_timed_header_present())return;
+ const h=Array.from({length:13},(_,i)=>th(i)),u=h[8]===0n?"V":"A";
+ Object.assign(metadata.dataset,{nodes:h[0].toString(),unknowns:h[1].toString(),devices:h[2].toString(),diodeDevices:h[3].toString(),scheduleCount:h[4].toString(),observeStart:h[5].toString(),observeCount:h[6].toString(),index:h[7].toString(),unit:u,programCount:h[9].toString(),initialProgramIndex:h[10].toString(),eventRows:h[11].toString(),initialTimeBits:hex(h[12])});
+ metadata.textContent="Schema 6 · Selected unknown "+h[7]+" ("+u+") · "+h[0]+" nodes, "+h[1]+" unknowns, "+h[2]+" devices · Schedule rows "+h[4]+" · Programs "+h[9]+" (initial index "+h[10]+") · Event rows "+h[11]+" · Observed range ["+h[5]+", "+(h[5]+h[6])+") · Initial time bits 0x"+hex(h[12])+(h[3]?" · Diode devices "+h[3]:"");
+ const v=timedCounterKeys.map((_,i)=>tp(i));
+ let text="Delivered ordinary "+v[14]+" / Event "+v[15]+" · Sampled "+v[16]+" / "+v[17]+"; Event-before witnesses "+v[17]+" (not additional states).";
+ if(engine.nv_view_timed_failure_present()){
+  const f=Array.from({length:16},(_,i)=>tx(i));
+  const cls=timedClasses[Number(f[3])],cause=timedCauses[Number(f[4])],code=timedCodes[Number(f[5])],stage=timedStages[Number(f[6])];
+  Object.assign(eventSummary.dataset,{failureClass:cls,failureCause:cause,failureCode:code,lowerStage:stage,attemptedOrdinal:f[0]?f[1].toString():"terminal",currentStepIndex:f[2].toString()});
+  text+=" · Decoded failure "+cls+" / "+cause+(code?" / "+code:"")+(stage?" @ "+stage:"")+" · Attempted ordinal "+(f[0]?f[1]:"terminal auth")+" · Current step "+f[2]+
+  (f[7]?" · Selected row "+f[8]+" target 0x"+hex(f[9])+" method "+timedMethods[Number(f[10])]:"")+
+  (f[11]?" · Roster row "+f[12]+" (schedule "+f[13]+")":"")+".";
+ }
+ if(engine.nv_view_timed_end_present()){
+  const outcome=te(0)===0n?"complete":"error";
+  eventSummary.dataset.outcome=outcome;eventSummary.dataset.endPresent="1";
+  text+=" · Decoded End "+outcome+(v[19]?" (recorded footer finished).":" (footer decoded; input not established complete).");
+ }
+ eventSummary.textContent=text+" Recorded selected-coordinate data only; no solver or continuous interpolation.";
+}
+function ownerTriplet(p,start){
+ return [0,2,4].map(i=>"["+p[start+i]+","+p[start+i+1]+"]").join(" ");
+}
+function timedSample(){
+ clearDetail();if(!visible||!engine)return;
+ let slot;try{slot=Number(decimalInput(sampleIndex.value,max32));}catch{return;}
+ if(slot>=(engine.nv_view_timed_point_count()>>>0))return;
+ const p=Array.from({length:35},(_,i)=>tf(slot,i)),u=p[3]===0n?"V":"A",m=timedMethods[Number(p[5])],owners=ownerTriplet(p,15);
+ Object.assign(detail.dataset,{ordinal:p[0].toString(),index:p[2].toString(),unit:u,timeBits:hex(p[1]),valueBits:hex(p[4]),method:m,role:m,committed:"1",lineage:p[6].toString(),predecessor:p[7]?p[8].toString():"null",olderLineage:p[9]?p[10].toString():"null",ownerSlot:p[11].toString(),ownerGeneration:p[12].toString(),hBits:p[13]?hex(p[14]):"null",driveOwners:owners});
+ let text="Ordinal "+p[0]+" · Method "+m+" · Committed · Lineage "+p[6]+" · Predecessor "+(p[7]?p[8]:"null")+" · Older "+(p[9]?p[10]:"null")+
+ " · State owner ["+p[11]+","+p[12]+"] · Drive owners "+owners+" · h_bits "+(p[13]?"0x"+hex(p[14]):"null")+
+ " · Unknown "+p[2]+" · t = "+decimal(numberFromBits(p[1]))+" s · Value = "+decimal(numberFromBits(p[4]))+" "+u+
+ " · time_bits 0x"+hex(p[1])+" · value_bits 0x"+hex(p[4]);
+ if(p[21]){
+  const bowners=ownerTriplet(p,29),bm=timedMethods[Number(p[26])];
+  Object.assign(detail.dataset,{beforeOrdinal:p[22].toString(),beforeLineage:p[25].toString(),beforeTimeBits:hex(p[23]),beforeValueBits:hex(p[24]),beforeMethod:bm,beforeDriveOwners:bowners});
+  text+=" · Event before / 事件前: Ordinal "+p[22]+" · Method "+bm+" · Lineage "+p[25]+" · State owner ["+p[27]+","+p[28]+"] · Drive owners "+bowners+
+  " · t = "+decimal(numberFromBits(p[23]))+" s · Value = "+decimal(numberFromBits(p[24]))+" "+u+" · time_bits 0x"+hex(p[23])+" · value_bits 0x"+hex(p[24]);
+ }
+ detail.textContent=text;
+}
+async function timedTerminal(token,extra=""){
+ if(generation!==token)return;
+ timedProgress();timedHeader();const state=engine.nv_view_timed_status();cancelButton.disabled=true;
+ await renderEvent(token,true);if(generation!==token)return;
+ showStatus(eventStatuses[state],timedLabels[state]+(extra?" · "+extra:"")+" · Recorded data only, not an authenticated solver receipt.");
+}
+
 function ordinalAxis(n,lo,hi){if(lo===hi)return .5;return Number((n-lo)*1000000n/(hi-lo))/1000000;}
-async function renderEvent(token){
-  clearPlot();const n=engine.nv_view_event_point_count()>>>0;
-  if(n===0){note.textContent="No complete delivered event-plan samples.";return;}
+async function renderEvent(token,timed=false){
+  const get=timed?tf:ef;
+  clearPlot();const n=(timed?engine.nv_view_timed_point_count():engine.nv_view_event_point_count())>>>0;
+  if(n===0){note.textContent=timed?"No complete delivered timed-plan samples.":"No complete delivered event-plan samples.";return;}
   const useOrdinal=eventAxis.value==="ordinal";
-  let tmin=Infinity,tmax=-Infinity,vmin=Infinity,vmax=-Infinity,omin=ef(0,0),omax=omin;
+  let tmin=Infinity,tmax=-Infinity,vmin=Infinity,vmax=-Infinity,omin=get(0,0),omax=omin;
   for(let i=0;i<n;i++){
-    const t=numberFromBits(ef(i,1)),v=numberFromBits(ef(i,4)),o=ef(i,0);
+    const t=numberFromBits(get(i,1)),v=numberFromBits(get(i,4)),o=get(i,0);
     tmin=Math.min(tmin,t);tmax=Math.max(tmax,t);vmin=Math.min(vmin,v);vmax=Math.max(vmax,v);
     if(o<omin)omin=o;if(o>omax)omax=o;
+    if(timed&&get(i,21)){const bt=numberFromBits(get(i,23)),bv=numberFromBits(get(i,24)),bo=get(i,22);tmin=Math.min(tmin,bt);tmax=Math.max(tmax,bt);vmin=Math.min(vmin,bv);vmax=Math.max(vmax,bv);if(bo<omin)omin=bo;if(bo>omax)omax=bo;}
     if((i+1)%4096===0){await pause();if(generation!==token)return;}
   }
   const left=104,right=960,top=28,bottom=352;
@@ -372,22 +468,27 @@ async function renderEvent(token){
   ctx.textAlign="left";ctx.fillText(useOrdinal?omin.toString():axisLabel(tmin),left,bottom+22,(right-left)/2-8);
   ctx.textAlign="right";ctx.fillText(useOrdinal?omax.toString():axisLabel(tmax),right,bottom+22,(right-left)/2-8);
   ctx.textAlign="center";ctx.fillText(useOrdinal?"Wire ordinal · 记录序号":"Recorded time (s)",(left+right)/2,403);
-  const u=eh(8)===0n?"V":"A";ctx.save();ctx.translate(17,(top+bottom)/2);ctx.rotate(-Math.PI/2);ctx.fillText("Selected value ("+u+")",0,0);ctx.restore();
+  const u=(timed?th(8):eh(8))===0n?"V":"A";ctx.save();ctx.translate(17,(top+bottom)/2);ctx.rotate(-Math.PI/2);ctx.fillText("Selected value ("+u+")",0,0);ctx.restore();
   // Three discrete marker classes. Equal-time samples retain real wire IDs;
   // use the explicit ordinal axis to separate coincident coordinates.
   for(let i=0;i<n;i++){
-    const t=numberFromBits(ef(i,1)),v=numberFromBits(ef(i,4)),role=ef(i,5);
-    const x=left+(useOrdinal?ordinalAxis(ef(i,0),omin,omax):axis(t,tmin,tmax))*(right-left),y=bottom-axis(v,vmin,vmax)*(bottom-top);
+    const t=numberFromBits(get(i,1)),v=numberFromBits(get(i,4)),role=get(i,5);
+    const x=left+(useOrdinal?ordinalAxis(get(i,0),omin,omax):axis(t,tmin,tmax))*(right-left),y=bottom-axis(v,vmin,vmax)*(bottom-top);
     ctx.lineWidth=2;ctx.beginPath();
-    if(role===5n){ctx.fillStyle="#7b3fb4";ctx.moveTo(x,y-6);ctx.lineTo(x+6,y);ctx.lineTo(x,y+6);ctx.lineTo(x-6,y);ctx.closePath();ctx.fill();}
-    else if(role===3n||role===4n){ctx.strokeStyle="#a85b00";ctx.moveTo(x,y-6);ctx.lineTo(x+6,y+5);ctx.lineTo(x-6,y+5);ctx.closePath();ctx.stroke();}
+    if(timed&&get(i,21)){
+      const bt=numberFromBits(get(i,23)),bv=numberFromBits(get(i,24));
+      const bx=left+(useOrdinal?ordinalAxis(get(i,22),omin,omax):axis(bt,tmin,tmax))*(right-left),by=bottom-axis(bv,vmin,vmax)*(bottom-top);
+      ctx.strokeStyle="#7b3fb4";ctx.arc(bx,by,9,0,Math.PI*2);ctx.stroke();ctx.beginPath();
+    }
+    if(timed?role===3n:role===5n){ctx.fillStyle="#7b3fb4";ctx.moveTo(x,y-6);ctx.lineTo(x+6,y);ctx.lineTo(x,y+6);ctx.lineTo(x-6,y);ctx.closePath();ctx.fill();}
+    else if(!timed&&(role===3n||role===4n)){ctx.strokeStyle="#a85b00";ctx.moveTo(x,y-6);ctx.lineTo(x+6,y+5);ctx.lineTo(x-6,y+5);ctx.closePath();ctx.stroke();}
     else{ctx.fillStyle="#1768ac";ctx.arc(x,y,4,0,Math.PI*2);ctx.fill();}
     if((i+1)%4096===0){await pause();if(generation!==token)return;}
   }
   if(generation!==token)return;
-  note.textContent=(ep(16)===1n?"Exact recorded samples":"Ordinal-bin sampled first/last/min/max by class")+
-    " · "+n+" retained points · "+u+" · Discrete markers only, no continuous interpolation; switch to wire ordinal to distinguish coincident times.";
-  visible=true;eventSample();
+  note.textContent=((timed?tp(13):ep(16))===1n?"Exact recorded samples":"Ordinal-bin sampled first/last/min/max by class")+
+    " · "+n+" retained points · "+u+(timed?" · "+tp(17)+" actual Event-before witnesses (not additional states)":"")+" · Discrete markers only, no continuous interpolation; switch to wire ordinal to distinguish coincident times.";
+  visible=true;if(timed)timedSample();else eventSample();
 }
 async function eventTerminal(token,extra=""){
   if(generation!==token)return;
@@ -398,60 +499,71 @@ async function eventTerminal(token,extra=""){
   const stop=ep(29),suffix=(stop?" · "+stopReasons[Number(stop)]:"")+(phase==="RestartPending"?" · RestartPending: Event committed, Begin failed":"");
   showStatus(eventStatuses[state],eventLabels[state]+suffix+(extra?" · "+extra:"")+" · Recorded data only, not an authenticated solver receipt.");
 }
-async function replayEvent(token){
+async function replayEvent(token,timed=false){
+  const reset=timed?engine?.nv_view_timed_reset:engine?.nv_view_event_reset;
+  const feed=timed?engine?.nv_view_timed_feed:engine?.nv_view_event_feed;
+  const finish=timed?engine?.nv_view_timed_finish:engine?.nv_view_event_finish;
+  const status=timed?engine?.nv_view_timed_status:engine?.nv_view_event_status;
+  const update=timed?timedProgress:eventProgress,readHeader=timed?timedHeader:eventHeader,done=timed?timedTerminal:eventTerminal;
   if(!engine){showStatus("idle","Viewer not ready.");return;}
   const file=fileInput.files[0];
-  if(!file){engine.nv_view_event_reset(0n,0,0n,0n,0n);showStatus("idle","Choose a native schema-5 event-plan result.");cancelButton.disabled=true;return;}
+  if(!file){reset(0n,0,0n,0n,0n);showStatus("idle",timed?"Choose a native schema-6 timed-plan result.":"Choose a native schema-5 event-plan result.");cancelButton.disabled=true;return;}
   let index,budget,input,viewport;
   try{
-    index=decimalInput(selectedIndex.value,max64);budget=decimalInput(pointBudget.value,max32,12n);
+    index=decimalInput(selectedIndex.value,max64);budget=decimalInput(pointBudget.value,max32,timed?8n:12n);
     input=decimalInput(inputCap.value,max64,1n);viewport=decimalInput(viewportCap.value,max64,1n);
     if(!Number.isSafeInteger(file.size)||file.size<0)throw new Error("File extent exceeds exact browser slicing range");
-  }catch(error){eventInvalidOptions(error.message);return;}
-  showStatus("reading",eventLabels[0]);cancelButton.disabled=false;
+  }catch(error){if(timed)timedInvalidOptions(error.message);else eventInvalidOptions(error.message);return;}
+  showStatus("reading",timed?timedLabels[0]:eventLabels[0]);cancelButton.disabled=false;
   try{
-    let state=engine.nv_view_event_reset(index,Number(budget),BigInt(file.size),input,viewport);
-    eventProgress();eventHeader();
-    if(state!==0){await eventTerminal(token);return;}
+    let state=reset(index,Number(budget),BigInt(file.size),input,viewport);
+    update();readHeader();
+    if(state!==0){await done(token);return;}
     const capacity=engine.nv_view_chunk_capacity()>>>0;let offset=0;
     while(offset<file.size){
       const expected=Math.min(capacity,file.size-offset);
       const bytes=new Uint8Array(await file.slice(offset,offset+expected).arrayBuffer());
       if(generation!==token)return;
-      if(bytes.length>expected){engine.nv_view_event_finish();await eventTerminal(token,"Unexpected local read extent");return;}
+      if(bytes.length>expected){finish();await done(token,"Unexpected local read extent");return;}
       const ptr=engine.nv_view_input_ptr()>>>0;
       new Uint8Array(engine.memory.buffer,ptr,bytes.length).set(bytes);
-      state=engine.nv_view_event_feed(bytes.length);offset+=bytes.length;
-      eventProgress();eventHeader();
-      if(state!==0){await eventTerminal(token);return;}
-      if(bytes.length!==expected){engine.nv_view_event_finish();await eventTerminal(token,"Short local read");return;}
+      state=feed(bytes.length);offset+=bytes.length;
+      update();readHeader();
+      if(state!==0){await done(token);return;}
+      if(bytes.length!==expected){finish();await done(token,"Short local read");return;}
       await pause();if(generation!==token)return;
     }
-    engine.nv_view_event_finish();await eventTerminal(token);
+    finish();await done(token);
   }catch(error){
     if(generation!==token)return;
-    try{if(engine.nv_view_event_status()===0)engine.nv_view_event_finish();await eventTerminal(token,"Local transport error: "+String(error.message||error));}
+    try{if(status()===0)finish();await done(token,"Local transport error: "+String(error.message||error));}
     catch{clearPlot();cancelButton.disabled=true;showStatus("incomplete","Local transport error; no completed playback claim.");}
   }
 }
 recordedMode.addEventListener("change",()=>{
-  const eventMode=isEventMode();
-  byId("input-title").textContent=eventMode?"1 · Open a native schema-5 event-plan result":"1 · Open a native schema-2/3 result";
-  byId("recorded-file-label").textContent=eventMode?"Raw schema-5 event-plan NDJSON result":"Raw schema-2/3 NDJSON result";
-  byId("point-budget-label").textContent=eventMode?"Plot point budget (≥12)":"Plot point budget (≥4)";
-  byId("legacy-hint").hidden=eventMode;byId("event-hint").hidden=!eventMode;
-  byId("event-axis-label").hidden=!eventMode;eventSummary.hidden=!eventMode;eventLegend.hidden=!eventMode;
-  repairNode.hidden=eventMode;eventAxis.value="time";
+  const eventMode=isEventMode(),timed=isTimedMode(),discrete=eventMode||timed;
+  byId("input-title").textContent=timed?"1 · Open a native schema-6 timed-plan result":eventMode?"1 · Open a native schema-5 event-plan result":"1 · Open a native schema-2/3 result";
+  byId("recorded-file-label").textContent=timed?"Raw schema-6 timed-plan NDJSON result":eventMode?"Raw schema-5 event-plan NDJSON result":"Raw schema-2/3 NDJSON result";
+  byId("point-budget-label").textContent=timed?"Plot point budget (≥8)":eventMode?"Plot point budget (≥12)":"Plot point budget (≥4)";
+  byId("legacy-hint").hidden=discrete;byId("event-hint").hidden=!eventMode;byId("timed-hint").hidden=!timed;
+  byId("event-axis-label").hidden=!discrete;eventSummary.hidden=!discrete;eventLegend.hidden=!discrete;
+  byId("schema5-legend").hidden=!eventMode;byId("schema6-legend").hidden=!timed;
+  repairNode.hidden=discrete;eventAxis.value="time";
   replay();
 });
 eventAxis.addEventListener("change",()=>{
-  if(!engine||!isEventMode()||engine.nv_view_event_status()===0)return;
+  if(!engine)return;
+  if(isTimedMode()){
+    if(engine.nv_view_timed_status()===0)return;
+    const token={};generation=token;timedTerminal(token);return;
+  }
+  if(!isEventMode()||engine.nv_view_event_status()===0)return;
   const token={};generation=token;eventTerminal(token);
 });
 fileInput.addEventListener("change",replay);
 loadButton.addEventListener("click",replay);
 cancelButton.addEventListener("click",async()=>{
-  if(!engine)return;const token={};generation=token;if(isEventMode())engine.nv_view_event_cancel();else engine.nv_view_cancel();await terminal(token);
+  if(!engine)return;const token={};generation=token;if(isTimedMode())engine.nv_view_timed_cancel();else if(isEventMode())engine.nv_view_event_cancel();else engine.nv_view_cancel();await terminal(token);
 });
 sampleIndex.addEventListener("input",sample);sampleIndex.addEventListener("change",sample);
 zeroProgress();
@@ -460,7 +572,7 @@ zeroProgress();
     const moduleBytes=Uint8Array.from(atob("%%MODULE%%"),c=>c.charCodeAt(0));
     const module=await WebAssembly.instantiate(moduleBytes,{});
     engine=module.instance.exports;
-    loadButton.disabled=false;showStatus("idle",isEventMode()?"Choose a native schema-5 event-plan result · Recorded data only.":"Choose a native schema-2/3 result · Recorded data only.");
+    loadButton.disabled=false;showStatus("idle",isTimedMode()?"Choose a native schema-6 timed-plan result · Recorded data only.":isEventMode()?"Choose a native schema-5 event-plan result · Recorded data only.":"Choose a native schema-2/3 result · Recorded data only.");
     if(fileInput.files.length)await replay();
   }catch(error){showStatus("invalid","Local viewer could not start: "+String(error.message||error));}
 })();

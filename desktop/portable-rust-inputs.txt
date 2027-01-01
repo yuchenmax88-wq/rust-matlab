@@ -92,6 +92,7 @@ src/native_physics.rs
 src/native_physics_cli.rs
 src/native_physics_preview.rs
 src/native_physics_preview/event_plan.rs
+src/native_physics_preview/timed_plan.rs
 src/native_physics_series.rs
 src/native_physics_series/event_plan_recorded.rs
 src/native_physics_series/timed_plan_recorded.rs
