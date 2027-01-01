@@ -1917,3 +1917,6 @@ mod tests {
 // Explicit recorded schema-5 decoder; original recorded series APIs unchanged.
 mod event_plan_recorded;
 pub use event_plan_recorded::*;
+
+mod timed_plan_recorded;
+pub use timed_plan_recorded::*;

@@ -131,6 +131,23 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --release --locked --offline --test native_mna_conductance_drive_public_v -- --ignored --nocapture --test-threads=1
+      - name: Verify actual 100000 node schema6 recorded decoder stream
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$(mktemp -d target/timed-recorded.XXXX)"
+          trap 'rm -r "$out"' EXIT
+          python -B validation/native-timed-plan-recorded-v/generate_connected_scale_deck.py "$out/connected.txt"
+          printf '%s  %s\n' 'e5f7f83c0380687ec3ee5c2529a0574024c2f1f606989f4225b66ec87415fa1f' "$out/connected.txt" | sha256sum -c -
+          target/release/ruat native-physics-timed-plan "$out/connected.txt" --observe-all \
+            --resident-bytes 1073741824 --work-credits 12000000000 \
+            --payload-bytes 268435456 --metadata-bytes 8000000 \
+            --owner-slots 128 --pin-slots 256 --reservation-slots 64 \
+            --input-bytes 67108864 --response-bytes 134217728 > "$out/connected.ndjson"
+          python -B validation/native-text-timed-plan-observation-v/oracle.py "$out/connected.ndjson" scale
+          sha256sum "$out/connected.ndjson"
+          NUMVERIS_SCHEMA6_SCALE_FULL="$PWD/$out/connected.ndjson" cargo test --release --locked --offline --test native_timed_plan_recorded_public_v -- --ignored --nocapture --test-threads=1
       - name: Verify actual 100000 connected nodes and 400000 timed plan observations
         if: runner.os == 'Linux'
         shell: bash
