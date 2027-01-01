@@ -76,13 +76,22 @@ Genuine screenshots from the successful [offline Chromium gate](https://github.c
 Actual Chromium 159.0.8154.112, [real offline browser gate passed](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53047426219): 16 independent selected-coordinate/budget cases and independent resource/transport tests, no external requests or page errors. [More screenshots and reproducible instructions](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-VIEWER.md).
 
 
+### Schema-6 timed-event recordings
+
+<p align="center">
+  <img src="docs/assets/native-timed-plan-time.png" alt="Real timed event waveform showing actual before/after voltage at the same time" width="48%">
+  <img src="docs/assets/native-timed-plan-decimated.png" alt="Real 49-state 24-event trace with bounded preservation of original extrema and before witnesses" width="48%">
+</p>
+
+Actual offline Chromium 159.0.8154.112, [18 browser scenarios passed](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53081096327) with zero external requests and page errors. [Viewer, screenshots and reproducible evidence](docs/NV-NATIVE-MNA-TIMED-PLAN-VIEWER.md).
+
 ## Development snapshot · 2027-01-01
 
 | Track | Verified status |
 | --- | --- |
 | Historical prerelease (unsupported) | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1), a historical prerelease, not maintained or a current compatibility target. |
 | Last fully qualified GitHub checkpoint | [6fd4759](https://github.com/yuchenmax88-wq/rust-matlab/commit/6fd47591448ec76e16e03cb51643022be5fe24b3): N4b native discrete guard localizer; [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665794) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665729) both succeeded. |
-| **Offline timed-plan waveform viewer (N5a3b2d)** | Actual schema6 Rust/WASM decoder, bounded ordinary/Event sampling with true before/after witnesses. Real 49-state/24-Event demo, 1,592/1,630 local tests and new ABI checks passed. Actual Chromium gate pending. [Viewer & evidence](docs/NV-NATIVE-MNA-TIMED-PLAN-VIEWER.md) |
+| **Offline timed-plan waveform viewer (N5a3b2d)** | Actual schema6 Rust/WASM decoder, bounded ordinary/Event sampling with true before/after witnesses. Real 49-state/24-Event demo, 1,592/1,630 local tests and new ABI checks passed. Actual offline Chromium 18 cases passed. [Viewer & evidence](docs/NV-NATIVE-MNA-TIMED-PLAN-VIEWER.md) |
 | **Native schema6 incremental recorded decoder (N5a3b2c)** | Canonical Rust bounded reader, complete selected Point delivery, true same-time Event/BE/BDF2 history and typed failure. Seven actual recordings plus the real 100,000-node/12,510-frame full stream. 1,583/1,621 tests zero failures. [Recorded API & evidence](docs/NV-NATIVE-MNA-TIMED-PLAN-RECORDED.md) |
 | **Run editable timed plans: native CLI & schema6 (N5a3b2b)** | Actual command with bounded committed-state output; genuine 100,000 connected nodes/300,000 devices, 400,000 verified actual observations and real 33-value range. 1,564/1,602 local tests zero failures. [CLI and actual results](docs/NV-NATIVE-MNA-TIMED-PLAN-CLI.md) |
 | **Editable timed-plan Text4 file host (N5a3b2a)** | Versioned native file service, independently authored program sets with no fixed count, actual bounded parsing/EOF, same genuine timed MNA and current predictor. Real P4/three Event RC witness, actual 100,000 authored rows, 1,553/1,591 tests zero failures. [Text4 format & evidence](docs/NV-NATIVE-MNA-TEXT-TIMED-PLAN.md) |

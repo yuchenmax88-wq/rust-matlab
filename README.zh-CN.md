@@ -76,13 +76,22 @@ cargo build --locked --offline --release --bin ruat
 真实 Chromium 159.0.8154.112，[离线浏览器专项CI通过](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53047426219)：16项独立坐标/点数预算场景及独立真实文件/资源测试，零外部网络请求、零页面错误。[更多真实截图与复现方法](docs/NV-NATIVE-PHYSICS-EVENT-PLAN-VIEWER.md#简体中文)。
 
 
+### Schema6定时事件记录
+
+<p align="center">
+  <img src="docs/assets/native-timed-plan-time.png" alt="真实定时事件前后电压，同一实际时刻" width="48%">
+  <img src="docs/assets/native-timed-plan-decimated.png" alt="真实49状态24事件记录，有界保留实际极值和事件前态见证" width="48%">
+</p>
+
+真实离线 Chromium 159.0.8154.112，[18项浏览器场景通过](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53081096327)，零外部请求、零页面错误。[查看器、截图和复现证据](docs/NV-NATIVE-MNA-TIMED-PLAN-VIEWER.md#简体中文)。
+
 ## 最新研发状态（2027-01-01）
 
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最新完整远端CI检查点 | [6fd4759](https://github.com/yuchenmax88-wq/rust-matlab/commit/6fd47591448ec76e16e03cb51643022be5fe24b3)：N4b 原生离散守卫定位器；[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665794)与[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/52987665729)均通过。 |
-| **离线定时事件波形查看（N5a3b2d）** | 同一Rust/WASM schema6解码、普通/Event有界采样、真实事件前后见证。真实49状态24事件，1,592/1,630项本地测试和新ABI通过，真实Chromium门禁待验证。[查看器及证据](docs/NV-NATIVE-MNA-TIMED-PLAN-VIEWER.md#简体中文) |
+| **离线定时事件波形查看（N5a3b2d）** | 同一Rust/WASM schema6解码、普通/Event有界采样、真实事件前后见证。真实49状态24事件，1,592/1,630项本地测试和新ABI通过，真实离线Chromium 18项场景通过。[查看器及证据](docs/NV-NATIVE-MNA-TIMED-PLAN-VIEWER.md#简体中文) |
 | **原生schema6真实记录流式解码（N5a3b2c）** | 统一Rust有界解析，完整选择点交付及真实同刻事件/BE/BDF2谱系和失败。七份真实记录与十万节点12,510帧完整流。1,583/1,621项测试零失败。[记录接口与证据](docs/NV-NATIVE-MNA-TIMED-PLAN-RECORDED.md#简体中文) |
 | **直接运行时间事件工程：原生CLI及schema6（N5a3b2b）** | 实际命令及有界真实提交状态；实际十万连通节点、三十万器件、四十万个逐值验证观测及33点真实范围。1,564/1,602项本地测试零失败。[命令与实际结果](docs/NV-NATIVE-MNA-TIMED-PLAN-CLI.md#简体中文) |
 | **可编辑Text4时间事件工程宿主（N5a3b2a）** | 版本化原生文件服务，独立程序集合无固定数量，真实有界解析与EOF，同一MNA及真实当前状态预测。实际四程序/三事件RC与十万计划行，1,553/1,591项测试零失败。[格式及证据](docs/NV-NATIVE-MNA-TEXT-TIMED-PLAN.md#简体中文) |

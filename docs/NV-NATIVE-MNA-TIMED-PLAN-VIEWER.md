@@ -23,7 +23,14 @@ Independent evidence uses eight genuine native CLI recordings: small/range/initi
 
 1,592 default and 1,630 expanded tests passed, zero failures and 61 explicitly ignored. Nine independent native V/R preview tests passed Debug, optimized O3 and direct O3 1 MiB stack. Rebuilt actual native ELF SHA-256 `354d3067693043018b05545e3ef268f76260b9308e79402e4aa127ceb1ad1509` and all four artifact hashes reproduced. Real new viewer HTML SHA-256 `ae34d4c1322b1a6012cd33ff4c1676d369d053d3b27bbd12b97f5318ba794cab`; actual viewer WASM SHA-256 `3c5f953b4edfe53667e7c5d3c870c281014cc62d08098fc08f4eaf5481093e81`. Existing Workbench HTML/WASM unchanged. Actual new V36 ABI cases plus independent R WASM and all previous Node tests passed; 49 acceptance checks and all three Clippy configurations passed. Previous 80+82+11 raw outputs/status, real 24-transition schema5 and four schema6 CLI records byte-identical. Actual new long CLI trace byte-identical to independent verified producer, 49 states/24 Events/294 scalar values/149 frames. Native tests do not substitute for actual browser.
 
-Actual browser screenshot gate: the standard Linux CI runs the real offline page with Playwright/Chromium, actual local file chooser, rendering/inspector assertions and blocked network. The screenshot evidence is issued only after that gate verifies; it is not generated from a mock or fabricated render. Browser gate pending on this source publication; screenshots will be linked after the actual browser run and artifact inspection.
+Actual browser screenshot gate: [Linux CI on source ffa2bb1](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53081096327) passed in Chromium 159.0.8154.112. Eighteen actual schema6 offline local-file scenarios, rendering/inspector checks, zero external requests, zero page errors. The artifact ZIP SHA-256 is `c7b0d1337f8d9f1125be359055be62a9045475be51854e9b18329b8512d8bb51`. [Raw browser evidence](assets/native-timed-plan-browser-evidence.json).
+
+<p align="center">
+  <img src="assets/native-timed-plan-time.png" alt="Actual timed Event before and after at the same time" width="48%">
+  <img src="assets/native-timed-plan-decimated.png" alt="Actual bounded 49-state 24-Event record, actual representatives only" width="48%">
+</p>
+
+[Actual incomplete recording screenshot](assets/native-timed-plan-partial.png): the final incomplete group is not plotted. All images are original browser artifact bytes, no fabricated render.
 
 ## 简体中文
 
@@ -37,4 +44,4 @@ Actual browser screenshot gate: the standard Linux CI runs the real offline page
 
 本地默认1,592项、扩展1,630项零失败，61项明确忽略。9项独立原生V/R通过Debug/O3/直接1MiB栈；实际新WASM V36组字段及R容量/事件前态验证通过，旧Node测试、49验收和三套Clippy全部通过。实际新查看器HTML SHA-256 `ae34d4c1322b1a6012cd33ff4c1676d369d053d3b27bbd12b97f5318ba794cab`，WASM SHA-256 `3c5f953b4edfe53667e7c5d3c870c281014cc62d08098fc08f4eaf5481093e81`，实际二次构建四个产物哈希一致，旧Workbench不变。原生CLI ELF SHA-256 `354d3067693043018b05545e3ef268f76260b9308e79402e4aa127ceb1ad1509`。历史80+82+11原始输出/状态、真实schema5长记录和四个schema6 CLI原始记录完全逐字节一致；新49状态24事件真实CLI长结果与独立实测完全相同。原生和Node不替代实际浏览器。
 
-实际浏览器截图门禁由Linux CI真实离线 Chromium 加载本地文件、验收真实渲染与检查器、监测网络请求；必须真实通过后才提供截图，不伪造。本次发布的真实浏览器门禁尚待执行；通过实际浏览器并核验产物后补充截图。
+实际[Linux离线Chromium验收](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53081096327)在源码ffa2bb1上通过，版本159.0.8154.112，18项真实schema6浏览器场景、零外部请求和页面错误。[原始浏览器证据](assets/native-timed-plan-browser-evidence.json)，[真实时刻截图](assets/native-timed-plan-time.png)、[真实49状态24事件采样截图](assets/native-timed-plan-decimated.png)、[真实不完整记录截图](assets/native-timed-plan-partial.png)。截图来自同一次CI原始产物，保留原始字节。

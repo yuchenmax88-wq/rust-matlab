@@ -2,7 +2,7 @@
 
 ## 2027-01-01：N5a3b2d 离线真实定时工程波形查看
 
-相同真实Rust schema6解码器，新有界普通/Event双类采样与实际前态见证，时刻圈/菱形和独立序号，真实失败/部分记录。实际49状态24次Event真生产者独立对照。本地默认1,592项、扩展1,630项零失败，61项明确忽略。9项独立原生V/R通过Debug/O3/直接1MiB栈；实际新WASM V36组字段及R容量/事件前态验证通过，旧Node测试、49验收和三套Clippy全部通过。实际新查看器HTML SHA-256 `ae34d4c1322b1a6012cd33ff4c1676d369d053d3b27bbd12b97f5318ba794cab`，WASM SHA-256 `3c5f953b4edfe53667e7c5d3c870c281014cc62d08098fc08f4eaf5481093e81`，实际二次构建四个产物哈希一致，旧Workbench不变。原生CLI ELF SHA-256 `354d3067693043018b05545e3ef268f76260b9308e79402e4aa127ceb1ad1509`。历史80+82+11原始输出/状态、真实schema5长记录和四个schema6 CLI原始记录完全逐字节一致；新49状态24事件真实CLI长结果与独立实测完全相同。原生和Node不替代实际浏览器。 本次发布的真实浏览器门禁尚待执行；通过实际浏览器并核验产物后补充截图。 [查看器](NV-NATIVE-MNA-TIMED-PLAN-VIEWER.md)。
+相同真实Rust schema6解码器，新有界普通/Event双类采样与实际前态见证，时刻圈/菱形和独立序号，真实失败/部分记录。实际49状态24次Event真生产者独立对照。本地默认1,592项、扩展1,630项零失败，61项明确忽略。9项独立原生V/R通过Debug/O3/直接1MiB栈；实际新WASM V36组字段及R容量/事件前态验证通过，旧Node测试、49验收和三套Clippy全部通过。实际新查看器HTML SHA-256 `ae34d4c1322b1a6012cd33ff4c1676d369d053d3b27bbd12b97f5318ba794cab`，WASM SHA-256 `3c5f953b4edfe53667e7c5d3c870c281014cc62d08098fc08f4eaf5481093e81`，实际二次构建四个产物哈希一致，旧Workbench不变。原生CLI ELF SHA-256 `354d3067693043018b05545e3ef268f76260b9308e79402e4aa127ceb1ad1509`。历史80+82+11原始输出/状态、真实schema5长记录和四个schema6 CLI原始记录完全逐字节一致；新49状态24事件真实CLI长结果与独立实测完全相同。原生和Node不替代实际浏览器。 本次[真实离线Chromium浏览器门禁](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53081096327)通过，18项schema6实际场景、零外部请求/页面错误；实际原始截图已发布。 [查看器](NV-NATIVE-MNA-TIMED-PLAN-VIEWER.md)。
 
 ## 2027-01-01：N5a3b2c 原生schema6真实记录流式解码
 

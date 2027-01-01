@@ -8,7 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
-- N5a3b2d：现有离线查看器接入同一真实schema6 Rust/WASM解码器，按普通及Event两类有界采样并保留真实前态见证；1592/1630本地测试、实际新36组ABI及R通过，真实49状态24事件独立对照，真实浏览器门禁待执行。[查看器及证据](docs/NV-NATIVE-MNA-TIMED-PLAN-VIEWER.md)。
+- N5a3b2d：现有离线查看器接入同一真实schema6 Rust/WASM解码器，按普通及Event两类有界采样并保留真实前态见证；1592/1630本地测试、实际新36组ABI及R通过，真实49状态24事件独立对照，真实离线Chromium 18场景通过、零外部请求/页面错误，实际截图已核验。[查看器及证据](docs/NV-NATIVE-MNA-TIMED-PLAN-VIEWER.md)。
 - N5a3b2c：原生schema6严格有界增量解码器，逐真实原始帧、选择点完成后交付、错误保持和历史真实；七份真实记录、十万节点12510帧三次真实选中索引，1583/1621零失败；原始CLI及旧协议保持逐字节相同。[接口证据](docs/NV-NATIVE-MNA-TIMED-PLAN-RECORDED.md)。
 - N5a3b2b：实际原生CLI及schema6提交状态输出，真实同刻事件、真实接受/交付前缀、实际失败和有界观测；十万连通节点30万器件、40万实际观测逐值通过，1564/1602零失败，四份实际CLI记录与历史173组及长记录独立通过。[命令证据](docs/NV-NATIVE-MNA-TIMED-PLAN-CLI.md)。
 - N5a3b2a：版本化可编辑NVMNATEXT4原生文件宿主，任意独立程序、三组真实计费容器、完整EOF后真实共享MNA及当前状态预测；P4真实RC三次事件及十万计划行，1553/1591零失败，历史173组及长记录完全一致；尚未接CLI。[格式证据](docs/NV-NATIVE-MNA-TEXT-TIMED-PLAN.md)。
