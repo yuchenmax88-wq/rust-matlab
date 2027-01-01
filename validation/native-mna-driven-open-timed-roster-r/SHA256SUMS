@@ -1,0 +1,5 @@
+e4e10348050b4ed3ad9b113866c521e331a0579c6a1a1831336dc8ce11a44fcb  R-prereg.md
+2a2d958afab75f0d757a723fc84f7c7d175563680399c5491ecdc07f73dd4954  ../../tests/native_mna_driven_open_timed_roster_resource_public_r.rs
+0c69be9d4d5e34f5541d208fc41226953c87dd3a9aa838fcb22a99e6bb7cee89  ../../src/resource_context_v1/ledger_v1/n5b2e_open_timed_roster_gate_boundary_r.rs
+dd77f6177348bb1508035ed875fa8860c996997e3cabe8fd8d4eb8ee346a10f7  ../../src/resource_context_v1/ledger_v1/n5b2e_open_timed_roster_paid_boundary_r.rs
+0c9045a54d958389f01a5f027d27ad542c0796ef5dbb4a7bffaefd6210d923cb  PREREG-SHA256SUMS

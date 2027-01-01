@@ -8,6 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N5b2e：真实自动事件程序表复用调度选择、二分行查找、统一MNA及真实历史提交；真实十万节点，1684/1722零失败。[接口证据](docs/NV-NATIVE-MNA-DRIVEN-OPEN-TIMED-ROSTER.md)。
 - N5b2d：开路定时轨迹复用真实调度和统一MNA、同刻切换、真实退役与BE重启；原半步秩拒绝留为回归、独立真实十万节点，1667/1705零失败。[接口证据](docs/NV-NATIVE-MNA-DRIVEN-OPEN-TIMED-EVENT.md)。
 - N5b2c：真实左/右程序鉴权及同刻Event，仅一次右采样，通过统一开路MNA秩及严格物理审计；电容电压、电感电流连续，BE重启，真实十万器件Event，1657/1695零失败。[接口证据](docs/NV-NATIVE-MNA-DRIVEN-OPEN-EVENT.md)。
 - N5b2b：显式真实驱动开路Initial/BE/BDF2共享接受；每次一次真实采样、参考约束/原始CSC/秩/物理审计，拒绝保留真实历史；真实十万选定器件，1649/1687零失败。[接口证据](docs/NV-NATIVE-MNA-DRIVEN-OPEN-ACCEPTANCE.md)。

@@ -5,13 +5,13 @@ use super::*;
 
 #[derive(Debug)]
 pub struct NativeMnaDrivenOpenTimedEventPermitV1 {
-    scheduled: NativeMnaDrivenScheduledPermitV1,
+    pub(super) scheduled: NativeMnaDrivenScheduledPermitV1,
 }
 type Permit = NativeMnaDrivenOpenTimedEventPermitV1;
 
 #[derive(Debug)]
 pub struct NativeMnaDrivenOpenTimedEventTrajectoryV1<'p, 'a, 'j> {
-    inner: NativeMnaDrivenScheduledTrajectoryV1<'p, 'a, 'j>,
+    pub(super) inner: NativeMnaDrivenScheduledTrajectoryV1<'p, 'a, 'j>,
 }
 type Cursor<'p, 'a, 'j> = NativeMnaDrivenOpenTimedEventTrajectoryV1<'p, 'a, 'j>;
 
@@ -239,7 +239,7 @@ impl JobBudgetV1 {
 
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
-    fn open_timed_elapsed_pull<'j>(
+    pub(super) fn open_timed_elapsed_pull<'j>(
         &'j self,
         permit: &mut Permit,
         cursor: &mut Cursor<'_, '_, 'j>,
@@ -307,7 +307,7 @@ impl JobBudgetV1 {
 
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
-    fn open_timed_event_pull<'j>(
+    pub(super) fn open_timed_event_pull<'j>(
         &'j self,
         permit: &mut Permit,
         cursor: &mut Cursor<'_, '_, 'j>,

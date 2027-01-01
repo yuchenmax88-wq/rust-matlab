@@ -424,9 +424,9 @@ jobs:
           - os: windows-latest
             toolchain: stable-x86_64-pc-windows-gnu
     runs-on: ${{ matrix.os }}
-    # Windows cold optimized builds exceeded the former 20-minute job budget.
-    # Preserve all verification commands; Ubuntu keeps its existing limit.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 40 || 20 }}
+    # Cold builds exceeded the former 20-minute job budget on both operating systems.
+    # Preserve all verification commands.
+    timeout-minutes: 40
     env:
       RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
       CARGO_TARGET_DIR: target/lu-condition-opt-in

@@ -2,6 +2,8 @@
 //! Event trajectory; no duplicate schedule position or numerical path.
 #![allow(clippy::result_large_err)]
 use super::*;
+mod open_roster;
+pub use open_roster::*;
 
 type Program<'a, 'j> = NativeMnaDriveProgramV1<'a, 'j>;
 
@@ -187,6 +189,21 @@ pub struct NativeMnaDrivenTimedEventRosterPullV1<'j> {
 type RPull<'j> = NativeMnaDrivenTimedEventRosterPullV1<'j>;
 type RResult<Ty> = Result<Ty, RE>;
 
+struct RosterFindError {
+    schedule_selection: NativeMnaDrivenScheduleSelectionReceiptV1,
+    active_work: Option<WorkPrepayReceiptV1>,
+    cause: RC,
+}
+impl From<RosterFindError> for RE {
+    fn from(error: RosterFindError) -> Self {
+        Self::Select {
+            schedule_selection: error.schedule_selection,
+            active_work: error.active_work,
+            cause: error.cause,
+        }
+    }
+}
+
 fn input(code: RCode) -> RC {
     RC::Input { code }
 }
@@ -298,16 +315,16 @@ fn roster_seal(
 impl JobBudgetV1 {
     // Same actual scope and supplied structure pin auth as the direct timed
     // runner. No guard is held across a WorkPrepay authorization.
-    fn timed_roster_inputs(
+    fn timed_roster_inputs_profile<const OPEN: bool>(
         &self,
-        permit: &RP,
+        permit: &NativeMnaDrivenScheduledPermitV1,
         schedule: &NativeMnaDrivenScheduleV1<'_, '_>,
         structure: &NativeMnaStructureV1<'_>,
         program: &Program<'_, '_>,
         cancel: &AtomicBool,
     ) -> Result<(), (RS, RC)> {
         let mut guard = self
-            .schedule_entry(&permit.timed.scheduled, cancel)
+            .schedule_entry(permit, cancel)
             .map_err(|error| (RS::Entry, sched(error)))?;
         self.authenticate_schedule_profile::<true>(schedule, &mut guard)
             .map_err(|error| (RS::Bind, sched(error)))?;
@@ -322,22 +339,28 @@ impl JobBudgetV1 {
                     )),
                 )
             })?;
-        self.authenticate_driven_program(structure, program, &mut guard)
-            .map_err(|error| (RS::Bind, drive(error)))
+        if OPEN {
+            self.authenticate_driven_program_open(structure, program, &mut guard)
+        } else {
+            self.authenticate_driven_program(structure, program, &mut guard)
+        }
+        .map_err(|error| (RS::Bind, drive(error)))
     }
 
-    fn timed_roster_program_auth(
+    fn timed_roster_program_auth_profile<const OPEN: bool>(
         &self,
-        permit: &RP,
+        permit: &NativeMnaDrivenScheduledPermitV1,
         structure: &NativeMnaStructureV1<'_>,
         program: &Program<'_, '_>,
         cancel: &AtomicBool,
     ) -> Result<(), RC> {
-        let mut guard = self
-            .schedule_entry(&permit.timed.scheduled, cancel)
-            .map_err(sched)?;
-        self.authenticate_driven_program(structure, program, &mut guard)
-            .map_err(drive)
+        let mut guard = self.schedule_entry(permit, cancel).map_err(sched)?;
+        if OPEN {
+            self.authenticate_driven_program_open(structure, program, &mut guard)
+        } else {
+            self.authenticate_driven_program(structure, program, &mut guard)
+        }
+        .map_err(drive)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -350,9 +373,35 @@ impl JobBudgetV1 {
         rows: &'a [Row<'a, 'j>],
         cancel: &AtomicBool,
     ) -> Result<(Roster<'a, 'j>, BR), BE> {
+        self.bind_timed_roster_profile::<false>(
+            &permit.timed.scheduled,
+            schedule,
+            structure,
+            initial_program,
+            rows,
+            cancel,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn bind_timed_roster_profile<'a, 'j, const OPEN: bool>(
+        &'j self,
+        permit: &NativeMnaDrivenScheduledPermitV1,
+        schedule: &'a NativeMnaDrivenScheduleV1<'a, 'j>,
+        structure: &'a NativeMnaStructureV1<'j>,
+        initial_program: &'a Program<'a, 'j>,
+        rows: &'a [Row<'a, 'j>],
+        cancel: &AtomicBool,
+    ) -> Result<(Roster<'a, 'j>, BR), BE> {
         let p = ScanProgress::default();
-        self.timed_roster_inputs(permit, schedule, structure, initial_program, cancel)
-            .map_err(|(stage, cause)| p.fail(stage, cause, None))?;
+        self.timed_roster_inputs_profile::<OPEN>(
+            permit,
+            schedule,
+            structure,
+            initial_program,
+            cancel,
+        )
+        .map_err(|(stage, cause)| p.fail(stage, cause, None))?;
         let mut work = WorkPrepayV1::with_ceiling(self, cancel, 64);
         roster_charge(&mut work, RS::Metadata, None, cancel)
             .map_err(|error| p.fail(RS::Metadata, ledger(error), Some(work.receipt())))?;
@@ -384,7 +433,7 @@ impl JobBudgetV1 {
         };
         let metadata = roster_seal(work, RS::Metadata, cancel)
             .map_err(|(error, prefix)| p.fail(RS::Seal, ledger(error), Some(prefix)))?;
-        let scan = self.timed_roster_scan(
+        let scan = self.timed_roster_scan_profile::<OPEN>(
             permit,
             schedule,
             structure,
@@ -413,9 +462,9 @@ impl JobBudgetV1 {
 
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
-    fn timed_roster_scan<'a, 'j>(
+    fn timed_roster_scan_profile<'a, 'j, const OPEN: bool>(
         &'j self,
-        permit: &RP,
+        permit: &NativeMnaDrivenScheduledPermitV1,
         schedule: &NativeMnaDrivenScheduleV1<'a, 'j>,
         structure: &NativeMnaStructureV1<'j>,
         initial: &Program<'a, 'j>,
@@ -475,7 +524,7 @@ impl JobBudgetV1 {
                     ));
                 }
                 let right = row.right_program;
-                self.timed_roster_program_auth(permit, structure, right, cancel)
+                self.timed_roster_program_auth_profile::<OPEN>(permit, structure, right, cancel)
                     .map_err(|cause| p.fail(RS::RowScan, cause, Some(work.receipt())))?;
                 if prior_program.descriptor_ref().drive_owner_ids
                     == right.descriptor_ref().drive_owner_ids
@@ -534,8 +583,8 @@ impl JobBudgetV1 {
     ) -> RResult<(Runner<'r, 'a, 'j>, NativeMnaDrivenScheduledInitialReceiptV1)> {
         self.timed_roster_identity(roster)
             .map_err(|cause| RE::Auth { cause })?;
-        self.timed_roster_inputs(
-            permit,
+        self.timed_roster_inputs_profile::<false>(
+            &permit.timed.scheduled,
             roster.schedule,
             roster.structure,
             roster.initial_program,
@@ -576,8 +625,27 @@ impl JobBudgetV1 {
         schedule_selection: NativeMnaDrivenScheduleSelectionReceiptV1,
         cancel: &AtomicBool,
     ) -> RResult<(&'a Program<'a, 'j>, RSelection)> {
+        self.timed_roster_find_profile::<false>(
+            &permit.timed.scheduled,
+            roster,
+            active,
+            schedule_selection,
+            cancel,
+        )
+        .map_err(RE::from)
+    }
+
+    #[inline(never)]
+    fn timed_roster_find_profile<'a, 'j, const OPEN: bool>(
+        &'j self,
+        permit: &NativeMnaDrivenScheduledPermitV1,
+        roster: &Roster<'a, 'j>,
+        active: &Program<'a, 'j>,
+        schedule_selection: NativeMnaDrivenScheduleSelectionReceiptV1,
+        cancel: &AtomicBool,
+    ) -> Result<(&'a Program<'a, 'j>, RSelection), RosterFindError> {
         let count = roster.descriptor.row_count;
-        let fail = |cause, active_work| RE::Select {
+        let fail = |cause, active_work| RosterFindError {
             schedule_selection,
             active_work,
             cause,
@@ -600,8 +668,13 @@ impl JobBudgetV1 {
                 std::cmp::Ordering::Greater => hi = mid,
                 std::cmp::Ordering::Equal => {
                     let right = row.right_program;
-                    self.timed_roster_program_auth(permit, roster.structure, right, cancel)
-                        .map_err(|cause| fail(cause, Some(work.receipt())))?;
+                    self.timed_roster_program_auth_profile::<OPEN>(
+                        permit,
+                        roster.structure,
+                        right,
+                        cancel,
+                    )
+                    .map_err(|cause| fail(cause, Some(work.receipt())))?;
                     if active.descriptor_ref().drive_owner_ids
                         == right.descriptor_ref().drive_owner_ids
                     {

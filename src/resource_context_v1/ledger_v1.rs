@@ -6071,6 +6071,16 @@ pub use group_native::{
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
+    NATIVE_MNA_DRIVEN_OPEN_TIMED_EVENT_ROSTER_METADATA_ROLES_V1,
+    NATIVE_MNA_DRIVEN_OPEN_TIMED_EVENT_ROSTER_METADATA_SHELL_BYTES_V1,
+    NativeMnaDrivenOpenTimedEventRosterCursorV1, NativeMnaDrivenOpenTimedEventRosterErrorV1,
+    NativeMnaDrivenOpenTimedEventRosterPermitV1, NativeMnaDrivenOpenTimedEventRosterPullV1,
+    NativeMnaDrivenOpenTimedEventRosterV1,
+    create_native_mna_driven_open_timed_event_roster_context_v1,
+    quote_native_mna_driven_open_timed_event_roster_context_v1,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
     NATIVE_MNA_DRIVEN_PHYSICAL_REFINEMENT_METADATA_ROLES_V1,
     NATIVE_MNA_DRIVEN_PHYSICAL_REFINEMENT_METADATA_SHELL_BYTES_V1,
     NATIVE_MNA_DRIVEN_SCHEDULED_PHYSICAL_REFINEMENT_METADATA_ROLES_V1,
@@ -6213,6 +6223,10 @@ mod n5b2c_driven_open_event_paid_boundary_r;
 mod n5b2d_open_timed_event_gate_boundary_r;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n5b2d_open_timed_event_paid_boundary_r;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5b2e_open_timed_roster_gate_boundary_r;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5b2e_open_timed_roster_paid_boundary_r;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
