@@ -1,0 +1,202 @@
+{
+  "schedule": [
+    {
+      "ordinal": 0,
+      "time": 0,
+      "tag": 0,
+      "active": "A",
+      "G": "3",
+      "I": "3",
+      "x": [
+        "1",
+        "0"
+      ],
+      "power": [
+        "3",
+        "3",
+        "0"
+      ],
+      "stored_J": "1/2"
+    },
+    {
+      "ordinal": 1,
+      "time": 1,
+      "tag": 1,
+      "active": "A",
+      "G": "3",
+      "I": "3",
+      "x": [
+        "1",
+        "0"
+      ],
+      "power": [
+        "3",
+        "3",
+        "0"
+      ],
+      "stored_J": "1/2",
+      "BE": {
+        "delta_E": "0",
+        "damping": "0"
+      }
+    },
+    {
+      "ordinal": 2,
+      "time": 1,
+      "tag": 3,
+      "active": "B",
+      "G": "1/2",
+      "I": "2",
+      "x": [
+        "1",
+        "3/2"
+      ],
+      "power": [
+        "2",
+        "1/2",
+        "3/2"
+      ],
+      "stored_J": "1/2",
+      "roster_selection": {
+        "row_index": 0,
+        "comparisons": [
+          1,
+          0
+        ],
+        "work": 128
+      }
+    },
+    {
+      "ordinal": 3,
+      "time": 2,
+      "tag": 1,
+      "active": "B",
+      "G": "1/2",
+      "I": "2",
+      "x": [
+        "2",
+        "1"
+      ],
+      "power": [
+        "4",
+        "2",
+        "2"
+      ],
+      "stored_J": "2",
+      "BE": {
+        "delta_E": "3/2",
+        "damping": "1/2"
+      }
+    },
+    {
+      "ordinal": 4,
+      "time": 2,
+      "tag": 3,
+      "active": "A",
+      "G": "3",
+      "I": "3",
+      "x": [
+        "2",
+        "-3"
+      ],
+      "power": [
+        "6",
+        "12",
+        "-6"
+      ],
+      "stored_J": "2",
+      "roster_selection": {
+        "row_index": 1,
+        "comparisons": [
+          1
+        ],
+        "work": 64
+      }
+    },
+    {
+      "ordinal": 5,
+      "time": 3,
+      "tag": 1,
+      "active": "A",
+      "G": "3",
+      "I": "3",
+      "x": [
+        "5/4",
+        "-3/4"
+      ],
+      "power": [
+        "15/4",
+        "75/16",
+        "-15/16"
+      ],
+      "stored_J": "25/32",
+      "BE": {
+        "delta_E": "-39/32",
+        "damping": "9/32"
+      }
+    },
+    {
+      "ordinal": 6,
+      "time": 4,
+      "tag": 2,
+      "active": "A",
+      "G": "3",
+      "I": "3",
+      "x": [
+        "1",
+        "0"
+      ],
+      "power": [
+        "3",
+        "3",
+        "0"
+      ],
+      "stored_J": "1/2",
+      "BDF2": {
+        "delta_E": "-9/32",
+        "defect": "9/32"
+      }
+    },
+    {
+      "ordinal": 7,
+      "time": 4,
+      "tag": 3,
+      "active": "C",
+      "G": "3",
+      "I": "3",
+      "x": [
+        "1",
+        "0"
+      ],
+      "power": [
+        "3",
+        "3",
+        "0"
+      ],
+      "stored_J": "1/2",
+      "roster_selection": {
+        "row_index": 2,
+        "comparisons": [
+          1,
+          2
+        ],
+        "work": 128
+      }
+    }
+  ],
+  "bind_metadata": 64,
+  "bind_scan": 320,
+  "scale_bind_rows": 100000,
+  "scale_actual_pulls": 4,
+  "scale_roster_events": 3,
+  "immutable_failure": {
+    "old_x": [
+      "1",
+      "-1",
+      "0"
+    ],
+    "incompatible_v": "2",
+    "required_capacitor_v": "1",
+    "retries": 2
+  }
+}

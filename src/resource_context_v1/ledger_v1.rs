@@ -3187,6 +3187,41 @@ enum TestPoint {
         stage: group_native::NativeMnaDrivenScheduleStageV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaTimedEventRosterBeforeAction {
+        stage: group_native::NativeMnaDrivenTimedEventRosterStageV1,
+        row_index: Option<u64>,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaTimedEventRosterAfterAction {
+        stage: group_native::NativeMnaDrivenTimedEventRosterStageV1,
+        row_index: Option<u64>,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaTimedEventRosterBeforeRowRead {
+        stage: group_native::NativeMnaDrivenTimedEventRosterStageV1,
+        row_index: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaTimedEventRosterAfterRowRead {
+        stage: group_native::NativeMnaDrivenTimedEventRosterStageV1,
+        row_index: u64,
+        schedule_ordinal: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaTimedEventRosterBeforeSeal {
+        stage: group_native::NativeMnaDrivenTimedEventRosterStageV1,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    MnaTimedEventRosterAfterSeal {
+        stage: group_native::NativeMnaDrivenTimedEventRosterStageV1,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaDrivenBdf2AcceptanceAfterBind {
         program_owner_ids: [ResourceOwnerIdV1; 3],
         structure_owner_ids: [ResourceOwnerIdV1; 2],
@@ -5815,6 +5850,19 @@ pub use group_native::{
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
+    NATIVE_MNA_DRIVEN_TIMED_EVENT_ROSTER_METADATA_ROLES_V1,
+    NATIVE_MNA_DRIVEN_TIMED_EVENT_ROSTER_METADATA_SHELL_BYTES_V1,
+    NativeMnaDrivenTimedEventRosterBindErrorV1, NativeMnaDrivenTimedEventRosterBindReceiptV1,
+    NativeMnaDrivenTimedEventRosterCauseV1, NativeMnaDrivenTimedEventRosterCodeV1,
+    NativeMnaDrivenTimedEventRosterCursorV1, NativeMnaDrivenTimedEventRosterDescriptorV1,
+    NativeMnaDrivenTimedEventRosterErrorV1, NativeMnaDrivenTimedEventRosterPermitV1,
+    NativeMnaDrivenTimedEventRosterPullV1, NativeMnaDrivenTimedEventRosterRowV1,
+    NativeMnaDrivenTimedEventRosterSelectionV1, NativeMnaDrivenTimedEventRosterStageV1,
+    NativeMnaDrivenTimedEventRosterV1, create_native_mna_driven_timed_event_roster_context_v1,
+    quote_native_mna_driven_timed_event_roster_context_v1,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
     NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1, NativeMnaDiodeContributionV1,
     NativeMnaDiodePhysicalLawCodeV1, NativeMnaPhysicalAuditCauseV1, NativeMnaPhysicalAuditErrorV1,
     NativeMnaPhysicalAuditReceiptV1, NativeMnaPhysicalAuditRoleV1, NativeMnaPhysicalAuditStageV1,
@@ -5942,3 +5990,6 @@ mod n5a2_g_drive_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n5a3a_timed_event_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5a3b1_timed_roster_paid_boundary_r;

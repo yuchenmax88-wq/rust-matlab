@@ -3,6 +3,9 @@
 //! No guard, root inference, topology replacement, or second numerical path.
 use super::*;
 
+mod roster;
+pub use roster::*;
+
 #[derive(Debug)]
 pub struct NativeMnaDrivenTimedEventPermitV1 {
     scheduled: NativeMnaDrivenScheduledPermitV1,
