@@ -3706,6 +3706,61 @@ enum TestPoint {
         prepared: bool,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeCscRankBeforeAction {
+        stage: NativeCscRankStageV1,
+        site: NativeCscRankSiteV1,
+        cost: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeCscRankAfterAction {
+        stage: NativeCscRankStageV1,
+        site: NativeCscRankSiteV1,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeCscRankActualAction {
+        stage: NativeCscRankStageV1,
+        site: NativeCscRankSiteV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeCscRankBeforeNative {
+        role: NativeCscRankRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeCscRankAfterNative {
+        role: NativeCscRankRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeCscRankBeforeScratchDrop {
+        role: NativeCscRankRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeCscRankAfterScratchDrop {
+        role: NativeCscRankRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeCscRankAfterScratchRelease {
+        role: NativeCscRankRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeCscRankAfterRollback,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeCscRankBeforeSeal {
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeCscRankAfterSeal {
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     RlcAdaptiveBeforeAction {
         phase: NativeRlcAdaptivePhaseV1,
         stage: NativeRlcAdaptiveStageV1,
@@ -5981,6 +6036,16 @@ pub use group_native::{
     NativeCscDefectOperandV1, NativeCscDefectReceiptV1, NativeCscDefectRoleV1,
     NativeCscDefectSiteV1, NativeCscDefectStageV1,
 };
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NATIVE_CSC_RANK_METADATA_ROLES_V1, NativeCscRankCauseV1, NativeCscRankErrorV1,
+    NativeCscRankInputCodeV1, NativeCscRankOperandV1, NativeCscRankOutcomeV1, NativeCscRankProofV1,
+    NativeCscRankReceiptV1, NativeCscRankRoleV1, NativeCscRankSingularCodeV1, NativeCscRankSiteV1,
+    NativeCscRankStageV1, NativeCscRankUnprovenCodeV1,
+};
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5b1a_csc_rank_paid_boundary_r;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{

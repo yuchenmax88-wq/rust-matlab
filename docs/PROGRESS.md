@@ -1,5 +1,9 @@
 # RUAT 当前进度与交接记录
 
+## 2027-01-01：N5b1a 通用稀疏CSC非奇异证书
+
+真实认证CSC共享资源，精确单例行列消元与严格有向弱链式对角占优充分证明，真实奇异见证和不可证明明确区分。真实118组精确有理数，34证明、13奇异、71不可证明，实际三个十万阶V及R对角/有向环；两阶段请求峰26N字节、真实身份/资源/取消/回收。本轮实际默认1,600项、扩展1,638项零失败，64项明确忽略（新增3项十万阶V用例已单独实跑）。实际8项独立公开/私有测试通过Debug/O3及直接优化版1MiB栈，三项真实十万阶V用例通过直接优化版1MiB栈。三套严格Clippy、49项独立验收、既有Node/WASM（含schema6实际36组V及R）、四个离线产物逐字节一致、80+82+11组历史真实原始输出/费用/状态、schema5真实24事件长记录与schema6真实49状态24事件长记录、四份实际schema6 CLI结果均通过。原生release ELF SHA-256 `e0c0ff9d7b8c5b0af77d8532567676e4b827e101eb5a32482ecae243b8858270`。上轮[Linux/Windows标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53081096327)全绿，本轮远端独立验证。 本轮不修改已有接受路径，下一步真实G0开路诊断及模式电压参考。 [接口及证据](NV-NATIVE-CSC-RANK.md)。
+
 ## 2027-01-01：N5a3b2d 离线真实定时工程波形查看
 
 相同真实Rust schema6解码器，新有界普通/Event双类采样与实际前态见证，时刻圈/菱形和独立序号，真实失败/部分记录。实际49状态24次Event真生产者独立对照。本地默认1,592项、扩展1,630项零失败，61项明确忽略。9项独立原生V/R通过Debug/O3/直接1MiB栈；实际新WASM V36组字段及R容量/事件前态验证通过，旧Node测试、49验收和三套Clippy全部通过。实际新查看器HTML SHA-256 `ae34d4c1322b1a6012cd33ff4c1676d369d053d3b27bbd12b97f5318ba794cab`，WASM SHA-256 `3c5f953b4edfe53667e7c5d3c870c281014cc62d08098fc08f4eaf5481093e81`，实际二次构建四个产物哈希一致，旧Workbench不变。原生CLI ELF SHA-256 `354d3067693043018b05545e3ef268f76260b9308e79402e4aa127ceb1ad1509`。历史80+82+11原始输出/状态、真实schema5长记录和四个schema6 CLI原始记录完全逐字节一致；新49状态24事件真实CLI长结果与独立实测完全相同。原生和Node不替代实际浏览器。 本次[真实离线Chromium浏览器门禁](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53081096327)通过，18项schema6实际场景、零外部请求/页面错误；实际原始截图已发布。 [查看器](NV-NATIVE-MNA-TIMED-PLAN-VIEWER.md)。

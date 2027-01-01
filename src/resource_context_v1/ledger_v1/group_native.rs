@@ -981,6 +981,7 @@ enum Lane {
     MnaEvaluation(NativeMnaEvaluationRoleV1),
     MnaCorrection(NativeMnaCorrectionRoleV1),
     Defect(NativeCscDefectRoleV1),
+    CscRank(NativeCscRankRoleV1),
     MnaPhysical(NativeMnaPhysicalAuditRoleV1),
     DrivePwl,
     Rlc(NativeRlcPhaseV1, NativeRlcStageV1, NativeRlcRoleV1),
@@ -1024,6 +1025,12 @@ impl RoleOp {
     fn defect(public_role: NativeCscDefectRoleV1, role: usize) -> Self {
         Self {
             lane: Lane::Defect(public_role),
+            role,
+        }
+    }
+    fn csc_rank(public_role: NativeCscRankRoleV1, role: usize) -> Self {
+        Self {
+            lane: Lane::CscRank(public_role),
             role,
         }
     }
@@ -1079,6 +1086,11 @@ impl RoleOp {
                 requested_bytes: u128::from(requested_bytes),
             }),
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeNative {
+                role,
+                requested_elements,
+                requested_bytes,
+            }),
+            Lane::CscRank(role) => checkpoint(TestPoint::NativeCscRankBeforeNative {
                 role,
                 requested_elements,
                 requested_bytes,
@@ -1157,6 +1169,14 @@ impl RoleOp {
             }),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterNative {
+                role,
+                requested_elements,
+                requested_bytes,
+                actual_capacity_elements,
+                actual_capacity_bytes,
+                ptr,
+            }),
+            Lane::CscRank(role) => checkpoint(TestPoint::NativeCscRankAfterNative {
                 role,
                 requested_elements,
                 requested_bytes,
@@ -1255,6 +1275,7 @@ impl RoleOp {
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterMaterialization),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterMaterialization { role }),
+            Lane::CscRank(_) => {}
             Lane::MnaCorrection(_) => {}
             Lane::MnaEvaluation(_) => {}
             Lane::MnaStructure(stage, role) => {
@@ -1305,6 +1326,7 @@ impl RoleOp {
             | Lane::MnaEvaluation(..)
             | Lane::MnaCorrection(..)
             | Lane::Defect(..)
+            | Lane::CscRank(..)
             | Lane::Rlc(..) => {
                 unreachable!("GMRES/MNA have own paid scratch initialization")
             }
@@ -1341,6 +1363,7 @@ impl RoleOp {
             | Lane::MnaEvaluation(..)
             | Lane::MnaCorrection(..)
             | Lane::Defect(..)
+            | Lane::CscRank(..)
             | Lane::Rlc(..) => {
                 unreachable!("GMRES/MNA have own paid scratch initialization")
             }
@@ -1377,6 +1400,7 @@ impl RoleOp {
             | Lane::MnaEvaluation(..)
             | Lane::MnaCorrection(..)
             | Lane::Defect(..)
+            | Lane::CscRank(..)
             | Lane::Rlc(..) => {
                 unreachable!("GMRES/MNA have own paid scratch initialization")
             }
@@ -1394,6 +1418,7 @@ impl RoleOp {
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeScratchDrop { role }),
+            Lane::CscRank(role) => checkpoint(TestPoint::NativeCscRankBeforeScratchDrop { role }),
             Lane::MnaCorrection(_) => {}
             Lane::MnaEvaluation(_) => {}
             Lane::MnaStructure(stage, role) => {
@@ -1419,6 +1444,7 @@ impl RoleOp {
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterScratchDrop { role }),
+            Lane::CscRank(role) => checkpoint(TestPoint::NativeCscRankAfterScratchDrop { role }),
             Lane::MnaCorrection(_) => {}
             Lane::MnaEvaluation(_) => {}
             Lane::MnaStructure(stage, role) => {
@@ -1444,6 +1470,7 @@ impl RoleOp {
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterScratchRelease { role }),
+            Lane::CscRank(role) => checkpoint(TestPoint::NativeCscRankAfterScratchRelease { role }),
             Lane::MnaCorrection(role) => {
                 checkpoint(TestPoint::MnaCorrectionAfterScratchRelease { role })
             }
@@ -1475,6 +1502,7 @@ impl RoleOp {
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlBeforeOwnerShell),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeOwnerShell { role }),
+            Lane::CscRank(_) => unreachable!("rank has only scratch"),
             Lane::MnaCorrection(role) => {
                 checkpoint(TestPoint::MnaCorrectionBeforeOwnerShell { role })
             }
@@ -1505,6 +1533,7 @@ impl RoleOp {
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterOwnerShell),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterOwnerShell { role }),
+            Lane::CscRank(_) => unreachable!("rank has only scratch"),
             Lane::MnaCorrection(role) => {
                 checkpoint(TestPoint::MnaCorrectionAfterOwnerShell { role })
             }
@@ -1535,6 +1564,7 @@ impl RoleOp {
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterDrop { prepared }),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterVecDrop { role, prepared }),
+            Lane::CscRank(_) => unreachable!("rank uses explicit actual scratch rollback"),
             Lane::MnaCorrection(_) => {}
             Lane::MnaEvaluation(_) => {}
             Lane::MnaStructure(stage, role) => checkpoint(TestPoint::MnaStructureAfterVecDrop {
@@ -1671,6 +1701,7 @@ fn fill_shared<T: NativeElement, const N: usize>(
             | Lane::MnaEvaluation(..)
             | Lane::MnaCorrection(..)
             | Lane::Defect(..)
+            | Lane::CscRank(..)
             | Lane::MnaPhysical(..)
             | Lane::DrivePwl
             | Lane::Rlc(..) => {
@@ -2472,3 +2503,5 @@ pub use context_rlc::*;
 
 mod context_csc_defect;
 pub use context_csc_defect::*;
+mod context_csc_rank;
+pub use context_csc_rank::*;
