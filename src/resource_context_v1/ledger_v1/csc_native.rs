@@ -229,6 +229,22 @@ impl JobBudgetV1 {
         values: &'a PinnedF64V1<'_>,
         cancel: &AtomicBool,
     ) -> Result<(CanonicalCscViewV1<'a>, u128), CscErrorV1> {
+        let mut prepaid = 0_u128;
+        let view =
+            self.validate_csc_accounted_into(shape, ptr, rows, values, cancel, &mut prepaid)?;
+        Ok((view, prepaid))
+    }
+    // The caller owns the zero-initialized actual debit prefix. All public
+    // validation paths share this exact scan, including errors/cancellation.
+    pub(super) fn validate_csc_accounted_into<'a>(
+        &'a self,
+        shape: CscShapeV1,
+        ptr: &'a PinnedU64V1<'_>,
+        rows: &'a PinnedU64V1<'_>,
+        values: &'a PinnedF64V1<'_>,
+        cancel: &AtomicBool,
+        prepaid: &mut u128,
+    ) -> Result<CanonicalCscViewV1<'a>, CscErrorV1> {
         let mut s = self.ctx.admission(cancel).map_err(CscErrorV1::Ledger)?;
         let job = s.job(self.key).map_err(CscErrorV1::Ledger)?;
         // Existing-source work is permitted even under observed pressure latch.
@@ -312,26 +328,22 @@ impl JobBudgetV1 {
         s.work(job, work, &s.active_policy)
             .map_err(CscErrorV1::Ledger)?;
         drop(s);
-        let mut prepaid = 0_u128;
-        validate_pointers(self, ptr_words, nnz, cancel, &mut prepaid)?;
-        validate_rows(self, shape, ptr_words, row_words, cancel, &mut prepaid)?;
-        validate_values(self, value_words, cancel, &mut prepaid)?;
+        validate_pointers(self, ptr_words, nnz, cancel, prepaid)?;
+        validate_rows(self, shape, ptr_words, row_words, cancel, prepaid)?;
+        validate_values(self, value_words, cancel, prepaid)?;
         #[cfg(test)]
         checkpoint(TestPoint::CscBeforeView);
         check_cancel(cancel).map_err(CscErrorV1::Ledger)?;
-        Ok((
-            CanonicalCscViewV1 {
-                _job: self,
-                descriptor,
-                ptr: ptr_words,
-                rows: row_words,
-                values: value_words,
-                ptr_pin: ptr,
-                row_pin: rows,
-                value_pin: values,
-            },
-            prepaid,
-        ))
+        Ok(CanonicalCscViewV1 {
+            _job: self,
+            descriptor,
+            ptr: ptr_words,
+            rows: row_words,
+            values: value_words,
+            ptr_pin: ptr,
+            row_pin: rows,
+            value_pin: values,
+        })
     }
 }
 fn validate_pointers(

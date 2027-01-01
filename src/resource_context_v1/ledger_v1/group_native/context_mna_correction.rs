@@ -12,6 +12,7 @@ use super::context_mna_solve::accumulate_row_max;
 use super::context_mna_structure::{NativeMnaEvaluationParts, NativeMnaEvaluationView, RowUnits};
 use super::*;
 mod adaptive_be;
+mod open_acceptance;
 mod timed_event_schedule;
 use crate::physics::normalized_value;
 use crate::value_foundation::{
@@ -19,6 +20,7 @@ use crate::value_foundation::{
     views::{NativeBinaryF64, StridedLayout},
 };
 pub use adaptive_be::*;
+pub use open_acceptance::*;
 pub use timed_event_schedule::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -3027,7 +3029,7 @@ fn nonlinear_initial<D: DriveLane, G: TerminalGate<D>>(
     let desc = view.descriptor().source;
     let n = desc.unknowns;
     let units = view.row_units();
-    let cost = if G::ACTIVE { 21 } else { 20 };
+    let cost = if G::TRACK_REPAIR { 21 } else { 20 };
     let mut m = NonlinearMeter::new(
         job,
         cancel,
@@ -3052,7 +3054,7 @@ fn nonlinear_initial<D: DriveLane, G: TerminalGate<D>>(
             )
         })?;
         let (center, error) = (f[row], e[row]);
-        if G::ACTIVE {
+        if G::TRACK_REPAIR {
             nonzero.observe(center);
         }
         #[cfg(test)]
@@ -3251,7 +3253,7 @@ fn nonlinear_decision<D: DriveLane, G: TerminalGate<D>>(
     }
     let n = old.descriptor().source.unknowns;
     let units = old.row_units();
-    let cost = if G::ACTIVE { 45 } else { 44 };
+    let cost = if G::TRACK_REPAIR { 45 } else { 44 };
     let mut m = NonlinearMeter::new(
         job,
         cancel,
@@ -3278,7 +3280,7 @@ fn nonlinear_decision<D: DriveLane, G: TerminalGate<D>>(
             )
         })?;
         let (a, b, c, d) = (of[row], oe[row], nf[row], ne[row]);
-        if G::ACTIVE {
+        if G::TRACK_REPAIR {
             nonzero.observe(c);
         }
         #[cfg(test)]
@@ -3321,7 +3323,7 @@ fn nonlinear_decision<D: DriveLane, G: TerminalGate<D>>(
     let bounds = accumulator.bounds();
     let mut flags = G::Flags::default();
     let outcome = if within && !repair.enabled() {
-        if G::ACTIVE {
+        if G::TRACK_REPAIR {
             flags.record(within, false);
         }
         NDecision::WithinRepresentedTolerance
@@ -3330,7 +3332,7 @@ fn nonlinear_decision<D: DriveLane, G: TerminalGate<D>>(
             .ok_or_else(|| p.fail(NSt::Decision, NCause::Invariant))?
         {
             MeritClassification::AcceptedForContinuation => {
-                if G::ACTIVE {
+                if G::TRACK_REPAIR {
                     flags.record(within, true);
                 }
                 if within {
@@ -3340,13 +3342,13 @@ fn nonlinear_decision<D: DriveLane, G: TerminalGate<D>>(
                 }
             }
             MeritClassification::MeritNotDecreased => {
-                if G::ACTIVE {
+                if G::TRACK_REPAIR {
                     flags.record(within, false);
                 }
                 NDecision::MeritNotDecreased
             }
             MeritClassification::MeritUncertain => {
-                if G::ACTIVE {
+                if G::TRACK_REPAIR {
                     flags.record(within, false);
                 }
                 NDecision::MeritUncertain
@@ -3504,6 +3506,9 @@ trait TerminalGate<D: DriveLane> {
     type Repair: RepairTracking;
     type Flags: DecisionTracking;
     const ACTIVE: bool;
+    // Physical refinement tracks nonzero centers and merit decisions. Other
+    // terminal admission gates must not pay for or perform that extra work.
+    const TRACK_REPAIR: bool = Self::ACTIVE;
     fn terminal(
         &mut self,
         job: &JobBudgetV1,
@@ -4367,6 +4372,7 @@ impl AcceptanceEnvelope for NativeMnaBdf2AcceptanceReceiptV1 {
 
 trait RepairBindAuthority {
     const ACTIVE: bool;
+    const OPEN: bool = false;
     fn local(&self, context: &Arc<ContextInner>) -> bool;
 }
 struct NoRepairAuthority;
@@ -4876,7 +4882,7 @@ impl JobBudgetV1 {
                 )
                 .into());
         }
-        if sr.source.has_open_conductance {
+        if sr.source.has_open_conductance && !A::OPEN {
             return Err(completed
                 .fail(
                     AS::Bind,

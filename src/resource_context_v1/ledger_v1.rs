@@ -3706,6 +3706,40 @@ enum TestPoint {
         prepared: bool,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaOpenBeforeGauge {
+        descriptor: NativeMnaEvaluationDescriptorV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaOpenAfterGauge {
+        outcome: NativeMnaVoltageGaugeOutcomeV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaOpenBeforeCanonical {
+        descriptor: NativeMnaEvaluationDescriptorV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaOpenAfterCanonical {
+        matrix: NativeCscDescriptorV1,
+        prepaid: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaOpenBeforeRank {
+        matrix: NativeCscDescriptorV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaOpenAfterRank {
+        outcome: NativeCscRankOutcomeV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaOpenBeforePhysical {
+        descriptor: NativeMnaEvaluationDescriptorV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeMnaOpenAfterPhysical {
+        passed: bool,
+        owner_id: ResourceOwnerIdV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     NativeMnaVoltageGaugeBeforeAction {
         stage: NativeMnaVoltageGaugeStageV1,
         site: NativeMnaVoltageGaugeSiteV1,
@@ -6140,6 +6174,16 @@ pub use group_native::{
 };
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n5b1b1_voltage_gauge_paid_boundary_r;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NATIVE_MNA_OPEN_METADATA_ROLES_V1, NATIVE_MNA_OPEN_METADATA_SHELL_BYTES_V1,
+    NativeMnaOpenAcceptanceCauseV1, NativeMnaOpenAcceptanceErrorV1,
+    NativeMnaOpenAcceptanceReceiptV1, NativeMnaOpenCanonicalReceiptV1,
+    NativeMnaOpenDiagnosticCauseV1, NativeMnaOpenDiagnosticProgressV1, NativeMnaOpenPermitV1,
+    create_native_mna_open_context_v1, quote_native_mna_open_context_v1,
+};
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5b1b2_open_acceptance_paid_boundary_r;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{

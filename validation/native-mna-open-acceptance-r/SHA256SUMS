@@ -1,0 +1,4 @@
+deec90552de3eb47f50fd1be4c3c08ea068e31e3c91a20f367ae7a16a5a670b6  R-prereg.md
+1d1cf17408f226704d3f9d2a8851a8c99fffbd555d52c655ec7c4d6b48d56f2e  ../../tests/native_mna_open_acceptance_resource_public_r.rs
+56580a32ea0993e25cf2b73b44504840c7eed329c076d3ee5ddd1a050f31dc25  ../../src/resource_context_v1/ledger_v1/n5b1b2_open_acceptance_paid_boundary_r.rs
+74928325ddd778ddcca89fab72554879ad53962d2b8ce80983b509475aa2588a  PREREG-SHA256SUMS
