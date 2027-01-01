@@ -150,7 +150,7 @@ impl JobBudgetV1 {
         Ok((Cursor { inner }, receipt))
     }
     #[allow(clippy::too_many_arguments)]
-    fn start_open_timed_backend<'p, 'a, 'j, B: OpenTimedBackend>(
+    pub(super) fn start_open_timed_backend<'p, 'a, 'j, B: OpenTimedBackend>(
         &'j self,
         permit: &mut NativeMnaDrivenScheduledPermitV1,
         schedule: &'p NativeMnaDrivenScheduleV1<'a, 'j>,
@@ -297,7 +297,7 @@ impl JobBudgetV1 {
     }
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
-    fn open_timed_elapsed_backend<'j, B: OpenTimedBackend>(
+    pub(super) fn open_timed_elapsed_backend<'j, B: OpenTimedBackend>(
         &'j self,
         permit: &mut NativeMnaDrivenScheduledPermitV1,
         cursor: &mut NativeMnaDrivenScheduledTrajectoryV1<'_, '_, 'j>,
@@ -391,7 +391,7 @@ impl JobBudgetV1 {
     }
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
-    fn open_timed_event_backend<'j, B: OpenTimedBackend>(
+    pub(super) fn open_timed_event_backend<'j, B: OpenTimedBackend>(
         &'j self,
         permit: &mut NativeMnaDrivenScheduledPermitV1,
         cursor: &mut NativeMnaDrivenScheduledTrajectoryV1<'_, '_, 'j>,
@@ -553,7 +553,7 @@ pub const NATIVE_MNA_DRIVEN_OPEN_TIMED_EVENT_METADATA_SHELL_BYTES_V1: u64 = {
 type Selection = NativeMnaDrivenScheduleSelectionReceiptV1;
 type GeneralLinear = NativeMnaGeneralLinearPolicyV1;
 #[allow(clippy::too_many_arguments)]
-trait OpenTimedBackend {
+pub(super) trait OpenTimedBackend {
     type Linear: Copy;
     type Acceptance;
     type EventAcceptance;
@@ -628,7 +628,7 @@ trait OpenTimedBackend {
     ) -> Self::Pull<'j>;
     fn finished<'j>(last_step_index: u64) -> Self::Pull<'j>;
 }
-struct LegacyOpenTimedBackend;
+pub(super) struct LegacyOpenTimedBackend;
 #[allow(clippy::too_many_arguments)]
 impl OpenTimedBackend for LegacyOpenTimedBackend {
     type Linear = GmresPolicyV1;
@@ -752,12 +752,12 @@ impl OpenTimedBackend for LegacyOpenTimedBackend {
 
 #[derive(Debug)]
 pub struct NativeMnaDrivenGeneralTimedEventPermitV1 {
-    scheduled: NativeMnaDrivenScheduledPermitV1,
+    pub(super) scheduled: NativeMnaDrivenScheduledPermitV1,
 }
 type GeneralTimedPermit = NativeMnaDrivenGeneralTimedEventPermitV1;
 #[derive(Debug)]
 pub struct NativeMnaDrivenGeneralTimedEventTrajectoryV1<'p, 'a, 'j> {
-    inner: NativeMnaDrivenScheduledTrajectoryV1<'p, 'a, 'j>,
+    pub(super) inner: NativeMnaDrivenScheduledTrajectoryV1<'p, 'a, 'j>,
 }
 type GeneralTimedCursor<'p, 'a, 'j> = NativeMnaDrivenGeneralTimedEventTrajectoryV1<'p, 'a, 'j>;
 impl<'j> GeneralTimedCursor<'_, '_, 'j> {
@@ -848,7 +848,7 @@ impl From<TimedNextError> for GeneralTimedError {
         }
     }
 }
-struct GeneralOpenTimedBackend;
+pub(super) struct GeneralOpenTimedBackend;
 #[allow(clippy::too_many_arguments)]
 impl OpenTimedBackend for GeneralOpenTimedBackend {
     type Linear = GeneralLinear;

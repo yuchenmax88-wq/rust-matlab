@@ -1,0 +1,1 @@
+Additional separately frozen no-event roster/foreign permit authority regression. Actual empty immutable roster and extra row refusal; actual context mismatch before schedule bind/start/pull, no new work or state, successful original owner continuation, no-row Finished. Append fragment to V test source before formatting. Source-free, no Cargo, main prereg unchanged.

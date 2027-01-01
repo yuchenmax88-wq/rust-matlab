@@ -12,8 +12,10 @@ jobs:
         include:
           - os: ubuntu-latest
             toolchain: stable-x86_64-unknown-linux-gnu
-            # Actual browser install, 100k-point producer and independent viewer gates.
-            timeout_minutes: 40
+            # N6a4 exact-source Ubuntu job reached the 40-minute ceiling at
+            # the adaptive connected-stream gate, after the new Event checks passed.
+            # Keep every existing command and expand the CI time budget only.
+            timeout_minutes: 65
           - os: windows-latest
             toolchain: stable-x86_64-pc-windows-gnu
             # Cold Windows GNU LTO builds can exceed the former 20-minute
@@ -140,6 +142,14 @@ jobs:
             target/viewer-browser-proof/browser-ci.log
             target/viewer-browser-proof/**/*.png
             target/viewer-browser-proof/**/*.json
+      - name: Verify general timed automatic roster and actual 100000 unknowns
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked --offline --test native_mna_driven_general_timed_event_roster_public_v -- --ignored --nocapture --test-threads=1
+          cargo test --release --locked --offline --test native_mna_driven_general_timed_event_roster_public_v --test native_mna_driven_general_timed_roster_resource_public_r -- --nocapture --test-threads=1
+          cargo test --release --locked --offline --lib n6a6_r_private -- --nocapture --test-threads=1
       - name: Verify general driven timed trajectory, Event and BE restart at 100000 unknowns
         if: runner.os == 'Linux'
         shell: bash

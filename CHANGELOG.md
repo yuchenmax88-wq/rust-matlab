@@ -8,6 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N6a6：通用MNA自动不可变名单、真实单次查找/采样和共享历史提交。真实十万未知量及独立10万名单行，1,812/1,850零失败。[接口及证据](docs/NV-NATIVE-MNA-DRIVEN-GENERAL-TIMED-ROSTER.md)。
 - N6a5：通用MNA定时轨迹复用真实v2调度、单次操作、实际Event及BE重启/BDF2历史。真实十万未知量和20万右侧驱动，1,799/1,837零失败。[接口及证据](docs/NV-NATIVE-MNA-DRIVEN-GENERAL-TIMED-EVENT.md)。
 - N6a4：通用MNA同刻驱动Event，真实一次右侧采样、终态LU/物理连续及BE重启、BDF2历史；真实十万未知量449999器件，1,787/1,825零失败。[接口及证据](docs/NV-NATIVE-MNA-DRIVEN-GENERAL-EVENT.md)。
 - N6a3：统一通用MNA动态V/I/G真实单次采样、共用LU/原始物理审计、历史及所有权。真实十万未知量、100001选定I/G，1,773/1,811零失败。[接口及证据](docs/NV-NATIVE-MNA-DRIVEN-GENERAL-ACCEPTANCE.md)。
