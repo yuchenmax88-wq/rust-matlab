@@ -140,6 +140,13 @@ jobs:
             target/viewer-browser-proof/browser-ci.log
             target/viewer-browser-proof/**/*.png
             target/viewer-browser-proof/**/*.json
+      - name: Verify actual driven open same-time event at 100000 selected devices
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked --offline --test native_mna_driven_open_event_public_v -- --ignored --nocapture --test-threads=1
+          cargo test --release --locked --offline --test native_mna_driven_open_event_resource_public_r -- --nocapture --test-threads=1
       - name: Verify actual driven open acceptance at 100000 selected devices
         if: runner.os == 'Linux'
         shell: bash

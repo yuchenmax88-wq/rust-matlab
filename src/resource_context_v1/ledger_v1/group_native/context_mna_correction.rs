@@ -5784,18 +5784,82 @@ impl JobBudgetV1 {
         ) -> Result<(), NativeMnaDrivenEventAcceptanceErrorV1>,
     {
         use NativeMnaDrivenEventAcceptanceErrorV1 as EE;
-        let (time, completed) = self.bind_mna_acceptance::<EE, _, _, _>(
+        let (time, completed) = self.bind_driven_event(
+            permit,
+            structure,
+            guess,
+            old_program,
+            right_program,
+            previous,
+            NoRepairAuthority,
+            cancel,
+            bind_extra,
+        )?;
+        let previous_program = old_program.descriptor();
+        let (state, acceptance) = self
+            .finish_driven_acceptance::<NativeMnaDrivenAcceptanceReceiptV1>(
+                permit,
+                structure,
+                guess,
+                right_program,
+                time,
+                completed,
+                gmres,
+                policy,
+                cancel,
+            )
+            .map_err(|error| EE::Lower { error })?;
+        Ok((
+            state,
+            NativeMnaDrivenEventAcceptanceReceiptV1 {
+                previous_program,
+                acceptance,
+            },
+        ))
+    }
+
+    // Both explicit direct Event admissions and the existing pending endpoint
+    // handoff use this same bind. Only the private admission authority selects
+    // strict versus explicit open conductance authentication.
+    #[allow(clippy::too_many_arguments)]
+    fn bind_driven_event<'a, 'j, A: RepairBindAuthority, B>(
+        &'j self,
+        permit: &NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        old_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        right_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &'a NativeMnaDrivenAcceptedStateV1<'j>,
+        authority: A,
+        cancel: &AtomicBool,
+        bind_extra: B,
+    ) -> Result<
+        (AcceptanceTime<'a>, NativeMnaInitialAcceptanceCompletedV1),
+        NativeMnaDrivenEventAcceptanceErrorV1,
+    >
+    where
+        B: FnOnce(
+            &mut LedgerState,
+            &NativeMnaStructureReceiptV1,
+        ) -> Result<(), NativeMnaDrivenEventAcceptanceErrorV1>,
+    {
+        use NativeMnaDrivenEventAcceptanceErrorV1 as EE;
+        self.bind_mna_acceptance::<EE, _, _, _>(
             &permit.transient,
             structure,
             guess,
             AcceptanceRequest::Event {
                 previous: &previous.state,
             },
-            NoRepairAuthority,
+            authority,
             cancel,
             |guard| {
-                self.authenticate_driven_program(structure, old_program, guard)
-                    .map_err(|error| EE::OldProgram { error })?;
+                if A::OPEN {
+                    self.authenticate_driven_program_open(structure, old_program, guard)
+                } else {
+                    self.authenticate_driven_program(structure, old_program, guard)
+                }
+                .map_err(|error| EE::OldProgram { error })?;
                 if &previous.program != old_program.descriptor_ref() {
                     return Err(NativeMnaInitialAcceptanceCompletedV1::default()
                         .fail(
@@ -5806,8 +5870,12 @@ impl JobBudgetV1 {
                         .into());
                 }
                 bind_extra(guard, structure.receipt_ref())?;
-                self.authenticate_driven_program(structure, right_program, guard)
-                    .map_err(|error| EE::RightProgram { error })?;
+                if A::OPEN {
+                    self.authenticate_driven_program_open(structure, right_program, guard)
+                } else {
+                    self.authenticate_driven_program(structure, right_program, guard)
+                }
+                .map_err(|error| EE::RightProgram { error })?;
                 if old_program.descriptor_ref().drive_owner_ids
                     == right_program.descriptor_ref().drive_owner_ids
                 {
@@ -5834,28 +5902,7 @@ impl JobBudgetV1 {
                 });
                 true
             },
-        )?;
-        let previous_program = old_program.descriptor();
-        let (state, acceptance) = self
-            .finish_driven_acceptance::<NativeMnaDrivenAcceptanceReceiptV1>(
-                permit,
-                structure,
-                guess,
-                right_program,
-                time,
-                completed,
-                gmres,
-                policy,
-                cancel,
-            )
-            .map_err(|error| EE::Lower { error })?;
-        Ok((
-            state,
-            NativeMnaDrivenEventAcceptanceReceiptV1 {
-                previous_program,
-                acceptance,
-            },
-        ))
+        )
     }
 
     #[allow(clippy::too_many_arguments)]

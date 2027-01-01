@@ -8,6 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N5b2c：真实左/右程序鉴权及同刻Event，仅一次右采样，通过统一开路MNA秩及严格物理审计；电容电压、电感电流连续，BE重启，真实十万器件Event，1657/1695零失败。[接口证据](docs/NV-NATIVE-MNA-DRIVEN-OPEN-EVENT.md)。
 - N5b2b：显式真实驱动开路Initial/BE/BDF2共享接受；每次一次真实采样、参考约束/原始CSC/秩/物理审计，拒绝保留真实历史；真实十万选定器件，1649/1687零失败。[接口证据](docs/NV-NATIVE-MNA-DRIVEN-OPEN-ACCEPTANCE.md)。
 - N5b2a：真实V3非负电导驱动，带类型cell9、真实精确/PWL正负零位型与真实Erasure，原有严格接受拒绝schema3，真实私有有效G0/G2共享诊断。实际十万选定、1638/1676零失败。[接口证据](docs/NV-NATIVE-MNA-OPEN-DRIVE.md)。
 - N5b1b2：显式开路直接Initial/BE/BDF2，真实同一终态依次参考/原始CSC/秩证明/严格物理，再原有接受谱系；不可证明与奇异区别，拒绝不发表。实际十万节点接受、真实旧新原有工作量对照，1626/1664零失败。[接口证据](docs/NV-NATIVE-MNA-OPEN-ACCEPTANCE.md)。

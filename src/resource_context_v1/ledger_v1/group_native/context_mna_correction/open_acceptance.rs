@@ -146,7 +146,7 @@ impl Progress {
                 NativeMnaEvaluationMethodV1::Initial => {
                     previous_lineage_id.is_some() || older_lineage_id.is_some()
                 }
-                NativeMnaEvaluationMethodV1::BackwardEuler => {
+                NativeMnaEvaluationMethodV1::BackwardEuler | NativeMnaEvaluationMethodV1::Event => {
                     previous_lineage_id.is_none() || older_lineage_id.is_some()
                 }
                 NativeMnaEvaluationMethodV1::Bdf2 => {
@@ -682,6 +682,61 @@ pub struct NativeMnaDrivenOpenAcceptanceErrorV1 {
     pub diagnostics: NativeMnaOpenDiagnosticProgressV1,
     pub cause: NativeMnaDrivenOpenAcceptanceCauseV1,
 }
+/// Same-time Event evidence. The nested actual open acceptance contains the
+/// authenticated right program and actual right sample once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaDrivenOpenEventAcceptanceReceiptV1 {
+    pub previous_program: NativeMnaDriveProgramDescriptorV1,
+    pub acceptance: NativeMnaDrivenOpenAcceptanceReceiptV1,
+}
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // actual disjoint inline Event refusal
+pub enum NativeMnaDrivenOpenEventAcceptanceCauseV1 {
+    Lower(NativeMnaDrivenEventAcceptanceErrorV1),
+    Diagnostic {
+        completed: NativeMnaInitialAcceptanceCompletedV1,
+        sample: NativeMnaDrivePwlReceiptV1,
+        cause: NativeMnaOpenDiagnosticCauseV1,
+    },
+}
+#[derive(Debug, PartialEq)]
+pub struct NativeMnaDrivenOpenEventAcceptanceErrorV1 {
+    pub diagnostics: NativeMnaOpenDiagnosticProgressV1,
+    pub cause: NativeMnaDrivenOpenEventAcceptanceCauseV1,
+}
+use NativeMnaDrivenOpenEventAcceptanceCauseV1 as DrivenOpenEventCause;
+use NativeMnaDrivenOpenEventAcceptanceErrorV1 as DrivenOpenEventError;
+use NativeMnaDrivenOpenEventAcceptanceReceiptV1 as DrivenOpenEventReceipt;
+impl From<NativeMnaDrivenEventAcceptanceErrorV1> for DrivenOpenEventError {
+    fn from(error: NativeMnaDrivenEventAcceptanceErrorV1) -> Self {
+        Self {
+            diagnostics: Progress::default(),
+            cause: DrivenOpenEventCause::Lower(error),
+        }
+    }
+}
+impl From<NativeMnaDrivenOpenAcceptanceErrorV1> for DrivenOpenEventError {
+    fn from(error: NativeMnaDrivenOpenAcceptanceErrorV1) -> Self {
+        let cause = match error.cause {
+            NativeMnaDrivenOpenAcceptanceCauseV1::Lower(error) => {
+                DrivenOpenEventCause::Lower(NativeMnaDrivenEventAcceptanceErrorV1::Lower { error })
+            }
+            NativeMnaDrivenOpenAcceptanceCauseV1::Diagnostic {
+                completed,
+                sample,
+                cause,
+            } => DrivenOpenEventCause::Diagnostic {
+                completed,
+                sample,
+                cause,
+            },
+        };
+        Self {
+            diagnostics: error.diagnostics,
+            cause,
+        }
+    }
+}
 use NativeMnaDrivenOpenAcceptanceCauseV1 as DrivenOpenCause;
 use NativeMnaDrivenOpenAcceptanceErrorV1 as DrivenOpenError;
 use NativeMnaDrivenOpenAcceptanceReceiptV1 as DrivenOpenReceipt;
@@ -861,6 +916,61 @@ impl JobBudgetV1 {
             permit, structure, guess, program, time, completed, gmres, policy, cancel,
         )
     }
+    /// Explicit same-time right-program change using genuine C/L continuity
+    /// and the same terminal original-CSC proof as other driven-open methods.
+    /// Neither topology changes nor reset/impulse semantics are implied.
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_native_mna_driven_open_event_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenOpenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        old_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        right_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        gmres: GmresPolicyV1,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaDrivenAcceptedStateV1<'j>,
+            NativeMnaDrivenOpenEventAcceptanceReceiptV1,
+        ),
+        NativeMnaDrivenOpenEventAcceptanceErrorV1,
+    > {
+        let permit = &mut permit.driven;
+        let (time, completed) = self.bind_driven_event(
+            permit,
+            structure,
+            guess,
+            old_program,
+            right_program,
+            previous,
+            OpenAuthority,
+            cancel,
+            |_, _| Ok(()),
+        )?;
+        let (state, acceptance) = self.finish_driven_open(
+            permit,
+            structure,
+            guess,
+            right_program,
+            time,
+            completed,
+            gmres,
+            policy,
+            cancel,
+        )?;
+        // The authentic immutable left descriptor is copied only after the
+        // lower transaction succeeded. No fallible step follows publication.
+        Ok((
+            state,
+            DrivenOpenEventReceipt {
+                previous_program: old_program.descriptor(),
+                acceptance,
+            },
+        ))
+    }
     #[allow(clippy::too_many_arguments)]
     fn finish_driven_open<'j>(
         &'j self,
@@ -1003,12 +1113,70 @@ pub const NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1: [usize; 15] = [
         + size_of::<NativeMnaDrivenOpenPermitV1>()
         + size_of::<ResourceContextQuoteV1>(),
 ];
+// The old left program is authenticated before the right program and never
+// sampled. Its descriptor is not copied until the lower transaction returns.
+const OPEN_EVENT_LEFT: usize = size_of::<&NativeMnaDriveProgramV1>();
+const OPEN_EVENT_BIND: usize = 2 * size_of::<&NativeMnaDriveProgramDescriptorV1>();
+// Bind failure brings the actual old Event error into the new progress
+// envelope; finish failure moves an existing open cause to the new Event
+// cause. The full old and new errors do not remain jointly live.
+const OPEN_EVENT_FAILURE_RETURN: usize = max_role(
+    size_of::<Progress>()
+        + max_role(
+            size_of::<NativeMnaDrivenEventAcceptanceErrorV1>(),
+            max_role(
+                size_of::<DrivenOpenCause>(),
+                size_of::<DrivenOpenEventCause>(),
+            ),
+        ),
+    size_of::<DrivenOpenEventError>(),
+);
+const OPEN_EVENT_WRAP: usize = max_role(
+    size_of::<NativeMnaDrivenAcceptedStateV1>()
+        + size_of::<DrivenOpenReceipt>()
+        + size_of::<NativeMnaDriveProgramDescriptorV1>(),
+    size_of::<NativeMnaDrivenAcceptedStateV1>() + size_of::<DrivenOpenEventReceipt>(),
+);
+pub const NATIVE_MNA_DRIVEN_OPEN_EVENT_METADATA_ROLES_V1: [usize; 15] = [
+    max_role(
+        max_role(
+            NATIVE_MNA_DRIVEN_EVENT_METADATA_ROLES_V1[0]
+                - size_of::<&mut NativeMnaDrivenEventPermitV1>()
+                + OPEN_DRIVEN_OUTER_DELTA,
+            NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1[0] + OPEN_EVENT_BIND + OPEN_EVENT_LEFT,
+        ),
+        DRIVEN_OUTER + OPEN_DRIVEN_OUTER_DELTA + OPEN_EVENT_LEFT + OPEN_EVENT_FAILURE_RETURN,
+    ),
+    NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1[1] + OPEN_EVENT_LEFT,
+    NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1[2] + OPEN_EVENT_LEFT,
+    NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1[3] + OPEN_EVENT_LEFT,
+    NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1[4] + OPEN_EVENT_LEFT,
+    NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1[5] + OPEN_EVENT_LEFT,
+    NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1[6] + OPEN_EVENT_LEFT,
+    NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1[7] + OPEN_EVENT_LEFT,
+    NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1[8] + OPEN_EVENT_LEFT,
+    NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1[9] + OPEN_EVENT_LEFT,
+    NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1[10] + OPEN_EVENT_LEFT,
+    NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1[11] + OPEN_EVENT_LEFT,
+    NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1[12] + OPEN_EVENT_LEFT,
+    max_role(
+        NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1[13] + OPEN_EVENT_LEFT,
+        DRIVEN_OUTER
+            + OPEN_DRIVEN_OUTER_DELTA
+            + OPEN_EVENT_LEFT
+            + max_role(OPEN_EVENT_WRAP, OPEN_EVENT_FAILURE_RETURN),
+    ),
+    NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1[14],
+];
 pub const NATIVE_MNA_DRIVEN_OPEN_METADATA_SHELL_BYTES_V1: u64 = {
     let max = max_role(
         NATIVE_MNA_DRIVEN_METADATA_SHELL_BYTES_V1 as usize,
         max_role(
             SHELL_BYTES as usize,
-            max_roles(NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1),
+            max_role(
+                max_roles(NATIVE_MNA_DRIVEN_OPEN_METADATA_ROLES_V1),
+                max_roles(NATIVE_MNA_DRIVEN_OPEN_EVENT_METADATA_ROLES_V1),
+            ),
         ),
     );
     assert!(max as u128 <= u64::MAX as u128);

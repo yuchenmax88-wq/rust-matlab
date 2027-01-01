@@ -1,0 +1,4 @@
+8ccf93944328bf5fc922266c8369dcc1304738e0fabc209db00a3f9740258aeb  R-prereg.md
+077dc7d95fde54b48583b2d51025b4df9e7362e76f56d89c828b4583587d1b76  ../../tests/native_mna_driven_open_event_resource_public_r.rs
+55a05aff0eb1459d4ce272ba8c840df5e6550cab6eda46160b6ef655d187dc43  ../../src/resource_context_v1/ledger_v1/n5b2c_driven_open_event_paid_boundary_r.rs
+89ca0055a96ed89b80e1901de6352d35591ae5a1283d938f6f1acbd7c0f97c45  PREREG-SHA256SUMS
