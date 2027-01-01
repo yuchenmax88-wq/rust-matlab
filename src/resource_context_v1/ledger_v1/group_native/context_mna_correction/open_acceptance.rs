@@ -789,24 +789,7 @@ impl DrivenAcceptanceEnvelope<OpenGate> for DrivenOpenReceipt {
             move |acceptance: NativeMnaTransientAcceptanceReceiptV1,
                   previous: Option<u64>,
                   older: Option<u64>| {
-                let (sample_program, target) = match sample {
-                    NativeMnaDrivePwlReceiptV1::Exact(r) => {
-                        (&r.descriptor.program, r.descriptor.target_time_bits)
-                    }
-                    NativeMnaDrivePwlReceiptV1::Interpolated(r) => {
-                        (&r.descriptor.program, r.descriptor.target_time_bits)
-                    }
-                };
-                // Check only the actual compact published identities, never
-                // rebuild or sample again. The shared controller already compared
-                // the real converged DrivenSeal to the original sample.
-                if sample_program != program
-                    || target != acceptance.state.time_bits
-                    || program.source != acceptance.state.source
-                    || program.structure_owner_ids != acceptance.state.structure_owner_ids
-                    || program.branch_kind_owner_id != acceptance.state.branch_kind_owner_id
-                    || acceptance.state.predecessor_lineage_id != previous
-                {
+                if !driven_sample_matches(&acceptance, previous, program, sample) {
                     return None;
                 }
                 // The existing direct proof assembly validates the actual final

@@ -241,6 +241,7 @@ src/resource_context_v1/ledger_v1/n5b2f1_open_timed_plan_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n5b2f2_open_timed_plan_output_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n6a1_csc_lu_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n6a2_mna_general_paid_boundary_r.rs
+src/resource_context_v1/ledger_v1/n6a3_mna_driven_general_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/native_physics.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_file.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_observation.rs

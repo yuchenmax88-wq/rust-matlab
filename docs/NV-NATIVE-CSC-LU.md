@@ -24,7 +24,7 @@ Backend selection: the audited reference uses safe Rust; mature sparse LU librar
 
 ### Local executed gates
 
-Default 1,745 and expanded 1,783 tests, zero failures; 75 explicitly ignored. Seventeen new public/private focused tests passed Debug/O3/optimized 1 MiB (private test-crate O3 without LTO; production/public canonical release LTO unchanged), including the genuine 100,000-unknown resource case and separate ignored 100,000-unknown two-RHS verification. Three private tests cover actual paid cancellation and impossible descriptor latch versus normal WrongSource. All 49 acceptance checks, three strict Clippy configurations, actual schema7 400,000-value replay, recorded WASM/Node gates, 173 prior raw-output groups and actual long schema5/6 replay passed. Actual canonical stripped native artifact 8,437,944 bytes under the 9 MiB cap (SHA `ad7ba9564fab8c811699b921374477051da9e370620a7931d51f2cc64bba940a`). Remote CI on this exact new code is separate.
+Default 1,745 and expanded 1,783 tests, zero failures; 75 explicitly ignored. Seventeen new public/private focused tests passed Debug/O3/optimized 1 MiB (private test-crate O3 without LTO; production/public canonical release LTO unchanged), including the genuine 100,000-unknown resource case and separate ignored 100,000-unknown two-RHS verification. Three private tests cover actual paid cancellation and impossible descriptor latch versus normal WrongSource. All 49 acceptance checks, three strict Clippy configurations, actual schema7 400,000-value replay, recorded WASM/Node gates, 173 prior raw-output groups and actual long schema5/6 replay passed. Actual canonical stripped native artifact 8,437,944 bytes under the 9 MiB cap (SHA `ad7ba9564fab8c811699b921374477051da9e370620a7931d51f2cc64bba940a`). The exact N6a1 source subsequently passed [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53168788112) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53168788124), including the full-LTO private gate.
 
 ## 简体中文
 
@@ -36,4 +36,4 @@ Default 1,745 and expanded 1,783 tests, zero failures; 75 explicitly ignored. Se
 
 ### 本地实测
 
-默认1,745、扩展1,783项测试零失败，75项明确忽略。17项新增公开/私有专项通过Debug/O3/直接优化版1MiB（私有测试编译O3但不启用LTO；正式产品及公开验收保持原发布LTO配置）；真实十万未知量资源测试及独立忽略十万双右端实跑通过。三个私有测试含真实付费后取消及内部不变量锁定/正常WrongSource区别。49项验收、三套严格Clippy、schema7真实40万观测重放、WASM/Node、173组历史原始输出及实际长schema5/6通过。原生构建产物8,437,944字节，符合9MiB包装上限，非运行维度限制。 对应新提交的远端CI另验。
+默认1,745、扩展1,783项测试零失败，75项明确忽略。17项新增公开/私有专项通过Debug/O3/直接优化版1MiB（私有测试编译O3但不启用LTO；正式产品及公开验收保持原发布LTO配置）；真实十万未知量资源测试及独立忽略十万双右端实跑通过。三个私有测试含真实付费后取消及内部不变量锁定/正常WrongSource区别。49项验收、三套严格Clippy、schema7真实40万观测重放、WASM/Node、173组历史原始输出及实际长schema5/6通过。原生构建产物8,437,944字节，符合9MiB包装上限，非运行维度限制。 对应N6a1源码远端标准和扩展CI均已通过，含完整LTO私有门禁。

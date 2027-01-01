@@ -152,18 +152,18 @@ pub fn create_native_mna_general_context_v1(
     Ok((context, permit))
 }
 
-struct DirectionOrigin<'j> {
+struct DirectionOrigin<'j, D: DriveLane = UndrivenSeal> {
     job: &'j JobBudgetV1,
     x: ResourceOwnerIdV1,
     f: ResourceOwnerIdV1,
-    equation: EquationKey,
+    equation: EquationKey<D>,
     delta: ResourceOwnerIdV1,
 }
-struct GeneralPrefix<'j> {
-    origin: DirectionOrigin<'j>,
+struct GeneralPrefix<'j, D: DriveLane = UndrivenSeal> {
+    origin: DirectionOrigin<'j, D>,
     paid: NativeMnaCorrectionPaidV1,
 }
-impl DirectionPrefix<UndrivenSeal> for GeneralPrefix<'_> {
+impl<D: DriveLane> DirectionPrefix<D> for GeneralPrefix<'_, D> {
     fn origin_job(&self) -> &JobBudgetV1 {
         self.origin.job
     }
@@ -173,7 +173,7 @@ impl DirectionPrefix<UndrivenSeal> for GeneralPrefix<'_> {
     fn origin_f_owner_id(&self) -> ResourceOwnerIdV1 {
         self.origin.f
     }
-    fn equation(&self) -> EquationKey {
+    fn equation(&self) -> EquationKey<D> {
         self.origin.equation
     }
     fn direction_owner(&self) -> ResourceOwnerIdV1 {
@@ -212,14 +212,18 @@ impl GeneralPublicationBundle {
             cause,
         }
     }
-    fn assemble(
-        &mut self,
-        acceptance: NativeMnaTransientAcceptanceReceiptV1,
+    fn checked_proof(
+        &self,
+        acceptance: &NativeMnaTransientAcceptanceReceiptV1,
         previous: Option<u64>,
         older: Option<u64>,
-    ) -> Option<GeneralReceipt> {
+    ) -> Option<()> {
         let d = &acceptance.nonlinear.final_eval_descriptor;
-        let (g, c, f) = (self.gauge?, self.canonical?, self.terminal_factor?);
+        let (g, c, f) = (
+            self.gauge.as_ref()?,
+            self.canonical.as_ref()?,
+            self.terminal_factor.as_ref()?,
+        );
         if g.descriptor != *d
             || !matches!(g.outcome, NativeMnaVoltageGaugeOutcomeV1::Referenced { .. })
             || !actual_matrix(d, &c.matrix)
@@ -245,15 +249,24 @@ impl GeneralPublicationBundle {
         {
             return None;
         }
+        Some(())
+    }
+    fn assemble(
+        &mut self,
+        acceptance: NativeMnaTransientAcceptanceReceiptV1,
+        previous: Option<u64>,
+        older: Option<u64>,
+    ) -> Option<GeneralReceipt> {
+        self.checked_proof(&acceptance, previous, older)?;
         Some(GeneralReceipt {
             acceptance,
             previous_lineage_id: previous,
             older_lineage_id: older,
             linear: self.linear,
             directions: self.directions,
-            gauge: g,
-            canonical: c,
-            terminal_factor: f,
+            gauge: self.gauge?,
+            canonical: self.canonical?,
+            terminal_factor: self.terminal_factor?,
         })
     }
 }
@@ -326,10 +339,10 @@ impl GeneralGate {
         self.evidence.error(cause)
     }
     #[inline(never)]
-    fn prove(
+    fn prove<D: DriveLane>(
         &mut self,
         job: &JobBudgetV1,
-        view: NativeMnaEvaluationView<'_, '_, UndrivenSeal>,
+        view: NativeMnaEvaluationView<'_, '_, D>,
         receipt: &NativeMnaNonlinearReceiptV1,
         cancel: &AtomicBool,
     ) -> Result<(), GeneralDiagnostic> {
@@ -367,7 +380,7 @@ impl GeneralGate {
         Ok(())
     }
 }
-impl TerminalGate<UndrivenSeal> for GeneralGate {
+impl<D: DriveLane> TerminalGate<D> for GeneralGate {
     type Stop = ();
     type Center = NoTracking;
     type Repair = NoTracking;
@@ -383,7 +396,7 @@ impl TerminalGate<UndrivenSeal> for GeneralGate {
     fn terminal(
         &mut self,
         job: &JobBudgetV1,
-        view: NativeMnaEvaluationView<'_, '_, UndrivenSeal>,
+        view: NativeMnaEvaluationView<'_, '_, D>,
         receipt: &NativeMnaNonlinearReceiptV1,
         _: NoTracking,
         _: NativeMnaNonlinearPolicyV1,
@@ -450,9 +463,9 @@ impl TerminalGate<UndrivenSeal> for GeneralGate {
 
 // A single explicit native LU direction on actual original J and -F.
 #[inline(never)]
-fn general_direction<'j>(
+fn general_direction<'j, D: DriveLane>(
     job: &'j JobBudgetV1,
-    view: NativeMnaEvaluationView<'_, 'j, UndrivenSeal>,
+    view: NativeMnaEvaluationView<'_, 'j, D>,
     linear: LinearPolicy,
     cancel: &AtomicBool,
 ) -> Result<(PinnedF64V1<'j>, DirectionReceipt), DirectionFailure> {
@@ -547,9 +560,9 @@ fn general_direction<'j>(
     ))
 }
 struct GeneralBackend;
-impl DirectionBackend<UndrivenSeal, GeneralGate> for GeneralBackend {
+impl<D: DriveLane> DirectionBackend<D, GeneralGate> for GeneralBackend {
     type Policy = LinearPolicy;
-    type Prefix<'j> = GeneralPrefix<'j>;
+    type Prefix<'j> = GeneralPrefix<'j, D>;
     fn validate(
         gate: &mut GeneralGate,
         _: u64,
@@ -584,12 +597,12 @@ impl DirectionBackend<UndrivenSeal, GeneralGate> for GeneralBackend {
     fn solve<'j>(
         gate: &mut GeneralGate,
         job: &'j JobBudgetV1,
-        view: NativeMnaEvaluationView<'_, 'j, UndrivenSeal>,
+        view: NativeMnaEvaluationView<'_, 'j, D>,
         linear: LinearPolicy,
         _: &NativeMnaCorrectionPolicyV1,
         p: &NonlinearProgress,
         cancel: &AtomicBool,
-    ) -> Result<(PinnedF64V1<'j>, GeneralPrefix<'j>), ControllerStop<()>> {
+    ) -> Result<(PinnedF64V1<'j>, GeneralPrefix<'j, D>), ControllerStop<()>> {
         let state = job.ctx.admission(cancel).map_err(|error| {
             p.fail(
                 NSt::Direction,
@@ -933,6 +946,437 @@ pub const NATIVE_MNA_GENERAL_METADATA_SHELL_BYTES_V1: u64 = {
         max_role(
             SHELL_BYTES as usize,
             max_roles(NATIVE_MNA_GENERAL_METADATA_ROLES_V1),
+        ),
+    );
+    assert!(max as u128 <= u64::MAX as u128);
+    max as u64
+};
+
+/// Explicit driven general capability, retaining the genuine transient and
+/// PWL permits, without exposing either one.
+pub struct NativeMnaDrivenGeneralPermitV1 {
+    driven: NativeMnaDrivenPermitV1,
+}
+impl std::fmt::Debug for NativeMnaDrivenGeneralPermitV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeMnaDrivenGeneralPermitV1")
+            .finish_non_exhaustive()
+    }
+}
+const _: () = {
+    assert!(size_of::<NativeMnaDrivenGeneralPermitV1>() == size_of::<NativeMnaDrivenPermitV1>());
+    assert!(
+        std::mem::align_of::<NativeMnaDrivenGeneralPermitV1>()
+            == std::mem::align_of::<NativeMnaDrivenPermitV1>()
+    );
+};
+pub fn quote_native_mna_driven_general_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> Result<ResourceContextQuoteV1, E> {
+    quote_context_with_shell(
+        request,
+        slots,
+        NATIVE_MNA_DRIVEN_GENERAL_METADATA_SHELL_BYTES_V1,
+    )
+}
+pub fn create_native_mna_driven_general_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<(ResourceContextV1, NativeMnaDrivenGeneralPermitV1), E> {
+    let context = create_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_DRIVEN_GENERAL_METADATA_SHELL_BYTES_V1,
+    )?;
+    let driven = NativeMnaDrivenPermitV1 {
+        transient: NativeMnaTransientPermitV1 {
+            nonlinear: NativeMnaNonlinearPermitV1 {
+                context: Arc::clone(&context.inner),
+            },
+            next_lineage: 1,
+        },
+        pwl: NativeMnaDrivePwlPermitV1 {
+            context: Arc::clone(&context.inner),
+        },
+    };
+    Ok((context, NativeMnaDrivenGeneralPermitV1 { driven }))
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaDrivenGeneralAcceptanceReceiptV1 {
+    pub acceptance: NativeMnaDrivenAcceptanceReceiptV1,
+    pub previous_lineage_id: Option<u64>,
+    pub older_lineage_id: Option<u64>,
+    pub linear: NativeMnaGeneralLinearPolicyV1,
+    pub directions: NativeMnaGeneralDirectionProgressV1,
+    pub gauge: NativeMnaVoltageGaugeReceiptV1,
+    pub canonical: NativeMnaOpenCanonicalReceiptV1,
+    pub terminal_factor: NativeCscLuFactorReceiptV1,
+}
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeMnaDrivenGeneralAcceptanceCauseV1 {
+    Lower(NativeMnaDrivenAcceptanceErrorV1),
+    Policy {
+        completed: NativeMnaInitialAcceptanceCompletedV1,
+        sample: NativeMnaDrivePwlReceiptV1,
+        error: NativeMnaGeneralPolicyErrorV1,
+    },
+    Direction {
+        completed: NativeMnaInitialAcceptanceCompletedV1,
+        sample: NativeMnaDrivePwlReceiptV1,
+        progress: NativeMnaGeneralDirectionFailureV1,
+    },
+    Diagnostic {
+        completed: NativeMnaInitialAcceptanceCompletedV1,
+        sample: NativeMnaDrivePwlReceiptV1,
+        cause: NativeMnaGeneralDiagnosticCauseV1,
+    },
+}
+#[derive(Debug, PartialEq)]
+pub struct NativeMnaDrivenGeneralAcceptanceErrorV1 {
+    pub linear: NativeMnaGeneralLinearPolicyV1,
+    pub directions: NativeMnaGeneralDirectionProgressV1,
+    pub gauge: Option<NativeMnaVoltageGaugeReceiptV1>,
+    pub canonical: Option<NativeMnaOpenCanonicalReceiptV1>,
+    pub terminal_factor: Option<NativeCscLuFactorReceiptV1>,
+    pub cause: NativeMnaDrivenGeneralAcceptanceCauseV1,
+}
+use NativeMnaDrivenGeneralAcceptanceCauseV1 as DrivenGeneralCause;
+use NativeMnaDrivenGeneralAcceptanceErrorV1 as DrivenGeneralError;
+use NativeMnaDrivenGeneralAcceptanceReceiptV1 as DrivenGeneralReceipt;
+
+impl DrivenAcceptanceEnvelope<GeneralGate> for DrivenGeneralReceipt {
+    fn assembler<'a>(
+        gate: &'a mut GeneralGate,
+        program: &'a NativeMnaDriveProgramDescriptorV1,
+        sample: &'a NativeMnaDrivePwlReceiptV1,
+    ) -> impl FnOnce(NativeMnaTransientAcceptanceReceiptV1, Option<u64>, Option<u64>) -> Option<Self> + 'a
+    where
+        GeneralGate: 'a,
+        Self: 'a,
+    {
+        let evidence = &mut gate.evidence;
+        driven_assembler_capture::<_, 3>(
+            move |acceptance: NativeMnaTransientAcceptanceReceiptV1,
+                  previous: Option<u64>,
+                  older: Option<u64>| {
+                if !driven_sample_matches(&acceptance, previous, program, sample) {
+                    return None;
+                }
+                evidence.checked_proof(&acceptance, previous, older)?;
+                // Construct this real envelope directly: there is no intermediate
+                // undriven GeneralReceipt or second sample to retain.
+                Some(Self {
+                    acceptance: NativeMnaDrivenAcceptanceReceiptV1 {
+                        acceptance,
+                        program: *program,
+                        sample: *sample,
+                    },
+                    previous_lineage_id: previous,
+                    older_lineage_id: older,
+                    linear: evidence.linear,
+                    directions: evidence.directions,
+                    gauge: evidence.gauge?,
+                    canonical: evidence.canonical?,
+                    terminal_factor: evidence.terminal_factor?,
+                })
+            },
+        )
+    }
+}
+impl GeneralPublicationBundle {
+    fn driven_error(self, cause: DrivenGeneralCause) -> DrivenGeneralError {
+        DrivenGeneralError {
+            linear: self.linear,
+            directions: self.directions,
+            gauge: self.gauge,
+            canonical: self.canonical,
+            terminal_factor: self.terminal_factor,
+            cause,
+        }
+    }
+}
+impl GeneralGate {
+    #[inline(never)]
+    fn driven_failure(self, stop: DrivenStop<()>) -> DrivenGeneralError {
+        let cause = match stop {
+            DrivenStop::Lower(error) => DrivenGeneralCause::Lower(error),
+            DrivenStop::Eligibility((), completed, sample) => match self.result {
+                GateResult::Policy(error) => DrivenGeneralCause::Policy {
+                    completed,
+                    sample,
+                    error,
+                },
+                GateResult::Direction(progress) => DrivenGeneralCause::Direction {
+                    completed,
+                    sample,
+                    progress,
+                },
+                GateResult::Diagnostic(cause) => DrivenGeneralCause::Diagnostic {
+                    completed,
+                    sample,
+                    cause,
+                },
+                _ => DrivenGeneralCause::Diagnostic {
+                    completed,
+                    sample,
+                    cause: GeneralDiagnostic::Invariant,
+                },
+            },
+        };
+        self.evidence.driven_error(cause)
+    }
+}
+type DrivenGeneralAccepted<'j> = (NativeMnaDrivenAcceptedStateV1<'j>, DrivenGeneralReceipt);
+impl JobBudgetV1 {
+    pub fn accept_native_mna_driven_general_initial_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenGeneralPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        initial_time: f64,
+        linear: LinearPolicy,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<DrivenGeneralAccepted<'j>, DrivenGeneralError> {
+        let permit = &mut permit.driven;
+        let (time, completed) = self
+            .bind_driven_initial(
+                permit,
+                structure,
+                guess,
+                program,
+                initial_time,
+                OpenAuthority,
+                cancel,
+            )
+            .map_err(|error| {
+                GeneralPublicationBundle::new(linear).driven_error(DrivenGeneralCause::Lower(error))
+            })?;
+        self.finish_driven_general(
+            permit, structure, guess, program, time, completed, linear, policy, cancel,
+        )
+    }
+    pub fn accept_native_mna_driven_general_be_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenGeneralPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        target_time: f64,
+        linear: LinearPolicy,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<DrivenGeneralAccepted<'j>, DrivenGeneralError> {
+        let permit = &mut permit.driven;
+        let (time, completed) = self
+            .bind_driven_be(
+                permit,
+                structure,
+                guess,
+                program,
+                previous,
+                target_time,
+                OpenAuthority,
+                cancel,
+            )
+            .map_err(|error| {
+                GeneralPublicationBundle::new(linear).driven_error(DrivenGeneralCause::Lower(error))
+            })?;
+        self.finish_driven_general(
+            permit, structure, guess, program, time, completed, linear, policy, cancel,
+        )
+    }
+    pub fn accept_native_mna_driven_general_bdf2_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenGeneralPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        older: &NativeMnaDrivenAcceptedStateV1<'j>,
+        target_time: f64,
+        linear: LinearPolicy,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<DrivenGeneralAccepted<'j>, DrivenGeneralError> {
+        let permit = &mut permit.driven;
+        let (time, completed) = self
+            .bind_driven_bdf2(
+                permit,
+                structure,
+                guess,
+                program,
+                previous,
+                older,
+                target_time,
+                OpenAuthority,
+                cancel,
+            )
+            .map_err(|error| {
+                GeneralPublicationBundle::new(linear).driven_error(DrivenGeneralCause::Lower(error))
+            })?;
+        self.finish_driven_general(
+            permit, structure, guess, program, time, completed, linear, policy, cancel,
+        )
+    }
+    #[inline(never)]
+    fn finish_driven_general<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        time: AcceptanceTime<'_>,
+        completed: NativeMnaInitialAcceptanceCompletedV1,
+        linear: LinearPolicy,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<DrivenGeneralAccepted<'j>, DrivenGeneralError> {
+        let mut gate = GeneralGate::new(linear);
+        match self.finish_driven_acceptance_backend::<DrivenGeneralReceipt,GeneralGate,(),GeneralBackend,LinearPolicy>(
+            permit,structure,guess,program,time,completed,linear,policy,cancel,&mut gate,
+        ){
+            Ok(result)=>Ok(result),
+            Err(stop)=>Err(gate.driven_failure(stop)),
+        }
+    }
+}
+
+// Actual driven roles increase only the explicit driven-general shell. The
+// original general lane remains zero-sized for the drive key; old quotes
+// and all old numerical phase counts retain their original definitions.
+const DG_OLD: [usize; 17] = NATIVE_MNA_GENERAL_METADATA_ROLES_V1;
+const DD_OLD: [usize; 8] = NATIVE_MNA_DRIVEN_METADATA_ROLES_V1;
+const DG_OUTER: usize = DRIVEN_OUTER - TRANSIENT_OUTER;
+const DG_A: usize = max_role(DRIVEN_AUTH, max_role(DRIVEN_CURSOR, DRIVEN_ROSTER));
+const DG_L: usize = DRIVEN_CURRENT_DELTA
+    + DRIVEN_PARTS_DELTA
+    + 2 * DRIVEN_VIEW_DELTA
+    + 2 * DRIVEN_KEY_DELTA
+    + size_of::<SizedDrivenSeal>();
+const DG_PREFIX: usize =
+    size_of::<GeneralPrefix<SizedDrivenSeal>>().saturating_sub(size_of::<GeneralPrefix>());
+const DG_ORIGIN: usize =
+    size_of::<DirectionOrigin<SizedDrivenSeal>>().saturating_sub(size_of::<DirectionOrigin>());
+const DG_BASE: usize = DG_OUTER + DRIVEN_RETAINED_SAMPLE + DG_L + DG_A;
+const DG_DIR: usize = DG_BASE + DG_ORIGIN + DRIVEN_VIEW_DELTA;
+const DG_READY: usize = size_of::<
+    Result<
+        (
+            PinnedF64V1,
+            NativeMnaInitialAcceptanceDispositionV1,
+            NativeMnaInitialAcceptanceCompletedV1,
+        ),
+        ReadyStop<()>,
+    >,
+>();
+const DG_SAMPLE_RETURN: usize = size_of::<
+    Result<(NativeMnaDrivePwlSampleV1, NativeMnaDrivePwlReceiptV1), NativeMnaDrivePwlErrorV1>,
+>();
+const DG_ASM: usize = size_of::<&mut GeneralPublicationBundle>()
+    + size_of::<&NativeMnaDriveProgramDescriptorV1>()
+    + size_of::<&NativeMnaDrivePwlReceiptV1>()
+    + size_of::<&NativeMnaDriveProgramDescriptorV1>()
+    + size_of::<u64>();
+const DG_ENVELOPE: usize = max_role(
+    size_of::<NativeMnaTransientAcceptanceReceiptV1>() + size_of::<Option<DrivenGeneralReceipt>>(),
+    size_of::<NativeMnaDrivenAcceptedStateV1>() + size_of::<DrivenGeneralReceipt>(),
+);
+const DG_AFTER_SAMPLE: usize = DRIVEN_OUTER + TRANSIENT_VALIDATED + OUTER + GATE;
+pub const NATIVE_MNA_DRIVEN_GENERAL_METADATA_ROLES_V1: [usize; 19] = [
+    max_role(
+        max_role(
+            max_role(DD_OLD[0], NATIVE_MNA_DRIVEN_BE_METADATA_ROLES_V1[0]),
+            max_role(
+                NATIVE_MNA_DRIVEN_BDF2_METADATA_ROLES_V1[0],
+                DG_OLD[0] + DG_OUTER,
+            ),
+        ) + OUTER,
+        size_of::<DrivenGeneralError>() + DRIVEN_OUTER + size_of::<LinearPolicy>(),
+    ),
+    DG_AFTER_SAMPLE
+        + max_role(
+            NATIVE_MNA_DRIVE_PWL_METADATA_SHELL_BYTES_V1 as usize,
+            DG_SAMPLE_RETURN,
+        ),
+    max_role(
+        DG_OLD[1] + DG_BASE,
+        DG_AFTER_SAMPLE + DRIVEN_RETAINED_SAMPLE + DRIVEN_EVAL,
+    ),
+    DG_OLD[2] + DG_DIR,
+    DG_OLD[3] + DG_DIR,
+    DG_OLD[4] + DG_DIR,
+    DG_OLD[5] + DG_DIR,
+    DG_OLD[6] + DG_DIR,
+    DG_OLD[7] + DG_BASE + DG_PREFIX,
+    DG_OLD[8] + DG_BASE + DG_PREFIX + DRIVEN_PARTS_DELTA + DRIVEN_VIEW_DELTA,
+    DG_OLD[9] + DG_BASE + DRIVEN_VIEW_DELTA,
+    DG_OLD[10] + DG_BASE + DRIVEN_VIEW_DELTA,
+    DG_OLD[11] + DG_BASE + DRIVEN_VIEW_DELTA,
+    max_role(
+        DG_OLD[12] + DG_BASE + DRIVEN_VIEW_DELTA,
+        TERMINAL + DG_OUTER + DRIVEN_RETAINED_SAMPLE + DG_L + DRIVEN_PHYSICAL,
+    ),
+    max_role(
+        max_role(
+            DG_OLD[13] + DG_BASE + DRIVEN_TERMINAL_DELTA,
+            DD_OLD[5] + OUTER + GATE,
+        ),
+        max_role(
+            DD_OLD[7]
+                + OUTER
+                + GATE
+                + max_role(size_of::<DrivenStop<()>>(), size_of::<DrivenGeneralError>()),
+            TERMINAL + DG_BASE + size_of::<DrivenGeneralError>(),
+        ),
+    ),
+    DG_AFTER_SAMPLE
+        + size_of::<NativeMnaDrivePwlSampleV1>()
+        + size_of::<NativeMnaDrivePwlReceiptV1>()
+        + DG_READY
+        + size_of::<ContextInner>()
+        + NORMAL_PIN_CLEANUP,
+    DG_AFTER_SAMPLE
+        + size_of::<NativeMnaDriveProgramDescriptorV1>()
+        + size_of::<NativeMnaDrivePwlReceiptV1>()
+        + size_of::<PinnedF64V1>()
+        + size_of::<NativeMnaAcceptedStateDescriptorV1>()
+        + size_of::<NativeMnaInitialAcceptanceDispositionV1>()
+        + size_of::<[u64; 2]>()
+        + max_role(
+            TRANSIENT_METER + TRANSIENT_PUBLISH_MODE_CHECK + DG_ASM,
+            TRANSIENT_BIND + size_of::<WorkPrepayReceiptV1>() + DG_ASM + DG_ENVELOPE,
+        ),
+    DG_AFTER_SAMPLE
+        + max_role(
+            DG_ENVELOPE,
+            max_role(
+                size_of::<DrivenGeneralError>()
+                    + size_of::<PinnedF64V1>()
+                    + size_of::<ContextInner>()
+                    + NORMAL_PIN_CLEANUP,
+                size_of::<DrivenStop<()>>() + size_of::<NativeMnaDrivenAcceptanceErrorV1>(),
+            ),
+        ),
+    size_of::<ResourceContextV1>()
+        + size_of::<NativeMnaDrivenGeneralPermitV1>()
+        + size_of::<ResourceContextQuoteV1>(),
+];
+pub const NATIVE_MNA_DRIVEN_GENERAL_METADATA_SHELL_BYTES_V1: u64 = {
+    let max = max_role(
+        max_role(
+            NATIVE_MNA_GENERAL_METADATA_SHELL_BYTES_V1 as usize,
+            NATIVE_MNA_DRIVEN_OPEN_METADATA_SHELL_BYTES_V1 as usize,
+        ),
+        max_role(
+            SHELL_BYTES as usize,
+            max_roles(NATIVE_MNA_DRIVEN_GENERAL_METADATA_ROLES_V1),
         ),
     );
     assert!(max as u128 <= u64::MAX as u128);

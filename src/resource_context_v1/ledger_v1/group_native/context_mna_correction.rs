@@ -5700,6 +5700,28 @@ pub struct NativeMnaDrivenBdf2AcceptanceReceiptV1 {
     pub previous_lineage_id: u64,
     pub older_lineage_id: u64,
 }
+/// Authenticate compact receipt identity after the one actual driven sample died.
+fn driven_sample_matches(
+    acceptance: &NativeMnaTransientAcceptanceReceiptV1,
+    previous: Option<u64>,
+    program: &NativeMnaDriveProgramDescriptorV1,
+    sample: &NativeMnaDrivePwlReceiptV1,
+) -> bool {
+    let (sample_program, target) = match sample {
+        NativeMnaDrivePwlReceiptV1::Exact(r) => {
+            (&r.descriptor.program, r.descriptor.target_time_bits)
+        }
+        NativeMnaDrivePwlReceiptV1::Interpolated(r) => {
+            (&r.descriptor.program, r.descriptor.target_time_bits)
+        }
+    };
+    sample_program == program
+        && target == acceptance.state.time_bits
+        && program.source == acceptance.state.source
+        && program.structure_owner_ids == acceptance.state.structure_owner_ids
+        && program.branch_kind_owner_id == acceptance.state.branch_kind_owner_id
+        && acceptance.state.predecessor_lineage_id == previous
+}
 // Only the final inline envelope differs. All actual source sampling,
 // nonlinear/physical work and publication use the same transaction.
 // A publication assembler borrows only its actual live operands. Old paths
@@ -6520,6 +6542,28 @@ impl JobBudgetV1 {
     where
         for<'e, 's, 'p, 'a, 'k> G: TerminalGate<DrivenSeal<'e, 's, 'p, 'a, 'k>, Stop = S>,
     {
+        self.finish_driven_acceptance_backend::<R, G, S, LegacyDirectionBackend, GmresPolicyV1>(
+            permit, structure, guess, program, time, completed, gmres, policy, cancel, gate,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn finish_driven_acceptance_backend<'j, R: DrivenAcceptanceEnvelope<G>, G, S, B, P: Copy>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        time: AcceptanceTime<'_>,
+        completed: NativeMnaInitialAcceptanceCompletedV1,
+        linear: P,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+        gate: &mut G,
+    ) -> Result<(NativeMnaDrivenAcceptedStateV1<'j>, R), DrivenStop<S>>
+    where
+        for<'e, 's, 'p, 'a, 'k> G: TerminalGate<DrivenSeal<'e, 's, 'p, 'a, 'k>, Stop = S>,
+        for<'e, 's, 'p, 'a, 'k> B: DirectionBackend<DrivenSeal<'e, 's, 'p, 'a, 'k>, G, Policy = P>,
+    {
         use NativeMnaDrivenAcceptanceErrorV1 as DE;
         let (sample, sample_receipt) = self
             .sample_native_mna_drive_pwl_v1(
@@ -6538,14 +6582,14 @@ impl JobBudgetV1 {
         };
         let prepared = {
             let endpoint = DriveEndpoint::new(&sample);
-            self.solve_acceptance_ready_gated(
+            self.solve_acceptance_ready_backend::<_, G, B>(
                 &mut permit.transient,
                 structure,
                 guess,
                 &time,
                 completed,
                 DrivenSeal(&endpoint),
-                gmres,
+                linear,
                 policy,
                 cancel,
                 gate,

@@ -1,0 +1,98 @@
+[
+  {
+    "t": 0,
+    "sample": [
+      "0",
+      "0",
+      "1"
+    ],
+    "A": [
+      [
+        "1",
+        "1"
+      ],
+      [
+        "1",
+        "0"
+      ]
+    ],
+    "state": [
+      "0",
+      "0"
+    ],
+    "J_nnz": 3,
+    "row_perm": [
+      0,
+      1
+    ],
+    "fill": 1,
+    "independent_injection_w": "0",
+    "voltage_source_absorption_w": "0",
+    "net_source_w": "0",
+    "G_w": "0"
+  },
+  {
+    "t": 1,
+    "sample": [
+      "2",
+      "1",
+      "1/2"
+    ],
+    "A": [
+      [
+        "1/2",
+        "1"
+      ],
+      [
+        "1",
+        "0"
+      ]
+    ],
+    "state": [
+      "2",
+      "0"
+    ],
+    "J_nnz": 3,
+    "row_perm": [
+      1,
+      0
+    ],
+    "fill": 0,
+    "independent_injection_w": "2",
+    "voltage_source_absorption_w": "0",
+    "net_source_w": "2",
+    "G_w": "2"
+  },
+  {
+    "t": 2,
+    "sample": [
+      "4",
+      "2",
+      "0"
+    ],
+    "A": [
+      [
+        "0",
+        "1"
+      ],
+      [
+        "1",
+        "0"
+      ]
+    ],
+    "state": [
+      "4",
+      "2"
+    ],
+    "J_nnz": 2,
+    "row_perm": [
+      1,
+      0
+    ],
+    "fill": 0,
+    "independent_injection_w": "8",
+    "voltage_source_absorption_w": "8",
+    "net_source_w": "0",
+    "G_w": "0"
+  }
+]

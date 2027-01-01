@@ -99,7 +99,8 @@ cargo build --locked --offline --release --bin ruat
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最新完整远端CI检查点 | [8224829](https://github.com/yuchenmax88-wq/rust-matlab/commit/82248297d76b47baa766da8604c045225e479c9b) 的[标准Linux/Windows CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53160500465)及[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53160500514)均通过，含真实离线Chromium 21项及明确审核后的9MiB原生产物门禁。 |
+| 最新完整远端CI检查点 | [9e3eef6](https://github.com/yuchenmax88-wq/rust-matlab/commit/9e3eef6f8a08411389ad980c6c576b53e81ea1c1) 的[标准Linux/Windows CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53168788112)及[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53168788124)均通过，含真实稀疏LU规模及远端全LTO私有测试。 |
+| **通用MNA动态驱动（N6a3）** | 实际一次V/I/G采样贯穿统一通用LU及终态物理验收，真实十万未知量/100001选定I/G，1,773/1,811项本地测试零失败。[接口及证据](docs/NV-NATIVE-MNA-DRIVEN-GENERAL-ACCEPTANCE.md#简体中文) |
 | **统一通用MNA接受（N6a2）** | 同一Initial/BE/BDF2控制器中复用原始CSC LU修正、终态满秩与严格物理验收；真实十万未知量35万器件，1,758/1,796项本地测试零失败。[接口及证据](docs/NV-NATIVE-MNA-GENERAL-ACCEPTANCE.md#简体中文) |
 | **通用非对称稀疏LU（N6a1）** | 实际因子复用、精确/普通主元、原始CSC审计，真实连接十万未知量及双右端，1,745/1,783项本地测试零失败。[后端及证据](docs/NV-NATIVE-CSC-LU.md#简体中文) |
 | **schema7开关定时计划离线查看器（N5b2g）** | 统一Rust解码、真实Event前态证明与抽样，40万真实观测，1,728/1,766项本地测试零失败。[查看器和证据](docs/NV-NATIVE-MNA-OPEN-TIMED-PLAN-VIEWER.md#简体中文) |
