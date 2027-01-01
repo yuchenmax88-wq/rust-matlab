@@ -6314,6 +6314,8 @@ mod n6a5_mna_driven_general_timed_event_paid_boundary_r;
 mod n6a6_mna_driven_general_timed_roster_paid_boundary_r;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n6a7a_general_timed_plan_paid_boundary_r;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n6a7b_general_timed_plan_output_paid_boundary_r;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{

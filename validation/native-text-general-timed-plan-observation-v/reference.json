@@ -1,0 +1,129 @@
+{
+  "small": [
+    {
+      "time": 0,
+      "tag": 0,
+      "program": 0,
+      "x": 0,
+      "rhs": [
+        "0",
+        "0"
+      ]
+    },
+    {
+      "time": 1,
+      "tag": 1,
+      "program": 0,
+      "x": 0,
+      "rhs": [
+        "0",
+        "0"
+      ]
+    },
+    {
+      "time": 1,
+      "tag": 3,
+      "program": 1,
+      "x": 0,
+      "rhs": [
+        "0",
+        "0"
+      ]
+    },
+    {
+      "time": 2,
+      "tag": 1,
+      "program": 1,
+      "x": 2,
+      "rhs": [
+        "6",
+        "4"
+      ]
+    },
+    {
+      "time": 2,
+      "tag": 3,
+      "program": 2,
+      "x": 3,
+      "rhs": [
+        "9",
+        "6"
+      ]
+    },
+    {
+      "time": 3,
+      "tag": 1,
+      "program": 2,
+      "x": 3,
+      "rhs": [
+        "9",
+        "6"
+      ]
+    },
+    {
+      "time": 4,
+      "tag": 2,
+      "program": 2,
+      "x": 3,
+      "rhs": [
+        "9",
+        "6"
+      ]
+    }
+  ],
+  "scale": {
+    "nodes": 100000,
+    "devices": 449999,
+    "nnz": 249999,
+    "fill": 49999,
+    "capacity": 299998,
+    "x": [
+      0,
+      0,
+      0,
+      2
+    ],
+    "obs": 400000,
+    "frames": 12514,
+    "range31_65_frames": 26,
+    "last_index_frames": 18
+  },
+  "uncertified": {
+    "left": [
+      [
+        "4",
+        "3"
+      ],
+      [
+        "1",
+        "1"
+      ]
+    ],
+    "right": [
+      [
+        "3",
+        "3"
+      ],
+      [
+        "1",
+        "1"
+      ]
+    ],
+    "det_left": "1",
+    "det_right": "0"
+  },
+  "exact_solve_refusal": {
+    "delta": "6004799503160661/18014398509481984",
+    "defect": "1/18014398509481984",
+    "componentwise": "1/36028797018963967"
+  },
+  "event_fill": {
+    "n": 4,
+    "nnz": 9,
+    "fill": 1,
+    "need": 10,
+    "budget": 9,
+    "rejected_ordinal": 2,
+    "prior_states": 2
+  }
+}

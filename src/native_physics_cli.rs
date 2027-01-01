@@ -648,6 +648,7 @@ enum Mode {
     EventPlan,
     TimedPlan,
     OpenTimedPlan,
+    GeneralTimedPlan,
     StrictSeries,
     RefinedSeries,
 }
@@ -662,6 +663,7 @@ impl Mode {
             Self::EventPlan => "native-physics-event-plan",
             Self::TimedPlan => "native-physics-timed-plan",
             Self::OpenTimedPlan => "native-physics-open-timed-plan",
+            Self::GeneralTimedPlan => "native-physics-general-timed-plan",
             Self::StrictSeries => "native-physics-series",
             Self::RefinedSeries => "native-physics-refined-series",
         }
@@ -673,6 +675,7 @@ enum ParsedOptions {
     EventPlan(NativePhysicsTextEventPlanObservationOptionsV1),
     TimedPlan(NativePhysicsTextTimedPlanObservationOptionsV1),
     OpenTimedPlan(NativePhysicsTextTimedPlanObservationOptionsV1),
+    GeneralTimedPlan(NativePhysicsTextGeneralTimedPlanObservationOptionsV1),
     Single(NativePhysicsOptionsV1, bool),
     Observation(NativePhysicsObservationOptionsV2, bool),
     RefinedObservation(NativePhysicsObservationOptionsV2, bool),
@@ -688,9 +691,10 @@ enum ParsedOptions {
 fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     let series_mode = mode.is_series();
     let adaptive_mode = matches!(mode, Mode::Adaptive);
+    let general_mode = matches!(mode, Mode::GeneralTimedPlan);
     let event_mode = matches!(
         mode,
-        Mode::EventPlan | Mode::TimedPlan | Mode::OpenTimedPlan
+        Mode::EventPlan | Mode::TimedPlan | Mode::OpenTimedPlan | Mode::GeneralTimedPlan
     );
     if args.is_empty() {
         return None;
@@ -720,6 +724,18 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     let mut series_values = [None; 3];
     let mut adaptive_floats = [None; 8];
     let mut adaptive_counts = [None; 2];
+    let mut correction_profile = None;
+    let mut correction_scaling = None;
+    let mut correction_fill = None;
+    let mut solve_audit = None;
+    let mut solve_tolerance = None;
+    let mut terminal_scaling = None;
+    let mut terminal_fill = None;
+    let scale = |s| match s {
+        "none" => Some(NativeCscLuScalingV1::None),
+        "exact-power-of-two-rows" => Some(NativeCscLuScalingV1::ExactPowerOfTwoRows),
+        _ => None,
+    };
     let mut selection = None;
     let mut single = None;
     let mut physical_refinement = false;
@@ -729,6 +745,76 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     while i < args.len() {
         let flag = args[i].to_str()?;
         i += 1;
+        match flag {
+            "--correction-profile" => {
+                if !general_mode || correction_profile.is_some() {
+                    return None;
+                }
+                correction_profile = Some(match args.get(i)?.to_str()? {
+                    "ordinary-f64" => NativeCscLuProfileV1::OrdinaryF64,
+                    "certified-pivots" => NativeCscLuProfileV1::CertifiedPivots,
+                    _ => return None,
+                });
+            }
+            "--correction-scaling" => {
+                if !general_mode || correction_scaling.is_some() {
+                    return None;
+                }
+                correction_scaling = Some(scale(args.get(i)?.to_str()?)?);
+            }
+            "--correction-fill-slots" => {
+                if !general_mode || correction_fill.is_some() {
+                    return None;
+                }
+                correction_fill = Some(u64::try_from(numeric(args.get(i)?.to_str()?)?).ok()?);
+            }
+            "--solve-audit" => {
+                if !general_mode || solve_audit.is_some() {
+                    return None;
+                }
+                solve_audit = Some(match args.get(i)?.to_str()? {
+                    "rounded-componentwise" => NativeCscLuAuditV1::RoundedComponentwise,
+                    "exact-componentwise" => NativeCscLuAuditV1::ExactComponentwise,
+                    _ => return None,
+                });
+            }
+            "--solve-relative-tolerance" => {
+                if !general_mode || solve_tolerance.is_some() {
+                    return None;
+                }
+                let t = finite_decimal(args.get(i)?.to_str()?)?;
+                if !(0.0..=1.0).contains(&t) {
+                    return None;
+                }
+                solve_tolerance = Some(t.to_bits());
+            }
+            "--terminal-scaling" => {
+                if !general_mode || terminal_scaling.is_some() {
+                    return None;
+                }
+                terminal_scaling = Some(scale(args.get(i)?.to_str()?)?);
+            }
+            "--terminal-fill-slots" => {
+                if !general_mode || terminal_fill.is_some() {
+                    return None;
+                }
+                terminal_fill = Some(u64::try_from(numeric(args.get(i)?.to_str()?)?).ok()?);
+            }
+            _ => {}
+        }
+        if matches!(
+            flag,
+            "--correction-profile"
+                | "--correction-scaling"
+                | "--correction-fill-slots"
+                | "--solve-audit"
+                | "--solve-relative-tolerance"
+                | "--terminal-scaling"
+                | "--terminal-fill-slots"
+        ) {
+            i += 1;
+            continue;
+        }
         let adaptive_float = match flag {
             "--initial-time" => Some(0),
             "--end-time" => Some(1),
@@ -863,7 +949,10 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     };
     let input_bytes = u64v(7)?;
     let response_bytes = u64v(8)?;
-    if matches!(mode, Mode::TimedPlan | Mode::OpenTimedPlan) {
+    if matches!(
+        mode,
+        Mode::TimedPlan | Mode::OpenTimedPlan | Mode::GeneralTimedPlan
+    ) {
         let timed = NativePhysicsTextTimedPlanObservationOptionsV1 {
             limits,
             slots,
@@ -872,7 +961,31 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
             selection: selection?,
         };
         return Some((
-            if matches!(mode, Mode::OpenTimedPlan) {
+            if general_mode {
+                ParsedOptions::GeneralTimedPlan(
+                    NativePhysicsTextGeneralTimedPlanObservationOptionsV1 {
+                        observation: timed,
+                        linear: NativeMnaGeneralLinearPolicyV1 {
+                            correction: NativeCscLuPolicyV1 {
+                                backend: NativeCscLuBackendV1::NativeRowPivotV1,
+                                profile: correction_profile?,
+                                scaling: correction_scaling?,
+                                fill_slots: correction_fill?,
+                            },
+                            solve: NativeCscLuSolvePolicyV1 {
+                                audit: solve_audit?,
+                                relative_tolerance_bits: solve_tolerance?,
+                            },
+                            terminal: NativeCscLuPolicyV1 {
+                                backend: NativeCscLuBackendV1::NativeRowPivotV1,
+                                profile: NativeCscLuProfileV1::CertifiedPivots,
+                                scaling: terminal_scaling?,
+                                fill_slots: terminal_fill?,
+                            },
+                        },
+                    },
+                )
+            } else if matches!(mode, Mode::OpenTimedPlan) {
                 ParsedOptions::OpenTimedPlan(timed)
             } else {
                 ParsedOptions::TimedPlan(timed)
@@ -968,6 +1081,9 @@ pub(crate) fn execute(args: &[OsString]) -> u8 {
 pub(crate) fn execute_event_plan(args: &[OsString]) -> u8 {
     execute_mode(args, Mode::EventPlan)
 }
+pub(crate) fn execute_general_timed_plan(args: &[OsString]) -> u8 {
+    execute_mode(args, Mode::GeneralTimedPlan)
+}
 pub(crate) fn execute_open_timed_plan(args: &[OsString]) -> u8 {
     execute_mode(args, Mode::OpenTimedPlan)
 }
@@ -987,6 +1103,12 @@ fn execute_mode(args: &[OsString], mode: Mode) -> u8 {
     let series_mode = mode.is_series();
     let prefix = mode.prefix();
     let Some((options, text)) = parse(args, mode) else {
+        if matches!(mode, Mode::GeneralTimedPlan) {
+            eprintln!(
+                "{prefix} stage=Options cause=InvalidOptions code=none row=none column=none slot=none index=none frame=none attempted_ordinal=none program_index=none transition_index=none accepted_prefix=0 emitted_prefix=0 committed_events=0 emitted_events=0 response_bytes=0 flushed_bytes=0 linear_proofs_flushed=0 failure_prefix_flushed=false failure_active_flushed=false"
+            );
+            return 2;
+        }
         if series_mode {
             eprintln!(
                 "{prefix} cause=InvalidOptions offset=0 received_bytes=0 committed_bytes=0 complete_prefix=0 projected_bytes=0 producer=none"
@@ -1055,6 +1177,9 @@ fn execute_native(path: &Path, options: ParsedOptions, text: bool) -> u8 {
         }
         ParsedOptions::TimedPlan(options) => {
             execute_timed_plan_file(path, options, &mut writer, &cancel)
+        }
+        ParsedOptions::GeneralTimedPlan(options) => {
+            execute_general_timed_plan_file(path, options, &mut writer, &cancel)
         }
         ParsedOptions::OpenTimedPlan(options) => {
             execute_open_timed_plan_file(path, options, &mut writer, &cancel)
@@ -1366,6 +1491,465 @@ fn execute_open_timed_plan_file(
                     p.emitted_prefix,
                     p.response_bytes,
                     p.flushed_bytes
+                );
+            }
+            2
+        }
+    }
+}
+
+#[derive(Default)]
+struct GeneralDiagnostic {
+    class: &'static str,
+    code: Option<String>,
+    row: Option<u64>,
+    column: Option<u64>,
+    slot: Option<u64>,
+    index: Option<u64>,
+    need: Option<u128>,
+    cap: Option<u128>,
+}
+impl GeneralDiagnostic {
+    fn new(class: &'static str) -> Self {
+        Self {
+            class,
+            ..Self::default()
+        }
+    }
+    fn code(class: &'static str, code: impl std::fmt::Debug) -> Self {
+        Self {
+            class,
+            code: Some(format!("{code:?}")),
+            ..Self::default()
+        }
+    }
+    fn reason(class: &'static str, code: String) -> Self {
+        Self {
+            class,
+            code: Some(code),
+            ..Self::default()
+        }
+    }
+    fn ledger(class: &'static str, e: &ResourceLedgerErrorV1) -> Self {
+        Self {
+            need: e.need,
+            cap: e.cap,
+            ..Self::code(class, e.code)
+        }
+    }
+    fn lu(class: &'static str, e: &NativeCscLuErrorV1) -> Self {
+        let mut d = match &e.cause {
+            NativeCscLuCauseV1::Input {
+                code, need, cap, ..
+            } => Self {
+                need: *need,
+                cap: *cap,
+                ..Self::code(class, *code)
+            },
+            NativeCscLuCauseV1::Numeric { code, .. } => Self::code(class, *code),
+            NativeCscLuCauseV1::Ledger { error, .. } => Self::ledger(class, error),
+            NativeCscLuCauseV1::Defect { cause, .. } => match cause {
+                NativeCscDefectCauseV1::Input {
+                    code, need, cap, ..
+                } => Self {
+                    need: *need,
+                    cap: *cap,
+                    ..Self::code(class, *code)
+                },
+                NativeCscDefectCauseV1::Ledger { error, .. } => Self::ledger(class, error),
+                NativeCscDefectCauseV1::Numeric { code, .. } => Self::code(class, *code),
+            },
+            NativeCscLuCauseV1::Residual { .. } => {
+                Self::code(class, NativeCscLuFailureCodeV1::ResidualRejected)
+            }
+        };
+        d.row = e.site.row;
+        d.column = e.site.column;
+        d.slot = e.site.slot;
+        d.index = e.site.index;
+        d
+    }
+    fn csc(class: &'static str, e: &CscErrorV1) -> Self {
+        match e {
+            CscErrorV1::Ledger(e) => Self::ledger(class, e),
+            CscErrorV1::Input(e) => Self {
+                index: e.index,
+                column: e.column,
+                need: e.need,
+                cap: e.cap,
+                ..Self::code(class, e.code)
+            },
+        }
+    }
+    fn direction(e: &NativeMnaGeneralDirectionCauseV1) -> Self {
+        use NativeMnaGeneralDirectionCauseV1 as C;
+        match e {
+            C::Canonical { error, .. } => Self::csc("general_direction", error),
+            C::NegativeRhs(e) => match e {
+                F64ErrorV1::Ledger(e) => Self::ledger("general_direction", e),
+                F64ErrorV1::Input(e) => Self {
+                    index: e.index,
+                    need: e.need,
+                    cap: e.cap,
+                    ..Self::code("general_direction", e.code)
+                },
+            },
+            C::Factor(e) | C::Solve(e) => Self::lu("general_direction", e),
+            C::OriginalAudit(e) => {
+                use NativeMnaCorrectionAuditErrorV1 as A;
+                match e {
+                    A::Ledger { index, error, .. } => Self {
+                        index: *index,
+                        ..Self::ledger("general_direction", error)
+                    },
+                    A::Native { error, .. } => Self::ledger("general_direction", error),
+                    A::Arithmetic {
+                        row, column, slot, ..
+                    } => Self {
+                        row: *row,
+                        column: *column,
+                        slot: *slot,
+                        ..Self::reason("general_direction", "Arithmetic".into())
+                    },
+                    A::RowUnit { row, .. } => Self {
+                        row: Some(*row),
+                        ..Self::reason("general_direction", "RowUnit".into())
+                    },
+                    A::Residual { row, .. } => Self {
+                        row: Some(*row),
+                        ..Self::reason("general_direction", "Residual".into())
+                    },
+                }
+            }
+            C::Ledger(e) => Self::ledger("general_direction", e),
+            C::Invariant => Self::reason("general_direction", "Invariant".into()),
+        }
+    }
+    fn diagnostic(e: &NativeMnaGeneralDiagnosticCauseV1) -> Self {
+        use NativeMnaGeneralDiagnosticCauseV1 as C;
+        match e {
+            C::Gauge(e) => {
+                let mut d = match e.cause {
+                    NativeMnaVoltageGaugeCauseV1::AuthenticationInput {
+                        code,
+                        index,
+                        need,
+                        cap,
+                        ..
+                    } => Self {
+                        index,
+                        need,
+                        cap,
+                        ..Self::code("general_diagnostic", code)
+                    },
+                    NativeMnaVoltageGaugeCauseV1::Ledger { error }
+                    | NativeMnaVoltageGaugeCauseV1::Native { error, .. } => {
+                        Self::ledger("general_diagnostic", &error)
+                    }
+                    NativeMnaVoltageGaugeCauseV1::Representation => {
+                        Self::reason("general_diagnostic", "Representation".into())
+                    }
+                    NativeMnaVoltageGaugeCauseV1::Invariant => {
+                        Self::reason("general_diagnostic", "Invariant".into())
+                    }
+                };
+                d.index = e.site.index.or(d.index);
+                d
+            }
+            C::Floating => Self::reason("general_diagnostic", "Floating".into()),
+            C::Canonical { error, .. } => Self::csc("general_diagnostic", error),
+            C::Factor(e) => Self::lu("general_diagnostic", e),
+            C::Invariant => Self::reason("general_diagnostic", "Invariant".into()),
+        }
+    }
+    fn acceptance(e: &NativeMnaDrivenGeneralAcceptanceErrorV1) -> Self {
+        use NativeMnaDrivenGeneralAcceptanceCauseV1 as C;
+        match &e.cause {
+            C::Lower(e) => Self::reason("lower", acceptance_reason(e)),
+            C::Policy { error, .. } => Self::code("general_policy", error.code),
+            C::Direction { progress, .. } => Self::direction(&progress.cause),
+            C::Diagnostic { cause, .. } => Self::diagnostic(cause),
+        }
+    }
+    fn event(e: &NativeMnaDrivenGeneralEventAcceptanceErrorV1) -> Self {
+        use NativeMnaDrivenGeneralEventAcceptanceCauseV1 as C;
+        match &e.cause {
+            C::Lower(e) => match e {
+                NativeMnaDrivenEventAcceptanceErrorV1::Lower { error } => {
+                    Self::reason("lower", acceptance_reason(error))
+                }
+                NativeMnaDrivenEventAcceptanceErrorV1::OldProgram { error } => {
+                    Self::reason("old_program", drive_reason(error))
+                }
+                NativeMnaDrivenEventAcceptanceErrorV1::RightProgram { error } => {
+                    Self::reason("right_program", drive_reason(error))
+                }
+            },
+            C::Policy { error, .. } => Self::code("general_policy", error.code),
+            C::Direction { progress, .. } => Self::direction(&progress.cause),
+            C::Diagnostic { cause, .. } => Self::diagnostic(cause),
+        }
+    }
+    fn roster_cause(e: &NativeMnaDrivenTimedEventRosterCauseV1) -> Self {
+        use NativeMnaDrivenTimedEventRosterCauseV1 as C;
+        match e {
+            C::Ledger { error } => Self::ledger("ledger", error),
+            C::Schedule { error } => Self::reason("schedule", schedule_reason(error)),
+            C::Drive { error } => Self::reason("drive", drive_reason(error)),
+            C::Input { code } => Self::code("input", *code),
+        }
+    }
+    fn roster(e: &NativeMnaDrivenGeneralTimedEventRosterErrorV1) -> (Self, Option<u64>) {
+        use NativeMnaDrivenGeneralTimedEventErrorV1 as T;
+        use NativeMnaDrivenGeneralTimedEventRosterErrorV1 as R;
+        match e {
+            R::Auth { cause } => (Self::roster_cause(cause), None),
+            R::Select {
+                schedule_selection,
+                cause,
+                ..
+            } => (Self::roster_cause(cause), Some(schedule_selection.ordinal)),
+            R::Timed { error, .. } => match error {
+                T::Schedule { error } => (
+                    Self::reason("schedule", schedule_reason(error)),
+                    error.ordinal,
+                ),
+                T::Program { error } => (Self::reason("program", drive_reason(error)), None),
+                T::Initial { selection, error } | T::Advance { selection, error } => {
+                    (Self::acceptance(error), Some(selection.ordinal))
+                }
+                T::Input { selection, code } => (
+                    Self::code("input", *code),
+                    selection.as_ref().map(|s| s.ordinal),
+                ),
+                T::Event { selection, error } => (Self::event(error), Some(selection.ordinal)),
+            },
+        }
+    }
+    fn ingress(e: &NativePhysicsCauseV1) -> Self {
+        use NativePhysicsCauseV1 as C;
+        match e {
+            C::InvalidOptions => Self::new("InvalidOptions"),
+            C::Ledger { error } => Self::ledger("Ledger", error),
+            C::FileIo { offset } => Self {
+                index: Some(*offset),
+                ..Self::new("FileIo")
+            },
+            C::FileFormat { offset } => Self {
+                index: Some(*offset),
+                ..Self::new("FileFormat")
+            },
+            C::TextSyntax { offset } => Self {
+                index: Some(*offset),
+                ..Self::new("TextSyntax")
+            },
+            C::TextNumber { offset } => Self {
+                index: Some(*offset),
+                ..Self::new("TextNumber")
+            },
+            C::TextUnit { offset } => Self {
+                index: Some(*offset),
+                ..Self::new("TextUnit")
+            },
+            C::TextCount { offset } => Self {
+                index: Some(*offset),
+                ..Self::new("TextCount")
+            },
+            C::Nonfinite { index, .. } => Self {
+                index: Some(*index),
+                ..Self::new("Nonfinite")
+            },
+            C::InputLimit { need, cap } => Self {
+                need: Some(u128::from(*need)),
+                cap: Some(u128::from(*cap)),
+                ..Self::new("InputLimit")
+            },
+            C::ResponseLimit { need, cap } => Self {
+                need: Some(u128::from(*need)),
+                cap: Some(u128::from(*cap)),
+                ..Self::new("ResponseLimit")
+            },
+            C::Extent { .. } => Self::new("Extent"),
+            C::Observe { index, .. } => Self {
+                index: Some(*index),
+                ..Self::new("Observe")
+            },
+            C::OutputIo => Self::new("OutputIo"),
+            C::OutputFormat => Self::new("OutputFormat"),
+            C::Source { error } => Self::reason("Source", mna_reason(error)),
+            C::Drive { error } => Self::reason("Drive", drive_reason(error)),
+            C::Schedule { error } => Self::reason("Schedule", schedule_reason(error)),
+            C::Trajectory { error } => match error {
+                NativeMnaDrivenScheduledTrajectoryErrorV1::Schedule { error } => {
+                    Self::reason("Trajectory", schedule_reason(error))
+                }
+                NativeMnaDrivenScheduledTrajectoryErrorV1::Initial { error, .. } => {
+                    Self::reason("Trajectory", acceptance_reason(error))
+                }
+                NativeMnaDrivenScheduledTrajectoryErrorV1::Advance { error, .. } => match error {
+                    NativeMnaDrivenTrajectoryErrorV1::MissingHistory => {
+                        Self::reason("Trajectory", "MissingHistory".into())
+                    }
+                    NativeMnaDrivenTrajectoryErrorV1::Lower { error, .. } => {
+                        Self::reason("Trajectory", acceptance_reason(error))
+                    }
+                },
+            },
+            C::Invariant => Self::new("Invariant"),
+        }
+    }
+    fn output(e: &NativePhysicsTextTimedPlanObservationOutputErrorV1) -> Self {
+        use NativePhysicsTextTimedPlanObservationCauseV1 as C;
+        match e.cause {
+            C::InvalidOptions => Self::new("InvalidOptions"),
+            C::ObserveRange { start, .. } => Self {
+                index: Some(start),
+                ..Self::new("ObserveRange")
+            },
+            C::Ledger { error } => Self::ledger("Ledger", &error),
+            C::ResponseLimit { need, cap } => Self {
+                need: Some(u128::from(need)),
+                cap: Some(u128::from(cap)),
+                ..Self::new("ResponseLimit")
+            },
+            C::OutputIo => Self::new("OutputIo"),
+            C::OutputFormat => Self::new("OutputFormat"),
+            C::Invariant => Self::new("Invariant"),
+        }
+    }
+}
+fn general_frame(
+    f: Option<NativePhysicsTextTimedPlanObservationFrameV1>,
+) -> (&'static str, Option<u64>) {
+    use NativePhysicsTextTimedPlanObservationFrameV1 as F;
+    match f {
+        None => ("none", None),
+        Some(F::Header) => ("header", None),
+        Some(F::StateBegin { ordinal }) => ("state_begin", Some(ordinal)),
+        Some(F::LinearProof { ordinal }) => ("linear_proof", Some(ordinal)),
+        Some(F::Observations { ordinal, .. }) => ("observations", Some(ordinal)),
+        Some(F::StateEnd { ordinal }) => ("state_end", Some(ordinal)),
+        Some(F::LinearFailurePrefix { attempted_ordinal }) => {
+            ("linear_failure_prefix", attempted_ordinal)
+        }
+        Some(F::LinearFailureActive { attempted_ordinal }) => {
+            ("linear_failure_active", attempted_ordinal)
+        }
+        Some(F::Failure { attempted_ordinal }) => ("failure", attempted_ordinal),
+        Some(F::End) => ("end", None),
+    }
+}
+fn n_or_none<T: std::fmt::Display>(x: Option<T>) -> String {
+    x.map_or_else(|| "none".into(), |v| v.to_string())
+}
+#[allow(clippy::too_many_arguments)]
+fn print_general_diagnostic(
+    stage: impl std::fmt::Debug,
+    d: &GeneralDiagnostic,
+    frame: &str,
+    attempted: Option<u64>,
+    program: Option<u64>,
+    transition: Option<u64>,
+    p: NativePhysicsTextGeneralTimedPlanObservationProgressV1,
+) {
+    let c = p.common;
+    eprintln!(
+        "native-physics-general-timed-plan stage={stage:?} cause={} code={} row={} column={} slot={} index={} frame={frame} attempted_ordinal={} program_index={} transition_index={} accepted_prefix={} emitted_prefix={} committed_events={} emitted_events={} response_bytes={} flushed_bytes={} linear_proofs_flushed={} failure_prefix_flushed={} failure_active_flushed={} need={} cap={}",
+        d.class,
+        d.code.as_deref().unwrap_or("none"),
+        n_or_none(d.row),
+        n_or_none(d.column),
+        n_or_none(d.slot),
+        n_or_none(d.index),
+        n_or_none(attempted),
+        n_or_none(program),
+        n_or_none(transition),
+        c.accepted_prefix,
+        c.emitted_prefix,
+        c.committed_event_prefix,
+        c.emitted_event_prefix,
+        c.response_bytes,
+        c.flushed_bytes,
+        p.linear_proofs_flushed,
+        p.failure_prefix_flushed,
+        p.failure_active_flushed,
+        n_or_none(d.need),
+        n_or_none(d.cap)
+    );
+}
+#[inline(never)]
+fn execute_general_timed_plan_file(
+    path: &Path,
+    options: NativePhysicsTextGeneralTimedPlanObservationOptionsV1,
+    writer: &mut dyn std::io::Write,
+    cancel: &AtomicBool,
+) -> u8 {
+    match run_native_physics_text_general_timed_plan_observation_v1(path, options, writer, cancel) {
+        Ok(r)
+            if r.progress.common.footer_emitted
+                && r.progress.common.terminal_confirmed
+                && r.progress.common.exhausted
+                && !r.progress.common.failure_emitted
+                && r.progress.common.accepted_prefix == r.progress.common.emitted_prefix
+                && r.progress.common.committed_event_prefix
+                    == r.progress.common.emitted_event_prefix
+                && r.progress.linear_proofs_flushed == r.progress.common.emitted_prefix
+                && !r.progress.failure_prefix_flushed
+                && !r.progress.failure_active_flushed =>
+        {
+            0
+        }
+        Ok(_) => 2,
+        Err(e) => {
+            let p = e.progress;
+            if let Some(out) = e.output {
+                let (frame, attempted) = general_frame(out.frame);
+                print_general_diagnostic(
+                    out.stage,
+                    &GeneralDiagnostic::output(&out),
+                    frame,
+                    attempted,
+                    None,
+                    None,
+                    p,
+                );
+            }
+            if let Some(file) = e.file {
+                use NativePhysicsTextGeneralTimedPlanCauseV1 as C;
+                let (d, attempted) = match &file.cause {
+                    C::Ingress { cause } => (GeneralDiagnostic::ingress(cause), None),
+                    C::RosterBind { error } => (
+                        GeneralDiagnostic::roster_cause(&error.cause),
+                        error.schedule_ordinal,
+                    ),
+                    C::Start { error } => GeneralDiagnostic::roster(error),
+                    C::Consumer {
+                        last_step_error: Some(error),
+                        ..
+                    } => {
+                        let (d, a) = GeneralDiagnostic::roster(error);
+                        (
+                            d,
+                            if p.common.exhausted {
+                                None
+                            } else {
+                                a.or(p.common.current_step_index.and_then(|i| i.checked_add(1)))
+                            },
+                        )
+                    }
+                    C::Consumer {
+                        last_step_error: None,
+                        ..
+                    } => (GeneralDiagnostic::new("consumer_stop"), None),
+                };
+                print_general_diagnostic(
+                    file.stage,
+                    &d,
+                    "none",
+                    attempted,
+                    file.program_index,
+                    file.transition_index,
+                    p,
                 );
             }
             2

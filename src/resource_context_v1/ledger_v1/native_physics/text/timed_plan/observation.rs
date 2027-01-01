@@ -1,10 +1,12 @@
 //! Schema-6 committed timed-plan observation over the actual Text4 host.
 #![allow(clippy::result_large_err)]
 use super::*;
+mod general_observation;
 mod open_observation;
 use crate::resource_context_v1::ledger_v1::native_physics::{
     adaptive_observation as shared, observation::Resolved,
 };
+pub use general_observation::*;
 pub use open_observation::{
     NATIVE_PHYSICS_TEXT_OPEN_TIMED_PLAN_OBSERVATION_METADATA_ROLES_V1,
     NATIVE_PHYSICS_TEXT_OPEN_TIMED_PLAN_OBSERVATION_METADATA_SHELL_BYTES_V1,
@@ -77,6 +79,15 @@ pub enum NativePhysicsTextTimedPlanObservationFrameV1 {
         attempted_ordinal: Option<u64>,
     },
     End,
+    LinearProof {
+        ordinal: u64,
+    },
+    LinearFailurePrefix {
+        attempted_ordinal: Option<u64>,
+    },
+    LinearFailureActive {
+        attempted_ordinal: Option<u64>,
+    },
 }
 type F = NativePhysicsTextTimedPlanObservationFrameV1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,7 +213,16 @@ impl Host<'_, '_, '_, '_> {
         );
         check_cancel(self.cancel).map_err(|e| ledger(frame, e))
     }
-    fn emit(&mut self, frame: F, line: &Line, mut next: P) -> Out<()> {
+    fn emit(&mut self, frame: F, line: &Line, next: P) -> Out<()> {
+        self.emit_after_flush(frame, line, next, || {})
+    }
+    fn emit_after_flush(
+        &mut self,
+        frame: F,
+        line: &Line,
+        mut next: P,
+        success: impl FnOnce(),
+    ) -> Out<()> {
         let bytes = line.len as u64;
         let need = add(self.observer.progress.response_bytes, bytes, frame)?;
         next.response_bytes = need;
@@ -235,6 +255,7 @@ impl Host<'_, '_, '_, '_> {
             .and_then(|()| self.observer.writer.flush())
             .map_err(|_| output(frame, OC::OutputIo))?;
         self.observer.progress = next;
+        success();
         #[cfg(test)]
         checkpoint(
             TestPoint::NativePhysicsTimedPlanObservationAfterOutputWrite {
@@ -256,6 +277,19 @@ impl Host<'_, '_, '_, '_> {
         let mut line = Line::new();
         encode(&mut line).map_err(|_| format(frame))?;
         self.emit(frame, &line, next)
+    }
+    fn line_after_flush(
+        &mut self,
+        frame: F,
+        tariff: u128,
+        next: P,
+        encode: impl FnOnce(&mut Line) -> fmt::Result,
+        success: impl FnOnce(),
+    ) -> Out<()> {
+        self.begin(frame, tariff)?;
+        let mut line = Line::new();
+        encode(&mut line).map_err(|_| format(frame))?;
+        self.emit_after_flush(frame, &line, next, success)
     }
 }
 
@@ -304,6 +338,9 @@ trait StateWire: Copy {
     const EXTRA_WORK: u128;
     fn validate(self, d: &Desc) -> bool;
     fn append_proof(self, l: &mut Line) -> fmt::Result;
+    fn emit_extra(self, _: &mut Host<'_, '_, '_, '_>, _: u64) -> Out<()> {
+        Ok(())
+    }
 }
 #[derive(Clone, Copy)]
 struct StrictWire;
@@ -318,16 +355,23 @@ impl StateWire for StrictWire {
         Ok(())
     }
 }
-const fn schema_fields<const OPEN: bool>() -> (u8, &'static str, &'static str) {
-    if OPEN {
-        (7, "timed-plan-open-discrete", "NVMNATEXT5")
-    } else {
-        (6, SCOPE, "NVMNATEXT4")
+const fn schema_fields<const SCHEMA: u8>() -> (u8, &'static str, &'static str) {
+    match SCHEMA {
+        6 => (6, SCOPE, "NVMNATEXT4"),
+        7 => (7, "timed-plan-open-discrete", "NVMNATEXT5"),
+        8 => (8, "timed-plan-general-discrete", "NVMNATEXT6"),
+        _ => panic!("unknown timed observation schema"),
     }
 }
-fn header<const OPEN: bool>(l: &mut Line, e: &Evidence, d: &Desc, r: Resolved) -> fmt::Result {
+fn header<const SCHEMA: u8>(
+    l: &mut Line,
+    e: &Evidence,
+    d: &Desc,
+    r: Resolved,
+    append: impl FnOnce(&mut Line) -> fmt::Result,
+) -> fmt::Result {
     let s = &e.structure;
-    let (schema, scope, format_name) = schema_fields::<OPEN>();
+    let (schema, scope, format_name) = schema_fields::<SCHEMA>();
     write!(
         l,
         "{{\"schema\":{schema},\"kind\":\"header\",\"scope\":\"{scope}\",\"format\":\"{format_name}\",\"nodes\":{},\"devices\":{},\"unknowns\":{},\"diode_devices\":{},\"source_owner_ids\":",
@@ -352,11 +396,13 @@ fn header<const OPEN: bool>(l: &mut Line, e: &Evidence, d: &Desc, r: Resolved) -
         e.schedule.descriptor.count, e.roster.descriptor.row_count
     )?;
     bits(l, d.state.time_bits)?;
-    writeln!(
+    write!(
         l,
-        ",\"observe_start\":{},\"observe_count\":{}}}",
+        ",\"observe_start\":{},\"observe_count\":{}",
         r.start, r.count
-    )
+    )?;
+    append(l)?;
+    l.write_str("}\n")
 }
 #[allow(clippy::too_many_arguments)]
 fn state_begin<W: StateWire>(
@@ -501,6 +547,7 @@ fn state<W: StateWire>(
     host.line(frame, tariff, next, |l| {
         state_begin(l, &d, m, label, older, schedule, roster, r, wire)
     })?;
+    wire.emit_extra(host, ordinal)?;
     while host.observer.progress.observations_emitted < r.count {
         let count = (r.count - host.observer.progress.observations_emitted).min(32);
         let start = add(r.start, host.observer.progress.observations_emitted, frame)?;
@@ -848,14 +895,14 @@ fn emit_failure(
         failure_line(l, attempted, current, &meta, StrictWire)
     })
 }
-fn end_line<const OPEN: bool>(
+fn end_line<const SCHEMA: u8>(
     l: &mut Line,
     p: P,
     j: ResourceJobSnapshotV1,
     d: Desc,
     failed: bool,
 ) -> fmt::Result {
-    let (schema, scope, _) = schema_fields::<OPEN>();
+    let (schema, scope, _) = schema_fields::<SCHEMA>();
     let outcome = if failed { "error" } else { "complete" };
     writeln!(
         l,
@@ -879,7 +926,7 @@ fn end_line<const OPEN: bool>(
     )
 }
 #[inline(never)]
-fn footer<const OPEN: bool>(
+fn footer<const SCHEMA: u8>(
     host: &mut Host<'_, '_, '_, '_>,
     current: Desc,
     failed: bool,
@@ -897,7 +944,7 @@ fn footer<const OPEN: bool>(
     host.begin(f, 192)?;
     let j = host.job.snapshot().map_err(|e| ledger(f, e))?;
     let mut l = Line::new();
-    end_line::<OPEN>(&mut l, p, j, current, failed).map_err(|_| format(f))?;
+    end_line::<SCHEMA>(&mut l, p, j, current, failed).map_err(|_| format(f))?;
     let mut next = p;
     next.footer_emitted = true;
     host.emit(f, &l, next)
@@ -933,7 +980,9 @@ fn initial_group(
     let mut next = host.observer.progress;
     next.header_emitted = true;
     let r = host.resolved;
-    host.line(F::Header, 256, next, |l| header::<false>(l, e, &d, r))?;
+    host.line(F::Header, 256, next, |l| {
+        header::<6>(l, e, &d, r, |_| Ok(()))
+    })?;
     state(
         host,
         e,
@@ -1134,7 +1183,7 @@ impl<'s, 'r, 'a, 'j, 'c> ObservationLane<'j, 'c> for Session<'s, 'r, 'a, 'j, 'c>
         emit_failure(h, self, a)
     }
     fn emit_footer(&self, h: &mut Host<'_, '_, '_, '_>, f: bool) -> Out<()> {
-        footer::<false>(h, self.current(), f)
+        footer::<6>(h, self.current(), f)
     }
 }
 impl Observer<'_> {

@@ -129,7 +129,10 @@ fn diagnostic_stage(c: &DiagnosticCause) -> &'static str {
 fn actual_prefix(p: &DiagnosticProgress) -> bool {
     p.gauge.is_some() || p.canonical.is_some() || p.rank.is_some()
 }
-fn gauge_prefix(l: &mut Line, q: Option<&NativeMnaVoltageGaugeReceiptV1>) -> fmt::Result {
+pub(super) fn gauge_prefix(
+    l: &mut Line,
+    q: Option<&NativeMnaVoltageGaugeReceiptV1>,
+) -> fmt::Result {
     let Some(q) = q else {
         return l.write_str("null");
     };
@@ -153,7 +156,10 @@ fn gauge_prefix(l: &mut Line, q: Option<&NativeMnaVoltageGaugeReceiptV1>) -> fmt
         q.open_devices, q.work.authorized
     )
 }
-fn canonical_prefix(l: &mut Line, q: Option<&NativeMnaOpenCanonicalReceiptV1>) -> fmt::Result {
+pub(super) fn canonical_prefix(
+    l: &mut Line,
+    q: Option<&NativeMnaOpenCanonicalReceiptV1>,
+) -> fmt::Result {
     let Some(q) = q else {
         return l.write_str("null");
     };
@@ -432,7 +438,9 @@ fn open_initial_group(
     let mut next = host.observer.progress;
     next.header_emitted = true;
     let r = host.resolved;
-    host.line(F::Header, 256, next, |l| header::<true>(l, e, &d, r))?;
+    host.line(F::Header, 256, next, |l| {
+        header::<7>(l, e, &d, r, |_| Ok(()))
+    })?;
     state(
         host,
         e,
@@ -626,7 +634,7 @@ impl<'s, 'r, 'a, 'j, 'c> ObservationLane<'j, 'c> for OpenSession<'s, 'r, 'a, 'j,
         open_emit_failure(h, self, a)
     }
     fn emit_footer(&self, h: &mut Host<'_, '_, '_, '_>, f: bool) -> Out<()> {
-        footer::<true>(h, self.current(), f)
+        footer::<7>(h, self.current(), f)
     }
 }
 impl open_plan::ScopedConsumer for Observer<'_> {

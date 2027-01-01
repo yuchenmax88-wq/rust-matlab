@@ -246,6 +246,7 @@ src/resource_context_v1/ledger_v1/n6a4_mna_driven_general_event_paid_boundary_r.
 src/resource_context_v1/ledger_v1/n6a5_mna_driven_general_timed_event_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n6a6_mna_driven_general_timed_roster_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n6a7a_general_timed_plan_paid_boundary_r.rs
+src/resource_context_v1/ledger_v1/n6a7b_general_timed_plan_output_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/native_physics.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_file.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_observation.rs
@@ -254,8 +255,10 @@ src/resource_context_v1/ledger_v1/native_physics/refined_observation.rs
 src/resource_context_v1/ledger_v1/native_physics/text.rs
 src/resource_context_v1/ledger_v1/native_physics/text/timed_plan.rs
 src/resource_context_v1/ledger_v1/native_physics/text/timed_plan/general_plan.rs
+src/resource_context_v1/ledger_v1/native_physics/text/timed_plan/observation/general_observation/r_layout.rs
 src/resource_context_v1/ledger_v1/native_physics/text/timed_plan/open_plan.rs
 src/resource_context_v1/ledger_v1/native_physics/text/timed_plan/observation.rs
+src/resource_context_v1/ledger_v1/native_physics/text/timed_plan/observation/general_observation.rs
 src/resource_context_v1/ledger_v1/native_physics/text/timed_plan/observation/open_observation.rs
 src/resource_context_v1/ledger_v1/native_physics/text/event_plan.rs
 src/resource_context_v1/ledger_v1/native_physics/text/event_plan/observation.rs
