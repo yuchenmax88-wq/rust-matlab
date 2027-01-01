@@ -1,0 +1,215 @@
+{
+  "rc": [
+    {
+      "method": "Initial",
+      "time": 0,
+      "h": null,
+      "A": [
+        [
+          "2",
+          "1"
+        ],
+        [
+          "1",
+          "0"
+        ]
+      ],
+      "b": [
+        "0",
+        "1"
+      ],
+      "state": [
+        "1",
+        "-2"
+      ],
+      "resistor_W": "2",
+      "capacitor_W": "-2",
+      "stored_J": "1/2",
+      "fill": 1
+    },
+    {
+      "method": "Event",
+      "time": 0,
+      "h": null,
+      "A": [
+        [
+          "3/2",
+          "1"
+        ],
+        [
+          "1",
+          "0"
+        ]
+      ],
+      "b": [
+        "0",
+        "1"
+      ],
+      "state": [
+        "1",
+        "-3/2"
+      ],
+      "resistor_W": "3/2",
+      "capacitor_W": "-3/2",
+      "stored_J": "1/2",
+      "fill": 1
+    },
+    {
+      "method": "BE",
+      "time": 2,
+      "h": 2,
+      "A": [
+        [
+          "3/2",
+          "1"
+        ],
+        [
+          "1/2",
+          "-1"
+        ]
+      ],
+      "b": [
+        "0",
+        "1/2"
+      ],
+      "state": [
+        "1/4",
+        "-3/8"
+      ],
+      "resistor_W": "3/32",
+      "capacitor_W": "-3/32",
+      "stored_J": "1/32",
+      "fill": 0
+    },
+    {
+      "method": "BDF2",
+      "time": 4,
+      "h": 2,
+      "A": [
+        [
+          "3/2",
+          "1"
+        ],
+        [
+          "3/4",
+          "-1"
+        ]
+      ],
+      "b": [
+        "0",
+        "0"
+      ],
+      "state": [
+        "0",
+        "0"
+      ],
+      "resistor_W": "0",
+      "capacitor_W": "0",
+      "stored_J": "0",
+      "fill": 0
+    }
+  ],
+  "inductor": [
+    {
+      "G": "2",
+      "state": [
+        "-1/2",
+        "1"
+      ],
+      "stored_J": "1/2",
+      "resistor_W": "1/2",
+      "inductor_W": "-1/2"
+    },
+    {
+      "G": "1",
+      "state": [
+        "-1",
+        "1"
+      ],
+      "stored_J": "1/2",
+      "resistor_W": "1",
+      "inductor_W": "-1"
+    }
+  ],
+  "non_wcdd_event": {
+    "right_A": [
+      [
+        "1",
+        "2"
+      ],
+      [
+        "1",
+        "1"
+      ]
+    ],
+    "right_b": [
+      3,
+      2
+    ],
+    "left_extra_G": [
+      2,
+      2
+    ],
+    "right_extra_G": [
+      0,
+      0
+    ],
+    "state": [
+      "1",
+      "1"
+    ],
+    "det": -1,
+    "net_source_W": 2
+  },
+  "ambiguous": {
+    "right_A": [
+      [
+        3,
+        3
+      ],
+      [
+        1,
+        1
+      ]
+    ],
+    "exact_det": 0,
+    "pivot_interval": [
+      -2.2204460492503136e-16,
+      3.33066907387547e-16
+    ]
+  },
+  "singular": {
+    "right_A": [
+      [
+        0
+      ]
+    ],
+    "exact_det": 0
+  },
+  "scale": {
+    "n": 100000,
+    "devices": 449999,
+    "selected": 200000,
+    "table_values": 400000,
+    "z": 249999,
+    "fill": 49999,
+    "cap": 299998,
+    "left_diagonal": 3,
+    "left_block_det": 7,
+    "right_block_det": -1,
+    "left_state": 0,
+    "right_state": 1,
+    "right_b_except_last": [
+      "13/4",
+      2
+    ],
+    "right_b_last": [
+      3,
+      2
+    ],
+    "injected_W": "1049999/4",
+    "controlled_W": "649999/4",
+    "net_source_W": 100000,
+    "G_W": 100000
+  }
+}

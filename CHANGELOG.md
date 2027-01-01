@@ -8,6 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N6a4：通用MNA同刻驱动Event，真实一次右侧采样、终态LU/物理连续及BE重启、BDF2历史；真实十万未知量449999器件，1,787/1,825零失败。[接口及证据](docs/NV-NATIVE-MNA-DRIVEN-GENERAL-EVENT.md)。
 - N6a3：统一通用MNA动态V/I/G真实单次采样、共用LU/原始物理审计、历史及所有权。真实十万未知量、100001选定I/G，1,773/1,811零失败。[接口及证据](docs/NV-NATIVE-MNA-DRIVEN-GENERAL-ACCEPTANCE.md)。
 - N6a2：统一MNA无驱动Initial/BE/BDF2实际通用LU修正和终态认证，保留严格原始方程、物理审计及历史所有权。真实十万未知量35万器件，1,758/1,796零失败。[接口及证据](docs/NV-NATIVE-MNA-GENERAL-ACCEPTANCE.md)。
 - N6a1：统一通用非对称稀疏CSC行主元LU，真实因子复用、原始方程审计与确定性资源拒绝，真实十万未知量及双右端，1,745/1,783零失败。尚未接入通用MNA接受。[后端及证据](docs/NV-NATIVE-CSC-LU.md)。

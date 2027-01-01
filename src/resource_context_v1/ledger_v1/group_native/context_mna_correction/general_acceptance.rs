@@ -243,6 +243,9 @@ impl GeneralPublicationBundle {
             || match acceptance.state.method {
                 NativeMnaEvaluationMethodV1::Initial => previous.is_some() || older.is_some(),
                 NativeMnaEvaluationMethodV1::BackwardEuler => previous.is_none() || older.is_some(),
+                NativeMnaEvaluationMethodV1::Event => {
+                    previous.is_none() || older.is_some() || acceptance.state.h_bits.is_some()
+                }
                 NativeMnaEvaluationMethodV1::Bdf2 => previous.is_none() || older.is_none(),
                 _ => true,
             }
@@ -985,12 +988,20 @@ pub fn create_native_mna_driven_general_context_v1(
     slots: LedgerSlotsV1,
     cancel: &AtomicBool,
 ) -> Result<(ResourceContextV1, NativeMnaDrivenGeneralPermitV1), E> {
-    let context = create_context_with_shell(
+    create_driven_general_with_shell(
         request,
         slots,
         cancel,
         NATIVE_MNA_DRIVEN_GENERAL_METADATA_SHELL_BYTES_V1,
-    )?;
+    )
+}
+fn create_driven_general_with_shell(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+    shell: u64,
+) -> Result<(ResourceContextV1, NativeMnaDrivenGeneralPermitV1), E> {
+    let context = create_context_with_shell(request, slots, cancel, shell)?;
     let driven = NativeMnaDrivenPermitV1 {
         transient: NativeMnaTransientPermitV1 {
             nonlinear: NativeMnaNonlinearPermitV1 {
@@ -1377,6 +1388,297 @@ pub const NATIVE_MNA_DRIVEN_GENERAL_METADATA_SHELL_BYTES_V1: u64 = {
         max_role(
             SHELL_BYTES as usize,
             max_roles(NATIVE_MNA_DRIVEN_GENERAL_METADATA_ROLES_V1),
+        ),
+    );
+    assert!(max as u128 <= u64::MAX as u128);
+    max as u64
+};
+
+/// Quote a driven-general context large enough for the explicit Event path.
+/// The same opaque permit is used for Initial, Event, BE and BDF2; the
+/// ordinary driven-general quote remains unchanged.
+pub fn quote_native_mna_driven_general_event_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> Result<ResourceContextQuoteV1, E> {
+    quote_context_with_shell(
+        request,
+        slots,
+        NATIVE_MNA_DRIVEN_GENERAL_EVENT_METADATA_SHELL_BYTES_V1,
+    )
+}
+pub fn create_native_mna_driven_general_event_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<(ResourceContextV1, NativeMnaDrivenGeneralPermitV1), E> {
+    create_driven_general_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_DRIVEN_GENERAL_EVENT_METADATA_SHELL_BYTES_V1,
+    )
+}
+
+/// A genuine same-time right-program acceptance; the authentic left
+/// generation is copied once, after successful atomic publication.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaDrivenGeneralEventAcceptanceReceiptV1 {
+    pub previous_program: NativeMnaDriveProgramDescriptorV1,
+    pub acceptance: NativeMnaDrivenGeneralAcceptanceReceiptV1,
+}
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeMnaDrivenGeneralEventAcceptanceCauseV1 {
+    Lower(NativeMnaDrivenEventAcceptanceErrorV1),
+    Policy {
+        completed: NativeMnaInitialAcceptanceCompletedV1,
+        sample: NativeMnaDrivePwlReceiptV1,
+        error: NativeMnaGeneralPolicyErrorV1,
+    },
+    Direction {
+        completed: NativeMnaInitialAcceptanceCompletedV1,
+        sample: NativeMnaDrivePwlReceiptV1,
+        progress: NativeMnaGeneralDirectionFailureV1,
+    },
+    Diagnostic {
+        completed: NativeMnaInitialAcceptanceCompletedV1,
+        sample: NativeMnaDrivePwlReceiptV1,
+        cause: NativeMnaGeneralDiagnosticCauseV1,
+    },
+}
+#[derive(Debug, PartialEq)]
+pub struct NativeMnaDrivenGeneralEventAcceptanceErrorV1 {
+    pub linear: NativeMnaGeneralLinearPolicyV1,
+    pub directions: NativeMnaGeneralDirectionProgressV1,
+    pub gauge: Option<NativeMnaVoltageGaugeReceiptV1>,
+    pub canonical: Option<NativeMnaOpenCanonicalReceiptV1>,
+    pub terminal_factor: Option<NativeCscLuFactorReceiptV1>,
+    pub cause: NativeMnaDrivenGeneralEventAcceptanceCauseV1,
+}
+use NativeMnaDrivenGeneralEventAcceptanceCauseV1 as GeneralEventCause;
+use NativeMnaDrivenGeneralEventAcceptanceErrorV1 as GeneralEventError;
+use NativeMnaDrivenGeneralEventAcceptanceReceiptV1 as GeneralEventReceipt;
+impl GeneralEventError {
+    fn bind(linear: LinearPolicy, error: NativeMnaDrivenEventAcceptanceErrorV1) -> Self {
+        Self {
+            linear,
+            directions: NativeMnaGeneralDirectionProgressV1::default(),
+            gauge: None,
+            canonical: None,
+            terminal_factor: None,
+            cause: GeneralEventCause::Lower(error),
+        }
+    }
+}
+impl From<DrivenGeneralError> for GeneralEventError {
+    #[inline(never)]
+    fn from(error: DrivenGeneralError) -> Self {
+        let DrivenGeneralError {
+            linear,
+            directions,
+            gauge,
+            canonical,
+            terminal_factor,
+            cause,
+        } = error;
+        let cause = match cause {
+            DrivenGeneralCause::Lower(error) => {
+                GeneralEventCause::Lower(NativeMnaDrivenEventAcceptanceErrorV1::Lower { error })
+            }
+            DrivenGeneralCause::Policy {
+                completed,
+                sample,
+                error,
+            } => GeneralEventCause::Policy {
+                completed,
+                sample,
+                error,
+            },
+            DrivenGeneralCause::Direction {
+                completed,
+                sample,
+                progress,
+            } => GeneralEventCause::Direction {
+                completed,
+                sample,
+                progress,
+            },
+            DrivenGeneralCause::Diagnostic {
+                completed,
+                sample,
+                cause,
+            } => GeneralEventCause::Diagnostic {
+                completed,
+                sample,
+                cause,
+            },
+        };
+        Self {
+            linear,
+            directions,
+            gauge,
+            canonical,
+            terminal_factor,
+            cause,
+        }
+    }
+}
+impl JobBudgetV1 {
+    /// Explicit authored same-time transition. The existing Event bind
+    /// authenticates the immutable left and right programs and previous
+    /// state. Only the right program is sampled by the shared lower.
+    pub fn accept_native_mna_driven_general_event_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaDrivenGeneralPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        old_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        right_program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        linear: LinearPolicy,
+        policy: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<(NativeMnaDrivenAcceptedStateV1<'j>, GeneralEventReceipt), GeneralEventError> {
+        let permit = &mut permit.driven;
+        let (time, completed) = self
+            .bind_driven_event(
+                permit,
+                structure,
+                guess,
+                old_program,
+                right_program,
+                previous,
+                OpenAuthority,
+                cancel,
+                |_, _| {
+                    // The preceding genuine job/permit/state/left-program bind
+                    // has already run under the shared ledger guard. The actual
+                    // immutable quote, not caller-supplied words, funds this
+                    // larger explicit Event scope.
+                    let need = NATIVE_MNA_DRIVEN_GENERAL_EVENT_METADATA_SHELL_BYTES_V1;
+                    let cap = self.ctx.quote.metadata.shell_bytes;
+                    if cap < need {
+                        return Err(NativeMnaInitialAcceptanceCompletedV1::default()
+                            .fail(
+                                AS::Bind,
+                                AC::Ledger {
+                                    error: limit(
+                                        ResourceLedgerCodeV1::MetadataLimit,
+                                        ResourceLedgerDimensionV1::MetadataBytes,
+                                        Some(ResourceLedgerLayerV1::Metadata),
+                                        u128::from(need),
+                                        u128::from(cap),
+                                    ),
+                                },
+                                None,
+                            )
+                            .into());
+                    }
+                    Ok(())
+                },
+            )
+            .map_err(|error| GeneralEventError::bind(linear, error))?;
+        let (state, acceptance) = self.finish_driven_general(
+            permit,
+            structure,
+            guess,
+            right_program,
+            time,
+            completed,
+            linear,
+            policy,
+            cancel,
+        )?;
+        // No fallible action after actual acceptance. The left descriptor
+        // is returned once and the right sample is already in acceptance.
+        Ok((
+            state,
+            GeneralEventReceipt {
+                previous_program: old_program.descriptor(),
+                acceptance,
+            },
+        ))
+    }
+}
+
+// Only the left-program reference lives through the genuine shared driven
+// lower. The shell guard is a real compact bind phase, and the final
+// moved envelopes are disjoint success/error branches.
+const DGE_BASE: [usize; 19] = NATIVE_MNA_DRIVEN_GENERAL_METADATA_ROLES_V1;
+const DGE_LEFT: usize = size_of::<&NativeMnaDriveProgramV1>();
+const DGE_BIND: usize = 2 * size_of::<&NativeMnaDriveProgramDescriptorV1>();
+const DGE_EXTRA: usize = size_of::<&JobBudgetV1>()
+    + size_of::<[u64; 2]>()
+    + size_of::<NativeMnaDrivenEventAcceptanceErrorV1>()
+    + size_of::<ResourceLedgerErrorV1>();
+const DGE_PROGRESS: usize =
+    size_of::<DrivenGeneralError>().saturating_sub(size_of::<DrivenGeneralCause>());
+const DGE_FAILURE: usize = max_role(
+    size_of::<GeneralEventError>(),
+    DGE_PROGRESS
+        + max_role(
+            size_of::<NativeMnaDrivenEventAcceptanceErrorV1>(),
+            max_role(
+                size_of::<DrivenGeneralCause>(),
+                size_of::<GeneralEventCause>(),
+            ),
+        ),
+);
+const DGE_WRAP: usize = max_role(
+    size_of::<NativeMnaDrivenAcceptedStateV1>()
+        + size_of::<DrivenGeneralReceipt>()
+        + size_of::<NativeMnaDriveProgramDescriptorV1>(),
+    size_of::<NativeMnaDrivenAcceptedStateV1>() + size_of::<GeneralEventReceipt>(),
+);
+pub const NATIVE_MNA_DRIVEN_GENERAL_EVENT_METADATA_ROLES_V1: [usize; 19] = [
+    max_role(
+        max_role(
+            NATIVE_MNA_DRIVEN_EVENT_METADATA_ROLES_V1[0]
+                - size_of::<&mut NativeMnaDrivenEventPermitV1>()
+                + OUTER
+                + DGE_EXTRA,
+            DGE_BASE[0] + DGE_LEFT + DGE_BIND + DGE_EXTRA,
+        ),
+        DRIVEN_OUTER + OUTER + DGE_LEFT + DGE_FAILURE,
+    ),
+    DGE_BASE[1] + DGE_LEFT,
+    DGE_BASE[2] + DGE_LEFT,
+    DGE_BASE[3] + DGE_LEFT,
+    DGE_BASE[4] + DGE_LEFT,
+    DGE_BASE[5] + DGE_LEFT,
+    DGE_BASE[6] + DGE_LEFT,
+    DGE_BASE[7] + DGE_LEFT,
+    DGE_BASE[8] + DGE_LEFT,
+    DGE_BASE[9] + DGE_LEFT,
+    DGE_BASE[10] + DGE_LEFT,
+    DGE_BASE[11] + DGE_LEFT,
+    DGE_BASE[12] + DGE_LEFT,
+    DGE_BASE[13] + DGE_LEFT,
+    max_role(
+        DGE_BASE[14] + DGE_LEFT,
+        DRIVEN_OUTER + OUTER + DGE_LEFT + GATE + DGE_FAILURE,
+    ),
+    DGE_BASE[15] + DGE_LEFT,
+    DGE_BASE[16] + DGE_LEFT,
+    max_role(
+        DGE_BASE[17] + DGE_LEFT,
+        DRIVEN_OUTER + OUTER + DGE_LEFT + max_role(DGE_WRAP, DGE_FAILURE),
+    ),
+    DGE_BASE[18],
+];
+pub const NATIVE_MNA_DRIVEN_GENERAL_EVENT_METADATA_SHELL_BYTES_V1: u64 = {
+    let max = max_role(
+        max_role(
+            NATIVE_MNA_DRIVEN_GENERAL_METADATA_SHELL_BYTES_V1 as usize,
+            NATIVE_MNA_DRIVEN_OPEN_METADATA_SHELL_BYTES_V1 as usize,
+        ),
+        max_role(
+            NATIVE_MNA_DRIVEN_EVENT_METADATA_SHELL_BYTES_V1 as usize,
+            max_role(
+                SHELL_BYTES as usize,
+                max_roles(NATIVE_MNA_DRIVEN_GENERAL_EVENT_METADATA_ROLES_V1),
+            ),
         ),
     );
     assert!(max as u128 <= u64::MAX as u128);
