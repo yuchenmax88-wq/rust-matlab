@@ -8,7 +8,8 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
-- N5b2g：统一Rust schema7解码与离线查看器，真实事件前态证明、全部40万观测值独立验证，1728/1766零失败；实际Node/WASM新旧接口通过，远端新浏览器验收待执行。原生构建产物9MiB明确预算（F原8MiB超1000字节），不改O3或数值门禁。 [查看器接口及证据](docs/NV-NATIVE-MNA-OPEN-TIMED-PLAN-VIEWER.md)。
+- N6a1：统一通用非对称稀疏CSC行主元LU，真实因子复用、原始方程审计与确定性资源拒绝，真实十万未知量及双右端，1,745/1,783零失败。尚未接入通用MNA接受。[后端及证据](docs/NV-NATIVE-CSC-LU.md)。
+- N5b2g：统一Rust schema7解码与离线查看器，真实事件前态证明、全部40万观测值独立验证，1728/1766零失败；实际Node/WASM新旧接口通过，远端真实Chromium 21项验收随后通过，零外部请求及页面错误。原生构建产物9MiB明确预算（F原8MiB超1000字节），不改O3或数值门禁。 [查看器接口及证据](docs/NV-NATIVE-MNA-OPEN-TIMED-PLAN-VIEWER.md)。
 - N5b2f：实际Text5文件和schema7 CLI，真实十万节点40万观测值、真实证明及错误前缀，旧schema6原始输出回归，1711/1749零失败；离线产物重新构建与ABI/Node验证，实际浏览器待远端验证。[可运行示例](docs/NV-NATIVE-TEXT-OPEN-TIMED-PLAN.md)。
 - N5b2e：真实自动事件程序表复用调度选择、二分行查找、统一MNA及真实历史提交；真实十万节点，1684/1722零失败。[接口证据](docs/NV-NATIVE-MNA-DRIVEN-OPEN-TIMED-ROSTER.md)。
 - N5b2d：开路定时轨迹复用真实调度和统一MNA、同刻切换、真实退役与BE重启；原半步秩拒绝留为回归、独立真实十万节点，1667/1705零失败。[接口证据](docs/NV-NATIVE-MNA-DRIVEN-OPEN-TIMED-EVENT.md)。

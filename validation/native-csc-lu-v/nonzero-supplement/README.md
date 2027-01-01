@@ -1,0 +1,5 @@
+# N6a1 independent supplementary nonzero-original-residual regression
+
+This test-only supplement is separately frozen after original V preregistration and the R1 static review, before actual execution of this new test. Original archive/manifest unchanged. Add the patch against the formatted V integration test only; no production change. The exact Python Fraction oracle independently derives the true positive ratio 1/(2^55−1), which exceeds 2^-55 but is smaller than 2^-54. The Rust test uses integer cross products against that fraction, not the product's ratio comparison or rounded approximation, to verify actual returned bounds enclose reference. A single certified factor for A=[3] and genuine b=[1] is reused for rounded zero tolerance, exact zero and 2^-55 refusals, then 2^-54 success. Every returned x is raw binary64 1/3, actual original source and factor IDs retained, rejected output cleanup checked; no fallback or reconstructed success.
+
+No Cargo was run, and no staged product or integrated test source was edited.

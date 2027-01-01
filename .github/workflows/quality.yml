@@ -140,6 +140,14 @@ jobs:
             target/viewer-browser-proof/browser-ci.log
             target/viewer-browser-proof/**/*.png
             target/viewer-browser-proof/**/*.json
+      - name: Verify general nonsymmetric sparse LU factor reuse at 100000 rows
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked --offline --test native_csc_lu_public_v -- --ignored --nocapture --test-threads=1
+          cargo test --release --locked --offline --test native_csc_lu_public_v --test native_csc_lu_resource_public_r -- --nocapture --test-threads=1
+          cargo test --release --locked --offline --lib n6a1_r_private -- --nocapture --test-threads=1
       - name: Verify actual Text5 open timed file and schema7 CLI at 100000 nodes
         if: runner.os == 'Linux'
         shell: bash

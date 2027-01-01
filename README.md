@@ -85,12 +85,22 @@ Actual Chromium 159.0.8154.112, [real offline browser gate passed](https://githu
 
 Actual offline Chromium 159.0.8154.112, [18 browser scenarios passed](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53081096327) with zero external requests and page errors. [Viewer, screenshots and reproducible evidence](docs/NV-NATIVE-MNA-TIMED-PLAN-VIEWER.md).
 
-## Development snapshot · 2027-01-01
+### Schema-7 open-switch timed-plan recordings
+
+<p align="center">
+  <img src="docs/assets/native-open-timed-plan-time.png" alt="Actual schema-7 recorded open-switch waveform on the physical time axis" width="48%">
+  <img src="docs/assets/native-open-timed-plan-decimated.png" alt="Actual decimated schema-7 recorded waveform and Event-before structural evidence" width="48%">
+</p>
+
+Actual offline Chromium 159.0.8154.58: [21 browser checks passed](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53160500465/job/164619748233), zero external requests and page errors. [Viewer and evidence](docs/NV-NATIVE-MNA-OPEN-TIMED-PLAN-VIEWER.md).
+
+## Development snapshot · 2027-01-02
 
 | Track | Verified status |
 | --- | --- |
 | Historical prerelease (unsupported) | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1), a historical prerelease, not maintained or a current compatibility target. |
-| Last fully qualified GitHub checkpoint | [669900a](https://github.com/yuchenmax88-wq/rust-matlab/commit/669900ac2a6a3bd296747035ee871cd7cfaef139): [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53144951172) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53144951114) both succeeded. F [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53155327089): Windows success, Linux Chromium and new Text5/schema7 CLI success, later native artifact size 1,000 bytes above P0 8 MiB guard. G explicitly reviews a fixed 9 MiB native budget while preserving all tests. |
+| Last fully qualified GitHub checkpoint | [8224829](https://github.com/yuchenmax88-wq/rust-matlab/commit/82248297d76b47baa766da8604c045225e479c9b): [standard Linux/Windows CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53160500465) and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53160500514) both succeeded. Includes the real offline Chromium gate, 21 checks, and the reviewed canonical 9 MiB native artifact guard. |
+| **General nonsymmetric sparse LU (N6a1)** | Actual factor reuse, exact/ordinary pivot profiles, original CSC audit, connected 100,000 unknowns and two RHS, 1,745/1,783 local tests zero failures. [Backend & evidence](docs/NV-NATIVE-CSC-LU.md) |
 | **Offline open timed-plan recorded viewer (N5b2g)** | Canonical schema7 Rust decoder, actual Event-before proof in one sampler, 400,000 real recorded values, 1,728/1,766 local tests zero failures. [Viewer & evidence](docs/NV-NATIVE-MNA-OPEN-TIMED-PLAN-VIEWER.md) |
 | **Native Text5 open timed CLI / schema7 (N5b2f)** | Real file input and proof-carrying streamed output, 100,000 nodes / 400,000 observed values, 1,711/1,749 local tests zero failures. [Runnable example & evidence](docs/NV-NATIVE-TEXT-OPEN-TIMED-PLAN.md) |
 | **Native driven-open automatic Event roster (N5b2e)** | Actual automatic right-program lookup and shared timed MNA, real 100,000 nodes, 1,684/1,722 local tests zero failures. [API & evidence](docs/NV-NATIVE-MNA-DRIVEN-OPEN-TIMED-ROSTER.md) |

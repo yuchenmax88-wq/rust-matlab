@@ -469,6 +469,9 @@ pub(super) trait ExactRowMeter {
     type Error;
     fn pay(&mut self, stage: St, site: Site, cost: u64) -> Result<(), Self::Error>;
     fn fail(&self, stage: St, cause: Cause) -> Self::Error;
+    fn completed(&mut self, _stage: St, _site: Site, _cost: u64) -> Result<(), Self::Error> {
+        Ok(())
+    }
 }
 struct Meter<'j, 'c> {
     work: WorkPrepayV1<'j, 'c>,
@@ -537,6 +540,7 @@ pub(super) fn build_original_row_plan<'p, 'a, M: ExactRowMeter>(
         let count = (need - start).min(256);
         m.pay(St::PlanInit, Site::index(start), count as u64)?;
         scratch.resize(start + count, 0);
+        m.completed(St::PlanInit, Site::index(start), count as u64)?;
     }
     let (offsets, rest) = scratch.split_at_mut(r + 1);
     let (cursor, pairs) = rest.split_at_mut(r);
@@ -548,6 +552,7 @@ pub(super) fn build_original_row_plan<'p, 'a, M: ExactRowMeter>(
         if end < start || end > z {
             return Err(structural(m, source.job, St::PlanCount, site));
         }
+        m.completed(St::PlanCount, site, 2)?;
         for k in start..end {
             let site = Site::slot(col, k);
             m.pay(St::PlanCount, site, 3)?;
@@ -558,6 +563,7 @@ pub(super) fn build_original_row_plan<'p, 'a, M: ExactRowMeter>(
             offsets[row + 1] = offsets[row + 1]
                 .checked_add(1)
                 .ok_or_else(|| structural(m, source.job, St::PlanCount, site))?;
+            m.completed(St::PlanCount, site, 3)?;
         }
         start = end;
     }
@@ -575,6 +581,7 @@ pub(super) fn build_original_row_plan<'p, 'a, M: ExactRowMeter>(
         if row + 1 == r && offsets[row + 1] != d.nnz {
             return Err(structural(m, source.job, St::PlanPrefix, site));
         }
+        m.completed(St::PlanPrefix, site, 4)?;
     }
     start = 0;
     for col in 0..c {
@@ -584,6 +591,7 @@ pub(super) fn build_original_row_plan<'p, 'a, M: ExactRowMeter>(
         if end < start || end > z {
             return Err(structural(m, source.job, St::PlanEmit, site));
         }
+        m.completed(St::PlanEmit, site, 2)?;
         for k in start..end {
             let site = Site::slot(col, k);
             m.pay(St::PlanEmit, site, 6)?;
@@ -599,6 +607,7 @@ pub(super) fn build_original_row_plan<'p, 'a, M: ExactRowMeter>(
             pairs[i] = col as u64;
             pairs[i + 1] = k as u64;
             cursor[row] = dst + 1;
+            m.completed(St::PlanEmit, site, 6)?;
         }
         start = end;
     }
@@ -611,6 +620,7 @@ pub(super) fn build_original_row_plan<'p, 'a, M: ExactRowMeter>(
         if cursor[row] != offsets[row + 1] {
             return Err(structural(m, source.job, St::PlanVerify, site));
         }
+        m.completed(St::PlanVerify, site, 2)?;
     }
     Ok(OriginalRowPlan { source, scratch })
 }
@@ -738,6 +748,7 @@ pub(super) fn visit_exact_original_rows<M: ExactRowMeter>(
                         },
                     )
                 })?;
+                m.completed(St::RowTerm, site, 256)?;
             }
             m.pay(St::RowFinalize, Site::row(row), 2048)?;
             let words = finalize_row(&bins, row, m)?;

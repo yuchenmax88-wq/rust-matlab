@@ -1,0 +1,5 @@
+66224596b5d330a2fd89a0432d8f5a370839eb28b3e89bb56f1fcf40360ca949  ../../src/resource_context_v1/ledger_v1/n6a1_csc_lu_paid_boundary_r.rs
+a0c9efdeac30b8eb5ef1e62c2f14b5d79367f0ebc8c47840f222c28a9862818f  ../../tests/native_csc_lu_resource_public_r.rs
+b9649aae99306dfea9782077536e1561b32d566a36fc27fab6d5d8753a226dc4  PREREG-SHA256SUMS
+8477b725c344b322bfe1357ca28aba5cd053d186d8ed3b785b8c71b623396674  PRIVATE-PREREG.rs
+97d780de18fb07670c9489b697ab029cf11079193989c104e75ef530ed311e4b  R-prereg.md

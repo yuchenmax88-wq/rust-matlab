@@ -982,6 +982,7 @@ enum Lane {
     MnaCorrection(NativeMnaCorrectionRoleV1),
     Defect(NativeCscDefectRoleV1),
     CscRank(NativeCscRankRoleV1),
+    CscLu,
     MnaVoltageGauge(NativeMnaVoltageGaugeRoleV1),
     MnaPhysical(NativeMnaPhysicalAuditRoleV1),
     DrivePwl,
@@ -1026,6 +1027,12 @@ impl RoleOp {
     fn defect(public_role: NativeCscDefectRoleV1, role: usize) -> Self {
         Self {
             lane: Lane::Defect(public_role),
+            role,
+        }
+    }
+    fn csc_lu(role: usize) -> Self {
+        Self {
+            lane: Lane::CscLu,
             role,
         }
     }
@@ -1083,6 +1090,7 @@ impl RoleOp {
     #[cfg(test)]
     fn before_native(self, requested_elements: u64, requested_bytes: u64) {
         match self.lane {
+            Lane::CscLu => {}
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlBeforeNative {
                 requested_elements,
                 requested_bytes,
@@ -1174,6 +1182,7 @@ impl RoleOp {
         ptr: usize,
     ) {
         match self.lane {
+            Lane::CscLu => {}
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterNative {
                 requested_elements,
                 requested_bytes,
@@ -1296,6 +1305,7 @@ impl RoleOp {
     #[cfg(test)]
     fn materialized(self) {
         match self.lane {
+            Lane::CscLu => {}
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterMaterialization),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterMaterialization { role }),
@@ -1329,6 +1339,7 @@ impl RoleOp {
     #[cfg(test)]
     fn before_chunk(self, offset: u64, elements: u64, work: u128) {
         match self.lane {
+            Lane::CscLu => {}
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupBeforeChunk {
@@ -1367,6 +1378,7 @@ impl RoleOp {
     #[cfg(test)]
     fn before_data(self, offset: u64, elements: u64, work: u128) {
         match self.lane {
+            Lane::CscLu => {}
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupBeforeData {
@@ -1405,6 +1417,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_chunk(self, offset: u64, elements: u64, work: u128) {
         match self.lane {
+            Lane::CscLu => {}
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupAfterChunk {
@@ -1443,6 +1456,7 @@ impl RoleOp {
     #[cfg(test)]
     fn before_scratch_drop(self) {
         match self.lane {
+            Lane::CscLu => {}
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeScratchDrop { role }),
@@ -1472,6 +1486,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_scratch_drop(self) {
         match self.lane {
+            Lane::CscLu => {}
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterScratchDrop { role }),
@@ -1501,6 +1516,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_scratch_release(self) {
         match self.lane {
+            Lane::CscLu => {}
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterScratchRelease { role }),
@@ -1536,6 +1552,7 @@ impl RoleOp {
     #[cfg(test)]
     fn before_shell(self) {
         match self.lane {
+            Lane::CscLu => {}
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlBeforeOwnerShell),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeOwnerShell { role }),
@@ -1568,6 +1585,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_shell(self) {
         match self.lane {
+            Lane::CscLu => {}
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterOwnerShell),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterOwnerShell { role }),
@@ -1600,6 +1618,7 @@ impl RoleOp {
     #[cfg(test)]
     fn after_drop(self, prepared: bool) {
         match self.lane {
+            Lane::CscLu => {}
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterDrop { prepared }),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterVecDrop { role, prepared }),
@@ -1742,6 +1761,7 @@ fn fill_shared<T: NativeElement, const N: usize>(
             | Lane::MnaCorrection(..)
             | Lane::Defect(..)
             | Lane::CscRank(..)
+            | Lane::CscLu
             | Lane::MnaVoltageGauge(..)
             | Lane::MnaPhysical(..)
             | Lane::DrivePwl
@@ -2548,5 +2568,7 @@ mod context_csc_defect;
 pub use context_csc_defect::*;
 mod context_csc_rank;
 pub use context_csc_rank::*;
+mod context_csc_lu;
+pub use context_csc_lu::*;
 mod context_mna_voltage_gauge;
 pub use context_mna_voltage_gauge::*;

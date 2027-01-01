@@ -713,6 +713,32 @@ fn run(
     ))
 }
 
+// Compare nonnegative exact dyadic ratio endpoints by cross products.
+pub(super) fn compare_nonnegative_ratio(
+    (an, ae, ad, ade): (u64, i32, u64, i32),
+    (bn, be, bd, bde): (u64, i32, u64, i32),
+) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (an == 0, bn == 0) {
+        (true, true) => return Ordering::Equal,
+        (true, false) => return Ordering::Less,
+        (false, true) => return Ordering::Greater,
+        _ => {}
+    }
+    let lhs = u128::from(an) * u128::from(bd);
+    let rhs = u128::from(bn) * u128::from(ad);
+    let lh = 127 - lhs.leading_zeros();
+    let rh = 127 - rhs.leading_zeros();
+    let le = i64::from(ae) + i64::from(bde) + i64::from(lh);
+    let re = i64::from(be) + i64::from(ade) + i64::from(rh);
+    le.cmp(&re).then_with(|| {
+        if lh < rh {
+            (lhs << (rh - lh)).cmp(&rhs)
+        } else {
+            lhs.cmp(&(rhs << (lh - rh)))
+        }
+    })
+}
 // Exact represented multiplication equality, including subnormals.
 // parts() uses mantissa * 2^(shift-1074). Strip powers of two, compare the
 // odd significands and their exponents with no rounded-underflow loophole.

@@ -85,12 +85,22 @@ cargo build --locked --offline --release --bin ruat
 
 真实离线 Chromium 159.0.8154.112，[18项浏览器场景通过](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53081096327)，零外部请求、零页面错误。[查看器、截图和复现证据](docs/NV-NATIVE-MNA-TIMED-PLAN-VIEWER.md#简体中文)。
 
-## 最新研发状态（2027-01-01）
+### Schema7开关定时计划真实记录
+
+<p align="center">
+  <img src="docs/assets/native-open-timed-plan-time.png" alt="真实schema7开关波形物理时间轴" width="48%">
+  <img src="docs/assets/native-open-timed-plan-decimated.png" alt="真实schema7抽样波形及事件前态结构证据" width="48%">
+</p>
+
+真实离线 Chromium 159.0.8154.58：[21项浏览器验收通过](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53160500465/job/164619748233)，零外部请求、零页面错误。[查看器与证据](docs/NV-NATIVE-MNA-OPEN-TIMED-PLAN-VIEWER.md#简体中文)。
+
+## 最新研发状态（2027-01-02）
 
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最新完整远端CI检查点 | [669900a](https://github.com/yuchenmax88-wq/rust-matlab/commit/669900ac2a6a3bd296747035ee871cd7cfaef139) [标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53144951172)及[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53144951114)均通过。F [标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53155327089) Windows通过，Linux真实Chromium及Text5/schema7 CLI通过，后续原生大小门禁超原8MiB 1000字节；G明确9MiB构建产物预算并保持全部测试。 |
+| 最新完整远端CI检查点 | [8224829](https://github.com/yuchenmax88-wq/rust-matlab/commit/82248297d76b47baa766da8604c045225e479c9b) 的[标准Linux/Windows CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53160500465)及[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53160500514)均通过，含真实离线Chromium 21项及明确审核后的9MiB原生产物门禁。 |
+| **通用非对称稀疏LU（N6a1）** | 实际因子复用、精确/普通主元、原始CSC审计，真实连接十万未知量及双右端，1,745/1,783项本地测试零失败。[后端及证据](docs/NV-NATIVE-CSC-LU.md#简体中文) |
 | **schema7开关定时计划离线查看器（N5b2g）** | 统一Rust解码、真实Event前态证明与抽样，40万真实观测，1,728/1,766项本地测试零失败。[查看器和证据](docs/NV-NATIVE-MNA-OPEN-TIMED-PLAN-VIEWER.md#简体中文) |
 | **原生Text5开路CLI与schema7（N5b2f）** | 真实文本文件及带证明的流式输出，十万节点40万观测值，1,711/1,749项本地测试零失败。[可运行示例与证据](docs/NV-NATIVE-TEXT-OPEN-TIMED-PLAN.md#简体中文) |
 | **原生驱动开路自动Event程序表（N5b2e）** | 自动真实右程序查找、统一定时MNA，真实十万节点，1,684/1,722项本地测试零失败。[接口及证据](docs/NV-NATIVE-MNA-DRIVEN-OPEN-TIMED-ROSTER.md#简体中文) |

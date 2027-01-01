@@ -420,26 +420,20 @@ impl ExactRowMeter for Adapter<'_, '_, '_, '_> {
 // Products of two canonical 53-bit terms fit in u128. Compare high bit
 // plus exponent first; if tied, at most one-bit alignment is needed.
 fn ratio_cmp(a: GmresDefectRatioWitnessV1, b: GmresDefectRatioWitnessV1) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    match (a.numerator_mantissa == 0, b.numerator_mantissa == 0) {
-        (true, true) => return Ordering::Equal,
-        (true, false) => return Ordering::Less,
-        (false, true) => return Ordering::Greater,
-        _ => {}
-    }
-    let lhs = u128::from(a.numerator_mantissa) * u128::from(b.denominator_mantissa);
-    let rhs = u128::from(b.numerator_mantissa) * u128::from(a.denominator_mantissa);
-    let lh = 127 - lhs.leading_zeros();
-    let rh = 127 - rhs.leading_zeros();
-    let le = i64::from(a.numerator_exponent) + i64::from(b.denominator_exponent) + i64::from(lh);
-    let re = i64::from(b.numerator_exponent) + i64::from(a.denominator_exponent) + i64::from(rh);
-    le.cmp(&re).then_with(|| {
-        if lh < rh {
-            (lhs << (rh - lh)).cmp(&rhs)
-        } else {
-            lhs.cmp(&(rhs << (lh - rh)))
-        }
-    })
+    compare_nonnegative_ratio(
+        (
+            a.numerator_mantissa,
+            a.numerator_exponent,
+            a.denominator_mantissa,
+            a.denominator_exponent,
+        ),
+        (
+            b.numerator_mantissa,
+            b.numerator_exponent,
+            b.denominator_mantissa,
+            b.denominator_exponent,
+        ),
+    )
 }
 fn witness(row: usize, n: &[u64], d: &[u64]) -> Option<GmresDefectRatioWitnessV1> {
     let canonical = |m: u64, e: u64| {

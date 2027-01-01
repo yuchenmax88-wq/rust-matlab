@@ -3826,6 +3826,18 @@ enum TestPoint {
         raw_bits: u64,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeCscLuAfterAction {
+        stage: NativeCscLuStageV1,
+        site: NativeCscLuSiteV1,
+        cost: u64,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeCscLuBeforeCommit {
+        factor: bool,
+        work: WorkPrepayReceiptV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     NativeCscRankBeforeAction {
         stage: NativeCscRankStageV1,
         site: NativeCscRankSiteV1,
@@ -6179,6 +6191,16 @@ pub use group_native::{
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
+    NATIVE_CSC_LU_FACTOR_METADATA_ROLES_V1, NATIVE_CSC_LU_SOLVE_METADATA_ROLES_V1,
+    NativeCscLuAuditEvidenceV1, NativeCscLuAuditV1, NativeCscLuBackendV1, NativeCscLuCauseV1,
+    NativeCscLuDescriptorV1, NativeCscLuErrorV1, NativeCscLuFactorProgressV1,
+    NativeCscLuFactorReceiptV1, NativeCscLuFactorV1, NativeCscLuFailureCodeV1, NativeCscLuPolicyV1,
+    NativeCscLuProfileV1, NativeCscLuProgressV1, NativeCscLuRankEvidenceV1, NativeCscLuRatioV1,
+    NativeCscLuRoleV1, NativeCscLuScalingV1, NativeCscLuSiteV1, NativeCscLuSolvePolicyV1,
+    NativeCscLuSolveProgressV1, NativeCscLuSolveReceiptV1, NativeCscLuStageV1,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
     NATIVE_CSC_RANK_METADATA_ROLES_V1, NativeCscRankCauseV1, NativeCscRankErrorV1,
     NativeCscRankInputCodeV1, NativeCscRankOperandV1, NativeCscRankOutcomeV1, NativeCscRankProofV1,
     NativeCscRankReceiptV1, NativeCscRankRoleV1, NativeCscRankSingularCodeV1, NativeCscRankSiteV1,
@@ -6231,6 +6253,8 @@ mod n5b2e_open_timed_roster_paid_boundary_r;
 mod n5b2f1_open_timed_plan_paid_boundary_r;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n5b2f2_open_timed_plan_output_paid_boundary_r;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n6a1_csc_lu_paid_boundary_r;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
