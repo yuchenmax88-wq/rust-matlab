@@ -32,10 +32,11 @@ summary{font-weight:650;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:an
 <style>[hidden]{display:none!important}#recorded-mode,#event-axis{min-height:36px;max-width:100%;font:inherit;padding:6px;background:white;border:1px solid #b6c8cf;border-radius:6px}#event-legend{margin:10px 0;font-weight:650}#event-summary{background:#f2f6fb;border-left:4px solid #7b3fb4;padding:10px 12px;border-radius:4px;overflow-wrap:anywhere}</style>
 <main>
 <section aria-labelledby="input-title"><h2 id="input-title">1 · Open a native schema-2/3 result</h2>
-<label for="recorded-mode">Recorded schema · 记录格式<select id="recorded-mode"><option value="legacy" selected>Native schema 2/3</option><option value="event-plan">Event plan schema 5</option><option value="timed-plan">Native timed plan schema 6</option></select></label>
+<label for="recorded-mode">Recorded schema · 记录格式<select id="recorded-mode"><option value="legacy" selected>Native schema 2/3</option><option value="event-plan">Event plan schema 5</option><option value="timed-plan">Native timed plan schema 6</option><option value="open-timed-plan">Native open timed plan schema 7</option></select></label>
 <label for="file-input"><span id="recorded-file-label">Raw schema-2/3 NDJSON result</span><input id="file-input" type="file" accept=".ndjson,.jsonl,.txt,application/x-ndjson"></label>
 <p id="legacy-hint" class="hint">Use the raw <code>native-physics --observe-all</code> or range result, not the selected-series projection. Reloading a selected index re-reads this same file.</p>
 <p id="event-hint" class="hint" hidden>Use the raw <code>native-physics-event-plan --observe-all</code> or range result. Explicit schema 5 only; recorded event plan, not an authenticated solver receipt. 事件计划记录，不进行数值求解。</p>
+<p id="open-timed-hint" class="hint" hidden>Use the raw <code>native-physics-open-timed-plan --observe-all</code> or range result (NVMNATEXT5, explicit schema 7). Recorded proof evidence, not external numerical authentication. 开关工程记录，仅显示证据，不进行数值求解。</p>
 <p id="timed-hint" class="hint" hidden>Use the raw <code>native-physics-timed-plan --observe-all</code> or range result. Explicit schema 6; recorded scheduled plan, not an authenticated solver receipt. 定时工程记录，不进行数值求解。</p>
 <div class="fields">
 <label for="selected-index">Unknown index · 变量编号<input id="selected-index" type="text" inputmode="numeric" value="0"></label>
@@ -70,7 +71,10 @@ const fileInput=byId("file-input"), selectedIndex=byId("selected-index"), inputC
   sampleIndex=byId("sample-index"), detail=byId("sample-detail");
 const recordedMode=byId("recorded-mode"),eventAxis=byId("event-axis"),eventSummary=byId("event-summary"),eventLegend=byId("event-legend");
 const isEventMode=()=>recordedMode.value==="event-plan";
-const isTimedMode=()=>recordedMode.value==="timed-plan";
+const isOpenTimedMode=()=>recordedMode.value==="open-timed-plan";
+const isTimedMode=()=>recordedMode.value==="timed-plan"||isOpenTimedMode();
+const timedSchema=()=>isOpenTimedMode()?7:6;
+const timedApi=name=>engine?.[(isOpenTimedMode()?"nv_view_open_timed_":"nv_view_timed_")+name];
 const ctx=plot.getContext("2d");
 const unsigned=x=>BigInt.asUintN(64,x);
 const max64=18446744073709551615n, max32=4294967295n;
@@ -365,28 +369,28 @@ function eventSample(){
 }
 
 const timedCounterKeys=["received","validated","frames","reportedAccepted","reportedEvent","complete","completeEvent","deliveredEvents","deliveredPoints","buffered","retained","capacity","binShift","mode","deliveredOrdinary","deliveredEvent","sampledOrdinary","sampledEvent","endDecoded","finished","activeOrdinalPresent","activeOrdinal","observationsInActive","failureSeen","lastCommittedTimePresent","lastCommittedTimeBits"];
-const tp=i=>unsigned(engine.nv_view_timed_progress_field(i));
-const th=i=>unsigned(engine.nv_view_timed_header_field(i));
-const tf=(i,j)=>unsigned(engine.nv_view_timed_point_field(i,j));
-const te=i=>unsigned(engine.nv_view_timed_end_field(i));
-const tx=i=>unsigned(engine.nv_view_timed_failure_field(i));
+const tp=i=>unsigned(timedApi("progress_field")(i));
+const th=i=>unsigned(timedApi("header_field")(i));
+const tf=(i,j)=>unsigned(timedApi("point_field")(i,j));
+const te=i=>unsigned(timedApi("end_field")(i));
+const tx=i=>unsigned(timedApi("failure_field")(i));
 const timedMethods=["initial","be","bdf2","event"];
 const timedClasses=["","Auth","RosterSelect","Schedule","Program","Initial","Input","Advance","Event"];
-const timedCauses=["","Ledger","Schedule","Drive","Input","WrongPermitContext","Invariant","Acceptance","Program","Sample","MissingHistory","OldProgram","RightProgram"];
-const timedCodes=["","ForeignContext","WrongJob","WrongSource","Empty","Shape","Overflow","OutOfRange","NotIncreasing","UnsupportedDevice","NonFinite","NoKnot","NonPositiveConductance","LengthMismatch","InvalidMethodTag","InvalidMethodPhase","EventTimeMismatch","ForeignRoster","CountOverflow","BorrowedBytesOverflow","MissingRow","ExtraRow","MisalignedRow","SameProgram","Invariant","MissingRightProgram","UnexpectedRightProgram"];
-const timedStages=["","entry","bind","metadata","scan","select","seal","ordinals","times","values","time_validation","lookup","row","bracket","next_knot","validate_time","sample","evaluate","solve","physical","repin","publish"];
+const timedCauses=["","Ledger","Schedule","Drive","Input","WrongPermitContext","Invariant","Acceptance","Program","Sample","MissingHistory","OldProgram","RightProgram","open_diagnostic"];
+const timedCodes=["","ForeignContext","WrongJob","WrongSource","Empty","Shape","Overflow","OutOfRange","NotIncreasing","UnsupportedDevice","NonFinite","NoKnot","NonPositiveConductance","LengthMismatch","InvalidMethodTag","InvalidMethodPhase","EventTimeMismatch","ForeignRoster","CountOverflow","BorrowedBytesOverflow","MissingRow","ExtraRow","MisalignedRow","SameProgram","Invariant","MissingRightProgram","UnexpectedRightProgram","NegativeConductance","OpenAdmissionRequired"];
+const timedStages=["","entry","bind","metadata","scan","select","seal","ordinals","times","values","time_validation","lookup","row","bracket","next_knot","validate_time","sample","evaluate","solve","physical","repin","publish","gauge","canonical","rank","invariant"];
 function timedLegendCounts(ordinary,event){
  byId("timed-ordinary").textContent=ordinary.toString();byId("timed-event").textContent=event.toString();byId("timed-before").textContent=event.toString();
 }
 function timedInvalidOptions(message){
- engine.nv_view_timed_reset(0n,0,0n,0n,0n);
+ timedApi("reset")(0n,0,0n,0n,0n);
  clearPlot();clearMetadata();zeroProgress(1);showStatus("invalid","Invalid timed plan options: "+message+" · No file data read.");cancelButton.disabled=true;
 }
 function timedProgress(){
  const v=timedCounterKeys.map((_,i)=>tp(i));
  timedCounterKeys.forEach((k,i)=>progressNode.dataset[k]=v[i].toString());
  timedLegendCounts(v[16],v[17]);
- const code=engine.nv_view_timed_error_code(),offset=unsigned(engine.nv_view_timed_error_offset());
+ const code=timedApi("error_code")(),offset=unsigned(timedApi("error_offset")());
  progressNode.dataset.errorCode=String(code);progressNode.dataset.errorOffset=offset.toString();
  progressNode.textContent="Read "+v[0]+" B · Validated "+v[1]+" B / "+v[2]+" frames · Buffered "+v[9]+" B"+
  " · Reported committed "+v[3]+" / Event "+v[4]+" · Complete groups "+v[5]+" / Event "+v[6]+
@@ -397,21 +401,22 @@ function timedProgress(){
 }
 function timedHeader(){
  clearMetadata();
- if(!engine.nv_view_timed_header_present())return;
+ if(!timedApi("header_present")())return;
  const h=Array.from({length:13},(_,i)=>th(i)),u=h[8]===0n?"V":"A";
  Object.assign(metadata.dataset,{nodes:h[0].toString(),unknowns:h[1].toString(),devices:h[2].toString(),diodeDevices:h[3].toString(),scheduleCount:h[4].toString(),observeStart:h[5].toString(),observeCount:h[6].toString(),index:h[7].toString(),unit:u,programCount:h[9].toString(),initialProgramIndex:h[10].toString(),eventRows:h[11].toString(),initialTimeBits:hex(h[12])});
- metadata.textContent="Schema 6 · Selected unknown "+h[7]+" ("+u+") · "+h[0]+" nodes, "+h[1]+" unknowns, "+h[2]+" devices · Schedule rows "+h[4]+" · Programs "+h[9]+" (initial index "+h[10]+") · Event rows "+h[11]+" · Observed range ["+h[5]+", "+(h[5]+h[6])+") · Initial time bits 0x"+hex(h[12])+(h[3]?" · Diode devices "+h[3]:"");
+ metadata.textContent="Schema "+timedSchema()+" · Selected unknown "+h[7]+" ("+u+") · "+h[0]+" nodes, "+h[1]+" unknowns, "+h[2]+" devices · Schedule rows "+h[4]+" · Programs "+h[9]+" (initial index "+h[10]+") · Event rows "+h[11]+" · Observed range ["+h[5]+", "+(h[5]+h[6])+") · Initial time bits 0x"+hex(h[12])+(h[3]?" · Diode devices "+h[3]:"");
  const v=timedCounterKeys.map((_,i)=>tp(i));
  let text="Delivered ordinary "+v[14]+" / Event "+v[15]+" · Sampled "+v[16]+" / "+v[17]+"; Event-before witnesses "+v[17]+" (not additional states).";
- if(engine.nv_view_timed_failure_present()){
-  const f=Array.from({length:16},(_,i)=>tx(i));
+ if(timedApi("failure_present")()){
+  const f=Array.from({length:isOpenTimedMode()?65:16},(_,i)=>tx(i));
   const cls=timedClasses[Number(f[3])],cause=timedCauses[Number(f[4])],code=timedCodes[Number(f[5])],stage=timedStages[Number(f[6])];
   Object.assign(eventSummary.dataset,{failureClass:cls,failureCause:cause,failureCode:code,lowerStage:stage,attemptedOrdinal:f[0]?f[1].toString():"terminal",currentStepIndex:f[2].toString()});
   text+=" · Decoded failure "+cls+" / "+cause+(code?" / "+code:"")+(stage?" @ "+stage:"")+" · Attempted ordinal "+(f[0]?f[1]:"terminal auth")+" · Current step "+f[2]+
   (f[7]?" · Selected row "+f[8]+" target 0x"+hex(f[9])+" method "+timedMethods[Number(f[10])]:"")+
   (f[11]?" · Roster row "+f[12]+" (schedule "+f[13]+")":"")+".";
+  if(isOpenTimedMode()&&f[16])text+=openDiagnosticText(f);
  }
- if(engine.nv_view_timed_end_present()){
+ if(timedApi("end_present")()){
   const outcome=te(0)===0n?"complete":"error";
   eventSummary.dataset.outcome=outcome;eventSummary.dataset.endPresent="1";
   text+=" · Decoded End "+outcome+(v[19]?" (recorded footer finished).":" (footer decoded; input not established complete).");
@@ -421,11 +426,43 @@ function timedHeader(){
 function ownerTriplet(p,start){
  return [0,2,4].map(i=>"["+p[start+i]+","+p[start+i+1]+"]").join(" ");
 }
+const proofRanks=["","singleton","weakly chained dominant"];
+const diagnosticCauses=["","floating","singular_witness","unproven","gauge_error","canonical_error","rank_error","invariant","lower"];
+const singularCodes=["","EmptyColumn","EmptyRow","ReducedEmptyRow"];
+const unprovenCodes=["","ActiveSetMismatch","MissingDiagonal","DominanceBoundOverflow","NotWeaklyDominant","UnreachableStrictRow"];
+const gaugeStages=["","Entry","Bind","Validate","Metadata","Admit","Allocate","Initialize","Device","Drive","Union","Ground","Verify","ScratchRelease","Seal"];
+const rankStages=["","Entry","Bind","Validate","Metadata","Admit","Allocate","Initialize","Count","Seed","Peel","ActiveSet","DominanceInit","DominanceScan","DominanceCheck","Reach","Verify","ScratchRelease","Seal"];
+const activeCodes=["","Policy","Cancelled","Unavailable","ForeignOwner","StaleToken","Closed","InvalidRequest","Representation","Overflow","MetadataLimit","ResidentLimit","HeadroomLimit","PayloadLimit","WorkLimit","DiskLimit","WorkerLimit","Alloc","Capacity","ForeignContext","WrongJob","WrongSource","Shape","InvalidTolerance","UnsupportedMode","InvalidDamping","InvalidMeritScale","MeritNotDecreased","MeritUncertain","InconsistentZeroRow","NormalizationArithmetic","ResidualArithmetic","ToleranceExceeded","Invariant","InvalidShape","CountOverflow","Length","StoredExceedsLogical","PointerStart","PointerEnd","PointerOrder","PointerRange","RowRange","RowOrder","NonFinite","ExplicitZero","representation","invariant"];
+const work128=(v,i)=>v[i]+(v[i+1]<<64n);
+function openProofText(p,i){
+ return "Gauge root "+p[i]+" · Open devices "+p[i+1]+" · Gauge authorized "+work128(p,i+2)+
+ " · Original CSC nnz "+p[i+4]+" · CSC owners "+ownerTriplet(p,i+5)+" · Canonical prepaid "+work128(p,i+11)+
+ " · Rank "+proofRanks[Number(p[i+13])]+" · Rank authorized "+work128(p,i+14);
+}
+function openSites(v,i,names){return names.map((n,k)=>v[i+2*k]?" · "+n+" "+v[i+2*k+1]:"").join("");}
+function openDiagnosticText(f){
+ let text=" · Open diagnostic "+diagnosticCauses[Number(f[17])];
+ if(f[18])text+=" · Gauge "+(f[19]===1n?"referenced":"floating")+" root "+f[20]+
+ (f[21]?" · Node "+f[22]+" component root "+f[23]:"")+" · Open devices "+f[24]+" · Gauge authorized "+work128(f,25);
+ if(f[27])text+=" · Canonical CSC nnz "+f[28]+" · CSC owners "+ownerTriplet(f,31)+" · Prepaid "+work128(f,29);
+ if(f[37]){
+  const outcome=Number(f[38]), reason=(outcome===2?singularCodes:unprovenCodes)[Number(f[40])];
+  text+=" · Rank "+["","proven","singular_witness","unproven"][outcome]+(f[39]?" "+proofRanks[Number(f[39])]:"")+
+   (f[40]?" "+reason:"")+openSites(f,41,["row","column","slot","index"])+" · Authorized "+work128(f,49);
+ }
+ if(f[51]){
+  const kind=Number(f[51]);
+  text+=" · Active "+["","gauge","canonical","rank"][kind]+(f[52]?" / "+(kind===1?gaugeStages:rankStages)[Number(f[52])]:"")+
+   " / "+activeCodes[Number(f[53])]+openSites(f,54,kind===1?["record","node","index"]:["row","column","slot","index"])+
+   " · Work "+work128(f,62)+(kind===1?" · Open devices "+f[64]:"");
+ }
+ return text+". Recorded evidence only; no numerical re-certification.";
+}
 function timedSample(){
  clearDetail();if(!visible||!engine)return;
  let slot;try{slot=Number(decimalInput(sampleIndex.value,max32));}catch{return;}
- if(slot>=(engine.nv_view_timed_point_count()>>>0))return;
- const p=Array.from({length:35},(_,i)=>tf(slot,i)),u=p[3]===0n?"V":"A",m=timedMethods[Number(p[5])],owners=ownerTriplet(p,15);
+ if(slot>=(timedApi("point_count")()>>>0))return;
+ const p=Array.from({length:isOpenTimedMode()?69:35},(_,i)=>tf(slot,i)),u=p[3]===0n?"V":"A",m=timedMethods[Number(p[5])],owners=ownerTriplet(p,15);
  Object.assign(detail.dataset,{ordinal:p[0].toString(),index:p[2].toString(),unit:u,timeBits:hex(p[1]),valueBits:hex(p[4]),method:m,role:m,committed:"1",lineage:p[6].toString(),predecessor:p[7]?p[8].toString():"null",olderLineage:p[9]?p[10].toString():"null",ownerSlot:p[11].toString(),ownerGeneration:p[12].toString(),hBits:p[13]?hex(p[14]):"null",driveOwners:owners});
  let text="Ordinal "+p[0]+" · Method "+m+" · Committed · Lineage "+p[6]+" · Predecessor "+(p[7]?p[8]:"null")+" · Older "+(p[9]?p[10]:"null")+
  " · State owner ["+p[11]+","+p[12]+"] · Drive owners "+owners+" · h_bits "+(p[13]?"0x"+hex(p[14]):"null")+
@@ -437,11 +474,15 @@ function timedSample(){
   text+=" · Event before / 事件前: Ordinal "+p[22]+" · Method "+bm+" · Lineage "+p[25]+" · State owner ["+p[27]+","+p[28]+"] · Drive owners "+bowners+
   " · t = "+decimal(numberFromBits(p[23]))+" s · Value = "+decimal(numberFromBits(p[24]))+" "+u+" · time_bits 0x"+hex(p[23])+" · value_bits 0x"+hex(p[24]);
  }
+ if(isOpenTimedMode()&&p[35]){
+  text+=" · Open proof: "+openProofText(p,36);
+  if(p[52])text+=" · Event-before proof: "+openProofText(p,53);
+ }
  detail.textContent=text;
 }
 async function timedTerminal(token,extra=""){
  if(generation!==token)return;
- timedProgress();timedHeader();const state=engine.nv_view_timed_status();cancelButton.disabled=true;
+ timedProgress();timedHeader();const state=timedApi("status")();cancelButton.disabled=true;
  await renderEvent(token,true);if(generation!==token)return;
  showStatus(eventStatuses[state],timedLabels[state]+(extra?" · "+extra:"")+" · Recorded data only, not an authenticated solver receipt.");
 }
@@ -449,7 +490,7 @@ async function timedTerminal(token,extra=""){
 function ordinalAxis(n,lo,hi){if(lo===hi)return .5;return Number((n-lo)*1000000n/(hi-lo))/1000000;}
 async function renderEvent(token,timed=false){
   const get=timed?tf:ef;
-  clearPlot();const n=(timed?engine.nv_view_timed_point_count():engine.nv_view_event_point_count())>>>0;
+  clearPlot();const n=(timed?timedApi("point_count")():engine.nv_view_event_point_count())>>>0;
   if(n===0){note.textContent=timed?"No complete delivered timed-plan samples.":"No complete delivered event-plan samples.";return;}
   const useOrdinal=eventAxis.value==="ordinal";
   let tmin=Infinity,tmax=-Infinity,vmin=Infinity,vmax=-Infinity,omin=get(0,0),omax=omin;
@@ -500,14 +541,14 @@ async function eventTerminal(token,extra=""){
   showStatus(eventStatuses[state],eventLabels[state]+suffix+(extra?" · "+extra:"")+" · Recorded data only, not an authenticated solver receipt.");
 }
 async function replayEvent(token,timed=false){
-  const reset=timed?engine?.nv_view_timed_reset:engine?.nv_view_event_reset;
-  const feed=timed?engine?.nv_view_timed_feed:engine?.nv_view_event_feed;
-  const finish=timed?engine?.nv_view_timed_finish:engine?.nv_view_event_finish;
-  const status=timed?engine?.nv_view_timed_status:engine?.nv_view_event_status;
+  const reset=timed?timedApi("reset"):engine?.nv_view_event_reset;
+  const feed=timed?timedApi("feed"):engine?.nv_view_event_feed;
+  const finish=timed?timedApi("finish"):engine?.nv_view_event_finish;
+  const status=timed?timedApi("status"):engine?.nv_view_event_status;
   const update=timed?timedProgress:eventProgress,readHeader=timed?timedHeader:eventHeader,done=timed?timedTerminal:eventTerminal;
   if(!engine){showStatus("idle","Viewer not ready.");return;}
   const file=fileInput.files[0];
-  if(!file){reset(0n,0,0n,0n,0n);showStatus("idle",timed?"Choose a native schema-6 timed-plan result.":"Choose a native schema-5 event-plan result.");cancelButton.disabled=true;return;}
+  if(!file){reset(0n,0,0n,0n,0n);showStatus("idle",timed?"Choose a native schema-"+timedSchema()+" timed-plan result.":"Choose a native schema-5 event-plan result.");cancelButton.disabled=true;return;}
   let index,budget,input,viewport;
   try{
     index=decimalInput(selectedIndex.value,max64);budget=decimalInput(pointBudget.value,max32,timed?8n:12n);
@@ -542,10 +583,10 @@ async function replayEvent(token,timed=false){
 }
 recordedMode.addEventListener("change",()=>{
   const eventMode=isEventMode(),timed=isTimedMode(),discrete=eventMode||timed;
-  byId("input-title").textContent=timed?"1 · Open a native schema-6 timed-plan result":eventMode?"1 · Open a native schema-5 event-plan result":"1 · Open a native schema-2/3 result";
-  byId("recorded-file-label").textContent=timed?"Raw schema-6 timed-plan NDJSON result":eventMode?"Raw schema-5 event-plan NDJSON result":"Raw schema-2/3 NDJSON result";
+  byId("input-title").textContent=timed?"1 · Open a native schema-"+timedSchema()+" timed-plan result":eventMode?"1 · Open a native schema-5 event-plan result":"1 · Open a native schema-2/3 result";
+  byId("recorded-file-label").textContent=timed?"Raw schema-"+timedSchema()+" timed-plan NDJSON result":eventMode?"Raw schema-5 event-plan NDJSON result":"Raw schema-2/3 NDJSON result";
   byId("point-budget-label").textContent=timed?"Plot point budget (≥8)":eventMode?"Plot point budget (≥12)":"Plot point budget (≥4)";
-  byId("legacy-hint").hidden=discrete;byId("event-hint").hidden=!eventMode;byId("timed-hint").hidden=!timed;
+  byId("legacy-hint").hidden=discrete;byId("event-hint").hidden=!eventMode;byId("timed-hint").hidden=!timed||isOpenTimedMode();byId("open-timed-hint").hidden=!isOpenTimedMode();
   byId("event-axis-label").hidden=!discrete;eventSummary.hidden=!discrete;eventLegend.hidden=!discrete;
   byId("schema5-legend").hidden=!eventMode;byId("schema6-legend").hidden=!timed;
   repairNode.hidden=discrete;eventAxis.value="time";
@@ -554,7 +595,7 @@ recordedMode.addEventListener("change",()=>{
 eventAxis.addEventListener("change",()=>{
   if(!engine)return;
   if(isTimedMode()){
-    if(engine.nv_view_timed_status()===0)return;
+    if(timedApi("status")()===0)return;
     const token={};generation=token;timedTerminal(token);return;
   }
   if(!isEventMode()||engine.nv_view_event_status()===0)return;
@@ -563,7 +604,7 @@ eventAxis.addEventListener("change",()=>{
 fileInput.addEventListener("change",replay);
 loadButton.addEventListener("click",replay);
 cancelButton.addEventListener("click",async()=>{
-  if(!engine)return;const token={};generation=token;if(isTimedMode())engine.nv_view_timed_cancel();else if(isEventMode())engine.nv_view_event_cancel();else engine.nv_view_cancel();await terminal(token);
+  if(!engine)return;const token={};generation=token;if(isTimedMode())timedApi("cancel")();else if(isEventMode())engine.nv_view_event_cancel();else engine.nv_view_cancel();await terminal(token);
 });
 sampleIndex.addEventListener("input",sample);sampleIndex.addEventListener("change",sample);
 zeroProgress();
@@ -572,7 +613,7 @@ zeroProgress();
     const moduleBytes=Uint8Array.from(atob("%%MODULE%%"),c=>c.charCodeAt(0));
     const module=await WebAssembly.instantiate(moduleBytes,{});
     engine=module.instance.exports;
-    loadButton.disabled=false;showStatus("idle",isTimedMode()?"Choose a native schema-6 timed-plan result · Recorded data only.":isEventMode()?"Choose a native schema-5 event-plan result · Recorded data only.":"Choose a native schema-2/3 result · Recorded data only.");
+    loadButton.disabled=false;showStatus("idle",isTimedMode()?"Choose a native schema-"+timedSchema()+" timed-plan result · Recorded data only.":isEventMode()?"Choose a native schema-5 event-plan result · Recorded data only.":"Choose a native schema-2/3 result · Recorded data only.");
     if(fileInput.files.length)await replay();
   }catch(error){showStatus("invalid","Local viewer could not start: "+String(error.message||error));}
 })();

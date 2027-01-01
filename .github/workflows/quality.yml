@@ -521,3 +521,75 @@ jobs:
         run: cargo test --locked --offline --release --lib c1_resource_r_ -- --test-threads=1
       - name: Verify native lexical functions actual resource and cancellation contracts
         run: cargo test --locked --offline --release --lib c2_r_ -- --test-threads=1
+  native-open-viewer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare Rust
+        run: rustup toolchain install stable-x86_64-unknown-linux-gnu --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
+      - name: Verify real schema7 decoder and standalone offline viewer
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: stable-x86_64-unknown-linux-gnu
+        run: |
+          set -euo pipefail
+          out="$PWD/target/open-viewer-browser-proof"
+          raw="$out/corpus"
+          mkdir -p "$raw"
+          cargo build --locked --offline --release
+          cargo run --locked --offline --example offline
+          bin="$PWD/target/release/ruat"
+          v=validation/native-open-timed-plan-preview-v
+          r=validation/native-open-timed-plan-preview-r
+          python -B validation/native-text-open-timed-plan-observation-v/score.py "$bin" "$raw" --scale | tee "$out/actual-cli-score.jsonl"
+          bash "$v/produce_long.sh" "$bin" "$raw"
+          cmp "$raw/open_long.ndjson" validation/native-open-timed-plan-recorded-v/fixtures/open_long.ndjson
+          deck="$r/fixtures/long_open_v.txt"
+          "$bin" native-physics-open-timed-plan "$deck" --observe-range 0:2 --resident-bytes 268435456 --work-credits 1000000000000 --payload-bytes 268435456 --metadata-bytes 8000000 --owner-slots 512 --pin-slots 512 --reservation-slots 512 --input-bytes "$(wc -c < "$deck")" --response-bytes 134217728 > "$raw/long_open_v.ndjson" 2> "$raw/long_open_v.stderr"
+          test ! -s "$raw/long_open_v.stderr"
+          python -B validation/native-open-timed-plan-recorded-v/verify_actual.py "$raw" | tee "$out/recorded-oracle.jsonl"
+          python -B "$v/viewer_oracle.py" "$raw" "$out/browser_cases.json"
+          export NV_SCHEMA7_V_CORPUS="$raw"
+          cargo test --locked --offline --release --test native_open_timed_plan_recorded_public_v -- --ignored --test-threads=1
+          cargo test --locked --offline --release --test native_open_timed_plan_recorded_public_v --test native_open_timed_plan_recorded_resource_public_r --test native_open_timed_plan_preview_public_v --test native_open_timed_plan_preview_resource_public_r -- --test-threads=1
+          node "$v/verify_wasm.mjs" target/native-physics-viewer.wasm "$out/browser_cases.json" "$raw"
+          node "$r/verify_open_timed_plan_resource_wasm_r.mjs" target/native-physics-viewer.wasm "$raw" "$raw/long_open_v.ndjson" "$raw/old_long.ndjson"
+          # Actual browser uses the same runner-only environment as the older viewer gate.
+          pw="$RUNNER_TEMP/nv-open-viewer-playwright"
+          npm install --ignore-scripts --no-audit --no-fund --save-exact --prefix "$pw" playwright@1.62.1
+          export PLAYWRIGHT_MODULE="$pw/node_modules/playwright/index.mjs"
+          browser=
+          for name in google-chrome-stable google-chrome chromium; do
+            candidate="$(command -v "$name" || true)"
+            if [[ -n "$candidate" && -x "$candidate" ]] && "$candidate" --version; then browser="$candidate"; break; fi
+          done
+          if [[ -z "$browser" ]]; then
+            export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/nv-open-viewer-browsers"
+            "$pw/node_modules/.bin/playwright" install chromium --only-shell
+            mapfile -t shells < <(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome-headless-shell -executable)
+            [[ "${#shells[@]}" == 1 ]]
+            browser="${shells[0]}"
+          fi
+          export CHROMIUM_PATH="$browser"
+          "$CHROMIUM_PATH" --version
+          if [[ -z "$(fc-list :lang=zh family)" ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+            fc-cache -f
+          fi
+          node "$v/browser_v.mjs" "$PWD/target/NativePhysicsViewer.html" "$out/browser_cases.json" "$raw" "$PWD/validation/native-physics-viewer/rc.ndjson" "$out/browser" 2>&1 | tee "$out/browser-ci.log"
+      - name: Upload actual open viewer evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-open-timed-viewer-browser-evidence
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            target/open-viewer-browser-proof/browser/
+            target/open-viewer-browser-proof/browser-ci.log
+            target/open-viewer-browser-proof/actual-cli-score.jsonl
+            target/open-viewer-browser-proof/recorded-oracle.jsonl

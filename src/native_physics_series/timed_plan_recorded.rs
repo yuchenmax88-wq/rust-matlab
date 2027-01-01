@@ -1,4 +1,4 @@
-//! Recorded schema-6 decoder over the shared canonical native-series parser.
+//! Explicit schema-6 and schema-7 decoders over the shared canonical native-series parser.
 use super::{
     Code, NATIVE_PHYSICS_SERIES_FRAME_BYTES_V1, NativePhysicsRecordedOwnerV1 as Owner,
     NativePhysicsSeriesUnitV1 as Unit, Parsed, Parser, actual_unit, parse_bool, physical, protocol,
@@ -469,11 +469,11 @@ fn validate_tuple(h: &Header, ids: [Owner; 3], prior: Option<State>) -> Parsed<(
             && prior.is_none_or(|p| tuple_relation(ids, p.drive_owner_ids)),
     )
 }
-fn header(p: &mut Parser<'_>, index: u64) -> Parsed<Header> {
+fn header<P: Wire>(p: &mut Parser<'_>, index: u64) -> Parsed<Header> {
     p.lit(b",\"scope\":")?;
-    p.label(b"timed-plan-discrete")?;
+    p.label(P::SCOPE)?;
     p.lit(b",\"format\":")?;
-    p.label(b"NVMNATEXT4")?;
+    p.label(P::FORMAT)?;
     let nodes = key_u(p, b",\"nodes\":")?;
     let devices = key_u(p, b",\"devices\":")?;
     let unknowns = key_u(p, b",\"unknowns\":")?;
@@ -636,7 +636,7 @@ fn tag(m: Method) -> u64 {
 }
 macro_rules! labels {
  ($name:ident,$t:ident,$($key:literal=>$v:ident),+ $(,)?)=>{
- fn $name(p:&mut Parser<'_>)->Parsed<$t> {match p.string()? {$($key=>Ok($t::$v),)+ _=>Err(Code::Protocol)}}
+ fn $name(raw:&[u8])->Parsed<$t> {match raw {$($key=>Ok($t::$v),)+ _=>Err(Code::Protocol)}}
  }
 }
 labels!(failure_class,FailureClass,b"auth"=>Auth,b"roster_select"=>RosterSelect,b"schedule"=>Schedule,b"program"=>Program,b"initial"=>Initial,b"input"=>Input,b"advance"=>Advance,b"event"=>Event);
@@ -658,17 +658,17 @@ fn schedule_error(p: &mut Parser<'_>) -> Parsed<ScheduleError> {
         active_work,
     })
 }
-fn parse_failure(p: &mut Parser<'_>) -> Parsed<Failure> {
+fn parse_failure<P: Wire>(p: &mut Parser<'_>) -> Parsed<P::Failure> {
     let attempted_ordinal = key_opt(p, b",\"attempted_ordinal\":")?;
     let current_step_index = key_u(p, b",\"current_step_index\":")?;
     p.lit(b",\"class\":")?;
-    let class = failure_class(p)?;
+    let class = failure_class(p.string()?)?;
     p.lit(b",\"cause\":")?;
-    let cause = failure_cause(p)?;
+    let cause = P::failure_cause(p.string()?)?;
     p.lit(b",\"code\":")?;
-    let code = opt(p, failure_code)?;
+    let code = opt(p, |p| P::failure_code(p.string()?))?;
     p.lit(b",\"lower_stage\":")?;
-    let lower_stage = opt(p, lower_stage)?;
+    let lower_stage = opt(p, |p| P::lower_stage(p.string()?))?;
     p.lit(b",\"schedule_selection\":")?;
     let schedule_selection = opt(p, schedule)?;
     p.lit(b",\"roster_selection\":")?;
@@ -676,19 +676,36 @@ fn parse_failure(p: &mut Parser<'_>) -> Parsed<Failure> {
     let lookup_active_work = opt_work(p, b",\"lookup_active_work\":")?;
     p.lit(b",\"schedule_error\":")?;
     let schedule_error = opt(p, schedule_error)?;
-    Ok(Failure {
-        attempted_ordinal,
-        current_step_index,
-        class,
-        cause,
-        code,
-        lower_stage,
-        schedule_selection,
-        roster_selection,
-        lookup_active_work,
-        schedule_error,
-    })
+    P::failure(
+        p,
+        FailureFields {
+            attempted_ordinal,
+            current_step_index,
+            class,
+            cause,
+            code,
+            lower_stage,
+            schedule_selection,
+            roster_selection,
+            lookup_active_work,
+            schedule_error,
+        },
+    )
 }
+#[derive(Clone, Copy)]
+struct FailureFields<P: Wire> {
+    attempted_ordinal: Option<u64>,
+    current_step_index: u64,
+    class: FailureClass,
+    cause: P::Cause,
+    code: Option<P::Code>,
+    lower_stage: Option<P::Stage>,
+    schedule_selection: Option<ScheduleSelection>,
+    roster_selection: Option<RosterSelection>,
+    lookup_active_work: Option<Work>,
+    schedule_error: Option<ScheduleError>,
+}
+
 fn drive_code(c: FailureCode) -> bool {
     use FailureCode as C;
     matches!(
@@ -781,7 +798,36 @@ fn acceptance_stage(s: LowerStage) -> bool {
             | S::Publish
     )
 }
-fn validate_failure(f: Failure, h: &Header, prev: State, event_count: u64) -> Parsed<()> {
+// Validate the actual closed code domain without substituting a legacy code or
+// erasing its presence. The typed failure remains in its own wire profile.
+#[derive(Clone, Copy)]
+enum FailureCodeDomain {
+    Legacy(FailureCode),
+    OpenDrive,
+}
+impl FailureCodeDomain {
+    fn schedule(self) -> bool {
+        matches!(self, Self::Legacy(c) if schedule_code(c))
+    }
+    fn drive(self) -> bool {
+        matches!(self, Self::OpenDrive) || matches!(self, Self::Legacy(c) if drive_code(c))
+    }
+    fn timed(self) -> bool {
+        matches!(self, Self::Legacy(c) if timed_code(c))
+    }
+    fn roster(self) -> bool {
+        matches!(self, Self::Legacy(c) if roster_code(c))
+    }
+}
+fn validate_failure<P: Wire>(
+    f: FailureFields<P>,
+    cause: FailureCause,
+    lower_stage: Option<LowerStage>,
+    code: Option<FailureCodeDomain>,
+    h: &Header,
+    prev: State,
+    event_count: u64,
+) -> Parsed<()> {
     use FailureCause as C;
     use FailureClass as K;
     let attempted = inc(prev.step_index)?;
@@ -789,69 +835,84 @@ fn validate_failure(f: Failure, h: &Header, prev: State, event_count: u64) -> Pa
     protocol(f.current_step_index == prev.step_index && f.attempted_ordinal == attempted)?;
     protocol(match f.class {
         K::Auth | K::RosterSelect => {
-            matches!(f.cause, C::Ledger | C::Schedule | C::Drive | C::Input)
+            matches!(cause, C::Ledger | C::Schedule | C::Drive | C::Input)
         }
         K::Schedule => matches!(
-            f.cause,
+            cause,
             C::Ledger | C::WrongPermitContext | C::Input | C::Invariant
         ),
-        K::Program => matches!(f.cause, C::Ledger | C::Input | C::Invariant),
-        K::Initial => matches!(f.cause, C::Acceptance | C::Program | C::Sample),
-        K::Input => f.cause == C::Input,
+        K::Program => matches!(cause, C::Ledger | C::Input | C::Invariant),
+        K::Initial => matches!(cause, C::Acceptance | C::Program | C::Sample),
+        K::Input => cause == C::Input,
         K::Advance => matches!(
-            f.cause,
+            cause,
             C::MissingHistory | C::Acceptance | C::Program | C::Sample
         ),
         K::Event => matches!(
-            f.cause,
+            cause,
             C::OldProgram | C::RightProgram | C::Acceptance | C::Program | C::Sample
         ),
     })?;
-    protocol(f.schedule_error.is_some() == (f.class == K::Schedule || f.cause == C::Schedule))?;
+    protocol(f.schedule_error.is_some() == (f.class == K::Schedule || cause == C::Schedule))?;
     if let Some(e) = f.schedule_error {
         protocol(e.ordinal.is_none() || e.ordinal == attempted)?;
     }
-    if f.class == K::Schedule || f.cause == C::Schedule {
-        protocol(f.lower_stage.is_some_and(schedule_stage) && f.code.is_none_or(schedule_code))?;
+    if f.class == K::Schedule || cause == C::Schedule {
+        protocol(
+            lower_stage.is_some_and(schedule_stage) && code.is_none_or(FailureCodeDomain::schedule),
+        )?;
     } else if f.class == K::Program
         || matches!(
-            f.cause,
+            cause,
             C::Drive | C::Program | C::OldProgram | C::RightProgram
         )
     {
-        protocol(f.lower_stage.is_some_and(drive_stage) && f.code.is_none_or(drive_code))?;
-    } else if f.cause == C::Sample {
-        protocol(f.lower_stage.is_some_and(|s| {
-            (s == LowerStage::Sample && f.code.is_none())
-                || (drive_stage(s) && f.code.is_none_or(drive_code))
-        }))?;
-    } else if f.cause == C::Acceptance {
         protocol(
-            f.lower_stage
-                .is_some_and(|s| s != LowerStage::Sample && acceptance_stage(s))
-                && f.code.is_none(),
+            lower_stage.is_some_and(drive_stage) && code.is_none_or(FailureCodeDomain::drive),
+        )?;
+    } else if cause == C::Sample {
+        protocol(lower_stage.is_some_and(|s| {
+            (s == LowerStage::Sample && code.is_none())
+                || (drive_stage(s) && code.is_none_or(FailureCodeDomain::drive))
+        }))?;
+    } else if cause == C::Acceptance {
+        protocol(
+            lower_stage.is_some_and(|s| s != LowerStage::Sample && acceptance_stage(s))
+                && code.is_none(),
         )?;
     } else {
-        protocol(f.lower_stage.is_none())?;
-        if f.cause == C::Input {
-            protocol(f.code.is_some_and(if f.class == K::Input {
-                timed_code
+        protocol(lower_stage.is_none())?;
+        if cause == C::Input {
+            protocol(code.is_some_and(if f.class == K::Input {
+                FailureCodeDomain::timed
             } else {
-                roster_code
+                FailureCodeDomain::roster
             }))?;
         } else {
-            protocol(f.code.is_none())?;
+            protocol(code.is_none())?;
         }
     }
-    if f.cause == C::Input {
-        protocol(f.code.is_some())?;
+    if cause == C::Input {
+        protocol(code.is_some())?;
     }
     if matches!(
-        f.cause,
+        cause,
         C::Ledger | C::WrongPermitContext | C::Invariant | C::Acceptance | C::MissingHistory
     ) {
-        protocol(f.code.is_none())?;
+        protocol(code.is_none())?;
     }
+    validate_failure_selection(f, h, prev, event_count)
+}
+fn validate_failure_selection<P: Wire>(
+    f: FailureFields<P>,
+    h: &Header,
+    prev: State,
+    event_count: u64,
+) -> Parsed<()> {
+    use FailureClass as K;
+    let attempted = inc(prev.step_index)?;
+    let attempted = (attempted < h.schedule_count).then_some(attempted);
+    protocol(f.current_step_index == prev.step_index && f.attempted_ordinal == attempted)?;
     if let Some(s) = f.schedule_selection {
         check_follow_selection(s, prev, attempted)?;
     }
@@ -892,24 +953,25 @@ fn validate_failure(f: Failure, h: &Header, prev: State, event_count: u64) -> Pa
     Ok(())
 }
 #[derive(Clone, Copy)]
-struct Active {
+struct Active<P: Wire> {
     state: State,
     selected: Option<u64>,
+    proof: P::Proof,
 }
 #[derive(Clone, Copy)]
-pub struct NativePhysicsTimedPlanRecordedFrameDecoderV1 {
+struct FrameCore<P: Wire> {
     index: u64,
     header: Option<Header>,
     end: Option<End>,
     progress: Progress,
-    active: Option<Active>,
+    active: Option<Active<P>>,
     current: Option<State>,
     older: Option<State>,
-    failure: Option<Failure>,
+    failure: Option<P::Failure>,
     output_work: u128,
+    last_proof: P::LastProof,
 }
-use NativePhysicsTimedPlanRecordedFrameDecoderV1 as FrameDecoder;
-impl FrameDecoder {
+impl<P: Wire> FrameCore<P> {
     pub fn new(index: u64) -> Self {
         Self {
             index,
@@ -921,6 +983,7 @@ impl FrameDecoder {
             older: None,
             failure: None,
             output_work: 0,
+            last_proof: P::LastProof::default(),
         }
     }
     pub fn progress(&self) -> Progress {
@@ -932,7 +995,7 @@ impl FrameDecoder {
     pub fn end(&self) -> Option<End> {
         self.end
     }
-    pub fn failure(&self) -> Option<Failure> {
+    pub fn failure(&self) -> Option<P::Failure> {
         self.failure
     }
     fn error(&self, code: ErrorCode) -> Error {
@@ -948,7 +1011,7 @@ impl FrameDecoder {
             Err(self.error(ErrorCode::Incomplete))
         }
     }
-    pub fn consume_frame<'a>(&mut self, line: &'a [u8]) -> R<Option<Event<'a>>> {
+    pub fn consume_frame<'a>(&mut self, line: &'a [u8]) -> R<Option<P::Event<'a>>> {
         if line.len() <= 1
             || line.len() > NATIVE_PHYSICS_TIMED_PLAN_RECORDED_FRAME_BYTES_V1
             || line.last() != Some(&b'\n')
@@ -983,33 +1046,31 @@ impl FrameDecoder {
         Ok(())
     }
 
-    fn decode<'a>(&mut self, raw: &'a [u8]) -> Parsed<Option<Event<'a>>> {
+    fn decode<'a>(&mut self, raw: &'a [u8]) -> Parsed<Option<P::Event<'a>>> {
         let mut p = Parser::new(raw);
         p.lit(b"{\"schema\":")?;
-        protocol(p.u64()? == 6)?;
+        protocol(p.u64()? == P::SCHEMA)?;
         p.lit(b",\"kind\":")?;
         let kind = p.string()?;
         protocol(self.failure.is_none() || kind == b"end")?;
         let event = match kind {
             b"header" => {
                 protocol(self.header.is_none())?;
-                let h = header(&mut p, self.index)?;
+                let h = header::<P>(&mut p, self.index)?;
                 self.header = Some(h);
                 self.charge_output(256)?;
-                Some(Event::Header(h))
+                Some(P::header(h))
             }
             b"state_begin" => {
-                let (state, nonlinear_json, physical_json) = self.admit_state(&mut p)?;
+                let (state, nonlinear_json, physical_json, proof) = self.admit_state(&mut p)?;
                 let h = self.header.ok_or(Code::Protocol)?;
                 self.charge_output(
-                    256 + 64 * u128::from(h.diode_devices != 0)
+                    P::STATE_TARIFF
+                        + 64 * u128::from(h.diode_devices != 0)
                         + 64 * u128::from(state.method == Method::Event),
                 )?;
-                Some(Event::StateBegin {
-                    state,
-                    nonlinear_json,
-                    physical_json,
-                })
+                self.charge_output(P::proof_work(proof)?)?;
+                Some(P::state_begin(state, nonlinear_json, physical_json, proof))
             }
             b"observations" => {
                 let n = self.read_observations(&mut p)?;
@@ -1019,22 +1080,30 @@ impl FrameDecoder {
             b"state_end" => {
                 let pt = self.finish_state(&mut p)?;
                 self.charge_output(128)?;
-                Some(Event::Point(pt))
+                Some(pt)
             }
             b"failure" => {
-                let f = parse_failure(&mut p)?;
+                let f = parse_failure::<P>(&mut p)?;
                 let current = self.current.ok_or(Code::Protocol)?;
                 let h = self.header.ok_or(Code::Protocol)?;
                 protocol(self.active.is_none() && self.failure.is_none())?;
-                validate_failure(f, &h, current, self.progress.complete_event_prefix)?;
+                P::validate_failure(
+                    f,
+                    &h,
+                    current,
+                    self.older,
+                    self.last_proof,
+                    self.progress.complete_event_prefix,
+                )?;
                 self.failure = Some(f);
                 self.progress.failure_seen = true;
-                self.charge_output(256)?;
-                Some(Event::Failure(f))
+                self.charge_output(P::FAILURE_TARIFF)?;
+                self.charge_output(P::failure_work(f)?)?;
+                Some(P::failure_event(f))
             }
             b"end" => {
                 self.charge_output(192)?;
-                Some(Event::End(self.admit_end(&mut p)?))
+                Some(P::end(self.admit_end(&mut p)?))
             }
             _ => return Err(Code::Protocol),
         };
@@ -1052,7 +1121,7 @@ impl FrameDecoder {
                 && s.ordinal < h.schedule_count
                 && s.step_index == s.ordinal
                 && s.role == role(s.method)
-                && s.program_schema == 2
+                && s.program_schema == P::PROGRAM_SCHEMA
                 && s.schedule_selection.ordinal == s.ordinal
                 && s.schedule_selection.target_time_bits == s.time_bits
                 && s.schedule_selection.method_tag == tag(s.method)
@@ -1134,7 +1203,10 @@ impl FrameDecoder {
             }
         }
     }
-    fn admit_state<'a>(&mut self, p: &mut Parser<'a>) -> Parsed<(State, &'a str, &'a str)> {
+    fn admit_state<'a>(
+        &mut self,
+        p: &mut Parser<'a>,
+    ) -> Parsed<(State, &'a str, &'a str, P::Proof)> {
         let h = self.header.ok_or(Code::Protocol)?;
         let ordinal = key_u(p, b",\"ordinal\":")?;
         p.lit(b",\"role\":")?;
@@ -1223,6 +1295,7 @@ impl FrameDecoder {
         )?;
         let physical_json =
             std::str::from_utf8(&p.raw[start..p.at]).map_err(|_| Code::FrameSyntax)?;
+        let proof = P::proof(p, &h, state, self.current, self.older, self.last_proof)?;
         self.progress.reported_accepted_prefix = inc(self.progress.reported_accepted_prefix)?;
         if method == Method::Event {
             self.progress.reported_event_prefix = inc(self.progress.reported_event_prefix)?;
@@ -1230,10 +1303,11 @@ impl FrameDecoder {
         self.active = Some(Active {
             state,
             selected: None,
+            proof,
         });
         self.progress.active_ordinal = Some(ordinal);
         self.progress.observations_in_active = 0;
-        Ok((state, nonlinear_json, physical_json))
+        Ok((state, nonlinear_json, physical_json, proof))
     }
     fn read_observations(&mut self, p: &mut Parser<'_>) -> Parsed<u64> {
         let h = self.header.ok_or(Code::Protocol)?;
@@ -1284,7 +1358,7 @@ impl FrameDecoder {
         Ok(count)
     }
 
-    fn finish_state(&mut self, p: &mut Parser<'_>) -> Parsed<Point> {
+    fn finish_state<'a>(&mut self, p: &mut Parser<'a>) -> Parsed<P::Event<'a>> {
         let h = self.header.ok_or(Code::Protocol)?;
         let a = self.active.ok_or(Code::Protocol)?;
         protocol(
@@ -1306,12 +1380,16 @@ impl FrameDecoder {
         self.active = None;
         self.progress.active_ordinal = None;
         self.progress.observations_in_active = 0;
-        Ok(Point {
-            state: s,
-            index: h.index,
-            unit: h.unit,
-            value_bits,
-        })
+        self.last_proof = P::last(a.proof);
+        Ok(P::point(
+            Point {
+                state: s,
+                index: h.index,
+                unit: h.unit,
+                value_bits,
+            },
+            a.proof,
+        ))
     }
     fn admit_end(&mut self, p: &mut Parser<'_>) -> Parsed<End> {
         let h = self.header.ok_or(Code::Protocol)?;
@@ -1319,7 +1397,7 @@ impl FrameDecoder {
         let prior = self.progress;
         protocol(self.active.is_none())?;
         p.lit(b",\"scope\":")?;
-        p.label(b"timed-plan-discrete")?;
+        p.label(P::SCOPE)?;
         p.lit(b",\"outcome\":")?;
         let outcome = match p.string()? {
             b"complete" => Outcome::Complete,
@@ -1391,8 +1469,8 @@ impl FrameDecoder {
 }
 pub const NATIVE_PHYSICS_TIMED_PLAN_RECORDED_FRAME_BYTES_V1: usize =
     NATIVE_PHYSICS_SERIES_FRAME_BYTES_V1;
-pub struct NativePhysicsTimedPlanRecordedDecoderV1 {
-    core: FrameDecoder,
+struct StreamCore<P: Wire> {
+    core: FrameCore<P>,
     input_bytes: u64,
     frame: [u8; NATIVE_PHYSICS_TIMED_PLAN_RECORDED_FRAME_BYTES_V1],
     len: usize,
@@ -1402,8 +1480,7 @@ pub struct NativePhysicsTimedPlanRecordedDecoderV1 {
     finished: bool,
     error: Option<Error>,
 }
-use NativePhysicsTimedPlanRecordedDecoderV1 as Decoder;
-impl Decoder {
+impl<P: Wire> StreamCore<P> {
     pub fn new(options: Options) -> R<Self> {
         if options.input_bytes == 0 {
             return Err(Error {
@@ -1412,7 +1489,7 @@ impl Decoder {
             });
         }
         Ok(Self {
-            core: FrameDecoder::new(options.index),
+            core: FrameCore::<P>::new(options.index),
             input_bytes: options.input_bytes,
             frame: [0; NATIVE_PHYSICS_TIMED_PLAN_RECORDED_FRAME_BYTES_V1],
             len: 0,
@@ -1439,7 +1516,7 @@ impl Decoder {
     pub fn end(&self) -> Option<End> {
         self.core.end()
     }
-    pub fn failure(&self) -> Option<Failure> {
+    pub fn failure(&self) -> Option<P::Failure> {
         self.core.failure()
     }
     pub fn first_error(&self) -> Option<Error> {
@@ -1460,7 +1537,7 @@ impl Decoder {
     pub fn feed(
         &mut self,
         chunk: &[u8],
-        consumer: &mut dyn Consumer,
+        consumer: &mut P::Consumer<'_>,
         cancel: &AtomicBool,
     ) -> R<()> {
         if let Some(e) = self.error {
@@ -1523,7 +1600,7 @@ impl Decoder {
                 };
                 let delivered_points = match self
                     .delivered_points
-                    .checked_add(u64::from(matches!(event, Event::Point(_))))
+                    .checked_add(u64::from(P::is_point(&event)))
                 {
                     Some(n) => n,
                     None => {
@@ -1539,7 +1616,7 @@ impl Decoder {
                     self.error = Some(e);
                     return Err(e);
                 }
-                if consumer.consume(event).is_err() {
+                if P::consume(consumer, event).is_err() {
                     let e = Error {
                         code: ErrorCode::Consumer,
                         offset,
@@ -1577,6 +1654,257 @@ impl Decoder {
         }
     }
 }
+// One canonical parser and transaction/stream assembler for both explicit schemas.
+trait Wire: Copy {
+    type Cause: Copy;
+    type Code: Copy;
+    type Stage: Copy;
+    type Failure: Copy;
+    type Proof: Copy;
+    type LastProof: Copy + Default;
+    type Event<'a>: Copy;
+    type Consumer<'a>: ?Sized;
+    const SCHEMA: u64;
+    const PROGRAM_SCHEMA: u64;
+    const SCOPE: &'static [u8];
+    const FORMAT: &'static [u8];
+    const STATE_TARIFF: u128;
+    const FAILURE_TARIFF: u128;
+    fn failure_cause(raw: &[u8]) -> Parsed<Self::Cause>;
+    fn failure_code(raw: &[u8]) -> Parsed<Self::Code>;
+    fn lower_stage(raw: &[u8]) -> Parsed<Self::Stage>;
+    fn failure(p: &mut Parser<'_>, f: FailureFields<Self>) -> Parsed<Self::Failure>;
+    fn validate_failure(
+        f: Self::Failure,
+        h: &Header,
+        current: State,
+        older: Option<State>,
+        last: Self::LastProof,
+        events: u64,
+    ) -> Parsed<()>;
+    fn proof(
+        p: &mut Parser<'_>,
+        h: &Header,
+        state: State,
+        current: Option<State>,
+        older: Option<State>,
+        last: Self::LastProof,
+    ) -> Parsed<Self::Proof>;
+    fn proof_work(proof: Self::Proof) -> Parsed<u128>;
+    fn failure_work(f: Self::Failure) -> Parsed<u128>;
+    fn last(proof: Self::Proof) -> Self::LastProof;
+    fn header<'a>(h: Header) -> Self::Event<'a>;
+    fn state_begin<'a>(
+        state: State,
+        nonlinear_json: &'a str,
+        physical_json: &'a str,
+        proof: Self::Proof,
+    ) -> Self::Event<'a>;
+    fn point<'a>(point: Point, proof: Self::Proof) -> Self::Event<'a>;
+    fn failure_event<'a>(f: Self::Failure) -> Self::Event<'a>;
+    fn end<'a>(e: End) -> Self::Event<'a>;
+    fn is_point(e: &Self::Event<'_>) -> bool;
+    fn consume(c: &mut Self::Consumer<'_>, e: Self::Event<'_>) -> Result<(), ConsumerStop>;
+}
+#[derive(Clone, Copy)]
+struct Strict;
+impl Strict {
+    fn fields(f: Failure) -> FailureFields<Self> {
+        FailureFields {
+            attempted_ordinal: f.attempted_ordinal,
+            current_step_index: f.current_step_index,
+            class: f.class,
+            cause: f.cause,
+            code: f.code,
+            lower_stage: f.lower_stage,
+            schedule_selection: f.schedule_selection,
+            roster_selection: f.roster_selection,
+            lookup_active_work: f.lookup_active_work,
+            schedule_error: f.schedule_error,
+        }
+    }
+}
+impl Wire for Strict {
+    type Cause = FailureCause;
+    type Code = FailureCode;
+    type Stage = LowerStage;
+    type Failure = Failure;
+    type Proof = ();
+    type LastProof = ();
+    type Event<'a> = Event<'a>;
+    type Consumer<'a> = dyn Consumer + 'a;
+    const SCHEMA: u64 = 6;
+    const PROGRAM_SCHEMA: u64 = 2;
+    const SCOPE: &'static [u8] = b"timed-plan-discrete";
+    const FORMAT: &'static [u8] = b"NVMNATEXT4";
+    const STATE_TARIFF: u128 = 256;
+    const FAILURE_TARIFF: u128 = 256;
+    fn failure_cause(raw: &[u8]) -> Parsed<FailureCause> {
+        failure_cause(raw)
+    }
+    fn failure_code(raw: &[u8]) -> Parsed<FailureCode> {
+        failure_code(raw)
+    }
+    fn lower_stage(raw: &[u8]) -> Parsed<LowerStage> {
+        lower_stage(raw)
+    }
+    fn failure(_: &mut Parser<'_>, f: FailureFields<Self>) -> Parsed<Failure> {
+        Ok(Failure {
+            attempted_ordinal: f.attempted_ordinal,
+            current_step_index: f.current_step_index,
+            class: f.class,
+            cause: f.cause,
+            code: f.code,
+            lower_stage: f.lower_stage,
+            schedule_selection: f.schedule_selection,
+            roster_selection: f.roster_selection,
+            lookup_active_work: f.lookup_active_work,
+            schedule_error: f.schedule_error,
+        })
+    }
+    fn validate_failure(
+        f: Failure,
+        h: &Header,
+        current: State,
+        _: Option<State>,
+        _: (),
+        events: u64,
+    ) -> Parsed<()> {
+        validate_failure(
+            Self::fields(f),
+            f.cause,
+            f.lower_stage,
+            f.code.map(FailureCodeDomain::Legacy),
+            h,
+            current,
+            events,
+        )
+    }
+    fn proof(
+        _: &mut Parser<'_>,
+        _: &Header,
+        _: State,
+        _: Option<State>,
+        _: Option<State>,
+        _: (),
+    ) -> Parsed<()> {
+        Ok(())
+    }
+    fn proof_work(_: ()) -> Parsed<u128> {
+        Ok(0)
+    }
+    fn failure_work(_: Failure) -> Parsed<u128> {
+        Ok(0)
+    }
+    fn last(_: ()) {}
+    fn header<'a>(h: Header) -> Event<'a> {
+        Event::Header(h)
+    }
+    fn state_begin<'a>(
+        state: State,
+        nonlinear_json: &'a str,
+        physical_json: &'a str,
+        _: (),
+    ) -> Event<'a> {
+        Event::StateBegin {
+            state,
+            nonlinear_json,
+            physical_json,
+        }
+    }
+    fn point<'a>(point: Point, _: ()) -> Event<'a> {
+        Event::Point(point)
+    }
+    fn failure_event<'a>(f: Failure) -> Event<'a> {
+        Event::Failure(f)
+    }
+    fn end<'a>(e: End) -> Event<'a> {
+        Event::End(e)
+    }
+    fn is_point(e: &Event<'_>) -> bool {
+        matches!(e, Event::Point(_))
+    }
+    fn consume(c: &mut Self::Consumer<'_>, e: Event<'_>) -> Result<(), ConsumerStop> {
+        c.consume(e)
+    }
+}
+
+macro_rules! wrappers {
+    ($frame:ident, $stream:ident, $profile:ident, $failure:ident, $event:ident, $consumer:ident) => {
+        #[repr(transparent)]
+        #[derive(Clone, Copy)]
+        pub struct $frame(FrameCore<$profile>);
+        impl $frame {
+            pub fn new(index: u64) -> Self {
+                Self(FrameCore::new(index))
+            }
+            pub fn progress(&self) -> Progress {
+                self.0.progress()
+            }
+            pub fn header(&self) -> Option<Header> {
+                self.0.header()
+            }
+            pub fn end(&self) -> Option<End> {
+                self.0.end()
+            }
+            pub fn failure(&self) -> Option<$failure> {
+                self.0.failure()
+            }
+            pub fn finish(&self) -> R<End> {
+                self.0.finish()
+            }
+            pub fn consume_frame<'a>(&mut self, line: &'a [u8]) -> R<Option<$event<'a>>> {
+                self.0.consume_frame(line)
+            }
+        }
+        #[repr(transparent)]
+        pub struct $stream(StreamCore<$profile>);
+        impl $stream {
+            pub fn new(options: Options) -> R<Self> {
+                StreamCore::new(options).map(Self)
+            }
+            pub fn progress(&self) -> StreamProgress {
+                self.0.progress()
+            }
+            pub fn header(&self) -> Option<Header> {
+                self.0.header()
+            }
+            pub fn end(&self) -> Option<End> {
+                self.0.end()
+            }
+            pub fn failure(&self) -> Option<$failure> {
+                self.0.failure()
+            }
+            pub fn first_error(&self) -> Option<Error> {
+                self.0.first_error()
+            }
+            pub fn feed(
+                &mut self,
+                chunk: &[u8],
+                consumer: &mut dyn $consumer,
+                cancel: &AtomicBool,
+            ) -> R<()> {
+                self.0.feed(chunk, consumer, cancel)
+            }
+            pub fn finish(&mut self, cancel: &AtomicBool) -> R<End> {
+                self.0.finish(cancel)
+            }
+        }
+    };
+}
+wrappers!(
+    NativePhysicsTimedPlanRecordedFrameDecoderV1,
+    NativePhysicsTimedPlanRecordedDecoderV1,
+    Strict,
+    Failure,
+    Event,
+    Consumer
+);
+use NativePhysicsTimedPlanRecordedDecoderV1 as Decoder;
+use NativePhysicsTimedPlanRecordedFrameDecoderV1 as FrameDecoder;
+mod open;
+pub use open::*;
+
 pub const NATIVE_PHYSICS_TIMED_PLAN_RECORDED_FRAME_DECODER_INLINE_BYTES_V1: usize =
     size_of::<FrameDecoder>();
 pub const NATIVE_PHYSICS_TIMED_PLAN_RECORDED_DECODER_INLINE_BYTES_V1: usize = size_of::<Decoder>();

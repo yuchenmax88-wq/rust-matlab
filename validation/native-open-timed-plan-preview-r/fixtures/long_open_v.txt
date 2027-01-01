@@ -1,0 +1,54 @@
+NVMNATEXT5 1 2 2 2 49 24 2 0
+[topology]
+V 0 gnd
+G 0 gnd
+[parameters]
+0 2 V
+1 1 S
+[programs]
+0 1 5
+[driven]
+1
+[knots]
+0 s 8 s 16 s 24 s 32 s
+[amplitudes]
+1 S 5 S 1 S 5 S 1 S
+1 1 5
+[driven]
+1
+[knots]
+0 s 8 s 16 s 24 s 32 s
+[amplitudes]
+-0 S -0 S -0 S -0 S -0 S
+[targets]
+0 s 1 s 1 s 2 s 2 s 3 s 3 s 4 s 4 s 5 s 5 s 6 s 6 s 7 s 7 s 8 s 8 s 9 s 9 s 10 s 10 s 11 s 11 s 12 s 12 s 13 s 13 s 14 s 14 s 15 s 15 s 16 s 16 s 17 s 17 s 18 s 18 s 19 s 19 s 20 s 20 s 21 s 21 s 22 s 22 s 23 s 23 s 24 s 24 s
+[methods]
+Initial BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event BE Event
+[transitions]
+2 1
+4 0
+6 1
+8 0
+10 1
+12 0
+14 1
+16 0
+18 1
+20 0
+22 1
+24 0
+26 1
+28 0
+30 1
+32 0
+34 1
+36 0
+38 1
+40 0
+42 1
+44 0
+46 1
+48 0
+[guess]
+2 V -2 A
+[end]

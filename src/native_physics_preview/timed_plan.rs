@@ -1,11 +1,17 @@
-//! Bounded schema-6 recorded preview over the published incremental decoder.
+//! Bounded explicit schema-6/7 preview over the shared canonical recorded decoder.
 use super::{
     Bucket, NATIVE_PHYSICS_PREVIEW_CHUNK_BYTES_V1, NativePhysicsPreviewModeV1 as Mode, PlotSample,
 };
 use crate::native_physics_series::{
+    NATIVE_PHYSICS_OPEN_TIMED_PLAN_RECORDED_METADATA_ROLES_V1 as OPEN_DECODER_ROLES,
     NATIVE_PHYSICS_TIMED_PLAN_RECORDED_METADATA_ROLES_V1 as DECODER_ROLES,
-    NativePhysicsRecordedOwnerV1 as Owner, NativePhysicsSeriesUnitV1 as Unit,
-    NativePhysicsTimedPlanRecordedConsumerStopV1 as Stop,
+    NativePhysicsOpenTimedPlanRecordedConsumerV1 as OpenConsumer,
+    NativePhysicsOpenTimedPlanRecordedDecoderV1 as OpenDecoder,
+    NativePhysicsOpenTimedPlanRecordedEventV1 as OpenEvent,
+    NativePhysicsOpenTimedPlanRecordedFailureV1 as OpenFailure,
+    NativePhysicsOpenTimedPlanRecordedPointV1 as OpenDecodedPoint,
+    NativePhysicsOpenTimedPlanRecordedProofV1 as Proof, NativePhysicsRecordedOwnerV1 as Owner,
+    NativePhysicsSeriesUnitV1 as Unit, NativePhysicsTimedPlanRecordedConsumerStopV1 as Stop,
     NativePhysicsTimedPlanRecordedConsumerV1 as Consumer,
     NativePhysicsTimedPlanRecordedDecoderV1 as Decoder, NativePhysicsTimedPlanRecordedEndV1 as End,
     NativePhysicsTimedPlanRecordedErrorCodeV1 as DecoderCode,
@@ -149,22 +155,75 @@ impl PlotSample for Point {
         self.value_bits
     }
 }
-fn class(p: Point) -> usize {
-    usize::from(p.method == Method::Event)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativePhysicsOpenTimedPlanPreviewPointV1 {
+    pub point: Point,
+    pub proof: Proof,
+    pub event_before_proof: Option<Proof>,
 }
-fn bin(p: Point, shift: u8) -> u64 {
-    if shift == 64 { 0 } else { p.ordinal >> shift }
+type OpenPoint = NativePhysicsOpenTimedPlanPreviewPointV1;
+impl PlotSample for OpenPoint {
+    fn ordinal(self) -> u64 {
+        self.point.ordinal
+    }
+    fn value_bits(self) -> u64 {
+        self.point.value_bits
+    }
+}
+trait TimedPlotPoint: PlotSample + Copy {
+    type Before: Copy;
+    fn base(self) -> Point;
+    fn last(self) -> Self::Before;
+    fn base_before(b: Self::Before) -> Before;
+}
+impl TimedPlotPoint for Point {
+    type Before = Before;
+    fn base(self) -> Point {
+        self
+    }
+    fn last(self) -> Before {
+        self.before()
+    }
+    fn base_before(b: Before) -> Before {
+        b
+    }
+}
+#[derive(Clone, Copy)]
+struct OpenBefore {
+    base: Before,
+    proof: Proof,
+}
+impl TimedPlotPoint for OpenPoint {
+    type Before = OpenBefore;
+    fn base(self) -> Point {
+        self.point
+    }
+    fn last(self) -> OpenBefore {
+        OpenBefore {
+            base: self.point.before(),
+            proof: self.proof,
+        }
+    }
+    fn base_before(b: OpenBefore) -> Before {
+        b.base
+    }
+}
+fn class<T: TimedPlotPoint>(p: T) -> usize {
+    usize::from(p.base().method == Method::Event)
+}
+fn bin<T: TimedPlotPoint>(p: T, shift: u8) -> u64 {
+    if shift == 64 { 0 } else { p.ordinal() >> shift }
 }
 const REPRESENTATIVES: usize = 8;
-type ClassBucket = Bucket<Point, ()>;
-struct Group {
-    lanes: [Option<ClassBucket>; 2],
+type ClassBucket<T> = Bucket<T, ()>;
+struct Group<T: TimedPlotPoint> {
+    lanes: [Option<ClassBucket<T>>; 2],
 }
-impl Group {
+impl<T: TimedPlotPoint> Group<T> {
     fn new() -> Self {
         Self { lanes: [None; 2] }
     }
-    fn push(&mut self, p: Point) {
+    fn push(&mut self, p: T) {
         let lane = &mut self.lanes[class(p)];
         if let Some(b) = lane {
             b.push(p);
@@ -172,7 +231,7 @@ impl Group {
             *lane = Some(Bucket::new((), p));
         }
     }
-    fn sorted(&self) -> Samples {
+    fn sorted(&self) -> Samples<T> {
         let mut out = Samples {
             points: [None; REPRESENTATIVES],
             len: 0,
@@ -185,15 +244,15 @@ impl Group {
             }
         }
         out.points[..out.len]
-            .sort_unstable_by_key(|p| p.expect("populated representative").ordinal);
+            .sort_unstable_by_key(|p| p.expect("populated representative").ordinal());
         let mut n = 0;
         for i in 0..out.len {
             let p = out.points[i].expect("populated representative");
             if n == 0
                 || out.points[n - 1]
                     .expect("prior unique representative")
-                    .ordinal
-                    != p.ordinal
+                    .ordinal()
+                    != p.ordinal()
             {
                 out.points[n] = Some(p);
                 n += 1;
@@ -204,31 +263,31 @@ impl Group {
         out
     }
 }
-struct Samples {
-    points: [Option<Point>; REPRESENTATIVES],
+struct Samples<T: TimedPlotPoint> {
+    points: [Option<T>; REPRESENTATIVES],
     len: usize,
     counts: [u32; 2],
 }
-impl Samples {
-    fn iter(&self) -> impl Iterator<Item = Point> + '_ {
+impl<T: TimedPlotPoint> Samples<T> {
+    fn iter(&self) -> impl Iterator<Item = T> + '_ {
         self.points[..self.len]
             .iter()
             .map(|v| v.expect("actual distinct representative"))
     }
 }
-struct Sampler {
+struct Sampler<T: TimedPlotPoint> {
     options: Options,
-    points: Vec<Point>,
+    points: Vec<T>,
     requested: usize,
     capacity_bytes: u64,
     shift: u8,
     delivered: [u64; 2],
     seen: u64,
     sampled: [u32; 2],
-    last: Option<Before>,
+    last: Option<T::Before>,
     failure: Option<Code>,
 }
-impl Sampler {
+impl<T: TimedPlotPoint> Sampler<T> {
     fn new(options: Options) -> Self {
         Self {
             options,
@@ -250,13 +309,13 @@ impl Sampler {
         let requested =
             usize::try_from(self.options.point_budget).map_err(|_| Code::ViewportLimit)?;
         let bytes = |n: usize| {
-            n.checked_mul(size_of::<Point>())
+            n.checked_mul(size_of::<T>())
                 .and_then(|v| u64::try_from(v).ok())
                 .filter(|&v| v <= self.options.viewport_bytes)
                 .ok_or(Code::ViewportLimit)
         };
         bytes(requested)?;
-        let mut points = Vec::<Point>::new();
+        let mut points = Vec::<T>::new();
         points
             .try_reserve_exact(requested)
             .map_err(|_| Code::Allocation)?;
@@ -307,12 +366,12 @@ impl Sampler {
         self.points.truncate(write);
         self.sampled = counts;
     }
-    fn admit_point(&mut self, point: Point) -> Result<(), Code> {
+    fn admit_point(&mut self, point: T) -> Result<(), Code> {
         let lane = class(point);
         if self.requested == 0
-            || point.ordinal != self.seen
-            || (point.event_before.is_some() != (lane == 1))
-            || !f64::from_bits(point.value_bits).is_finite()
+            || point.ordinal() != self.seen
+            || (point.base().event_before.is_some() != (lane == 1))
+            || !f64::from_bits(point.value_bits()).is_finite()
         {
             return Err(Code::Protocol);
         }
@@ -322,7 +381,7 @@ impl Sampler {
             if self.try_tail(point)? {
                 self.seen = seen;
                 self.delivered[lane] = delivered;
-                self.last = Some(point.before());
+                self.last = Some(point.last());
                 return Ok(());
             }
             if self.shift == 64 {
@@ -335,7 +394,7 @@ impl Sampler {
     // Tail scratch returns before promotion. No simultaneous second Group
     // or Samples survives across the in-place compaction call.
     #[inline(never)]
-    fn try_tail(&mut self, point: Point) -> Result<bool, Code> {
+    fn try_tail(&mut self, point: T) -> Result<bool, Code> {
         let id = bin(point, self.shift);
         let mut start = self.points.len();
         while start > 0 && bin(self.points[start - 1], self.shift) == id {
@@ -371,11 +430,11 @@ impl Sampler {
     }
 }
 
-impl Sampler {
-    fn project(&self, p: DecodedPoint) -> Result<Point, Code> {
+impl<T: TimedPlotPoint> Sampler<T> {
+    fn project_base(&self, p: DecodedPoint) -> Result<Point, Code> {
         let s = p.state;
         let event_before = if s.method == Method::Event {
-            let before = self.last.ok_or(Code::Protocol)?;
+            let before = T::base_before(self.last.ok_or(Code::Protocol)?);
             if before.ordinal.checked_add(1) != Some(s.ordinal)
                 || before.time_bits != s.time_bits
                 || Some(before.lineage) != s.predecessor
@@ -404,11 +463,11 @@ impl Sampler {
         })
     }
 }
-impl Consumer for Sampler {
+impl Consumer for Sampler<Point> {
     fn consume(&mut self, event: Event<'_>) -> Result<(), Stop> {
         let outcome = match event {
             Event::Header(_) => self.admit_header(),
-            Event::Point(p) => self.project(p).and_then(|p| self.admit_point(p)),
+            Event::Point(p) => self.project_base(p).and_then(|p| self.admit_point(p)),
             Event::StateBegin { .. } | Event::Failure(_) | Event::End(_) => Ok(()),
         };
         outcome.map_err(|code| {
@@ -417,15 +476,96 @@ impl Consumer for Sampler {
         })
     }
 }
-pub struct NativePhysicsTimedPlanPreviewV1 {
+impl OpenConsumer for Sampler<OpenPoint> {
+    fn consume(&mut self, event: OpenEvent<'_>) -> Result<(), Stop> {
+        let outcome = match event {
+            OpenEvent::Header(_) => self.admit_header(),
+            OpenEvent::Point(p) => self.project_base(p.point).and_then(|point| {
+                let event_before_proof = if point.event_before.is_some() {
+                    Some(self.last.ok_or(Code::Protocol)?.proof)
+                } else {
+                    None
+                };
+                self.admit_point(OpenPoint {
+                    point,
+                    proof: p.proof,
+                    event_before_proof,
+                })
+            }),
+            OpenEvent::StateBegin { .. } | OpenEvent::Failure(_) | OpenEvent::End(_) => Ok(()),
+        };
+        outcome.map_err(|code| {
+            self.failure = Some(code);
+            Stop
+        })
+    }
+}
+// A typed decoder lane binds the same preview host to the canonical decoder;
+// each live preview owns one decoder and one sampler allocation.
+trait PreviewLane {
+    type Point: TimedPlotPoint;
+    type Decoder;
+    type Failure;
+    fn new_decoder(options: DecoderOptions) -> Result<Self::Decoder, DecoderError>;
+    fn header(d: &Self::Decoder) -> Option<Header>;
+    fn end(d: &Self::Decoder) -> Option<End>;
+    fn failure(d: &Self::Decoder) -> Option<Self::Failure>;
+    fn progress(d: &Self::Decoder) -> StreamProgress;
+    fn feed(
+        d: &mut Self::Decoder,
+        chunk: &[u8],
+        sampler: &mut Sampler<Self::Point>,
+        cancel: &AtomicBool,
+    ) -> Result<(), DecoderError>;
+    fn finish(d: &mut Self::Decoder, cancel: &AtomicBool) -> Result<End, DecoderError>;
+}
+struct StrictLane;
+struct OpenLane;
+macro_rules! lane {
+    ($lane:ident, $point:ident, $decoder:ident, $failure:ident) => {
+        impl PreviewLane for $lane {
+            type Point = $point;
+            type Decoder = $decoder;
+            type Failure = $failure;
+            fn new_decoder(options: DecoderOptions) -> Result<Self::Decoder, DecoderError> {
+                $decoder::new(options)
+            }
+            fn header(d: &Self::Decoder) -> Option<Header> {
+                d.header()
+            }
+            fn end(d: &Self::Decoder) -> Option<End> {
+                d.end()
+            }
+            fn failure(d: &Self::Decoder) -> Option<Self::Failure> {
+                d.failure()
+            }
+            fn progress(d: &Self::Decoder) -> StreamProgress {
+                d.progress()
+            }
+            fn feed(
+                d: &mut Self::Decoder,
+                chunk: &[u8],
+                sampler: &mut Sampler<Self::Point>,
+                cancel: &AtomicBool,
+            ) -> Result<(), DecoderError> {
+                d.feed(chunk, sampler, cancel)
+            }
+            fn finish(d: &mut Self::Decoder, cancel: &AtomicBool) -> Result<End, DecoderError> {
+                d.finish(cancel)
+            }
+        }
+    };
+}
+lane!(StrictLane, Point, Decoder, Failure);
+lane!(OpenLane, OpenPoint, OpenDecoder, OpenFailure);
+struct PreviewCore<L: PreviewLane> {
     options: Options,
-    decoder: Option<Decoder>,
-    sampler: Sampler,
+    decoder: Option<L::Decoder>,
+    sampler: Sampler<L::Point>,
     status: Status,
     error: Option<Error>,
 }
-type Preview = NativePhysicsTimedPlanPreviewV1;
-impl Preview {
+impl<L: PreviewLane> PreviewCore<L> {
     pub fn new(options: Options) -> Self {
         let mut this = Self {
             options,
@@ -442,7 +582,7 @@ impl Preview {
         } else if options.file_bytes > options.input_bytes {
             this.fail(Status::Invalid, Code::InputLimit, 0);
         } else {
-            match Decoder::new(DecoderOptions {
+            match L::new_decoder(DecoderOptions {
                 index: options.index,
                 input_bytes: options.input_bytes,
             }) {
@@ -459,21 +599,21 @@ impl Preview {
         self.error
     }
     pub fn header(&self) -> Option<Header> {
-        self.decoder.as_ref().and_then(Decoder::header)
+        self.decoder.as_ref().and_then(L::header)
     }
     pub fn end(&self) -> Option<End> {
-        self.decoder.as_ref().and_then(Decoder::end)
+        self.decoder.as_ref().and_then(L::end)
     }
-    pub fn failure(&self) -> Option<Failure> {
-        self.decoder.as_ref().and_then(Decoder::failure)
+    pub fn failure(&self) -> Option<L::Failure> {
+        self.decoder.as_ref().and_then(L::failure)
     }
-    pub fn point(&self, index: u32) -> Option<Point> {
+    pub fn point(&self, index: u32) -> Option<L::Point> {
         self.sampler.points.get(index as usize).copied()
     }
     fn decoded(&self) -> StreamProgress {
         self.decoder
             .as_ref()
-            .map_or_else(StreamProgress::default, Decoder::progress)
+            .map_or_else(StreamProgress::default, L::progress)
     }
     pub fn progress(&self) -> Progress {
         let d = self.decoded();
@@ -515,7 +655,8 @@ impl Preview {
         self.fail(status, code, e.offset);
     }
     fn actual_feed(&mut self, chunk: &[u8], cancel: &AtomicBool) -> Status {
-        let result = self.decoder.as_mut().expect("actual Reading decoder").feed(
+        let result = L::feed(
+            self.decoder.as_mut().expect("actual Reading decoder"),
             chunk,
             &mut self.sampler,
             cancel,
@@ -578,11 +719,10 @@ impl Preview {
             self.fail(Status::Incomplete, Code::FileExtent, d.decoded.frame_bytes);
             return self.status;
         }
-        let result = self
-            .decoder
-            .as_mut()
-            .expect("actual Reading decoder")
-            .finish(cancel);
+        let result = L::finish(
+            self.decoder.as_mut().expect("actual Reading decoder"),
+            cancel,
+        );
         match result {
             Ok(e) => {
                 self.status = match e.outcome {
@@ -601,6 +741,59 @@ impl Preview {
         self.actual_feed(&[], &AtomicBool::new(true))
     }
 }
+macro_rules! preview_wrapper {
+    ($preview:ident, $lane:ident, $point:ident, $failure:ident) => {
+        #[repr(transparent)]
+        pub struct $preview(PreviewCore<$lane>);
+        impl $preview {
+            pub fn new(options: Options) -> Self {
+                Self(PreviewCore::new(options))
+            }
+            pub fn status(&self) -> Status {
+                self.0.status()
+            }
+            pub fn error(&self) -> Option<Error> {
+                self.0.error()
+            }
+            pub fn header(&self) -> Option<Header> {
+                self.0.header()
+            }
+            pub fn end(&self) -> Option<End> {
+                self.0.end()
+            }
+            pub fn failure(&self) -> Option<$failure> {
+                self.0.failure()
+            }
+            pub fn point(&self, index: u32) -> Option<$point> {
+                self.0.point(index)
+            }
+            pub fn progress(&self) -> Progress {
+                self.0.progress()
+            }
+            pub fn refuse_oversized_chunk(&mut self, len: u32) -> Status {
+                self.0.refuse_oversized_chunk(len)
+            }
+            pub fn feed(&mut self, chunk: &[u8], cancel: &AtomicBool) -> Status {
+                self.0.feed(chunk, cancel)
+            }
+            pub fn finish(&mut self, cancel: &AtomicBool) -> Status {
+                self.0.finish(cancel)
+            }
+            pub fn cancel(&mut self) -> Status {
+                self.0.cancel()
+            }
+        }
+    };
+}
+preview_wrapper!(NativePhysicsTimedPlanPreviewV1, StrictLane, Point, Failure);
+preview_wrapper!(
+    NativePhysicsOpenTimedPlanPreviewV1,
+    OpenLane,
+    OpenPoint,
+    OpenFailure
+);
+type Preview = NativePhysicsTimedPlanPreviewV1;
+type OpenPreview = NativePhysicsOpenTimedPlanPreviewV1;
 pub const NATIVE_PHYSICS_TIMED_PLAN_PREVIEW_POINT_BYTES_V1: usize = size_of::<Point>();
 pub const NATIVE_PHYSICS_TIMED_PLAN_PREVIEW_INLINE_BYTES_V1: usize = size_of::<Preview>();
 // Decoder is an actual inline field of the preview, so replace its
@@ -611,8 +804,8 @@ const STREAM: usize = DECODER_ROLES[1] - size_of::<Decoder>();
 const DELIVERY: usize = DECODER_ROLES[2] - size_of::<Decoder>();
 // Charge incoming caller value, by-value tail argument, and transient
 // representative conservatively, even though compaction follows the tail phase.
-const POINT_CALLBACK: usize = size_of::<Group>()
-    + size_of::<Samples>()
+const POINT_CALLBACK: usize = size_of::<Group<Point>>()
+    + size_of::<Samples<Point>>()
     + 3 * size_of::<Point>()
     + size_of::<DecodedPoint>()
     + size_of::<Before>()
@@ -634,6 +827,47 @@ pub const NATIVE_PHYSICS_TIMED_PLAN_PREVIEW_METADATA_ROLES_V1: [usize; 4] = [
 ];
 pub const NATIVE_PHYSICS_TIMED_PLAN_PREVIEW_METADATA_BYTES_V1: u64 = {
     let r = NATIVE_PHYSICS_TIMED_PLAN_PREVIEW_METADATA_ROLES_V1;
+    let a = if r[0] > r[1] { r[0] } else { r[1] };
+    let b = if r[2] > r[3] { r[2] } else { r[3] };
+    let m = if a > b { a } else { b };
+    assert!(m as u128 <= u64::MAX as u128);
+    m as u64
+};
+
+pub const NATIVE_PHYSICS_OPEN_TIMED_PLAN_PREVIEW_POINT_BYTES_V1: usize = size_of::<OpenPoint>();
+pub const NATIVE_PHYSICS_OPEN_TIMED_PLAN_PREVIEW_INLINE_BYTES_V1: usize = size_of::<OpenPreview>();
+const OPEN_P: usize = size_of::<OpenPreview>();
+const OPEN_REF: usize =
+    size_of::<&mut OpenPreview>() + size_of::<&[u8]>() + size_of::<&AtomicBool>();
+const OPEN_STREAM: usize = OPEN_DECODER_ROLES[1] - size_of::<OpenDecoder>();
+const OPEN_DELIVERY: usize = OPEN_DECODER_ROLES[2] - size_of::<OpenDecoder>();
+const OPEN_CALLBACK: usize = size_of::<Group<OpenPoint>>()
+    + size_of::<Samples<OpenPoint>>()
+    + 3 * size_of::<OpenPoint>()
+    + size_of::<OpenDecodedPoint>()
+    + size_of::<Point>()
+    + size_of::<Before>()
+    + size_of::<OpenBefore>()
+    + size_of::<Option<OpenBefore>>()
+    + size_of::<Option<Proof>>()
+    + size_of::<[OpenPoint; 4]>()
+    + 3 * size_of::<[u32; 2]>()
+    + 4 * size_of::<usize>()
+    + 4 * size_of::<u64>();
+pub const NATIVE_PHYSICS_OPEN_TIMED_PLAN_PREVIEW_METADATA_ROLES_V1: [usize; 4] = [
+    OPEN_P + size_of::<Options>() + size_of::<OpenDecoder>() + size_of::<Error>(),
+    OPEN_P + OPEN_STREAM + OPEN_REF + size_of::<DecoderError>() + size_of::<StreamProgress>(),
+    OPEN_P
+        + OPEN_DELIVERY
+        + OPEN_REF
+        + size_of::<Vec<OpenPoint>>()
+        + size_of::<Header>()
+        + 3 * size_of::<usize>()
+        + size_of::<u64>(),
+    OPEN_P + OPEN_DELIVERY + OPEN_REF + OPEN_CALLBACK,
+];
+pub const NATIVE_PHYSICS_OPEN_TIMED_PLAN_PREVIEW_METADATA_BYTES_V1: u64 = {
+    let r = NATIVE_PHYSICS_OPEN_TIMED_PLAN_PREVIEW_METADATA_ROLES_V1;
     let a = if r[0] > r[1] { r[0] } else { r[1] };
     let b = if r[2] > r[3] { r[2] } else { r[3] };
     let m = if a > b { a } else { b };

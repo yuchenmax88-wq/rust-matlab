@@ -10,7 +10,9 @@ MIB = 1024 * 1024
 TARGET = Path("target")
 artifacts = (
     (TARGET / ("release/ruat.exe" if os.name == "nt" else "release/ruat"),
-     8 * MIB),
+     # Reviewed G capability envelope: F Linux O3 was 8,389,608 bytes.
+     # Retain O3 and numerical gates; this is an artifact budget, not a runtime limit.
+     9 * MIB),
     (TARGET / "wasm32-unknown-unknown/release-size/libruat.rlib", None),
     (TARGET / "ruat-workbench.wasm", 26 * MIB),
     (TARGET / "RUAT.html", 26 * MIB),

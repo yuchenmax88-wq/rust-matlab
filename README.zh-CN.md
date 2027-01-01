@@ -90,7 +90,8 @@ cargo build --locked --offline --release --bin ruat
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最新完整远端CI检查点 | [669900a](https://github.com/yuchenmax88-wq/rust-matlab/commit/669900ac2a6a3bd296747035ee871cd7cfaef139) [标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53144951172)及[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53144951114)均通过。N5b2e [标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53148790359)通过；[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53148790522)29项成功、一项Windows稀疏符号达到20分钟时限附近取消，仅该Windows任务增加到40分钟，保留全部测试。 |
+| 最新完整远端CI检查点 | [669900a](https://github.com/yuchenmax88-wq/rust-matlab/commit/669900ac2a6a3bd296747035ee871cd7cfaef139) [标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53144951172)及[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53144951114)均通过。F [标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53155327089) Windows通过，Linux真实Chromium及Text5/schema7 CLI通过，后续原生大小门禁超原8MiB 1000字节；G明确9MiB构建产物预算并保持全部测试。 |
+| **schema7开关定时计划离线查看器（N5b2g）** | 统一Rust解码、真实Event前态证明与抽样，40万真实观测，1,728/1,766项本地测试零失败。[查看器和证据](docs/NV-NATIVE-MNA-OPEN-TIMED-PLAN-VIEWER.md#简体中文) |
 | **原生Text5开路CLI与schema7（N5b2f）** | 真实文本文件及带证明的流式输出，十万节点40万观测值，1,711/1,749项本地测试零失败。[可运行示例与证据](docs/NV-NATIVE-TEXT-OPEN-TIMED-PLAN.md#简体中文) |
 | **原生驱动开路自动Event程序表（N5b2e）** | 自动真实右程序查找、统一定时MNA，真实十万节点，1,684/1,722项本地测试零失败。[接口及证据](docs/NV-NATIVE-MNA-DRIVEN-OPEN-TIMED-ROSTER.md#简体中文) |
 | **原生驱动开路定时Event（N5b2d）** | 统一真实定时轨迹、同刻切换及BE重启，真实十万节点，1,667/1,705项本地测试零失败。[接口及证据](docs/NV-NATIVE-MNA-DRIVEN-OPEN-TIMED-EVENT.md#简体中文) |
