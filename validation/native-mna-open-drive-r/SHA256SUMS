@@ -1,0 +1,5 @@
+cea49cdc141c1fc0fc445202d6653619efc7eae4af95ed9b6a66d1e9045588d9  R-prereg.md
+cdf72da62cd95c2e8a2f8a53e8d7ebaf3f26410d1f1facaa106b2d289b2eca09  ../../tests/native_mna_zero_g_drive_resource_public_r.rs
+67214e82ab75e331f69c487df2e6b9825f7b9d7f0fb68cac22c3b683cddd402d  ../../src/resource_context_v1/ledger_v1/n5b2a_zero_g_drive_paid_boundary_r.rs
+df930755cde597647276f6d2ceec3745ddf52a3b7a493fff22e81c1da2bcb214  ../../src/resource_context_v1/ledger_v1/group_native/n5b2a_zero_g_drive_diagnostic_r.rs
+d477eb55b5596abb51fa05760f2e35ae2e4deb96c801636084745a617a9fc42d  PREREG-SHA256SUMS

@@ -6184,6 +6184,8 @@ pub use group_native::{
 };
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n5b1b2_open_acceptance_paid_boundary_r;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5b2a_zero_g_drive_paid_boundary_r;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{

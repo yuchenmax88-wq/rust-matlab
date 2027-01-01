@@ -2534,6 +2534,8 @@ pub(super) use event_plan_rows::{
 mod context_mna_correction;
 pub use context_mna_correction::*;
 mod context_mna_drive;
+#[cfg(test)]
+mod n5b2a_zero_g_drive_diagnostic_r;
 pub use context_mna_drive::*;
 
 #[cfg(test)]

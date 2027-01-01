@@ -133,6 +133,8 @@ pub enum NativeMnaDriveCodeV1 {
     NonFinite,
     NoKnot,
     NonPositiveConductance,
+    NegativeConductance,
+    OpenAdmissionRequired,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMnaDriveCauseV1 {
@@ -458,7 +460,7 @@ impl JobBudgetV1 {
         values: &'a PinnedF64V1<'j>,
         cancel: &AtomicBool,
     ) -> A<(NativeMnaDriveProgramV1<'a, 'j>, NativeMnaDriveBindReceiptV1)> {
-        self.bind_native_mna_drive_program_profile::<false>(
+        self.bind_native_mna_drive_program_profile::<false, false>(
             structure, ordinals, times, values, cancel,
         )
     }
@@ -475,12 +477,33 @@ impl JobBudgetV1 {
         values: &'a PinnedF64V1<'j>,
         cancel: &AtomicBool,
     ) -> A<(NativeMnaDriveProgramV1<'a, 'j>, NativeMnaDriveBindReceiptV1)> {
-        self.bind_native_mna_drive_program_profile::<true>(
+        self.bind_native_mna_drive_program_profile::<true, false>(
             structure, ordinals, times, values, cancel,
         )
     }
 
-    fn bind_native_mna_drive_program_profile<'a, 'j, const ALLOW_G: bool>(
+    /// An immutable authored V/I/nonnegative-G program. Either signed zero
+    /// is admissible for G, including exact and genuine convex PWL samples.
+    /// Legacy acceptance authority does not admit this diagnostic schema.
+    pub fn bind_native_mna_drive_program_v3<'a, 'j>(
+        &'j self,
+        structure: &'a NativeMnaStructureV1<'j>,
+        ordinals: &'a PinnedU64V1<'j>,
+        times: &'a PinnedF64V1<'j>,
+        values: &'a PinnedF64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> A<(NativeMnaDriveProgramV1<'a, 'j>, NativeMnaDriveBindReceiptV1)> {
+        self.bind_native_mna_drive_program_profile::<true, true>(
+            structure, ordinals, times, values, cancel,
+        )
+    }
+
+    fn bind_native_mna_drive_program_profile<
+        'a,
+        'j,
+        const ALLOW_G: bool,
+        const ALLOW_OPEN: bool,
+    >(
         &'j self,
         structure: &'a NativeMnaStructureV1<'j>,
         ordinals: &'a PinnedU64V1<'j>,
@@ -505,7 +528,9 @@ impl JobBudgetV1 {
         let mut metadata = DriveMeter::new(self, cancel, S::Metadata, completed, 64);
         metadata.pay(None, 64)?;
         let (d, k, n) = drive_shape(inputs, &metadata)?;
-        let descriptor = if ALLOW_G {
+        let descriptor = if ALLOW_OPEN {
+            inputs.descriptor::<3>(d, k, n)
+        } else if ALLOW_G {
             inputs.descriptor::<2>(d, k, n)
         } else {
             inputs.descriptor::<1>(d, k, n)
@@ -579,7 +604,7 @@ impl JobBudgetV1 {
         while start < n {
             let count = (n - start).min(256);
             // One genuine whole-chunk authorization, not a per-cell charge.
-            // V2 pays the existing scalar read plus the typed identity lane
+            // V2/V3 pay the existing scalar read plus the typed identity lane
             // (actual ordinal and record tag) for every cell in the chunk.
             meter.pay(Some(start), count * if ALLOW_G { 9 } else { 1 })?;
             let end = start + count;
@@ -628,10 +653,14 @@ impl JobBudgetV1 {
                     if !matches!(tag, 1 | 2 | 10) {
                         return Err(meter.fail(Cause::Invariant));
                     }
-                    if tag == 10 && v <= 0. {
+                    if tag == 10 && if ALLOW_OPEN { v < 0. } else { v <= 0. } {
                         return Err(meter.fail(input(
                             O::Values,
-                            Code::NonPositiveConductance,
+                            if ALLOW_OPEN {
+                                Code::NegativeConductance
+                            } else {
+                                Code::NonPositiveConductance
+                            },
                             Some(index),
                             Some(v.to_bits()),
                         )));
@@ -744,6 +773,7 @@ impl JobBudgetV1 {
             || match d.schema_version {
                 1 => *d != inputs.descriptor::<1>(d.source_count, d.knot_count, d.value_count),
                 2 => *d != inputs.descriptor::<2>(d.source_count, d.knot_count, d.value_count),
+                3 => *d != inputs.descriptor::<3>(d.source_count, d.knot_count, d.value_count),
                 _ => true,
             }
         {
@@ -752,7 +782,30 @@ impl JobBudgetV1 {
         Ok(())
     }
 
+    // Existing accepted-state, trajectory, timed and guarded callers use
+    // this strict lane. Even an all-positive schema3 program requires an
+    // explicit future open-aware driven acceptance authority.
     pub(super) fn authenticate_driven_program(
+        &self,
+        structure: &NativeMnaStructureV1<'_>,
+        program: &NativeMnaDriveProgramV1<'_, '_>,
+        guard: &mut LedgerState,
+    ) -> A<()> {
+        self.authenticate_driven_program_profile::<false>(structure, program, guard)
+    }
+    // Numeric diagnostic endpoint authentication is not acceptance authority.
+    pub(super) fn authenticate_driven_program_open(
+        &self,
+        structure: &NativeMnaStructureV1<'_>,
+        program: &NativeMnaDriveProgramV1<'_, '_>,
+        guard: &mut LedgerState,
+    ) -> A<()> {
+        self.authenticate_driven_program_profile::<true>(structure, program, guard)
+    }
+    // One actual carrier identity and pin-authentication body. Both wrappers
+    // move their short borrows directly into this call; they retain no second
+    // descriptor or error while the genuine bind runs.
+    fn authenticate_driven_program_profile<const ALLOW_OPEN: bool>(
         &self,
         structure: &NativeMnaStructureV1<'_>,
         program: &NativeMnaDriveProgramV1<'_, '_>,
@@ -771,7 +824,22 @@ impl JobBudgetV1 {
                 None,
             ));
         }
-        self.authenticate_drive_program_bound(program, guard)
+        self.authenticate_drive_program_bound(program, guard)?;
+        // Only after the actual private program and all pins have been
+        // authenticated, distinguish legacy acceptance from diagnosis.
+        if !ALLOW_OPEN && program.descriptor.schema_version == 3 {
+            return Err(NativeMnaDriveCompletedV1::default().fail(
+                S::Bind,
+                input(
+                    O::Program,
+                    Code::OpenAdmissionRequired,
+                    None,
+                    Some(program.descriptor.schema_version),
+                ),
+                None,
+            ));
+        }
+        Ok(())
     }
 
     fn drive_sample_lookup<'j, 'c>(
@@ -1129,7 +1197,7 @@ const DRIVE_SCAN_COMMON: usize = size_of::<NativeMnaDriveProgramDescriptorV1>()
     + size_of::<Option<f64>>();
 const DRIVE_SCAN: usize =
     DRIVE_SCAN_COMMON + size_of::<core::iter::Enumerate<core::slice::Iter<'static, f64>>>();
-// V2 reads a real contiguous range, one actual value and its typed source
+// V2/V3 read a real contiguous range, one actual value and its typed source
 // identity. No V1 iterator is live in this disjoint phase, no tag array.
 const DRIVE_SCAN_V2: usize = DRIVE_SCAN_COMMON
     + size_of::<std::ops::Range<u64>>()
@@ -1184,6 +1252,9 @@ pub const NATIVE_MNA_DRIVE_METADATA_ROLES_V1: [usize; 7] = [
         + size_of::<NativeMnaDriveSampleReceiptV1>(),
 ];
 const _: () = {
+    // Both added fieldless input codes fit the previous one-byte code;
+    // V3's const profile does not add a stored flag or numeric input role.
+    assert!(size_of::<NativeMnaDriveCodeV1>() == size_of::<u8>());
     // Same shell; preserve the public V1 role roster exactly.
     assert!(
         DRIVE_OUTER
@@ -2090,7 +2161,7 @@ impl<'e, 's, 'p, 'a, 'j> DriveLane for DrivenSeal<'e, 's, 'p, 'a, 'j> {
         guard: &mut LedgerState,
     ) -> bool {
         if job
-            .authenticate_driven_program(structure, self.0.program(), guard)
+            .authenticate_driven_program_open(structure, self.0.program(), guard)
             .is_err()
             || !self.local(job, structure)
         {
@@ -2219,15 +2290,18 @@ impl DriveCursorLane for DrivenCursor<'_> {
                 return Err(());
             }
             if next == record {
-                // A selected G10 ordinal can originate only in a real
-                // authenticated immutable V2 program. The sampled value is
-                // from its exact knot or existing convex PWL row, not base G.
+                // This cursor is constructed only from the actual private
+                // DrivenSeal and its authenticated authored or allocated
+                // sample row. V1 cannot select G; V2's strictly-positive
+                // knots and exact convex PWL (erasure refusal) cannot yield
+                // zero G. Only genuine V3 selected G may be exactly zero.
+                // Return the actual row value, not base G or an epsilon.
                 if !matches!(tag, 1 | 2 | 10) {
                     return Err(());
                 }
                 let i = self.next;
                 let value = *self.row.get(i).ok_or(())?;
-                if tag == 10 && (!value.is_finite() || value <= 0.) {
+                if tag == 10 && (!value.is_finite() || value < 0.) {
                     return Err(());
                 }
                 self.next += 1;

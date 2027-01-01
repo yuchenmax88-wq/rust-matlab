@@ -193,6 +193,7 @@ src/resource_context_v1/ledger_v1/group_native/dc2_resource_r.rs
 src/resource_context_v1/ledger_v1/group_native/event_plan_rows.rs
 src/resource_context_v1/ledger_v1/group_native/gmres-case-table.rs
 src/resource_context_v1/ledger_v1/group_native/gmres_resource_r.rs
+src/resource_context_v1/ledger_v1/group_native/n5b2a_zero_g_drive_diagnostic_r.rs
 src/resource_context_v1/ledger_v1/group_native/symbolic_group_reference_tests.rs
 src/resource_context_v1/ledger_v1/group_resource.rs
 src/resource_context_v1/ledger_v1/n2d10_diode_wire_paid_boundary_r.rs
@@ -224,6 +225,7 @@ src/resource_context_v1/ledger_v1/n5a3b2b_timed_plan_output_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n5b1a_csc_rank_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n5b1b1_voltage_gauge_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n5b1b2_open_acceptance_paid_boundary_r.rs
+src/resource_context_v1/ledger_v1/n5b2a_zero_g_drive_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/native_physics.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_file.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_observation.rs
