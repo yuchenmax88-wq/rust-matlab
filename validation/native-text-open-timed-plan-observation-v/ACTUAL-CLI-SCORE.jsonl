@@ -1,0 +1,10 @@
+{"schema6_old_long_bytes": 111051, "sha256": "574b86dd4fc32d2d48bc9f555889de746c9302fc8a6cea87703510a1dcfe6af5"}
+{"case": "fixed_two_v", "start": 0, "count": 2, "states": 6, "events": 2, "observations": 12, "chunks": 6, "frames": 20, "bytes": 13801, "sha256": "73a93e6b832d1d6300386ed39f90d8dc1a70f75cf2edc9dbc397c8de9b10cb89"}
+{"case": "pure_g", "start": 0, "count": 1, "states": 6, "events": 2, "observations": 6, "chunks": 6, "frames": 20, "bytes": 13308, "sha256": "db604473496c47bc190cba7cddc9b468482a520feaf2b3d7a2b16f0eae5af8d1"}
+{"case": "positive_text5", "start": 0, "count": 1, "states": 6, "events": 2, "observations": 6, "chunks": 6, "frames": 20, "bytes": 13308, "sha256": "83e4d90bda79f160fb07a30e01d1d84d0de044ded6263a868cd0a1300ede5cc3"}
+{"case": "floating", "start": 0, "count": 1, "states": 2, "events": 0, "observations": 2, "chunks": 2, "frames": 9, "bytes": 5719, "sha256": "7056b60e82b62be03c2a9badf7a9ac59b51243d5f8117e91c5a8814dc8627e73"}
+{"case": "singular", "start": 0, "count": 1, "states": 2, "events": 0, "observations": 2, "chunks": 2, "frames": 9, "bytes": 5897, "sha256": "781ea7cbc69a31aa9c5e030c390a43f146bd069b4d581beb1bae296a7aa177c7"}
+{"case": "unproven", "start": 0, "count": 2, "states": 2, "events": 0, "observations": 4, "chunks": 2, "frames": 9, "bytes": 6076, "sha256": "828814e70ae0de5932bc17dc36e2b9c0de0eb9bca9bd0d5a4a583eb7d3ed2c7a"}
+{"case": "scale_100k", "start": 0, "count": 100000, "states": 4, "events": 1, "observations": 400000, "chunks": 12500, "frames": 12510, "bytes": 34275386, "sha256": "2d8e6ef111146dd3b5a4d21f01ea3cc1ff707e55b8d12e3f56612263342f106f"}
+{"case": "scale_100k", "start": 31, "count": 65, "states": 4, "events": 1, "observations": 260, "chunks": 12, "frames": 22, "bytes": 30516, "sha256": "b461bbedf35df26cd13adfb2a22ff1cd8c3d08b292d744fd4324b5e8317fe90f"}
+{"case": "scale_100k", "start": 99999, "count": 1, "states": 4, "events": 1, "observations": 4, "chunks": 4, "frames": 14, "bytes": 9376, "sha256": "cd4400bd90b87a5fb4b2e6c8ad2d5d3126708581e90b466f1cf9635aa43ba361"}

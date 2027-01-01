@@ -140,6 +140,15 @@ jobs:
             target/viewer-browser-proof/browser-ci.log
             target/viewer-browser-proof/**/*.png
             target/viewer-browser-proof/**/*.json
+      - name: Verify actual Text5 open timed file and schema7 CLI at 100000 nodes
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked --offline --test native_physics_text_open_timed_plan_public_v -- --ignored --nocapture --test-threads=1
+          cargo test --release --locked --offline --test native_physics_text_open_timed_plan_resource_public_r --test native_physics_text_open_timed_plan_observation_resource_public_r -- --nocapture --test-threads=1
+          cargo build --release --locked --offline
+          python -B validation/native-text-open-timed-plan-observation-v/score.py "$PWD/target/release/ruat" "$RUNNER_TEMP/nv-text5-schema7-proof" --scale
       - name: Verify actual driven open automatic roster events at 100000 selected devices
         if: runner.os == 'Linux'
         shell: bash

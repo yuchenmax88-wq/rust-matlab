@@ -1,8 +1,17 @@
 //! Schema-6 committed timed-plan observation over the actual Text4 host.
 #![allow(clippy::result_large_err)]
 use super::*;
+mod open_observation;
 use crate::resource_context_v1::ledger_v1::native_physics::{
     adaptive_observation as shared, observation::Resolved,
+};
+pub use open_observation::{
+    NATIVE_PHYSICS_TEXT_OPEN_TIMED_PLAN_OBSERVATION_METADATA_ROLES_V1,
+    NATIVE_PHYSICS_TEXT_OPEN_TIMED_PLAN_OBSERVATION_METADATA_SHELL_BYTES_V1,
+    NativePhysicsTextOpenTimedPlanObservationRunErrorV1,
+    NativePhysicsTextOpenTimedPlanObservationRunReceiptV1,
+    quote_native_physics_text_open_timed_plan_observation_context_v1,
+    run_native_physics_text_open_timed_plan_observation_v1,
 };
 use shared::{
     StateMeta, bits, counts, disposition_label, optional_bits, optional_owner, optional_work,
@@ -289,11 +298,39 @@ fn roster_selection(l: &mut Line, selection: Option<&RSelection>) -> fmt::Result
     work(l, &s.work)?;
     l.write_str("}")
 }
-fn header(l: &mut Line, e: &Evidence, d: &Desc, r: Resolved) -> fmt::Result {
+trait StateWire: Copy {
+    const SCHEMA: u8;
+    const PROGRAM_SCHEMA: u64;
+    const EXTRA_WORK: u128;
+    fn validate(self, d: &Desc) -> bool;
+    fn append_proof(self, l: &mut Line) -> fmt::Result;
+}
+#[derive(Clone, Copy)]
+struct StrictWire;
+impl StateWire for StrictWire {
+    const SCHEMA: u8 = 6;
+    const PROGRAM_SCHEMA: u64 = 2;
+    const EXTRA_WORK: u128 = 0;
+    fn validate(self, _: &Desc) -> bool {
+        true
+    }
+    fn append_proof(self, _: &mut Line) -> fmt::Result {
+        Ok(())
+    }
+}
+const fn schema_fields<const OPEN: bool>() -> (u8, &'static str, &'static str) {
+    if OPEN {
+        (7, "timed-plan-open-discrete", "NVMNATEXT5")
+    } else {
+        (6, SCOPE, "NVMNATEXT4")
+    }
+}
+fn header<const OPEN: bool>(l: &mut Line, e: &Evidence, d: &Desc, r: Resolved) -> fmt::Result {
     let s = &e.structure;
+    let (schema, scope, format_name) = schema_fields::<OPEN>();
     write!(
         l,
-        "{{\"schema\":6,\"kind\":\"header\",\"scope\":\"{SCOPE}\",\"format\":\"NVMNATEXT4\",\"nodes\":{},\"devices\":{},\"unknowns\":{},\"diode_devices\":{},\"source_owner_ids\":",
+        "{{\"schema\":{schema},\"kind\":\"header\",\"scope\":\"{scope}\",\"format\":\"{format_name}\",\"nodes\":{},\"devices\":{},\"unknowns\":{},\"diode_devices\":{},\"source_owner_ids\":",
         s.source.nodes, s.source.devices, s.source.unknowns, r.diode_devices
     )?;
     owners(l, &s.source.source_owner_ids)?;
@@ -322,7 +359,7 @@ fn header(l: &mut Line, e: &Evidence, d: &Desc, r: Resolved) -> fmt::Result {
     )
 }
 #[allow(clippy::too_many_arguments)]
-fn state_begin(
+fn state_begin<W: StateWire>(
     l: &mut Line,
     d: &Desc,
     m: &StateMeta,
@@ -331,11 +368,13 @@ fn state_begin(
     schedule: &Selection,
     roster: Option<&RSelection>,
     r: Resolved,
+    wire: W,
 ) -> fmt::Result {
     let s = &d.state;
+    let schema = W::SCHEMA;
     write!(
         l,
-        "{{\"schema\":6,\"kind\":\"state_begin\",\"ordinal\":{},\"role\":\"{label}\",\"committed\":true,\"method\":\"{label}\",\"time_bits\":",
+        "{{\"schema\":{schema},\"kind\":\"state_begin\",\"ordinal\":{},\"role\":\"{label}\",\"committed\":true,\"method\":\"{label}\",\"time_bits\":",
         s.step_index
     )?;
     bits(l, s.time_bits)?;
@@ -383,10 +422,11 @@ fn state_begin(
         r.diode_devices,
         matches!(s.method, Method::Initial | Method::Event),
     )?;
+    wire.append_proof(l)?;
     l.write_str("}\n")
 }
 #[allow(clippy::too_many_arguments)] // Explicit authentic validation inputs.
-fn validate_common(
+fn validate_common<W: StateWire>(
     e: &Evidence,
     d: &Desc,
     values: &[f64],
@@ -395,6 +435,7 @@ fn validate_common(
     roster: Option<&RSelection>,
     r: Resolved,
     frame: F,
+    wire: W,
 ) -> Out<&'static str> {
     let s = &e.structure;
     let (label, tag) = method(d.state.method).ok_or(invariant(frame))?;
@@ -402,7 +443,8 @@ fn validate_common(
         || d.state.source != s.source
         || d.state.structure_owner_ids != s.owner_ids
         || d.state.branch_kind_owner_id != s.branch_kind_owner_id
-        || d.program.schema_version != 2
+        || d.program.schema_version != W::PROGRAM_SCHEMA
+        || !wire.validate(d)
         || d.program.source != s.source
         || d.program.structure_owner_ids != s.owner_ids
         || d.program.branch_kind_owner_id != s.branch_kind_owner_id
@@ -424,7 +466,7 @@ fn validate_common(
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn state(
+fn state<W: StateWire>(
     host: &mut Host<'_, '_, '_, '_>,
     e: &Evidence,
     d: Desc,
@@ -433,11 +475,12 @@ fn state(
     older: Option<u64>,
     schedule: &Selection,
     roster: Option<&RSelection>,
+    wire: W,
 ) -> Out<()> {
     let ordinal = d.state.step_index;
     let frame = F::StateBegin { ordinal };
     let r = host.resolved;
-    let label = validate_common(e, &d, values, m, schedule, roster, r, frame)?;
+    let label = validate_common(e, &d, values, m, schedule, roster, r, frame, wire)?;
     if host.observer.progress.active_ordinal.is_some()
         || host.observer.progress.emitted_prefix != ordinal
     {
@@ -448,6 +491,7 @@ fn state(
     next.state_begin_emitted = true;
     next.observations_emitted = 0;
     let tariff = 256
+        + W::EXTRA_WORK
         + if r.diode_devices != 0 { 64 } else { 0 }
         + if d.state.method == Method::Event {
             64
@@ -455,7 +499,7 @@ fn state(
             0
         };
     host.line(frame, tariff, next, |l| {
-        state_begin(l, &d, m, label, older, schedule, roster, r)
+        state_begin(l, &d, m, label, older, schedule, roster, r, wire)
     })?;
     while host.observer.progress.observations_emitted < r.count {
         let count = (r.count - host.observer.progress.observations_emitted).min(32);
@@ -470,7 +514,7 @@ fn state(
         let b = usize::try_from(add(start, count, f)?).map_err(|_| invariant(f))?;
         let selected = values.get(a..b).ok_or(invariant(f))?;
         let mut l = Line::new();
-        observation_prefix(&mut l, 6, ordinal, start, count).map_err(|_| format(f))?;
+        observation_prefix(&mut l, W::SCHEMA, ordinal, start, count).map_err(|_| format(f))?;
         #[allow(clippy::needless_range_loop)]
         for i in 0..selected.len() {
             let index = add(start, i as u64, f)?;
@@ -504,7 +548,8 @@ fn state(
     host.line(f, 128, next, |l| {
         writeln!(
             l,
-            "{{\"schema\":6,\"kind\":\"state_end\",\"ordinal\":{ordinal},\"observe_count\":{}}}",
+            "{{\"schema\":{},\"kind\":\"state_end\",\"ordinal\":{ordinal},\"observe_count\":{}}}",
+            W::SCHEMA,
             r.count
         )
     })
@@ -737,13 +782,28 @@ fn schedule_error_line(l: &mut Line, error: Option<&SE>) -> fmt::Result {
     optional_work(l, e.active_work.as_ref())?;
     l.write_str("}")
 }
-fn failure_line(
+trait FailureWire {
+    const SCHEMA: u8;
+    fn append_diagnostic(self, l: &mut Line) -> fmt::Result;
+}
+impl FailureWire for StrictWire {
+    const SCHEMA: u8 = 6;
+    fn append_diagnostic(self, _: &mut Line) -> fmt::Result {
+        Ok(())
+    }
+}
+fn failure_line<W: FailureWire>(
     l: &mut Line,
     attempted: Option<u64>,
     current: u64,
     m: &FailureMeta<'_>,
+    wire: W,
 ) -> fmt::Result {
-    l.write_str("{\"schema\":6,\"kind\":\"failure\",\"attempted_ordinal\":")?;
+    write!(
+        l,
+        "{{\"schema\":{},\"kind\":\"failure\",\"attempted_ordinal\":",
+        W::SCHEMA
+    )?;
     optional(l, attempted)?;
     write!(
         l,
@@ -761,6 +821,7 @@ fn failure_line(
     optional_work(l, m.lookup)?;
     l.write_str(",\"schedule_error\":")?;
     schedule_error_line(l, m.schedule_error)?;
+    wire.append_diagnostic(l)?;
     l.write_str("}\n")
 }
 #[inline(never)]
@@ -783,13 +844,22 @@ fn emit_failure(
     }
     next.failure_emitted = true;
     let current = session.runner().current_descriptor().state.step_index;
-    host.line(f, 256, next, |l| failure_line(l, attempted, current, &meta))
+    host.line(f, 256, next, |l| {
+        failure_line(l, attempted, current, &meta, StrictWire)
+    })
 }
-fn end_line(l: &mut Line, p: P, j: ResourceJobSnapshotV1, d: Desc, failed: bool) -> fmt::Result {
+fn end_line<const OPEN: bool>(
+    l: &mut Line,
+    p: P,
+    j: ResourceJobSnapshotV1,
+    d: Desc,
+    failed: bool,
+) -> fmt::Result {
+    let (schema, scope, _) = schema_fields::<OPEN>();
     let outcome = if failed { "error" } else { "complete" };
     writeln!(
         l,
-        "{{\"schema\":6,\"kind\":\"end\",\"scope\":\"{SCOPE}\",\"outcome\":\"{outcome}\",\"complete\":{},\"exhausted\":{},\"terminal_confirmed\":{},\"last_step_index\":{},\"accepted_prefix\":{},\"emitted_prefix\":{},\"committed_event_prefix\":{},\"emitted_event_prefix\":{},\"attempted_pulls\":{},\"failure_emitted\":{},\"response_before_end\":{},\"flushed_before_end\":{},\"work_spent\":{},\"payload_before_end\":{},\"peak_resident_bytes\":{},\"time_bits\":\"{:016x}\",\"lte\":false,\"verified_external\":false}}",
+        "{{\"schema\":{schema},\"kind\":\"end\",\"scope\":\"{scope}\",\"outcome\":\"{outcome}\",\"complete\":{},\"exhausted\":{},\"terminal_confirmed\":{},\"last_step_index\":{},\"accepted_prefix\":{},\"emitted_prefix\":{},\"committed_event_prefix\":{},\"emitted_event_prefix\":{},\"attempted_pulls\":{},\"failure_emitted\":{},\"response_before_end\":{},\"flushed_before_end\":{},\"work_spent\":{},\"payload_before_end\":{},\"peak_resident_bytes\":{},\"time_bits\":\"{:016x}\",\"lte\":false,\"verified_external\":false}}",
         !failed,
         p.exhausted,
         p.terminal_confirmed,
@@ -809,9 +879,9 @@ fn end_line(l: &mut Line, p: P, j: ResourceJobSnapshotV1, d: Desc, failed: bool)
     )
 }
 #[inline(never)]
-fn footer(
+fn footer<const OPEN: bool>(
     host: &mut Host<'_, '_, '_, '_>,
-    session: &Session<'_, '_, '_, '_, '_>,
+    current: Desc,
     failed: bool,
 ) -> Out<()> {
     let p = host.observer.progress;
@@ -827,7 +897,7 @@ fn footer(
     host.begin(f, 192)?;
     let j = host.job.snapshot().map_err(|e| ledger(f, e))?;
     let mut l = Line::new();
-    end_line(&mut l, p, j, session.runner().current_descriptor(), failed).map_err(|_| format(f))?;
+    end_line::<OPEN>(&mut l, p, j, current, failed).map_err(|_| format(f))?;
     let mut next = p;
     next.footer_emitted = true;
     host.emit(f, &l, next)
@@ -858,11 +928,12 @@ fn initial_group(
         None,
         host.resolved,
         F::Header,
+        StrictWire,
     )?;
     let mut next = host.observer.progress;
     next.header_emitted = true;
     let r = host.resolved;
-    host.line(F::Header, 256, next, |l| header(l, e, &d, r))?;
+    host.line(F::Header, 256, next, |l| header::<false>(l, e, &d, r))?;
     state(
         host,
         e,
@@ -872,6 +943,7 @@ fn initial_group(
         None,
         &initial.selection,
         None,
+        StrictWire,
     )
 }
 
@@ -961,6 +1033,7 @@ fn advanced_group(
         older,
         selection,
         pull.selection.as_ref(),
+        StrictWire,
     )
 }
 impl ScopedConsumer for Observer<'_> {
@@ -980,12 +1053,106 @@ impl ScopedConsumer for Observer<'_> {
         }
     }
 }
+trait ObservationLane<'j, 'c> {
+    type Initial;
+    type Pull;
+    fn live_job(&self) -> &'j JobBudgetV1;
+    fn live_cancel(&self) -> &'c AtomicBool;
+    fn evidence(&self) -> &Evidence;
+    fn current(&self) -> Desc;
+    fn older(&self) -> Option<Desc>;
+    fn confirmed(&self) -> bool;
+    fn active_matches(&self, _: &NativeMnaDriveProgramDescriptorV1) -> bool {
+        true
+    }
+    fn diode_devices(initial: &Self::Initial) -> u64;
+    fn step_lane(&mut self) -> Result<Self::Pull, ()>;
+    fn finished(pull: &Self::Pull) -> Option<(u64, bool)>;
+    fn emit_initial(&self, host: &mut Host<'_, '_, '_, '_>, initial: &Self::Initial) -> Out<()>;
+    fn emit_advanced(
+        &self,
+        host: &mut Host<'_, '_, '_, '_>,
+        before: Desc,
+        older: Option<Desc>,
+        pull: &Self::Pull,
+    ) -> Out<()>;
+    fn emit_lane_failure(&self, host: &mut Host<'_, '_, '_, '_>, attempted: Option<u64>)
+    -> Out<()>;
+    fn emit_footer(&self, host: &mut Host<'_, '_, '_, '_>, failed: bool) -> Out<()>;
+}
+impl<'s, 'r, 'a, 'j, 'c> ObservationLane<'j, 'c> for Session<'s, 'r, 'a, 'j, 'c> {
+    type Initial = InitialReceipt;
+    type Pull = Pull<'j>;
+    fn live_job(&self) -> &'j JobBudgetV1 {
+        self.job
+    }
+    fn live_cancel(&self) -> &'c AtomicBool {
+        self.cancel
+    }
+    fn evidence(&self) -> &Evidence {
+        Session::evidence(self)
+    }
+    fn current(&self) -> Desc {
+        self.runner().current_descriptor()
+    }
+    fn older(&self) -> Option<Desc> {
+        self.runner().older_descriptor()
+    }
+    fn confirmed(&self) -> bool {
+        self.terminal_confirmed
+    }
+    fn diode_devices(i: &Self::Initial) -> u64 {
+        i.acceptance
+            .acceptance
+            .physical
+            .physical
+            .diode
+            .map_or(0, |d| d.device_count)
+    }
+    fn step_lane(&mut self) -> Result<Self::Pull, ()> {
+        self.step_actual()
+    }
+    fn finished(p: &Self::Pull) -> Option<(u64, bool)> {
+        match &p.outcome {
+            TP::Finished { last_step_index } => Some((*last_step_index, p.selection.is_some())),
+            _ => None,
+        }
+    }
+    fn emit_initial(&self, h: &mut Host<'_, '_, '_, '_>, i: &Self::Initial) -> Out<()> {
+        initial_group(h, self, i)
+    }
+    fn emit_advanced(
+        &self,
+        h: &mut Host<'_, '_, '_, '_>,
+        b: Desc,
+        o: Option<Desc>,
+        p: &Self::Pull,
+    ) -> Out<()> {
+        advanced_group(h, self, b, o, p)
+    }
+    fn emit_lane_failure(&self, h: &mut Host<'_, '_, '_, '_>, a: Option<u64>) -> Out<()> {
+        emit_failure(h, self, a)
+    }
+    fn emit_footer(&self, h: &mut Host<'_, '_, '_, '_>, f: bool) -> Out<()> {
+        footer::<false>(h, self.current(), f)
+    }
+}
 impl Observer<'_> {
-    #[inline(never)]
+    #[inline]
     fn consume_actual(
         &mut self,
         session: &mut Session<'_, '_, '_, '_, '_>,
         initial: &InitialReceipt,
+    ) -> Out<bool> {
+        self.consume_actual_profile(session, initial)
+    }
+}
+impl Observer<'_> {
+    #[inline(never)]
+    fn consume_actual_profile<'j, 'c, L: ObservationLane<'j, 'c>>(
+        &mut self,
+        session: &mut L,
+        initial: &L::Initial,
     ) -> Out<bool> {
         self.progress.accepted_prefix = 1;
         self.progress.current_step_index = Some(0);
@@ -1002,13 +1169,7 @@ impl Observer<'_> {
                 unknowns: source.unknowns,
             }));
         }
-        let diode_devices = initial
-            .acceptance
-            .acceptance
-            .physical
-            .physical
-            .diode
-            .map_or(0, |d| d.device_count);
+        let diode_devices = L::diode_devices(initial);
         if diode_devices > source.devices {
             return Err(invariant(F::Header));
         }
@@ -1020,14 +1181,14 @@ impl Observer<'_> {
         };
         let mut host = Host {
             observer: self,
-            job: session.job,
-            cancel: session.cancel,
+            job: session.live_job(),
+            cancel: session.live_cancel(),
             resolved,
         };
-        initial_group(&mut host, session, initial)?;
+        session.emit_initial(&mut host, initial)?;
         loop {
-            let before = session.runner().current_descriptor();
-            let older = session.runner().older_descriptor();
+            let before = session.current();
+            let older = session.older();
             let next = before
                 .state
                 .step_index
@@ -1042,34 +1203,36 @@ impl Observer<'_> {
                     attempted_ordinal: attempted,
                 },
             )?;
-            match session.step_actual() {
+            match session.step_lane() {
                 Ok(pull) => {
-                    if let TP::Finished { last_step_index } = &pull.outcome {
+                    if let Some((last_step_index, has_row)) = L::finished(&pull) {
                         if attempted.is_some()
-                            || *last_step_index != before.state.step_index
-                            || pull.selection.is_some()
-                            || session.runner().current_descriptor() != before
-                            || session.runner().older_descriptor() != older
-                            || !session.terminal_confirmed
+                            || last_step_index != before.state.step_index
+                            || has_row
+                            || session.current() != before
+                            || session.older() != older
+                            || !session.confirmed()
+                            || !session.active_matches(&before.program)
                         {
                             return Err(invariant(F::End));
                         }
                         host.observer.progress.terminal_confirmed = true;
                         host.observer.progress.exhausted = true;
-                        return footer(&mut host, session, false).map(|()| false);
+                        return session.emit_footer(&mut host, false).map(|()| false);
                     }
-                    advanced_group(&mut host, session, before, older, &pull)?;
+                    session.emit_advanced(&mut host, before, older, &pull)?;
                 }
                 Err(()) => {
-                    if session.runner().current_descriptor() != before
-                        || session.runner().older_descriptor() != older
+                    if session.current() != before
+                        || session.older() != older
+                        || !session.active_matches(&before.program)
                     {
                         return Err(invariant(F::Failure {
                             attempted_ordinal: attempted,
                         }));
                     }
-                    emit_failure(&mut host, session, attempted)?;
-                    return footer(&mut host, session, true).map(|()| true);
+                    session.emit_lane_failure(&mut host, attempted)?;
+                    return session.emit_footer(&mut host, true).map(|()| true);
                 }
             }
         }

@@ -1,0 +1,4 @@
+9060cd752872de6981ef6bdb6cdee06be27c9d3cef88e26ef3a57375158d8752  PREREG-SHA256SUMS
+fc880b18292c4abaf639597a9f383412213a2a0c130f7e4fdcc66eeae7938418  R-prereg.md
+1e120fa1f6edeb295b891778c9fb92397b616b5f544e5f8abb3186e3afe914ca  ../../tests/native_physics_text_open_timed_plan_resource_public_r.rs
+74948a13ee3e6ca01170402099f5eaadcd22862d7e45d86a24083953c7125b85  ../../src/resource_context_v1/ledger_v1/n5b2f1_open_timed_plan_paid_boundary_r.rs

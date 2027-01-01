@@ -647,6 +647,7 @@ enum Mode {
     Adaptive,
     EventPlan,
     TimedPlan,
+    OpenTimedPlan,
     StrictSeries,
     RefinedSeries,
 }
@@ -660,6 +661,7 @@ impl Mode {
             Self::Adaptive => "native-physics-adaptive",
             Self::EventPlan => "native-physics-event-plan",
             Self::TimedPlan => "native-physics-timed-plan",
+            Self::OpenTimedPlan => "native-physics-open-timed-plan",
             Self::StrictSeries => "native-physics-series",
             Self::RefinedSeries => "native-physics-refined-series",
         }
@@ -670,6 +672,7 @@ enum ParsedOptions {
     Adaptive(NativePhysicsAdaptiveFileOptionsV1),
     EventPlan(NativePhysicsTextEventPlanObservationOptionsV1),
     TimedPlan(NativePhysicsTextTimedPlanObservationOptionsV1),
+    OpenTimedPlan(NativePhysicsTextTimedPlanObservationOptionsV1),
     Single(NativePhysicsOptionsV1, bool),
     Observation(NativePhysicsObservationOptionsV2, bool),
     RefinedObservation(NativePhysicsObservationOptionsV2, bool),
@@ -685,7 +688,10 @@ enum ParsedOptions {
 fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     let series_mode = mode.is_series();
     let adaptive_mode = matches!(mode, Mode::Adaptive);
-    let event_mode = matches!(mode, Mode::EventPlan | Mode::TimedPlan);
+    let event_mode = matches!(
+        mode,
+        Mode::EventPlan | Mode::TimedPlan | Mode::OpenTimedPlan
+    );
     if args.is_empty() {
         return None;
     }
@@ -857,15 +863,20 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     };
     let input_bytes = u64v(7)?;
     let response_bytes = u64v(8)?;
-    if matches!(mode, Mode::TimedPlan) {
+    if matches!(mode, Mode::TimedPlan | Mode::OpenTimedPlan) {
+        let timed = NativePhysicsTextTimedPlanObservationOptionsV1 {
+            limits,
+            slots,
+            input_bytes,
+            response_bytes,
+            selection: selection?,
+        };
         return Some((
-            ParsedOptions::TimedPlan(NativePhysicsTextTimedPlanObservationOptionsV1 {
-                limits,
-                slots,
-                input_bytes,
-                response_bytes,
-                selection: selection?,
-            }),
+            if matches!(mode, Mode::OpenTimedPlan) {
+                ParsedOptions::OpenTimedPlan(timed)
+            } else {
+                ParsedOptions::TimedPlan(timed)
+            },
             false,
         ));
     }
@@ -957,6 +968,9 @@ pub(crate) fn execute(args: &[OsString]) -> u8 {
 pub(crate) fn execute_event_plan(args: &[OsString]) -> u8 {
     execute_mode(args, Mode::EventPlan)
 }
+pub(crate) fn execute_open_timed_plan(args: &[OsString]) -> u8 {
+    execute_mode(args, Mode::OpenTimedPlan)
+}
 pub(crate) fn execute_timed_plan(args: &[OsString]) -> u8 {
     execute_mode(args, Mode::TimedPlan)
 }
@@ -1041,6 +1055,9 @@ fn execute_native(path: &Path, options: ParsedOptions, text: bool) -> u8 {
         }
         ParsedOptions::TimedPlan(options) => {
             execute_timed_plan_file(path, options, &mut writer, &cancel)
+        }
+        ParsedOptions::OpenTimedPlan(options) => {
+            execute_open_timed_plan_file(path, options, &mut writer, &cancel)
         }
         ParsedOptions::Adaptive(options) => {
             let result = if text {
@@ -1289,6 +1306,58 @@ fn execute_timed_plan_file(
             if let Some(file) = e.file {
                 eprintln!(
                     "native-physics-timed-plan stage={:?} cause={:?} program_index={:?} transition_index={:?} accepted_prefix={} emitted_prefix={} response_bytes={} flushed_bytes={}",
+                    file.stage,
+                    file.cause,
+                    file.program_index,
+                    file.transition_index,
+                    p.accepted_prefix,
+                    p.emitted_prefix,
+                    p.response_bytes,
+                    p.flushed_bytes
+                );
+            }
+            2
+        }
+    }
+}
+
+fn execute_open_timed_plan_file(
+    path: &Path,
+    options: NativePhysicsTextTimedPlanObservationOptionsV1,
+    writer: &mut dyn std::io::Write,
+    cancel: &AtomicBool,
+) -> u8 {
+    match run_native_physics_text_open_timed_plan_observation_v1(path, options, writer, cancel) {
+        Ok(r)
+            if r.progress.footer_emitted
+                && r.progress.terminal_confirmed
+                && r.progress.exhausted
+                && !r.progress.failure_emitted
+                && r.progress.accepted_prefix == r.progress.emitted_prefix
+                && r.progress.committed_event_prefix == r.progress.emitted_event_prefix =>
+        {
+            0
+        }
+        Ok(_) => 2,
+        Err(e) => {
+            let p = e.progress;
+            if let Some(out) = e.output {
+                eprintln!(
+                    "native-physics-open-timed-plan stage={:?} cause={:?} frame={:?} accepted_prefix={} emitted_prefix={} committed_events={} emitted_events={} response_bytes={} flushed_bytes={}",
+                    out.stage,
+                    out.cause,
+                    out.frame,
+                    p.accepted_prefix,
+                    p.emitted_prefix,
+                    p.committed_event_prefix,
+                    p.emitted_event_prefix,
+                    p.response_bytes,
+                    p.flushed_bytes
+                );
+            }
+            if let Some(file) = e.file {
+                eprintln!(
+                    "native-physics-open-timed-plan stage={:?} cause={:?} program_index={:?} transition_index={:?} accepted_prefix={} emitted_prefix={} response_bytes={} flushed_bytes={}",
                     file.stage,
                     file.cause,
                     file.program_index,

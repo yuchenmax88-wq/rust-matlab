@@ -1,0 +1,39 @@
+NVMNATEXT5 1 2 2 3 6 2 1 0
+[topology]
+G 0 gnd
+G 0 gnd
+[parameters]
+0 1 S
+1 1 S
+[programs]
+0 1 2
+[driven]
+1
+[knots]
+0 s 3 s
+[amplitudes]
+1 S 1 S
+1 1 2
+[driven]
+1
+[knots]
+0 s 2 s
+[amplitudes]
+1 S 1 S
+2 1 2
+[driven]
+1
+[knots]
+2 s 3 s
+[amplitudes]
+1 S 1 S
+[targets]
+0 s 1 s 1 s 2 s 2 s 3 s
+[methods]
+Initial BE Event BE Event BE
+[transitions]
+2 1
+4 2
+[guess]
+0 V
+[end]

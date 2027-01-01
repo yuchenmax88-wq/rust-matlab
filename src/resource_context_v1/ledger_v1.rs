@@ -6227,6 +6227,10 @@ mod n5b2d_open_timed_event_paid_boundary_r;
 mod n5b2e_open_timed_roster_gate_boundary_r;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n5b2e_open_timed_roster_paid_boundary_r;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5b2f1_open_timed_plan_paid_boundary_r;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n5b2f2_open_timed_plan_output_paid_boundary_r;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{

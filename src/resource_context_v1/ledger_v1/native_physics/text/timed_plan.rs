@@ -4,8 +4,17 @@
 #![allow(clippy::result_large_err)]
 use super::*;
 mod observation;
+mod open_plan;
 use group_native::{ScopedPlanRows, scoped_plan_rows_role};
 pub use observation::*;
+pub use open_plan::{
+    NATIVE_PHYSICS_TEXT_OPEN_TIMED_PLAN_METADATA_ROLES_V1,
+    NATIVE_PHYSICS_TEXT_OPEN_TIMED_PLAN_METADATA_SHELL_BYTES_V1,
+    NativePhysicsTextOpenTimedPlanCauseV1, NativePhysicsTextOpenTimedPlanConsumerV1,
+    NativePhysicsTextOpenTimedPlanReceiptV1, NativePhysicsTextOpenTimedPlanRunErrorV1,
+    NativePhysicsTextOpenTimedPlanSessionV1, quote_native_physics_text_open_timed_plan_context_v1,
+    run_native_physics_text_open_timed_plan_v1,
+};
 
 type RosterPermit = NativeMnaDrivenTimedEventRosterPermitV1;
 type Roster<'a, 'j> = NativeMnaDrivenTimedEventRosterV1<'a, 'j>;
@@ -310,6 +319,71 @@ impl Failure {
         }
     }
 }
+// Shared ingress never needs to carry a trajectory-specific error. Both
+// concrete journals retain their actual typed public failure envelope.
+trait IngressJournal {
+    fn set_program_index(&mut self, index: Option<u64>);
+    fn set_transition_index(&mut self, index: Option<u64>);
+    fn set_evidence(&mut self, evidence: Evidence);
+    fn record_ingress(
+        &mut self,
+        stage: Stage,
+        cause: NativePhysicsCauseV1,
+        job: Option<&JobBudgetV1>,
+    ) -> Stop;
+    fn record_roster(
+        &mut self,
+        error: NativeMnaDrivenTimedEventRosterBindErrorV1,
+        job: &JobBudgetV1,
+    ) -> Stop;
+    fn simple(&mut self, stage: Stage, cause: SimpleCause, job: Option<&JobBudgetV1>) -> Stop;
+    fn text(&mut self, stage: Stage, cause: TextError, job: &JobBudgetV1) -> Stop;
+    fn ingress(&mut self, stage: Stage, cause: IngressFailure, job: &JobBudgetV1) -> Stop;
+    fn ledger(&mut self, stage: Stage, error: E, job: Option<&JobBudgetV1>) -> Stop;
+}
+impl IngressJournal for Failure {
+    fn set_program_index(&mut self, index: Option<u64>) {
+        self.program_index = index;
+    }
+    fn set_transition_index(&mut self, index: Option<u64>) {
+        self.transition_index = index;
+    }
+    fn set_evidence(&mut self, evidence: Evidence) {
+        self.evidence = Some(evidence);
+    }
+    fn record_ingress(
+        &mut self,
+        stage: Stage,
+        cause: NativePhysicsCauseV1,
+        job: Option<&JobBudgetV1>,
+    ) -> Stop {
+        self.record(stage, PlanCause::Ingress { cause }, job)
+    }
+    fn record_roster(
+        &mut self,
+        error: NativeMnaDrivenTimedEventRosterBindErrorV1,
+        job: &JobBudgetV1,
+    ) -> Stop {
+        self.record(
+            Stage::RosterBind,
+            PlanCause::RosterBind { error },
+            Some(job),
+        )
+    }
+    fn simple(&mut self, stage: Stage, cause: SimpleCause, job: Option<&JobBudgetV1>) -> Stop {
+        Failure::simple(self, stage, cause, job)
+    }
+    fn text(&mut self, stage: Stage, cause: TextError, job: &JobBudgetV1) -> Stop {
+        Failure::text(self, stage, cause, job)
+    }
+    fn ingress(&mut self, stage: Stage, cause: IngressFailure, job: &JobBudgetV1) -> Stop {
+        Failure::ingress(self, stage, cause, job)
+    }
+    fn ledger(&mut self, stage: Stage, error: E, job: Option<&JobBudgetV1>) -> Stop {
+        Failure::ledger(self, stage, error, job)
+    }
+}
+
 type Run<T> = Result<T, Stop>;
 
 #[derive(Clone, Copy)]
@@ -345,9 +419,10 @@ fn header(
     c: &mut TextCursor,
     job: &JobBudgetV1,
     cancel: &AtomicBool,
-    fail: &mut Failure,
+    fail: &mut impl IngressJournal,
+    marker: &[u8],
 ) -> Run<Header> {
-    c.marker(job, S::Header, b"NVMNATEXT4", cancel)
+    c.marker(job, S::Header, marker, cancel)
         .map_err(|e| fail.text(Stage::Header, e, job))?;
     let parsed = (|| {
         let mut n = [0u64; 8];
@@ -438,14 +513,14 @@ fn read_program_pins<'j>(
     h: Header,
     records: &PinnedU64V1<'j>,
     cancel: &AtomicBool,
-    fail: &mut Failure,
+    fail: &mut impl IngressJournal,
 ) -> Run<PinRows<'j>> {
     let mut pins = PinRows::new(job, h.programs, cancel)
         .map_err(|e| fail.ledger(Stage::ProgramPinsScratch, e, Some(job)))?;
     c.marker(job, S::Extent, b"[programs]", cancel)
         .map_err(|e| fail.text(Stage::Programs, e, job))?;
     for program_index in 0..h.programs {
-        fail.program_index = Some(program_index);
+        fail.set_program_index(Some(program_index));
         let ph = program_header(c, job, program_index, cancel)
             .map_err(|e| fail.text(Stage::ProgramHeader, e, job))?;
         let ordinals = c
@@ -491,7 +566,7 @@ fn read_program_pins<'j>(
         checkpoint(TestPoint::NativePhysicsTimedPlanAfterProgramPinsPush { program_index });
         check_cancel(cancel).map_err(|e| fail.ledger(Stage::ProgramPinsPush, e, Some(job)))?;
     }
-    fail.program_index = None;
+    fail.set_program_index(None);
     Ok(pins)
 }
 
@@ -502,12 +577,13 @@ fn bind_programs<'a, 'j>(
     pins: &'a PinRows<'j>,
     count: u64,
     cancel: &AtomicBool,
-    fail: &mut Failure,
+    fail: &mut impl IngressJournal,
+    open: bool,
 ) -> Run<BoundRows<'a, 'j>> {
     let mut bound = BoundRows::new(job, count, cancel)
         .map_err(|e| fail.ledger(Stage::BoundProgramsScratch, e, Some(job)))?;
     for program_index in 0..count {
-        fail.program_index = Some(program_index);
+        fail.set_program_index(Some(program_index));
         let p = pins
             .as_slice()
             .get(program_index as usize)
@@ -515,17 +591,30 @@ fn bind_programs<'a, 'j>(
         #[cfg(test)]
         checkpoint(TestPoint::NativePhysicsTimedPlanBeforeProgramBind { program_index });
         check_cancel(cancel).map_err(|e| fail.ledger(Stage::ProgramBind, e, Some(job)))?;
-        let (program, receipt) = job
-            .bind_native_mna_drive_program_v2(structure, &p.ordinals, &p.times, &p.values, cancel)
-            .map_err(|error| {
-                fail.record(
-                    Stage::ProgramBind,
-                    PlanCause::Ingress {
-                        cause: NativePhysicsCauseV1::Drive { error },
-                    },
-                    Some(job),
-                )
-            })?;
+        let (program, receipt) = if open {
+            job.bind_native_mna_drive_program_v3(
+                structure,
+                &p.ordinals,
+                &p.times,
+                &p.values,
+                cancel,
+            )
+        } else {
+            job.bind_native_mna_drive_program_v2(
+                structure,
+                &p.ordinals,
+                &p.times,
+                &p.values,
+                cancel,
+            )
+        }
+        .map_err(|error| {
+            fail.record_ingress(
+                Stage::ProgramBind,
+                NativePhysicsCauseV1::Drive { error },
+                Some(job),
+            )
+        })?;
         #[cfg(test)]
         checkpoint(TestPoint::NativePhysicsTimedPlanAfterProgramBind { program_index });
         check_cancel(cancel).map_err(|e| fail.ledger(Stage::ProgramBind, e, Some(job)))?;
@@ -539,7 +628,7 @@ fn bind_programs<'a, 'j>(
         checkpoint(TestPoint::NativePhysicsTimedPlanAfterBoundProgramPush { program_index });
         check_cancel(cancel).map_err(|e| fail.ledger(Stage::BoundProgramsPush, e, Some(job)))?;
     }
-    fail.program_index = None;
+    fail.set_program_index(None);
     Ok(bound)
 }
 
@@ -550,14 +639,14 @@ fn read_rows<'a, 'j>(
     count: u64,
     programs: &'a [BoundProgram<'a, 'j>],
     cancel: &AtomicBool,
-    fail: &mut Failure,
+    fail: &mut impl IngressJournal,
 ) -> Run<TimedRows<'a, 'j>> {
     c.marker(job, S::Guess, b"[transitions]", cancel)
         .map_err(|e| fail.text(Stage::Rows, e, job))?;
     let mut rows = TimedRows::new(job, count, cancel)
         .map_err(|e| fail.ledger(Stage::RowsScratch, e, Some(job)))?;
     for transition_index in 0..count {
-        fail.transition_index = Some(transition_index);
+        fail.set_transition_index(Some(transition_index));
         let (schedule_ordinal, _) = c
             .unsigned(job, S::Guess, TokenRole::Count, cancel)
             .map_err(|e| fail.text(Stage::Rows, e, job))?;
@@ -586,7 +675,7 @@ fn read_rows<'a, 'j>(
         checkpoint(TestPoint::NativePhysicsTimedPlanAfterRowPush { transition_index });
         check_cancel(cancel).map_err(|e| fail.ledger(Stage::Rows, e, Some(job)))?;
     }
-    fail.transition_index = None;
+    fail.set_transition_index(None);
     Ok(rows)
 }
 
@@ -631,7 +720,145 @@ fn finish(fail: &mut Failure, completed: bool) -> Result<Receipt, RunError> {
     })
 }
 
-#[inline(never)]
+trait FileProfile<C: ?Sized> {
+    const OPEN: bool;
+    const MARKER: &'static [u8];
+    type Permit;
+    type Failure: IngressJournal;
+    type Roster<'a, 'j>
+    where
+        'j: 'a;
+    fn create(
+        request: ResourceRequestV1,
+        slots: LedgerSlotsV1,
+        cancel: &AtomicBool,
+        shell: u64,
+    ) -> Result<(ResourceContextV1, Self::Permit), E>;
+    fn bind_schedule<'a, 'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut Self::Permit,
+        times: &'a PinnedF64V1<'j>,
+        methods: &'a PinnedU64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaDrivenScheduleV1<'a, 'j>,
+            NativeMnaDrivenScheduleBindReceiptV1,
+        ),
+        NativeMnaDrivenScheduleErrorV1,
+    >;
+    fn bind_roster<'a, 'j>(
+        job: &'j JobBudgetV1,
+        permit: &Self::Permit,
+        schedule: &'a NativeMnaDrivenScheduleV1<'a, 'j>,
+        structure: &'a NativeMnaStructureV1<'j>,
+        initial: &'a Program<'a, 'j>,
+        rows: &'a [Row<'a, 'j>],
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            Self::Roster<'a, 'j>,
+            NativeMnaDrivenTimedEventRosterBindReceiptV1,
+        ),
+        NativeMnaDrivenTimedEventRosterBindErrorV1,
+    >
+    where
+        'j: 'a;
+    #[allow(clippy::too_many_arguments)]
+    fn consume_bound<'r, 'a, 'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut Self::Permit,
+        roster: &'r Self::Roster<'a, 'j>,
+        programs: &'r [BoundProgram<'a, 'j>],
+        guess: &PinnedF64V1<'j>,
+        evidence: &Evidence,
+        consumer: &mut C,
+        cancel: &AtomicBool,
+        fail: &mut Self::Failure,
+    ) -> Run<()>
+    where
+        'j: 'a,
+        'a: 'r;
+}
+struct StrictFile;
+impl<C: ScopedConsumer + ?Sized> FileProfile<C> for StrictFile {
+    const OPEN: bool = false;
+    const MARKER: &'static [u8] = b"NVMNATEXT4";
+    type Permit = RosterPermit;
+    type Failure = Failure;
+    type Roster<'a, 'j>
+        = Roster<'a, 'j>
+    where
+        'j: 'a;
+    fn create(
+        request: ResourceRequestV1,
+        slots: LedgerSlotsV1,
+        cancel: &AtomicBool,
+        shell: u64,
+    ) -> Result<(ResourceContextV1, Self::Permit), E> {
+        group_native::create_native_mna_driven_timed_event_roster_context_with_shell_v1(
+            request, slots, cancel, shell,
+        )
+    }
+    fn bind_schedule<'a, 'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut Self::Permit,
+        times: &'a PinnedF64V1<'j>,
+        methods: &'a PinnedU64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaDrivenScheduleV1<'a, 'j>,
+            NativeMnaDrivenScheduleBindReceiptV1,
+        ),
+        NativeMnaDrivenScheduleErrorV1,
+    > {
+        job.bind_native_mna_driven_schedule_v2(permit.timed_mut(), times, methods, cancel)
+    }
+    fn bind_roster<'a, 'j>(
+        job: &'j JobBudgetV1,
+        permit: &Self::Permit,
+        schedule: &'a NativeMnaDrivenScheduleV1<'a, 'j>,
+        structure: &'a NativeMnaStructureV1<'j>,
+        initial: &'a Program<'a, 'j>,
+        rows: &'a [Row<'a, 'j>],
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            Self::Roster<'a, 'j>,
+            NativeMnaDrivenTimedEventRosterBindReceiptV1,
+        ),
+        NativeMnaDrivenTimedEventRosterBindErrorV1,
+    >
+    where
+        'j: 'a,
+    {
+        job.bind_native_mna_driven_timed_event_roster_v1(
+            permit, schedule, structure, initial, rows, cancel,
+        )
+    }
+    fn consume_bound<'r, 'a, 'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut Self::Permit,
+        roster: &'r Self::Roster<'a, 'j>,
+        programs: &'r [BoundProgram<'a, 'j>],
+        guess: &PinnedF64V1<'j>,
+        evidence: &Evidence,
+        consumer: &mut C,
+        cancel: &AtomicBool,
+        fail: &mut Self::Failure,
+    ) -> Run<()>
+    where
+        'j: 'a,
+        'a: 'r,
+    {
+        run_bound(
+            job, permit, roster, programs, guess, evidence, consumer, cancel, fail,
+        )
+    }
+}
+
+#[inline]
 fn run_file<const SHELL: u64>(
     path: &Path,
     options: Options,
@@ -639,17 +866,27 @@ fn run_file<const SHELL: u64>(
     cancel: &AtomicBool,
     fail: &mut Failure,
 ) -> Run<()> {
+    run_file_profile::<StrictFile, _, SHELL>(path, options, consumer, cancel, fail)
+}
+
+#[inline(never)]
+fn run_file_profile<P: FileProfile<C>, C: ?Sized, const SHELL: u64>(
+    path: &Path,
+    options: Options,
+    consumer: &mut C,
+    cancel: &AtomicBool,
+    fail: &mut P::Failure,
+) -> Run<()> {
     if !valid(options) {
         return Err(fail.simple(Stage::Options, SimpleCause::InvalidOptions, None));
     }
-    let (ctx, mut permit) =
-        group_native::create_native_mna_driven_timed_event_roster_context_with_shell_v1(
-            ResourceRequestV1::ExplicitV1(options.limits),
-            options.slots,
-            cancel,
-            SHELL,
-        )
-        .map_err(|e| fail.ledger(Stage::Context, e, None))?;
+    let (ctx, mut permit) = P::create(
+        ResourceRequestV1::ExplicitV1(options.limits),
+        options.slots,
+        cancel,
+        SHELL,
+    )
+    .map_err(|e| fail.ledger(Stage::Context, e, None))?;
     #[cfg(test)]
     TEST_NATIVE_PHYSICS_TIMED_PLAN_CONTEXT_PROBE.with(|probe| {
         if let Some(probe) = *probe.borrow() {
@@ -659,7 +896,7 @@ fn run_file<const SHELL: u64>(
     let job = ctx
         .open_job(options.limits, cancel)
         .map_err(|e| fail.ledger(Stage::Context, e, None))?;
-    run_ingress(
+    run_ingress_profile::<P, C>(
         &job,
         &mut permit,
         path,
@@ -671,18 +908,18 @@ fn run_file<const SHELL: u64>(
 }
 
 #[inline(never)]
-fn run_ingress(
+fn run_ingress_profile<P: FileProfile<C>, C: ?Sized>(
     job: &JobBudgetV1,
-    permit: &mut RosterPermit,
+    permit: &mut P::Permit,
     path: &Path,
     input_cap: u64,
-    consumer: &mut (impl ScopedConsumer + ?Sized),
+    consumer: &mut C,
     cancel: &AtomicBool,
-    fail: &mut Failure,
+    fail: &mut P::Failure,
 ) -> Run<()> {
     let mut c = open_carrier::<TextCursor>(path, input_cap)
         .map_err(|e| fail.ingress(Stage::Open, e, job))?;
-    let h = header(&mut c, job, cancel, fail)?;
+    let h = header(&mut c, job, cancel, fail, P::MARKER)?;
     let records = c
         .u64s_profile::<true>(job, h.records, S::Topology, h.nodes, cancel)
         .map_err(|e| fail.ingress(Stage::Topology, e, job))?;
@@ -698,25 +935,24 @@ fn run_ingress(
             cancel,
         )
         .map_err(|e| fail.ingress(Stage::Parameters, e, job))?;
-    let source = job
-        .bind_native_mna_source_v2(h.nodes, &records, &parameters, cancel)
-        .map_err(|error| {
-            fail.record(
-                Stage::Source,
-                PlanCause::Ingress {
-                    cause: NativePhysicsCauseV1::Source { error },
-                },
-                Some(job),
-            )
-        })?;
+    let source = if P::OPEN {
+        job.bind_native_mna_source_v3(h.nodes, &records, &parameters, cancel)
+    } else {
+        job.bind_native_mna_source_v2(h.nodes, &records, &parameters, cancel)
+    }
+    .map_err(|error| {
+        fail.record_ingress(
+            Stage::Source,
+            NativePhysicsCauseV1::Source { error },
+            Some(job),
+        )
+    })?;
     let structure = job
         .compile_native_mna_structure_v1(&source, cancel)
         .map_err(|error| {
-            fail.record(
+            fail.record_ingress(
                 Stage::Structure,
-                PlanCause::Ingress {
-                    cause: NativePhysicsCauseV1::Source { error },
-                },
+                NativePhysicsCauseV1::Source { error },
                 Some(job),
             )
         })?;
@@ -733,8 +969,8 @@ fn run_ingress(
         ));
     }
     let pins = read_program_pins(&mut c, job, h, &records, cancel, fail)?;
-    let bound = bind_programs(job, &structure, &pins, h.programs, cancel, fail)?;
-    run_schedule(
+    let bound = bind_programs(job, &structure, &pins, h.programs, cancel, fail, P::OPEN)?;
+    run_schedule_profile::<P, C>(
         c, h, job, permit, &structure, &pins, &bound, consumer, cancel, fail,
     )
 }
@@ -743,17 +979,17 @@ fn run_ingress(
 // program phase. All actual numerical program pins stay live.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn run_schedule<'a, 'j>(
+fn run_schedule_profile<'a, 'j, P: FileProfile<C>, C: ?Sized>(
     mut c: TextCursor,
     h: Header,
     job: &'j JobBudgetV1,
-    permit: &mut RosterPermit,
+    permit: &mut P::Permit,
     structure: &'a NativeMnaStructureV1<'j>,
     pins: &PinRows<'j>,
     bound: &'a BoundRows<'a, 'j>,
-    consumer: &mut (impl ScopedConsumer + ?Sized),
+    consumer: &mut C,
     cancel: &AtomicBool,
-    fail: &mut Failure,
+    fail: &mut P::Failure,
 ) -> Run<()> {
     let targets = c
         .f64s_named_profile::<false, true>(
@@ -770,14 +1006,11 @@ fn run_schedule<'a, 'j>(
     let methods = c
         .u64s_profile::<true>(job, h.schedule, S::Methods, h.nodes, cancel)
         .map_err(|e| fail.ingress(Stage::Methods, e, job))?;
-    let (schedule, schedule_receipt) = job
-        .bind_native_mna_driven_schedule_v2(permit.timed_mut(), &targets, &methods, cancel)
+    let (schedule, schedule_receipt) = P::bind_schedule(job, permit, &targets, &methods, cancel)
         .map_err(|error| {
-            fail.record(
+            fail.record_ingress(
                 Stage::ScheduleBind,
-                PlanCause::Ingress {
-                    cause: NativePhysicsCauseV1::Schedule { error },
-                },
+                NativePhysicsCauseV1::Schedule { error },
                 Some(job),
             )
         })?;
@@ -802,22 +1035,16 @@ fn run_schedule<'a, 'j>(
         .as_slice()
         .get(h.initial as usize)
         .ok_or_else(|| fail.simple(Stage::RosterBind, SimpleCause::Invariant, Some(job)))?;
-    let (roster, roster_receipt) = job
-        .bind_native_mna_driven_timed_event_roster_v1(
-            permit,
-            &schedule,
-            structure,
-            &initial.program,
-            rows.as_slice(),
-            cancel,
-        )
-        .map_err(|error| {
-            fail.record(
-                Stage::RosterBind,
-                PlanCause::RosterBind { error },
-                Some(job),
-            )
-        })?;
+    let (roster, roster_receipt) = P::bind_roster(
+        job,
+        permit,
+        &schedule,
+        structure,
+        &initial.program,
+        rows.as_slice(),
+        cancel,
+    )
+    .map_err(|error| fail.record_roster(error, job))?;
     let evidence = Evidence {
         file_bytes,
         structure: structure.receipt(),
@@ -835,8 +1062,8 @@ fn run_schedule<'a, 'j>(
         rows_requested_bytes: rows.requested_bytes(),
         rows_actual_capacity_bytes: rows.actual_capacity_bytes(),
     };
-    fail.evidence = Some(evidence);
-    run_bound(
+    fail.set_evidence(evidence);
+    P::consume_bound(
         job,
         permit,
         &roster,

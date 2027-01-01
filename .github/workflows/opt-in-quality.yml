@@ -459,7 +459,7 @@ jobs:
           - os: windows-latest
             toolchain: stable-x86_64-pc-windows-gnu
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 40 || 20 }}
     env:
       RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
       CARGO_TARGET_DIR: target/sparse-symbolic-opt-in
