@@ -752,3 +752,45 @@ jobs:
             target/general-viewer-browser-proof/browser-prefix-ci.log
             target/general-viewer-browser-proof/actual-cli-score.jsonl
             target/general-viewer-browser-proof/actual-long-producer.log
+
+  native-general-adaptive:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            toolchain: stable-x86_64-unknown-linux-gnu
+            label: linux-gnu
+          - os: windows-latest
+            toolchain: stable-x86_64-pc-windows-gnu
+            label: windows-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare Rust
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal
+      - name: Verify actual general adaptive three-step trial and 100001 unknowns
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+        run: |
+          set -euo pipefail
+          out="$PWD/target/general-adaptive-ci-proof"
+          mkdir -p "$out"
+          python -B validation/native-general-adaptive-be-v/reference.py > "$out/reference.json"
+          python -c "import json,sys; assert json.load(open(sys.argv[1],encoding='utf-8'))==json.load(open(sys.argv[2],encoding='utf-8'))" "$out/reference.json" validation/native-general-adaptive-be-v/reference.json
+          cargo test --release --locked --offline --test native_mna_general_adaptive_be_public_v --test native_mna_general_adaptive_be_resource_public_r -- --nocapture --test-threads=1 2>&1 | tee "$out/public-vr.log"
+          cargo test --release --locked --offline --lib n6b1_ -- --nocapture --test-threads=1 2>&1 | tee "$out/private-r.log"
+          cargo test --release --locked --offline --lib n3a_ -- --nocapture --test-threads=1 2>&1 | tee "$out/legacy-adaptive-r.log"
+          cargo test --release --locked --offline --test native_mna_general_adaptive_be_public_v actual_general_adaptive_100001 -- --ignored --nocapture --test-threads=1 2>&1 | tee "$out/scale-100001.log"
+      - name: Upload actual adaptive trial evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-general-adaptive-${{ matrix.label }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: target/general-adaptive-ci-proof/

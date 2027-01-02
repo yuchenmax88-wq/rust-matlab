@@ -165,18 +165,323 @@ fn input(code: Code, index: Option<u64>, raw_bits: Option<u64>) -> Cause {
     }
 }
 
-fn action(
+#[derive(Debug)]
+pub struct NativeMnaGeneralAdaptiveBePermitV1 {
+    general: NativeMnaDrivenGeneralPermitV1,
+}
+impl NativeMnaGeneralAdaptiveBePermitV1 {
+    /// Borrow the same general lower authority for authentic history creation.
+    pub fn general_mut(&mut self) -> &mut NativeMnaDrivenGeneralPermitV1 {
+        &mut self.general
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaGeneralAdaptiveBeStepProofV1 {
+    pub previous_lineage_id: u64,
+    pub factor_prepaid: u128,
+    pub solve_prepaid: u128,
+    pub gauge: NativeMnaVoltageGaugeOutcomeV1,
+    pub open_devices: u64,
+    pub checked_nodes: u64,
+    pub gauge_work: WorkPrepayReceiptV1,
+    pub canonical: NativeMnaOpenCanonicalReceiptV1,
+    /// Historical descriptor, not a retained factor or pin authority.
+    pub terminal_factor: NativeCscLuDescriptorV1,
+    pub terminal_factor_work: WorkPrepayReceiptV1,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaGeneralAdaptiveBeTrialReceiptV1 {
+    pub linear: NativeMnaGeneralLinearPolicyV1,
+    pub common: NativeMnaAdaptiveBeTrialReceiptV1,
+    pub proofs: [Option<NativeMnaGeneralAdaptiveBeStepProofV1>; 3],
+}
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeMnaGeneralAdaptiveBeCauseV1 {
+    Input {
+        code: Code,
+        index: Option<u64>,
+        raw_bits: Option<u64>,
+    },
+    Ledger {
+        error: ResourceLedgerErrorV1,
+    },
+    Bind {
+        error: NativeMnaDrivenAcceptanceErrorV1,
+    },
+    Lower {
+        error: NativeMnaDrivenGeneralAcceptanceErrorV1,
+    },
+}
+#[derive(Debug, PartialEq)]
+pub struct NativeMnaGeneralAdaptiveBeTrialErrorV1 {
+    pub stage: NativeMnaAdaptiveBeStageV1,
+    pub cause: NativeMnaGeneralAdaptiveBeCauseV1,
+    pub completed: NativeMnaGeneralAdaptiveBeTrialReceiptV1,
+    pub active_work: Option<WorkPrepayReceiptV1>,
+}
+type GeneralReceipt = NativeMnaGeneralAdaptiveBeTrialReceiptV1;
+type GeneralCause = NativeMnaGeneralAdaptiveBeCauseV1;
+type GeneralError = NativeMnaGeneralAdaptiveBeTrialErrorV1;
+type GeneralProof = NativeMnaGeneralAdaptiveBeStepProofV1;
+impl GeneralReceipt {
+    fn fail(
+        &self,
+        stage: Stage,
+        cause: GeneralCause,
+        active_work: Option<WorkPrepayReceiptV1>,
+    ) -> GeneralError {
+        GeneralError {
+            stage,
+            cause,
+            completed: *self,
+            active_work,
+        }
+    }
+}
+
+// Only the actual lower transaction and typed receipt projection differ.
+// All geometry, fees, ownership handoffs, comparison and publication use
+// the same orchestration; the legacy lane carries no additional state.
+trait TrialLane: Sized {
+    type Authority: RepairBindAuthority;
+    type Policy: Copy;
+    type LowerReceipt;
+    type LowerError;
+    type Error;
+    fn new(policy: Self::Policy) -> Self;
+    fn common(&self) -> &Receipt;
+    fn common_mut(&mut self) -> &mut Receipt;
+    fn fail_input(
+        &self,
+        stage: Stage,
+        code: Code,
+        index: Option<u64>,
+        raw_bits: Option<u64>,
+        active: Option<WorkPrepayReceiptV1>,
+    ) -> Self::Error;
+    fn fail_ledger(
+        &self,
+        stage: Stage,
+        error: ResourceLedgerErrorV1,
+        active: Option<WorkPrepayReceiptV1>,
+    ) -> Self::Error;
+    fn fail_bind(&self, stage: Stage, error: NativeMnaDrivenAcceptanceErrorV1) -> Self::Error;
+    fn fail_lower(&self, stage: Stage, error: Self::LowerError) -> Self::Error;
+    #[allow(clippy::too_many_arguments)]
+    fn lower<'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &Token<'j>,
+        target: f64,
+        policy: Self::Policy,
+        nonlinear: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<(Token<'j>, Self::LowerReceipt), Self::LowerError>;
+    fn record(&mut self, evidence: &Self::LowerReceipt, predecessor: u64, ordinal: usize) -> bool;
+}
+impl TrialLane for Receipt {
+    type Authority = NoRepairAuthority;
+    type Policy = GmresPolicyV1;
+    type LowerReceipt = NativeMnaDrivenAcceptanceReceiptV1;
+    type LowerError = NativeMnaDrivenAcceptanceErrorV1;
+    type Error = NativeMnaAdaptiveBeTrialErrorV1;
+    fn new(_: Self::Policy) -> Self {
+        Self::default()
+    }
+    fn common(&self) -> &Receipt {
+        self
+    }
+    fn common_mut(&mut self) -> &mut Receipt {
+        self
+    }
+    fn fail_input(
+        &self,
+        stage: Stage,
+        code: Code,
+        index: Option<u64>,
+        raw_bits: Option<u64>,
+        active: Option<WorkPrepayReceiptV1>,
+    ) -> Self::Error {
+        self.fail(stage, input(code, index, raw_bits), active)
+    }
+    fn fail_ledger(
+        &self,
+        stage: Stage,
+        error: ResourceLedgerErrorV1,
+        active: Option<WorkPrepayReceiptV1>,
+    ) -> Self::Error {
+        self.fail(stage, Cause::Ledger { error }, active)
+    }
+    fn fail_bind(&self, stage: Stage, error: NativeMnaDrivenAcceptanceErrorV1) -> Self::Error {
+        self.fail(stage, Cause::Lower { error }, None)
+    }
+    fn fail_lower(&self, stage: Stage, error: Self::LowerError) -> Self::Error {
+        self.fail(stage, Cause::Lower { error }, None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn lower<'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &Token<'j>,
+        target: f64,
+        policy: Self::Policy,
+        nonlinear: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<(Token<'j>, Self::LowerReceipt), Self::LowerError> {
+        job.accept_native_mna_driven_be_v1(
+            permit,
+            structure,
+            previous.values(),
+            program,
+            previous,
+            target,
+            policy,
+            nonlinear,
+            cancel,
+        )
+    }
+    fn record(&mut self, evidence: &Self::LowerReceipt, _: u64, ordinal: usize) -> bool {
+        let Some(summary) = summarize(evidence) else {
+            return false;
+        };
+        self.steps[ordinal] = Some(summary);
+        true
+    }
+}
+impl TrialLane for GeneralReceipt {
+    type Authority = super::open_acceptance::OpenAuthority;
+    type Policy = NativeMnaGeneralLinearPolicyV1;
+    type LowerReceipt = NativeMnaDrivenGeneralAcceptanceReceiptV1;
+    type LowerError = NativeMnaDrivenGeneralAcceptanceErrorV1;
+    type Error = GeneralError;
+    fn new(linear: Self::Policy) -> Self {
+        Self {
+            linear,
+            common: Receipt::default(),
+            proofs: [None; 3],
+        }
+    }
+    fn common(&self) -> &Receipt {
+        &self.common
+    }
+    fn common_mut(&mut self) -> &mut Receipt {
+        &mut self.common
+    }
+    fn fail_input(
+        &self,
+        stage: Stage,
+        code: Code,
+        index: Option<u64>,
+        raw_bits: Option<u64>,
+        active: Option<WorkPrepayReceiptV1>,
+    ) -> Self::Error {
+        self.fail(
+            stage,
+            GeneralCause::Input {
+                code,
+                index,
+                raw_bits,
+            },
+            active,
+        )
+    }
+    fn fail_ledger(
+        &self,
+        stage: Stage,
+        error: ResourceLedgerErrorV1,
+        active: Option<WorkPrepayReceiptV1>,
+    ) -> Self::Error {
+        self.fail(stage, GeneralCause::Ledger { error }, active)
+    }
+    fn fail_bind(&self, stage: Stage, error: NativeMnaDrivenAcceptanceErrorV1) -> Self::Error {
+        self.fail(stage, GeneralCause::Bind { error }, None)
+    }
+    fn fail_lower(&self, stage: Stage, error: Self::LowerError) -> Self::Error {
+        self.fail(stage, GeneralCause::Lower { error }, None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn lower<'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &Token<'j>,
+        target: f64,
+        policy: Self::Policy,
+        nonlinear: NativeMnaNonlinearPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<(Token<'j>, Self::LowerReceipt), Self::LowerError> {
+        job.accept_driven_general_be_inner(
+            permit,
+            structure,
+            previous.values(),
+            program,
+            previous,
+            target,
+            policy,
+            nonlinear,
+            cancel,
+        )
+    }
+    fn record(&mut self, evidence: &Self::LowerReceipt, predecessor: u64, ordinal: usize) -> bool {
+        let Some(summary) = summarize(&evidence.acceptance) else {
+            return false;
+        };
+        let Some(previous_lineage_id) = evidence.previous_lineage_id else {
+            return false;
+        };
+        if previous_lineage_id != predecessor
+            || previous_lineage_id != summary.predecessor_lineage_id
+            || evidence.older_lineage_id.is_some()
+            || evidence.linear != self.linear
+            || evidence.canonical.matrix != evidence.terminal_factor.descriptor.source
+            || !matches!(
+                evidence.gauge.outcome,
+                NativeMnaVoltageGaugeOutcomeV1::Referenced { .. }
+            )
+            || evidence.terminal_factor.descriptor.rank
+                != (NativeCscLuRankEvidenceV1::ProvenNonSingular {
+                    pivots: evidence.acceptance.acceptance.state.source.unknowns,
+                })
+        {
+            return false;
+        }
+        let proof = GeneralProof {
+            previous_lineage_id,
+            factor_prepaid: evidence.directions.factor_prepaid,
+            solve_prepaid: evidence.directions.solve_prepaid,
+            gauge: evidence.gauge.outcome,
+            open_devices: evidence.gauge.open_devices,
+            checked_nodes: evidence.gauge.checked_nodes,
+            gauge_work: evidence.gauge.work,
+            canonical: evidence.canonical,
+            terminal_factor: evidence.terminal_factor.descriptor,
+            terminal_factor_work: evidence.terminal_factor.work,
+        };
+        // Both values derived successfully; publish the pair together.
+        self.common.steps[ordinal] = Some(summary);
+        self.proofs[ordinal] = Some(proof);
+        true
+    }
+}
+
+fn action<R: TrialLane>(
     work: &mut WorkPrepayV1<'_, '_>,
     cancel: &AtomicBool,
-    receipt: &Receipt,
+    receipt: &R,
     stage: Stage,
     index: Option<u64>,
     cost: u64,
-) -> Trial<()> {
+) -> Result<(), R::Error> {
     #[cfg(test)]
     checkpoint(TestPoint::MnaAdaptiveBeBeforeAction { stage, index, cost });
     work.charge(cost)
-        .map_err(|error| receipt.fail(stage, Cause::Ledger { error }, Some(work.receipt())))?;
+        .map_err(|error| receipt.fail_ledger(stage, error, Some(work.receipt())))?;
     #[cfg(test)]
     checkpoint(TestPoint::MnaAdaptiveBeAfterAction {
         stage,
@@ -185,55 +490,53 @@ fn action(
         work: work.receipt(),
     });
     check_cancel(cancel)
-        .map_err(|error| receipt.fail(stage, Cause::Ledger { error }, Some(work.receipt())))?;
+        .map_err(|error| receipt.fail_ledger(stage, error, Some(work.receipt())))?;
     #[cfg(test)]
     checkpoint(TestPoint::MnaAdaptiveBeBeforeData { stage, index, cost });
     #[cfg(not(test))]
     let _ = index;
-    check_cancel(cancel)
-        .map_err(|error| receipt.fail(stage, Cause::Ledger { error }, Some(work.receipt())))
+    check_cancel(cancel).map_err(|error| receipt.fail_ledger(stage, error, Some(work.receipt())))
 }
 
-fn seal(
+fn seal<R: TrialLane>(
     work: WorkPrepayV1<'_, '_>,
     cancel: &AtomicBool,
-    receipt: &Receipt,
+    receipt: &R,
     stage: Stage,
-) -> Trial<WorkPrepayReceiptV1> {
+) -> Result<WorkPrepayReceiptV1, R::Error> {
     let before = work.receipt();
     #[cfg(test)]
     checkpoint(TestPoint::MnaAdaptiveBeBeforeSeal { stage });
     let paid = work
         .seal()
-        .map_err(|error| receipt.fail(stage, Cause::Ledger { error }, Some(before)))?;
+        .map_err(|error| receipt.fail_ledger(stage, error, Some(before)))?;
     #[cfg(test)]
     checkpoint(TestPoint::MnaAdaptiveBeAfterSeal { stage, work: paid });
-    check_cancel(cancel)
-        .map_err(|error| receipt.fail(stage, Cause::Ledger { error }, Some(paid)))?;
+    check_cancel(cancel).map_err(|error| receipt.fail_ledger(stage, error, Some(paid)))?;
     Ok(paid)
 }
 
 // Authentic borrowed input/pin/permit validation, no paid scalar read.
-fn authenticate(
+fn authenticate<R: TrialLane>(
     job: &JobBudgetV1,
-    permit: &NativeMnaAdaptiveBePermitV1,
+    permit: &NativeMnaDrivenPermitV1,
     structure: &NativeMnaStructureV1<'_>,
     program: &NativeMnaDriveProgramV1<'_, '_>,
     previous: &NativeMnaDrivenAcceptedStateV1<'_>,
     cancel: &AtomicBool,
-    receipt: &Receipt,
-) -> Trial<()> {
+    receipt: &R,
+) -> Result<(), R::Error> {
     let completed = NativeMnaInitialAcceptanceCompletedV1::default();
     let mut guard = job
         .ctx
         .admission(cancel)
-        .map_err(|error| receipt.fail(Stage::Entry, Cause::Ledger { error }, None))?;
+        .map_err(|error| receipt.fail_ledger(Stage::Entry, error, None))?;
     guard
         .job(job.key)
-        .map_err(|error| receipt.fail(Stage::Entry, Cause::Ledger { error }, None))?;
-    let lower = |stage, error| receipt.fail(stage, Cause::Lower { error }, None);
-    if !Arc::ptr_eq(&job.ctx, &permit.driven.transient.nonlinear.context)
-        || !Arc::ptr_eq(&job.ctx, &permit.driven.pwl.context)
+        .map_err(|error| receipt.fail_ledger(Stage::Entry, error, None))?;
+    let lower = |stage, error| receipt.fail_bind(stage, error);
+    if !Arc::ptr_eq(&job.ctx, &permit.transient.nonlinear.context)
+        || !Arc::ptr_eq(&job.ctx, &permit.pwl.context)
     {
         return Err(lower(
             Stage::Entry,
@@ -280,17 +583,23 @@ fn authenticate(
         sr,
         &previous.state,
         AO::PreviousState,
-        permit.driven.transient.next_lineage,
+        permit.transient.next_lineage,
         &completed,
     )
     .map_err(|error| lower(Stage::Bind, error.into()))?;
-    job.authenticate_driven_program(structure, program, &mut guard)
-        .map_err(|error| {
-            lower(
-                Stage::Bind,
-                NativeMnaDrivenAcceptanceErrorV1::Program { error },
-            )
-        })?;
+    // Select exactly the same program authentication as the actual lower
+    // transaction. The strict lane must still refuse open V3 carriers.
+    if <R::Authority as RepairBindAuthority>::OPEN {
+        job.authenticate_driven_program_open(structure, program, &mut guard)
+    } else {
+        job.authenticate_driven_program(structure, program, &mut guard)
+    }
+    .map_err(|error| {
+        lower(
+            Stage::Bind,
+            NativeMnaDrivenAcceptanceErrorV1::Program { error },
+        )
+    })?;
     if &previous.program != program.descriptor_ref() {
         return Err(lower(
             Stage::Bind,
@@ -350,20 +659,20 @@ fn grid_geometry(
     })
 }
 
-fn preflight(
+fn preflight<R: TrialLane>(
     job: &JobBudgetV1,
-    permit: &NativeMnaAdaptiveBePermitV1,
+    permit: &NativeMnaDrivenPermitV1,
     previous: &NativeMnaDrivenAcceptedStateV1<'_>,
     target: f64,
     tolerance: NativeMnaAdaptiveBeToleranceV1,
     cancel: &AtomicBool,
-    receipt: &mut Receipt,
-) -> Trial<NativeMnaAdaptiveBeGridV1> {
+    receipt: &mut R,
+) -> Result<NativeMnaAdaptiveBeGridV1, R::Error> {
     let stage = Stage::Preflight;
     let mut work = WorkPrepayV1::with_ceiling(job, cancel, u128::from(PREFLIGHT));
     action(&mut work, cancel, receipt, stage, None, PREFLIGHT)?;
     let bad = |code, index, raw_bits| {
-        receipt.fail(stage, input(code, index, raw_bits), Some(work.receipt()))
+        receipt.fail_input(stage, code, index, raw_bits, Some(work.receipt()))
     };
     for (i, v) in [
         tolerance.absolute_v,
@@ -387,22 +696,16 @@ fn preflight(
     if d.step_index.checked_add(2).is_none() {
         return Err(bad(Code::StepIndexExhausted, None, Some(d.step_index)));
     }
-    if permit
-        .driven
-        .transient
-        .next_lineage
-        .checked_add(3)
-        .is_none()
-    {
+    if permit.transient.next_lineage.checked_add(3).is_none() {
         return Err(bad(
             Code::LineageExhausted,
             None,
-            Some(permit.driven.transient.next_lineage),
+            Some(permit.transient.next_lineage),
         ));
     }
     let paid = seal(work, cancel, receipt, stage)?;
-    receipt.grid = Some(grid);
-    receipt.preflight = Some(paid);
+    receipt.common_mut().grid = Some(grid);
+    receipt.common_mut().preflight = Some(paid);
     Ok(grid)
 }
 
@@ -452,36 +755,27 @@ fn summarize(r: &NativeMnaDrivenAcceptanceReceiptV1) -> Option<NativeMnaAdaptive
 // This short lifetime boundary owns at most one actual full lower receipt.
 // It is summarized before returning; no copied coordinate vector or retry.
 #[allow(clippy::too_many_arguments)]
-fn lower_step<'j>(
+fn lower_step<'j, R: TrialLane>(
     job: &'j JobBudgetV1,
-    permit: &mut NativeMnaAdaptiveBePermitV1,
+    permit: &mut NativeMnaDrivenPermitV1,
     structure: &NativeMnaStructureV1<'j>,
     program: &NativeMnaDriveProgramV1<'_, 'j>,
     previous: &NativeMnaDrivenAcceptedStateV1<'j>,
     target: f64,
-    gmres: GmresPolicyV1,
+    policy: R::Policy,
     nonlinear: NativeMnaNonlinearPolicyV1,
     cancel: &AtomicBool,
-    receipt: &mut Receipt,
+    receipt: &mut R,
     stage: Stage,
     ordinal: usize,
-) -> Trial<NativeMnaDrivenAcceptedStateV1<'j>> {
-    let (state, evidence) = job
-        .accept_native_mna_driven_be_v1(
-            &mut permit.driven,
-            structure,
-            previous.values(),
-            program,
-            previous,
-            target,
-            gmres,
-            nonlinear,
-            cancel,
-        )
-        .map_err(|error| receipt.fail(stage, Cause::Lower { error }, None))?;
-    let summary = summarize(&evidence)
-        .ok_or_else(|| receipt.fail(stage, input(Code::Invariant, None, None), None))?;
-    receipt.steps[ordinal] = Some(summary);
+) -> Result<NativeMnaDrivenAcceptedStateV1<'j>, R::Error> {
+    let (state, evidence) = R::lower(
+        job, permit, structure, program, previous, target, policy, nonlinear, cancel,
+    )
+    .map_err(|error| receipt.fail_lower(stage, error))?;
+    if !receipt.record(&evidence, previous.state.descriptor.lineage_id, ordinal) {
+        return Err(receipt.fail_input(stage, Code::Invariant, None, None, None));
+    }
     Ok(state)
 }
 
@@ -514,7 +808,7 @@ fn estimate(coarse: f64, fine: f64, atol: f64, relative: f64) -> Option<(f64, f6
 
 // Explicit borrowed roles and coordinate extent, with no temporary allocation.
 #[allow(clippy::too_many_arguments)]
-fn compare(
+fn compare<R: TrialLane>(
     job: &JobBudgetV1,
     nodes: u64,
     count: u64,
@@ -522,24 +816,20 @@ fn compare(
     fine: &NativeMnaDrivenAcceptedStateV1<'_>,
     tolerance: NativeMnaAdaptiveBeToleranceV1,
     cancel: &AtomicBool,
-    receipt: &mut Receipt,
-) -> Trial<bool> {
+    receipt: &mut R,
+) -> Result<bool, R::Error> {
     let stage = Stage::Compare;
     let floor = u128::from(COORDINATE) * u128::from(count);
     let mut work = WorkPrepayV1::with_ceiling(job, cancel, floor);
     work.barrier(floor)
-        .map_err(|error| receipt.fail(stage, Cause::Ledger { error }, Some(work.receipt())))?;
+        .map_err(|error| receipt.fail_ledger(stage, error, Some(work.receipt())))?;
     let (a, b) = (coarse.as_slice(), fine.as_slice());
     if count == 0
         || nodes > count
         || a.len() as u128 != u128::from(count)
         || b.len() as u128 != u128::from(count)
     {
-        return Err(receipt.fail(
-            stage,
-            input(Code::Invariant, None, None),
-            Some(work.receipt()),
-        ));
+        return Err(receipt.fail_input(stage, Code::Invariant, None, None, Some(work.receipt())));
     }
     for i in 0..count {
         action(&mut work, cancel, receipt, stage, Some(i), COORDINATE)?;
@@ -550,9 +840,11 @@ fn compare(
             (NativeMnaAdaptiveBeUnitV1::Ampere, tolerance.absolute_a)
         };
         let (du, tl) = estimate(av, bv, atol, tolerance.relative).ok_or_else(|| {
-            receipt.fail(
+            receipt.fail_input(
                 stage,
-                input(Code::EstimateArithmetic, Some(i), None),
+                Code::EstimateArithmetic,
+                Some(i),
+                None,
                 Some(work.receipt()),
             )
         })?;
@@ -564,7 +856,7 @@ fn compare(
             difference_upper_bits: du.to_bits(),
             threshold_lower_bits: tl.to_bits(),
         };
-        let replace = match receipt.worst {
+        let replace = match receipt.common().worst {
             None => true,
             Some(old) => compare_merit_ratios(
                 du,
@@ -573,28 +865,20 @@ fn compare(
                 f64::from_bits(old.threshold_lower_bits),
             )
             .ok_or_else(|| {
-                receipt.fail(
-                    stage,
-                    input(Code::Invariant, Some(i), None),
-                    Some(work.receipt()),
-                )
+                receipt.fail_input(stage, Code::Invariant, Some(i), None, Some(work.receipt()))
             })?
             .is_gt(),
         };
         if replace {
-            receipt.worst = Some(witness);
+            receipt.common_mut().worst = Some(witness);
         }
-        receipt.checked_coordinates += 1;
+        receipt.common_mut().checked_coordinates += 1;
     }
-    let worst = receipt.worst.ok_or_else(|| {
-        receipt.fail(
-            stage,
-            input(Code::Invariant, None, None),
-            Some(work.receipt()),
-        )
+    let worst = receipt.common().worst.ok_or_else(|| {
+        receipt.fail_input(stage, Code::Invariant, None, None, Some(work.receipt()))
     })?;
     let paid = seal(work, cancel, receipt, stage)?;
-    receipt.comparison = Some(paid);
+    receipt.common_mut().comparison = Some(paid);
     Ok(f64::from_bits(worst.difference_upper_bits) <= f64::from_bits(worst.threshold_lower_bits))
 }
 impl JobBudgetV1 {
@@ -616,7 +900,65 @@ impl JobBudgetV1 {
         NativeMnaAdaptiveBeOutcomeV1<'j>,
         NativeMnaAdaptiveBeTrialReceiptV1,
     )> {
-        let mut receipt = Receipt::default();
+        self.trial_adaptive_be_inner::<Receipt>(
+            &mut permit.driven,
+            structure,
+            program,
+            previous,
+            target,
+            gmres,
+            nonlinear,
+            tolerance,
+            cancel,
+        )
+    }
+    /// One genuine general sparse step-doubling trial. The indicator compares
+    /// represented discrete BE states, not continuous/global error.
+    #[allow(clippy::too_many_arguments)]
+    pub fn trial_native_mna_general_adaptive_be_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaGeneralAdaptiveBePermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        target: f64,
+        linear: NativeMnaGeneralLinearPolicyV1,
+        nonlinear: NativeMnaNonlinearPolicyV1,
+        tolerance: NativeMnaAdaptiveBeToleranceV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaAdaptiveBeOutcomeV1<'j>,
+            NativeMnaGeneralAdaptiveBeTrialReceiptV1,
+        ),
+        NativeMnaGeneralAdaptiveBeTrialErrorV1,
+    > {
+        self.trial_adaptive_be_inner::<GeneralReceipt>(
+            permit.general.driven_mut(),
+            structure,
+            program,
+            previous,
+            target,
+            linear,
+            nonlinear,
+            tolerance,
+            cancel,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn trial_adaptive_be_inner<'j, R: TrialLane>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: &NativeMnaDrivenAcceptedStateV1<'j>,
+        target: f64,
+        policy: R::Policy,
+        nonlinear: NativeMnaNonlinearPolicyV1,
+        tolerance: NativeMnaAdaptiveBeToleranceV1,
+        cancel: &AtomicBool,
+    ) -> Result<(NativeMnaAdaptiveBeOutcomeV1<'j>, R), R::Error> {
+        let mut receipt = R::new(policy);
         authenticate(self, permit, structure, program, previous, cancel, &receipt)?;
         let grid = preflight(
             self,
@@ -635,7 +977,7 @@ impl JobBudgetV1 {
             program,
             previous,
             target,
-            gmres,
+            policy,
             nonlinear,
             cancel,
             &mut receipt,
@@ -649,7 +991,7 @@ impl JobBudgetV1 {
             program,
             previous,
             mid,
-            gmres,
+            policy,
             nonlinear,
             cancel,
             &mut receipt,
@@ -663,7 +1005,7 @@ impl JobBudgetV1 {
             program,
             &midpoint,
             target,
-            gmres,
+            policy,
             nonlinear,
             cancel,
             &mut receipt,
@@ -690,7 +1032,7 @@ impl JobBudgetV1 {
         let mut work = WorkPrepayV1::with_ceiling(self, cancel, u128::from(PUBLICATION));
         action(&mut work, cancel, &receipt, stage, None, PUBLICATION)?;
         let paid = seal(work, cancel, &receipt, stage)?;
-        receipt.publication = Some(paid);
+        receipt.common_mut().publication = Some(paid);
         Ok((
             NativeMnaAdaptiveBeOutcomeV1::Accepted {
                 midpoint,
@@ -893,3 +1235,103 @@ fn adaptive_permit(context: &ResourceContextV1) -> NativeMnaAdaptiveBePermitV1 {
     };
     NativeMnaAdaptiveBePermitV1 { driven }
 }
+
+// Actual general-lane lifetime roles. Legacy constants above remain exact.
+type GeneralLowerResult<'j> = Result<
+    (Token<'j>, NativeMnaDrivenGeneralAcceptanceReceiptV1),
+    NativeMnaDrivenGeneralAcceptanceErrorV1,
+>;
+const GENERAL_OUTER: usize = OUTER - size_of::<Receipt>() - size_of::<GmresPolicyV1>()
+    + size_of::<GeneralReceipt>()
+    + size_of::<NativeMnaGeneralLinearPolicyV1>();
+const GENERAL_STEP_OUTER: usize =
+    STEP_OUTER - size_of::<GmresPolicyV1>() + size_of::<NativeMnaGeneralLinearPolicyV1>();
+const GENERAL_ERROR_RETURN: usize = size_of::<&GeneralReceipt>()
+    + size_of::<Stage>()
+    + size_of::<GeneralCause>()
+    + size_of::<Option<WorkPrepayReceiptV1>>()
+    + size_of::<GeneralError>();
+const GENERAL_METER_ERROR: usize = METER_LIVE + GENERAL_ERROR_RETURN;
+const GENERAL_AUTH_ERROR: usize = AUTH_ERROR - ERROR_RETURN + GENERAL_ERROR_RETURN;
+const GENERAL_PAIR: usize = size_of::<NativeMnaAdaptiveBeStepSummaryV1>()
+    + size_of::<GeneralProof>()
+    + size_of::<&NativeMnaDrivenGeneralAcceptanceReceiptV1>()
+    + size_of::<&NativeMnaDrivenAcceptanceReceiptV1>()
+    + 2 * size_of::<u64>(); // expected predecessor and actual prior lineage projection
+const GENERAL_ERROR_DROP: usize = GENERAL_OUTER
+    + 3 * size_of::<Token>()
+    + size_of::<ContextInner>()
+    + NORMAL_PIN_CLEANUP
+    + size_of::<GeneralError>();
+pub const NATIVE_MNA_GENERAL_ADAPTIVE_BE_METADATA_ROLES_V1: [usize; 8] = [
+    GENERAL_OUTER
+        + max_role(
+            NATIVE_MNA_DRIVEN_BE_METADATA_ROLES_V1[0]
+                + size_of::<&GeneralReceipt>()
+                + size_of::<&NativeMnaGeneralAdaptiveBePermitV1>(),
+            GENERAL_AUTH_ERROR,
+        ),
+    GENERAL_OUTER + PREFLIGHT_ARGS + max_role(PREPAY, GENERAL_METER_ERROR),
+    GENERAL_OUTER
+        + GENERAL_STEP_OUTER
+        + 2 * size_of::<Token>()
+        + max_roles(NATIVE_MNA_DRIVEN_GENERAL_METADATA_ROLES_V1),
+    GENERAL_OUTER
+        + GENERAL_STEP_OUTER
+        + 2 * size_of::<Token>()
+        + size_of::<ContextInner>()
+        + size_of::<GeneralLowerResult>()
+        + max_role(
+            GENERAL_PAIR,
+            GENERAL_ERROR_RETURN + size_of::<Result<Token, GeneralError>>(),
+        ),
+    GENERAL_OUTER + 3 * size_of::<Token>() + COMPARE_ROWS + max_role(PREPAY, GENERAL_METER_ERROR),
+    GENERAL_OUTER + 2 * size_of::<Token>() + max_role(PREPAY, GENERAL_METER_ERROR),
+    GENERAL_ERROR_DROP,
+    GENERAL_OUTER
+        + size_of::<ContextInner>()
+        + max_role(
+            size_of::<Result<(NativeMnaAdaptiveBeOutcomeV1, GeneralReceipt), GeneralError>>(),
+            GENERAL_ERROR_RETURN,
+        ),
+];
+pub const NATIVE_MNA_GENERAL_ADAPTIVE_BE_METADATA_SHELL_BYTES_V1: u64 = {
+    let m = max_role(
+        max_role(
+            NATIVE_MNA_ADAPTIVE_BE_METADATA_SHELL_BYTES_V1 as usize,
+            NATIVE_MNA_DRIVEN_GENERAL_METADATA_SHELL_BYTES_V1 as usize,
+        ),
+        max_role(
+            NATIVE_MNA_DRIVEN_GENERAL_EVENT_METADATA_SHELL_BYTES_V1 as usize,
+            max_roles(NATIVE_MNA_GENERAL_ADAPTIVE_BE_METADATA_ROLES_V1),
+        ),
+    );
+    assert!(m as u128 <= u64::MAX as u128);
+    m as u64
+};
+pub fn quote_native_mna_general_adaptive_be_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> Result<ResourceContextQuoteV1, E> {
+    quote_context_with_shell(
+        request,
+        slots,
+        NATIVE_MNA_GENERAL_ADAPTIVE_BE_METADATA_SHELL_BYTES_V1,
+    )
+}
+pub fn create_native_mna_general_adaptive_be_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<(ResourceContextV1, NativeMnaGeneralAdaptiveBePermitV1), E> {
+    let (context, general) = super::general_acceptance::create_driven_general_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_GENERAL_ADAPTIVE_BE_METADATA_SHELL_BYTES_V1,
+    )?;
+    Ok((context, NativeMnaGeneralAdaptiveBePermitV1 { general }))
+}
+
+#[cfg(test)]
+mod n6b1_exact_role_actual;

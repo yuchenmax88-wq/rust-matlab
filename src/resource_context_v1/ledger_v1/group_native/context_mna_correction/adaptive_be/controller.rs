@@ -242,7 +242,7 @@ fn cauthenticate(
 ) -> CR<()> {
     super::authenticate(
         job,
-        &permit.adaptive,
+        &permit.adaptive.driven,
         structure,
         program,
         previous,

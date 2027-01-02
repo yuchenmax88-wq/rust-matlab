@@ -960,6 +960,11 @@ pub const NATIVE_MNA_GENERAL_METADATA_SHELL_BYTES_V1: u64 = {
 pub struct NativeMnaDrivenGeneralPermitV1 {
     driven: NativeMnaDrivenPermitV1,
 }
+impl NativeMnaDrivenGeneralPermitV1 {
+    pub(super) fn driven_mut(&mut self) -> &mut NativeMnaDrivenPermitV1 {
+        &mut self.driven
+    }
+}
 impl std::fmt::Debug for NativeMnaDrivenGeneralPermitV1 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NativeMnaDrivenGeneralPermitV1")
@@ -995,7 +1000,7 @@ pub fn create_native_mna_driven_general_context_v1(
         NATIVE_MNA_DRIVEN_GENERAL_METADATA_SHELL_BYTES_V1,
     )
 }
-fn create_driven_general_with_shell(
+pub(super) fn create_driven_general_with_shell(
     request: ResourceRequestV1,
     slots: LedgerSlotsV1,
     cancel: &AtomicBool,

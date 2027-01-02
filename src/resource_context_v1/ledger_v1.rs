@@ -6159,6 +6159,15 @@ pub use group_native::{
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
+    NATIVE_MNA_GENERAL_ADAPTIVE_BE_METADATA_ROLES_V1,
+    NATIVE_MNA_GENERAL_ADAPTIVE_BE_METADATA_SHELL_BYTES_V1, NativeMnaGeneralAdaptiveBeCauseV1,
+    NativeMnaGeneralAdaptiveBePermitV1, NativeMnaGeneralAdaptiveBeStepProofV1,
+    NativeMnaGeneralAdaptiveBeTrialErrorV1, NativeMnaGeneralAdaptiveBeTrialReceiptV1,
+    create_native_mna_general_adaptive_be_context_v1,
+    quote_native_mna_general_adaptive_be_context_v1,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
     NATIVE_MNA_PHYSICAL_METADATA_ROLES_V1, NativeMnaDiodeContributionV1,
     NativeMnaDiodePhysicalLawCodeV1, NativeMnaPhysicalAuditCauseV1, NativeMnaPhysicalAuditErrorV1,
     NativeMnaPhysicalAuditReceiptV1, NativeMnaPhysicalAuditRoleV1, NativeMnaPhysicalAuditStageV1,
@@ -6403,3 +6412,6 @@ mod n5a3b2a_timed_plan_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n5a3b2b_timed_plan_output_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n6b1_general_adaptive_be_paid_boundary_r;

@@ -109,6 +109,7 @@ cargo build --locked --offline --release --bin ruat
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最新完整远端CI检查点 | [9c54604](https://github.com/yuchenmax88-wq/rust-matlab/commit/9c5460426b844c1471b4d839c5bcfe874b17c094) 的[标准Linux/Windows CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53176732633)及[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53176732645)均通过，含真实动态通用MNA规模及完整LTO私有测试。 |
+| **通用自适应BE试算（N6b1）** | 共用真实通用稀疏LU/BE，100,001未知量、299,997器件、三次真实求解，1,874/1,912项零失败。Host API，控制器/CLI下一步。[接口及证据](docs/NV-NATIVE-MNA-GENERAL-ADAPTIVE-BE.md#简体中文) |
 | **通用schema8预览与离线界面（N6a7d）** | 真实49状态/24事件、45项WASM对照、77个类型化诊断字段，1,860/1,898项零失败；真实Chromium通过。[预览及证据](docs/NV-NATIVE-GENERAL-TIMED-PLAN-VIEWER.md#简体中文) |
 | **通用schema8增量解码器（N6a7c）** | 单一有界读取器、真实40万观测三个选定索引、原子证明/失败，1,853/1,891项零失败。[接口及证据](docs/NV-NATIVE-GENERAL-TIMED-PLAN-RECORDED.md#简体中文) |
 | **通用Text6 schema8命令行（N6a7b）** | 真实LU证明与类型化诊断、40万观测12,514帧，两套独立十万规模，1,842/1,880项零失败。[命令及证据](docs/NV-NATIVE-TEXT-GENERAL-TIMED-OBSERVATION.md#简体中文) |
