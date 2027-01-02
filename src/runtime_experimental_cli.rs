@@ -378,7 +378,7 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
                 output = Some(Path::new(value));
             } else if flag == "--native-output-format" && native_format.is_none() {
                 let fmt = value.to_str().ok_or_else(usage)?;
-                if !matches!(fmt, "nvdense1" | "nvarray1") {
+                if !matches!(fmt, "nvdense1" | "nvarray1" | "nvcompl1") {
                     return Err(usage());
                 }
                 native_format = Some(fmt);
@@ -425,10 +425,14 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
                     result,
                     &named,
                     output,
-                    if native_format == Some("nvarray1") {
-                        ruat::runtime_experimental::NativeOutputFormatV1::NvArray1
-                    } else {
-                        ruat::runtime_experimental::NativeOutputFormatV1::NvDense1
+                    match native_format {
+                        Some("nvcompl1") => {
+                            ruat::runtime_experimental::NativeOutputFormatV1::NvCompl1
+                        }
+                        Some("nvarray1") => {
+                            ruat::runtime_experimental::NativeOutputFormatV1::NvArray1
+                        }
+                        _ => ruat::runtime_experimental::NativeOutputFormatV1::NvDense1,
                     },
                     limits,
                     metadata.unwrap_or(
@@ -479,6 +483,7 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
                 | "R_NATIVE_DENSE_CHOL_SCOPE"
                 | "R_NATIVE_DENSE_QR_SCOPE"
                 | "R_NATIVE_DENSE_QR_COD_SCOPE"
+                | "R_NATIVE_COMPLEX_SCOPE"
         ) {
             return e;
         }

@@ -416,6 +416,7 @@ pub fn calc_native_json(
 pub enum NativeOutputFormatV1 {
     NvDense1,
     NvArray1,
+    NvCompl1,
 }
 /// Overridable default project safety budgets, not hardware observations.
 pub const NATIVE_DEFAULT_RESIDENT_BYTES: u64 = 256 * 1024 * 1024;

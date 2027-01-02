@@ -1,0 +1,14 @@
+running 10 tests
+test runtime_foundation::views_runtime::native_calc::n7e0_complex_exact_roles_r::n7e0_r_exact_complex_metadata_phase_roles ... ok
+test runtime_foundation::views_runtime::native_calc::n7e0_complex_execution_r::n7e0_r_actual_complex_compose_project_current_pin_owner_shape ... ok
+test runtime_foundation::views_runtime::native_calc::n7e0_complex_pin_pressure_r::n7e0_r_actual_second_plane_pin_fails_without_first_pin_leak ... ok
+test runtime_foundation::views_runtime::native_calc::native_program::structured::n7e0_complex_pair_roles_r::n7e0_r_actual_pair_table_metadata_constructor_count ... ok
+test runtime_foundation::views_runtime::native_calc::native_program::structured::n7e0_complex_witness_r::n7e0_r_actual_complex_sealed_pair_classes_no_numeric_owners ... ok
+test runtime_foundation::views_runtime::native_calc::native_program::structured::n7e0_complex_witness_r::n7e0_r_actual_resealed_counterfeit_complex_operand_refuses ... ok
+test runtime_foundation::views_runtime::native_calc::stream_output::n7e0_complex_primary_cleanup_r::n7e0_r_actual_primary_context_second_plane_and_publish_cleanup ... ok
+test runtime_foundation::views_runtime::native_calc::stream_output::n7e0_complex_stream_r::n7e0_r_actual_second_plane_cancel_and_publish_no_retraction ... ok
+test runtime_foundation::views_runtime::native_calc::stream_output::n7e0_complex_stream_r::n7e0_r_actual_two_plane_stream_paid_prefix_and_publish ... ok
+test value_foundation::n7e0_complex_dense_r::n7e0_r_actual_complex_dense_storage_identity_exact_caps_no_implicit_reads ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 764 filtered out; finished in 0.03s
+

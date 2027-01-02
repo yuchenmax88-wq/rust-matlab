@@ -29,6 +29,7 @@ impl Format {
         match self {
             Self::NvDense1 => "nvdense1-le-f64",
             Self::NvArray1 => "nvarray1-le-f64",
+            Self::NvCompl1 => "nvcompl1-le-complex128-planar",
         }
     }
     pub(super) fn header(self, shape: Shape) -> Option<NativeHeader> {
@@ -46,8 +47,12 @@ impl Format {
                 bytes[16..24].copy_from_slice(&c.to_le_bytes());
                 24
             }
-            Self::NvArray1 => {
-                bytes[..8].copy_from_slice(b"NVARRAY1");
+            Self::NvArray1 | Self::NvCompl1 => {
+                bytes[..8].copy_from_slice(if self == Self::NvCompl1 {
+                    b"NVCOMPL1"
+                } else {
+                    b"NVARRAY1"
+                });
                 bytes[8] = shape.axes().len() as u8;
                 for (i, a) in shape.axes().iter().enumerate() {
                     bytes[16 + 8 * i..24 + 8 * i].copy_from_slice(&a.to_le_bytes());

@@ -92,7 +92,11 @@ pub(super) fn preflight(
     cancel_check(cancel, 0)?;
     shape
         .logical()
-        .checked_mul(8)
+        .checked_mul(if format == NativeOutputFormatV1::NvCompl1 {
+            16
+        } else {
+            8
+        })
         .and_then(|n| n.checked_add(header.as_bytes().len() as u64))
         .filter(|b| b.checked_mul(8).is_some())
         .ok_or_else(|| diag("R_NATIVE_OUTPUT_FORMAT", "admission", 0))
@@ -242,15 +246,48 @@ fn prepare<'j>(
     let lease = job
         .reserve_disk(bytes, cancel)
         .map_err(|e| ledger(e, "output", k))?;
+    let header = format
+        .header(value.shape())
+        .ok_or_else(|| diag("R_NATIVE_OUTPUT_FORMAT", "output", k))?;
+    if let Some(owners) = value.native_complex_owners() {
+        if format != NativeOutputFormatV1::NvCompl1 {
+            return Err(diag("R_NATIVE_OUTPUT_FORMAT", "output", k));
+        }
+        let pins = [
+            job.pin_f64(&owners[0], cancel)
+                .map_err(|e| ledger(e, "output", k))?,
+            job.pin_f64(&owners[1], cancel)
+                .map_err(|e| ledger(e, "output", k))?,
+        ];
+        if pins.iter().any(|p| p.len() != value.shape().logical()) {
+            return Err(diag("R_NATIVE_RESOURCE", "output", k));
+        }
+        return prepare_planes(path, bytes, header, lease, pins, job, k, cancel);
+    }
+    if format == NativeOutputFormatV1::NvCompl1 {
+        return Err(diag("R_NATIVE_OUTPUT_FORMAT", "output", k));
+    }
     let handle = NativeArrayHandleV1::from_value(value)
         .map_err(|_| diag("R_NATIVE_RESOURCE", "output", k))?;
     let pin = handle.canonical_pin(job, cancel).map_err(|e| match e {
         NativeArrayErrorV1::Ledger(e) => ledger(e, "output", k),
         _ => diag("R_NATIVE_RESOURCE", "output", k),
     })?;
-    let header = format
-        .header(value.shape())
-        .ok_or_else(|| diag("R_NATIVE_OUTPUT_FORMAT", "output", k))?;
+    drop(handle);
+    prepare_planes(path, bytes, header, lease, [pin], job, k, cancel)
+}
+#[allow(clippy::too_many_arguments)]
+#[inline(always)] // Preserve one shared real/complex streaming frame.
+fn prepare_planes<'j, const PLANES: usize>(
+    path: &Path,
+    bytes: u64,
+    header: carrier::NativeHeader,
+    lease: DiskLeaseV1<'j>,
+    pins: [PinnedF64V1<'j>; PLANES],
+    job: &'j JobBudgetV1,
+    k: usize,
+    cancel: &AtomicBool,
+) -> O<Prepared<'j>> {
     observe(OutputEvent::BeforeCreate, job);
     let (temp, mut file) = create(path, k, cancel)?;
     let result = (|| {
@@ -276,36 +313,38 @@ fn prepare<'j>(
         observe(OutputEvent::AfterHeader, job);
         cancel_check(cancel, k)?;
         let mut packed = [0u8; WORDS * 8];
-        for chunk in pin.as_slice().chunks(WORDS) {
-            let at = offset;
-            observe(
-                OutputEvent::BeforeChunk {
-                    offset: at,
-                    words: chunk.len(),
-                },
-                job,
-            );
-            job.debit_export(chunk.len() as u128 * 3, chunk.len() as u64 * 8, cancel)
-                .map_err(|e| ledger(e, "output", k))?;
-            for (word, x) in packed.as_chunks_mut::<8>().0.iter_mut().zip(chunk) {
-                *word = x.to_bits().to_le_bytes();
+        for pin in &pins {
+            for chunk in pin.as_slice().chunks(WORDS) {
+                let at = offset;
+                observe(
+                    OutputEvent::BeforeChunk {
+                        offset: at,
+                        words: chunk.len(),
+                    },
+                    job,
+                );
+                job.debit_export(chunk.len() as u128 * 3, chunk.len() as u64 * 8, cancel)
+                    .map_err(|e| ledger(e, "output", k))?;
+                for (word, x) in packed.as_chunks_mut::<8>().0.iter_mut().zip(chunk) {
+                    *word = x.to_bits().to_le_bytes();
+                }
+                write_paid(
+                    &mut file,
+                    &packed[..chunk.len() * 8],
+                    &mut offset,
+                    &mut hasher,
+                    k,
+                    cancel,
+                )?;
+                observe(
+                    OutputEvent::AfterChunk {
+                        offset: at,
+                        words: chunk.len(),
+                    },
+                    job,
+                );
+                cancel_check(cancel, k)?;
             }
-            write_paid(
-                &mut file,
-                &packed[..chunk.len() * 8],
-                &mut offset,
-                &mut hasher,
-                k,
-                cancel,
-            )?;
-            observe(
-                OutputEvent::AfterChunk {
-                    offset: at,
-                    words: chunk.len(),
-                },
-                job,
-            );
-            cancel_check(cancel, k)?;
         }
         if offset != bytes {
             return Err(output_error("R_NATIVE_OUTPUT_IO", k));
@@ -329,7 +368,7 @@ fn prepare<'j>(
     })();
     // Close before cleanup/publication, including Windows file sharing.
     drop(file);
-    drop(pin);
+    drop(pins);
     match result {
         Ok(digest) => Ok(Prepared {
             temp,
@@ -435,9 +474,14 @@ pub(super) fn complete_with_csc(
             for b in source_digest {
                 write!(&mut out, "{b:02x}").map_err(writer)?;
             }
+            let dtype = if format == NativeOutputFormatV1::NvCompl1 {
+                "complex128"
+            } else {
+                "f64"
+            };
             write!(
                 &mut out,
-                r#"","variables":{{"{name}":{{"kind":"dense","dtype":"f64","shape":"#
+                r#"","variables":{{"{name}":{{"kind":"dense","dtype":"{dtype}","shape":"#
             )
             .map_err(writer)?;
             write_shape(&mut out, shape).map_err(writer)?;
@@ -529,6 +573,12 @@ pub(super) const EXPORT_ROLE_BYTES: usize =
         + std::mem::size_of::<CalcDiagnostic>() * 2
         + std::mem::size_of::<[u64; 16]>()
         + std::mem::size_of::<ResourceContextSnapshotV1>();
+pub(super) const COMPLEX_EXPORT_ROLE_BYTES: usize = EXPORT_ROLE_BYTES
+    + std::mem::size_of::<[PinnedF64V1; 2]>()
+    + std::mem::size_of::<Result<PinnedF64V1, ResourceLedgerErrorV1>>()
+    + std::mem::size_of::<&[TrackedF64V1; 2]>()
+    + std::mem::size_of::<carrier::NativeHeader>()
+    + std::mem::size_of::<DiskLeaseV1>();
 const _: () = assert!(
     EXPORT_ROLE_BYTES + super::native_program::NATIVE_PROGRAM_PRESENT_CALLER_ROLE
         <= NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize
@@ -733,3 +783,11 @@ mod tests {
 #[cfg(test)]
 #[path = "stream_resource_r.rs"]
 mod independent_r;
+
+#[cfg(test)]
+#[path = "n7e0_complex_stream_r.rs"]
+mod n7e0_complex_stream_r;
+
+#[cfg(test)]
+#[path = "n7e0_complex_primary_cleanup_r.rs"]
+mod n7e0_complex_primary_cleanup_r;

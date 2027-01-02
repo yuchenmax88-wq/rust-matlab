@@ -191,6 +191,14 @@ fn compare_op(
         #[cfg(feature = "runtime-scalable-value-experimental")]
         Op::NativeDenseQrRanked(m) => operands!(Op::NativeDenseQrRanked(n)=>m==n),
         #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::NativeComplex { real, imag } => {
+            operands!(Op::NativeComplex{real:r,imag:i}=>real==r&&imag==i)
+        }
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::NativeComplexProject { source, imag } => {
+            operands!(Op::NativeComplexProject{source:s,imag:i}=>source==s&&imag==i)
+        }
+        #[cfg(feature = "runtime-scalable-value-experimental")]
         Op::NativeQrCodFactor {
             matrix,
             factor,

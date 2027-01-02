@@ -339,6 +339,11 @@ enum DenseStorage {
         feature = "runtime-foundation-experimental"
     ))]
     TrackedF64(crate::resource_context_v1::ledger_v1::TrackedF64V1),
+    #[cfg(all(
+        feature = "runtime-scalable-value-experimental",
+        feature = "runtime-foundation-experimental"
+    ))]
+    TrackedC64([crate::resource_context_v1::ledger_v1::TrackedF64V1; 2]),
 }
 impl std::fmt::Debug for DenseStorage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -352,6 +357,15 @@ impl std::fmt::Debug for DenseStorage {
             Self::TrackedF64(v) => f
                 .debug_struct("TrackedF64")
                 .field("descriptor", &v.descriptor())
+                .finish(),
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            Self::TrackedC64(v) => f
+                .debug_struct("TrackedC64")
+                .field("real", &v[0].descriptor())
+                .field("imag", &v[1].descriptor())
                 .finish(),
         }
     }
@@ -369,6 +383,13 @@ impl PartialEq for DenseStorage {
                 feature = "runtime-foundation-experimental"
             ))]
             (Self::TrackedF64(a), Self::TrackedF64(b)) => a.same_owner(b),
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            (Self::TrackedC64(a), Self::TrackedC64(b)) => {
+                a[0].same_owner(&b[0]) && a[1].same_owner(&b[1])
+            }
             _ => false,
         }
     }
@@ -394,6 +415,18 @@ impl DenseStorage {
                 feature = "runtime-foundation-experimental"
             ))]
             Self::TrackedF64(v) => Ok(v.capacity_bytes()),
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            Self::TrackedC64(v) => plus(
+                v[0].capacity_bytes(),
+                if v[0].same_owner(&v[1]) {
+                    0
+                } else {
+                    v[1].capacity_bytes()
+                },
+            ),
         }
     }
     fn len_bytes(&self) -> R<u64> {
@@ -408,6 +441,11 @@ impl DenseStorage {
                 feature = "runtime-foundation-experimental"
             ))]
             Self::TrackedF64(v) => times(v.len(), 8),
+            #[cfg(all(
+                feature = "runtime-scalable-value-experimental",
+                feature = "runtime-foundation-experimental"
+            ))]
+            Self::TrackedC64(v) => times(plus(v[0].len(), v[1].len())?, 8),
         }
     }
     fn zero_copy_f64(&self) -> R<&[f64]> {
@@ -418,7 +456,7 @@ impl DenseStorage {
                 feature = "runtime-scalable-value-experimental",
                 feature = "runtime-foundation-experimental"
             ))]
-            Self::TrackedF64(_) => Err(Reject::LegacyType),
+            Self::TrackedF64(_) | Self::TrackedC64(_) => Err(Reject::LegacyType),
         }
     }
     fn wire_bytes(&self) -> R<&[u8]> {
@@ -429,7 +467,7 @@ impl DenseStorage {
                 feature = "runtime-scalable-value-experimental",
                 feature = "runtime-foundation-experimental"
             ))]
-            Self::TrackedF64(_) => Err(Reject::LegacyType),
+            Self::TrackedF64(_) | Self::TrackedC64(_) => Err(Reject::LegacyType),
         }
     }
     fn word(&self, words: u64, width: u64) -> R<Word> {
@@ -448,7 +486,7 @@ impl DenseStorage {
                 feature = "runtime-scalable-value-experimental",
                 feature = "runtime-foundation-experimental"
             ))]
-            Self::TrackedF64(_) => Err(Reject::LegacyType),
+            Self::TrackedF64(_) | Self::TrackedC64(_) => Err(Reject::LegacyType),
             Self::Wire(v) => {
                 let a = count(times(words, width)?)?;
                 let b = a
@@ -476,7 +514,7 @@ impl DenseStorage {
                 feature = "runtime-scalable-value-experimental",
                 feature = "runtime-foundation-experimental"
             ))]
-            Self::TrackedF64(_) => return Err(Reject::LegacyType),
+            Self::TrackedF64(_) | Self::TrackedC64(_) => return Err(Reject::LegacyType),
             Self::Wire(v) => {
                 let a = count(times(words, width)?)?;
                 let b = a
@@ -564,6 +602,56 @@ impl Dense {
             _ => None,
         }
     }
+    #[cfg(all(
+        feature = "runtime-scalable-value-experimental",
+        feature = "runtime-foundation-experimental"
+    ))]
+    pub(crate) fn from_proven_tracked_c64(
+        shape: Shape,
+        owners: [crate::resource_context_v1::ledger_v1::TrackedF64V1; 2],
+    ) -> R<Self> {
+        let n = shape.logical();
+        let plane = times(n, 8)?;
+        let bytes = times(n, 16)?;
+        if owners
+            .iter()
+            .any(|v| v.len() != n || v.capacity_bytes() < plane)
+        {
+            return Err(Reject::Length);
+        }
+        // Validate actual unique physical capacity arithmetic too: logical
+        // 16N payload is not a claim of two distinct resident owners.
+        plus(
+            owners[0].capacity_bytes(),
+            if owners[0].same_owner(&owners[1]) {
+                0
+            } else {
+                owners[1].capacity_bytes()
+            },
+        )?;
+        Ok(Self {
+            shape,
+            dtype: DType::C64,
+            storage: DenseStorage::TrackedC64(owners),
+            float_policy: FloatPolicy::Finite,
+            quote: Quote {
+                payload_bytes: bytes,
+                validation_words: 0,
+            },
+        })
+    }
+    #[cfg(all(
+        feature = "runtime-scalable-value-experimental",
+        feature = "runtime-foundation-experimental"
+    ))]
+    pub(crate) fn tracked_c64_owners(
+        &self,
+    ) -> Option<&[crate::resource_context_v1::ledger_v1::TrackedF64V1; 2]> {
+        match &self.storage {
+            DenseStorage::TrackedC64(v) if self.dtype == DType::C64 => Some(v),
+            _ => None,
+        }
+    }
     #[cfg(test)]
     pub fn from_wire(
         shape: Shape,
@@ -617,7 +705,7 @@ impl Dense {
                 feature = "runtime-scalable-value-experimental",
                 feature = "runtime-foundation-experimental"
             ))]
-            DenseStorage::TrackedF64(_) => {
+            DenseStorage::TrackedF64(_) | DenseStorage::TrackedC64(_) => {
                 panic!("tracked numeric storage requires a genuine job pin")
             }
         }
@@ -665,7 +753,10 @@ impl Dense {
             feature = "runtime-scalable-value-experimental",
             feature = "runtime-foundation-experimental"
         ))]
-        if matches!(&self.storage, DenseStorage::TrackedF64(_)) {
+        if matches!(
+            &self.storage,
+            DenseStorage::TrackedF64(_) | DenseStorage::TrackedC64(_)
+        ) {
             return Err(Reject::LegacyType);
         }
         if shape.logical() != self.shape.logical() {
@@ -682,7 +773,9 @@ impl Dense {
                 feature = "runtime-scalable-value-experimental",
                 feature = "runtime-foundation-experimental"
             ))]
-            DenseStorage::TrackedF64(_) => return Err(Reject::LegacyType),
+            DenseStorage::TrackedF64(_) | DenseStorage::TrackedC64(_) => {
+                return Err(Reject::LegacyType);
+            }
             DenseStorage::Wire(v) => {
                 let mut out = reserve_dense(v.len())?;
                 out.extend_from_slice(v);
@@ -702,7 +795,10 @@ impl Dense {
             feature = "runtime-scalable-value-experimental",
             feature = "runtime-foundation-experimental"
         ))]
-        if matches!(&self.storage, DenseStorage::TrackedF64(_)) {
+        if matches!(
+            &self.storage,
+            DenseStorage::TrackedF64(_) | DenseStorage::TrackedC64(_)
+        ) {
             return Err(Reject::LegacyType);
         }
         let [nr, nc] = self.shape.axes() else {
@@ -726,7 +822,9 @@ impl Dense {
                 feature = "runtime-scalable-value-experimental",
                 feature = "runtime-foundation-experimental"
             ))]
-            DenseStorage::TrackedF64(_) => return Err(Reject::LegacyType),
+            DenseStorage::TrackedF64(_) | DenseStorage::TrackedC64(_) => {
+                return Err(Reject::LegacyType);
+            }
             DenseStorage::Wire(v) => {
                 let bytes = times(times(nr, self.dtype.planes())?, self.dtype.width())?;
                 let mut out = reserve_dense(count(bytes)?)?;
@@ -801,7 +899,10 @@ impl Dense {
             feature = "runtime-scalable-value-experimental",
             feature = "runtime-foundation-experimental"
         ))]
-        if matches!(&self.storage, DenseStorage::TrackedF64(_)) {
+        if matches!(
+            &self.storage,
+            DenseStorage::TrackedF64(_) | DenseStorage::TrackedC64(_)
+        ) {
             return Err(Reject::LegacyType);
         }
         if !matches!(self.dtype, DType::F64 | DType::C64) {
@@ -832,7 +933,9 @@ impl Dense {
                     feature = "runtime-scalable-value-experimental",
                     feature = "runtime-foundation-experimental"
                 ))]
-                DenseStorage::TrackedF64(_) => return Err(Reject::LegacyType),
+                DenseStorage::TrackedF64(_) | DenseStorage::TrackedC64(_) => {
+                    return Err(Reject::LegacyType);
+                }
                 DenseStorage::Wire(_) => {
                     for i in 0..r {
                         for j in 0..c {
@@ -1192,6 +1295,15 @@ impl Value {
                 Some((d, layout))
             }
             Self::DenseView(v) => v.tracked_parts(),
+            _ => None,
+        }
+    }
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub(crate) fn native_complex_owners(
+        &self,
+    ) -> Option<&[crate::resource_context_v1::ledger_v1::TrackedF64V1; 2]> {
+        match self {
+            Self::Dense(d) => d.tracked_c64_owners(),
             _ => None,
         }
     }
@@ -2320,3 +2432,7 @@ impl Dense {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "value_foundation/n7e0_complex_dense_r.rs"]
+mod n7e0_complex_dense_r;

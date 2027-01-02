@@ -1,0 +1,3 @@
+# N7e0 current pin authentication clarification
+
+The existing TrackedF64V1 stores context-scoped committed owner identity, not an origin job stamp. The original N7e0 frozen contract's "same job validation" means the actual active current JobBudget pin authenticates each genuine tracked owner. Foreign context and stale actual pin authority refuse. A genuine same-context committed owner may be re-pinned into the current active job as in existing F64 semantics; this is not a forged source and must not be rejected merely because its original allocation occurred during another job. The primary fresh typed lane has only current imported/generated values. Do not introduce origin-job provenance, fake owner IDs, or numerical reads to authenticate composition/projection.

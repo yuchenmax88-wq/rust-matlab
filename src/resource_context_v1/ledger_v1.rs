@@ -5959,6 +5959,7 @@ std::thread_local! {
     pub(crate) static TEST_NATIVE_DENSE_LU_CALC_CONTEXT_PROBE: std::cell::RefCell<Option<fn(&ResourceContextV1)>> = const { std::cell::RefCell::new(None) };
     pub(crate) static TEST_NATIVE_DENSE_CHOL_CALC_CONTEXT_PROBE: std::cell::RefCell<Option<fn(&ResourceContextV1)>> = const { std::cell::RefCell::new(None) };
     pub(crate) static TEST_NATIVE_DENSE_QR_CALC_CONTEXT_PROBE: std::cell::RefCell<Option<fn(&ResourceContextV1)>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static TEST_NATIVE_COMPLEX_CALC_CONTEXT_PROBE: std::cell::RefCell<Option<fn(&ResourceContextV1)>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(feature = "runtime-scalable-value-experimental")]

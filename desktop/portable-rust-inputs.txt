@@ -423,6 +423,11 @@ src/runtime_foundation/views_runtime/native_calc.rs
 src/runtime_foundation/views_runtime/native_calc/c2_resource_r.rs
 src/runtime_foundation/views_runtime/native_calc/carrier.rs
 src/runtime_foundation/views_runtime/native_calc/control_resource_r.rs
+src/runtime_foundation/views_runtime/native_calc/n7e0_complex_exact_roles_r.rs
+src/runtime_foundation/views_runtime/native_calc/n7e0_complex_execution_r.rs
+src/runtime_foundation/views_runtime/native_calc/n7e0_complex_pin_pressure_r.rs
+src/runtime_foundation/views_runtime/native_calc/n7e0_complex_primary_cleanup_r.rs
+src/runtime_foundation/views_runtime/native_calc/n7e0_complex_stream_r.rs
 src/runtime_foundation/views_runtime/native_calc/native_program.rs
 src/runtime_foundation/views_runtime/native_calc/native_program/n7a2_lu_witness_r.rs
 src/runtime_foundation/views_runtime/native_calc/native_program/n7b1_dense_lu_witness_r.rs
@@ -432,6 +437,8 @@ src/runtime_foundation/views_runtime/native_calc/native_program/n7d2_qr_ranked_w
 src/runtime_foundation/views_runtime/native_calc/native_program/n7d3b_cod_witness_r.rs
 src/runtime_foundation/views_runtime/native_calc/native_program/n7d4b_rect_cod_exact_roles_r.rs
 src/runtime_foundation/views_runtime/native_calc/native_program/n7d4b_rect_cod_witness_r.rs
+src/runtime_foundation/views_runtime/native_calc/native_program/n7e0_complex_pair_roles_r.rs
+src/runtime_foundation/views_runtime/native_calc/native_program/n7e0_complex_witness_r.rs
 src/runtime_foundation/views_runtime/native_calc/native_program/structured.rs
 src/runtime_foundation/views_runtime/native_calc/session.rs
 src/runtime_foundation/views_runtime/native_calc/session_resource_r.rs
@@ -447,6 +454,7 @@ src/sparse.rs
 src/units.rs
 src/validation.rs
 src/value_foundation.rs
+src/value_foundation/n7e0_complex_dense_r.rs
 src/value_views.rs
 src/workbench_canvas.rs
 src/workbench_cli.rs

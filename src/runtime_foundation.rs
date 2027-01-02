@@ -572,6 +572,7 @@ enum Kind {
     DenseQrFactor,
     DenseQrResult,
     DenseQrCodFactor,
+    DenseC64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Desc {
@@ -620,7 +621,8 @@ impl Desc {
             | Kind::DenseCholFactor
             | Kind::DenseQrFactor
             | Kind::DenseQrResult
-            | Kind::DenseQrCodFactor => {
+            | Kind::DenseQrCodFactor
+            | Kind::DenseC64 => {
                 return Err(err("R_PLAN_PROFILE", s));
             }
         }
@@ -815,6 +817,10 @@ impl CowEdit {
     #[cfg(feature="runtime-scalable-value-experimental")]
     NativeQrCodSolve{matrix:usize,factor:usize,cod:usize,rhs:usize},
     #[cfg(feature="runtime-scalable-value-experimental")]
+    NativeComplex{real:usize,imag:usize},
+    #[cfg(feature="runtime-scalable-value-experimental")]
+    NativeComplexProject{source:usize,imag:bool},
+    #[cfg(feature="runtime-scalable-value-experimental")]
     NativeDenseQrSolve{matrix:usize,factor:usize,rhs:usize},
     #[cfg(feature="runtime-scalable-value-experimental")]
     NativeQrProject{pair:usize,residual:bool},
@@ -1003,7 +1009,7 @@ fn gemm_quote(a: Desc, b: Desc, p: Policy, s: Span) -> R<(Desc, ordinary::Ordina
 ) -> R<(Desc, Cost)> {
     let (d, scratch, work, output) = match op { #[cfg(feature="runtime-mixed-array-experimental")] Op::ArrayTransform{source,transform}=>return array_static::infer_array(*source,transform,prior,p,s),
         #[cfg(feature="runtime-scalable-value-experimental")]
-        Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}|Op::NativeCscLu{..}|Op::NativeCscSolve{..}|Op::NativeDenseLu(..)|Op::NativeDenseSolve{..}|Op::NativeDenseChol(..)|Op::NativeDenseCholSolve{..}|Op::NativeDenseQr(..)|Op::NativeDenseQrRanked(..)|Op::NativeQrCodFactor{..}|Op::NativeQrCodSolve{..}|Op::NativeDenseQrSolve{..}|Op::NativeQrProject{..}=>return Err(err("R_PLAN_PROFILE",s)),
+        Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}|Op::NativeCscLu{..}|Op::NativeCscSolve{..}|Op::NativeDenseLu(..)|Op::NativeDenseSolve{..}|Op::NativeDenseChol(..)|Op::NativeDenseCholSolve{..}|Op::NativeDenseQr(..)|Op::NativeDenseQrRanked(..)|Op::NativeQrCodFactor{..}|Op::NativeQrCodSolve{..}|Op::NativeComplex{..}|Op::NativeComplexProject{..}|Op::NativeDenseQrSolve{..}|Op::NativeQrProject{..}=>return Err(err("R_PLAN_PROFILE",s)),
         #[cfg(feature="runtime-scalable-value-experimental")]
         Op::ScaleF64(source,bits) => {
             let d=reg(prior,*source,s)?.desc;
@@ -1277,6 +1283,7 @@ impl SealRecord {
             Kind::DenseQrFactor => 7,
             Kind::DenseQrResult => 8,
             Kind::DenseQrCodFactor => 9,
+            Kind::DenseC64 => 10,
         });
         self.shape(d.shape);
         self.uint(d.nnz);
@@ -1374,6 +1381,10 @@ fn seal_step(state: &mut [u8; 32], tag: u8, index: u64, r: SealRecord) {
             Op::NativeQrCodFactor{matrix,factor,capacity}=>{r.tag(59);r.uint(*matrix as u64);r.uint(*factor as u64);r.uint(*capacity);}
             #[cfg(feature="runtime-scalable-value-experimental")]
             Op::NativeQrCodSolve{matrix,factor,cod,rhs}=>{r.tag(60);r.uint(*matrix as u64);r.uint(*factor as u64);r.uint(*cod as u64);r.uint(*rhs as u64);}
+            #[cfg(feature="runtime-scalable-value-experimental")]
+            Op::NativeComplex{real,imag}=>{r.tag(61);r.uint(*real as u64);r.uint(*imag as u64);}
+            #[cfg(feature="runtime-scalable-value-experimental")]
+            Op::NativeComplexProject{source,imag}=>{r.tag(62);r.uint(*source as u64);r.uint(*imag as u64);}
             #[cfg(feature="runtime-scalable-value-experimental")]
             Op::NativeDenseQrSolve{matrix,factor,rhs}=>{r.tag(56);r.uint(*matrix as u64);r.uint(*factor as u64);r.uint(*rhs as u64);}
             #[cfg(feature="runtime-scalable-value-experimental")]
@@ -1960,11 +1971,15 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     #[cfg(feature="runtime-scalable-value-experimental")]
     if version==10{
         let sig=plan.native_signature.as_ref().ok_or(err("R_PLAN_PROFILE",ROOT))?;
-        if plan.binds.is_empty() || sig.specs.len()!=plan.inputs.len() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|!matches!(d.kind,Kind::DenseF64|Kind::CscF64)) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || sig.binding==native_layout::NativeBindingPolicy::FreshInputsFrozen && plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n)) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..}|Op::ArrayTransform{..}|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}|Op::NativeSpmv(..)|Op::NativeCscLu{..}|Op::NativeCscSolve{..}|Op::NativeDenseLu(..)|Op::NativeDenseSolve{..}|Op::NativeDenseChol(..)|Op::NativeDenseCholSolve{..}|Op::NativeDenseQr(..)|Op::NativeDenseQrRanked(..)|Op::NativeQrCodFactor{..}|Op::NativeQrCodSolve{..}|Op::NativeDenseQrSolve{..}|Op::NativeQrProject{..})}) {return Err(err("R_PLAN_PROFILE",ROOT));}
+        if plan.binds.is_empty() || sig.specs.len()!=plan.inputs.len() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|!matches!(d.kind,Kind::DenseF64|Kind::CscF64)) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || sig.binding==native_layout::NativeBindingPolicy::FreshInputsFrozen && plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n)) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..}|Op::ArrayTransform{..}|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}|Op::NativeSpmv(..)|Op::NativeCscLu{..}|Op::NativeCscSolve{..}|Op::NativeDenseLu(..)|Op::NativeDenseSolve{..}|Op::NativeDenseChol(..)|Op::NativeDenseCholSolve{..}|Op::NativeDenseQr(..)|Op::NativeDenseQrRanked(..)|Op::NativeQrCodFactor{..}|Op::NativeQrCodSolve{..}|Op::NativeComplex{..}|Op::NativeComplexProject{..}|Op::NativeDenseQrSolve{..}|Op::NativeQrProject{..})}) {return Err(err("R_PLAN_PROFILE",ROOT));}
         if actual!=plan.inputs || sig.specs.iter().zip(&plan.inputs).any(|(a,(_,b))|a.desc!=*b){return Err(err("R_INPUT_SIGNATURE",ROOT));}
         for (i,ins) in plan.inst.iter().enumerate(){
             let (d,layout)=native_layout::infer(&ins.op,&plan.inst[..i],sig,ins.span)?;
             if d!=ins.desc || ins.native_layout!=layout{return Err(err("R_IR_TYPE",ins.span));}
+        }
+        if plan.inst.iter().any(|i|matches!(i.op,Op::NativeComplex{..}|Op::NativeComplexProject{..})) &&
+            (sig.binding!=native_layout::NativeBindingPolicy::FreshInputsFrozen || sig.gemm_profile!=GemmProfile::OrdinaryF64V1 || sig.specs.iter().any(|s|s.desc.kind==Kind::CscF64) || plan.inst.iter().any(|i|matches!(i.op,Op::NativeDenseQr(..)|Op::NativeDenseQrRanked(..)|Op::NativeDenseQrSolve{..}|Op::NativeQrCodFactor{..}|Op::NativeQrCodSolve{..}|Op::NativeDenseLu(..)|Op::NativeDenseSolve{..}|Op::NativeDenseChol(..)|Op::NativeDenseCholSolve{..}|Op::NativeCscLu{..}|Op::NativeCscSolve{..}|Op::NativeSpmv(..)))) {
+            return Err(err("R_NATIVE_COMPLEX_SCOPE",ROOT));
         }
         // A resealed plan may not obtain rectangular factor authorization
         // from source spelling or an early compiler hint. Infer has verified
@@ -1983,7 +1998,7 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     #[cfg(feature="runtime-scalable-value-experimental")]
     if plan.native_signature.is_some() || plan.inst.iter().any(|i|i.native_layout.is_some()){return Err(err("R_PLAN_PROFILE",ROOT));}
     if !(cfg!(feature = "runtime-mixed-csc-experimental") && version == 8 || cfg!(feature="runtime-mixed-array-experimental")&&version==9) && plan.inst.iter().any(|i| match &i.op {
-        #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}|Op::NativeCscLu{..}|Op::NativeCscSolve{..}|Op::NativeDenseLu(..)|Op::NativeDenseSolve{..}|Op::NativeDenseChol(..)|Op::NativeDenseCholSolve{..}|Op::NativeDenseQr(..)|Op::NativeDenseQrRanked(..)|Op::NativeQrCodFactor{..}|Op::NativeQrCodSolve{..}|Op::NativeDenseQrSolve{..}|Op::NativeQrProject{..}=>version!=10,
+        #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}|Op::NativeCscLu{..}|Op::NativeCscSolve{..}|Op::NativeDenseLu(..)|Op::NativeDenseSolve{..}|Op::NativeDenseChol(..)|Op::NativeDenseCholSolve{..}|Op::NativeDenseQr(..)|Op::NativeDenseQrRanked(..)|Op::NativeQrCodFactor{..}|Op::NativeQrCodSolve{..}|Op::NativeComplex{..}|Op::NativeComplexProject{..}|Op::NativeDenseQrSolve{..}|Op::NativeQrProject{..}=>version!=10,
         Op::NativeCoo(..) | Op::NativeSpmv(..) => version != 6,
         Op::CowSet(..) => !matches!(version, 5 | 7),
         Op::GemmF64 { .. } => !matches!(version, 4 | 5 | 7 | 10),
@@ -2424,6 +2439,10 @@ struct Receipt {
                     #[cfg(feature="runtime-scalable-value-experimental")]
                     Op::NativeDenseQrRanked(matrix) if plan.version==10=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.dense_qr_ranked(&regs[*matrix],ins.desc.shape,s,receipt.kernels)?,
                     #[cfg(feature="runtime-scalable-value-experimental")]
+                    Op::NativeComplex{real,imag} if plan.version==10=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.complex(&regs[*real],&regs[*imag],ins.desc.shape,s,receipt.kernels)?,
+                    #[cfg(feature="runtime-scalable-value-experimental")]
+                    Op::NativeComplexProject{source,imag} if plan.version==10=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.complex_project(&regs[*source],*imag,ins.desc.shape,s,receipt.kernels)?,
+                    #[cfg(feature="runtime-scalable-value-experimental")]
                     Op::NativeQrCodFactor{matrix,factor,capacity} if plan.version==10=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.qr_cod_factor(&regs[*matrix],&regs[*factor],*capacity,ins.desc.shape,s,receipt.kernels)?,
                     #[cfg(feature="runtime-scalable-value-experimental")]
                     Op::NativeQrCodSolve{matrix,factor,cod,rhs} if plan.version==10=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.qr_cod_solve(&regs[*matrix],&regs[*factor],&regs[*cod],&regs[*rhs],match plan.inst[*cod].op {Op::NativeQrCodFactor{capacity,..}=>capacity,_=>return Err(err("R_PLAN_PROFILE",s))},ins.desc.shape,s,receipt.kernels)?,
@@ -2432,7 +2451,7 @@ struct Receipt {
                     #[cfg(feature="runtime-scalable-value-experimental")]
                     Op::NativeQrProject{pair,residual} if plan.version==10=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.qr_project(&regs[*pair],*residual,ins.desc.shape,s)?,
                     #[cfg(feature="runtime-scalable-value-experimental")]
-                    Op::NativeCscLu{..}|Op::NativeCscSolve{..}|Op::NativeDenseLu(..)|Op::NativeDenseSolve{..}|Op::NativeDenseChol(..)|Op::NativeDenseCholSolve{..}|Op::NativeDenseQr(..)|Op::NativeDenseQrRanked(..)|Op::NativeQrCodFactor{..}|Op::NativeQrCodSolve{..}|Op::NativeDenseQrSolve{..}|Op::NativeQrProject{..}=>return Err(err("R_PLAN_PROFILE",s)),
+                    Op::NativeCscLu{..}|Op::NativeCscSolve{..}|Op::NativeDenseLu(..)|Op::NativeDenseSolve{..}|Op::NativeDenseChol(..)|Op::NativeDenseCholSolve{..}|Op::NativeDenseQr(..)|Op::NativeDenseQrRanked(..)|Op::NativeQrCodFactor{..}|Op::NativeQrCodSolve{..}|Op::NativeComplex{..}|Op::NativeComplexProject{..}|Op::NativeDenseQrSolve{..}|Op::NativeQrProject{..}=>return Err(err("R_PLAN_PROFILE",s)),
                     #[cfg(feature="runtime-scalable-value-experimental")] Op::NativeSpmv(a,b) if plan.version==10 => native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.spmv(&regs[*a],&regs[*b],ins.desc.shape,s,receipt.kernels)?, #[cfg(feature = "runtime-mixed-csc-experimental")] Op::NativeSpmv(a,b) if plan.version==8 => { let v=view.as_deref_mut().ok_or(Failure {kind:"R_PLAN_PROFILE",span:s,kernels_started:receipt.kernels})?; let proof=csc.ok_or(Failure {kind:"R_PLAN_PROFILE",span:s,kernels_started:receipt.kernels})?; v.proven_spmv((at,*a,*b),(&regs[*a],&regs[*b]),plan.inst[*a].desc,proof,l,s).map_err(|mut f| { f.kernels_started=receipt.kernels;f })? }
                     Op::NativeSpmv(a, b) => {
                         let v = view

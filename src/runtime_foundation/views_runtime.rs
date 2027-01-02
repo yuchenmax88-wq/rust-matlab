@@ -237,7 +237,7 @@ fn finish_view_plan(version: u32, linear: Plan, guards: Vec<InputGuard>) -> View
                 n
             }
             Op::MakeCsc { .. } => 0,
-            #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}|Op::NativeCscLu{..}|Op::NativeCscSolve{..}|Op::NativeDenseLu(..)|Op::NativeDenseSolve{..}|Op::NativeDenseChol(..)|Op::NativeDenseCholSolve{..}|Op::NativeDenseQr(..)|Op::NativeDenseQrRanked(..)|Op::NativeQrCodFactor{..}|Op::NativeQrCodSolve{..}|Op::NativeDenseQrSolve{..}|Op::NativeQrProject{..}=>return Err(err("R_PLAN_PROFILE",s)),
+            #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}|Op::NativeCscLu{..}|Op::NativeCscSolve{..}|Op::NativeDenseLu(..)|Op::NativeDenseSolve{..}|Op::NativeDenseChol(..)|Op::NativeDenseCholSolve{..}|Op::NativeDenseQr(..)|Op::NativeDenseQrRanked(..)|Op::NativeQrCodFactor{..}|Op::NativeQrCodSolve{..}|Op::NativeComplex{..}|Op::NativeComplexProject{..}|Op::NativeDenseQrSolve{..}|Op::NativeQrProject{..}=>return Err(err("R_PLAN_PROFILE",s)),
             Op::NativeCoo(..) | Op::NativeSpmv(..) => return Err(err("R_PLAN_PROFILE", s)), #[cfg(feature = "runtime-mixed-array-experimental")] Op::ArrayTransform { .. } => return Err(err("R_PLAN_PROFILE", s)),
         };
         match &ins.op {

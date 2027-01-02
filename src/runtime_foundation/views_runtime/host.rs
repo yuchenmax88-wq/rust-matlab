@@ -186,7 +186,8 @@ impl Handle {
                 | Kind::DenseCholFactor
                 | Kind::DenseQrFactor
                 | Kind::DenseQrCodFactor
-                | Kind::DenseQrResult => {
+                | Kind::DenseQrResult
+                | Kind::DenseC64 => {
                     return Err(bad("R_A03B_TYPE"));
                 }
             },

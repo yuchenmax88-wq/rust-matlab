@@ -193,6 +193,7 @@ enum DenseAudit {
     Qr(Vec<DenseQrOperation>),
     QrRanked(Vec<DenseQrRankedOperation>),
     QrCod(Vec<DenseQrCodOperation>),
+    Complex,
 }
 #[derive(Debug, Default)]
 struct DenseCompleted {
@@ -333,6 +334,29 @@ impl GemmAudit {
         } else {
             0
         }
+    }
+    fn complex_completed(&self) -> [usize; 3] {
+        if matches!(self.dense, DenseAudit::Complex) {
+            [
+                self.dense_completed.factor as usize,
+                self.dense_completed.solution as usize,
+                self.dense_completed.residual as usize,
+            ]
+        } else {
+            [0; 3]
+        }
+    }
+    fn record_complex(&mut self, plane: Option<bool>, s: Span) -> R<()> {
+        if !matches!(self.dense, DenseAudit::Complex) {
+            return Err(err("R_NATIVE_RESOURCE", s));
+        }
+        let count = match plane {
+            None => &mut self.dense_completed.factor,
+            Some(false) => &mut self.dense_completed.solution,
+            Some(true) => &mut self.dense_completed.residual,
+        };
+        *count = count.checked_add(1).ok_or(err("R_NATIVE_RESOURCE", s))?;
+        Ok(())
     }
     fn cod_available(&self) -> bool {
         matches!(&self.dense,DenseAudit::QrCod(v) if v.len()<v.capacity())
@@ -987,6 +1011,115 @@ impl NativeExecution<'_> {
         self.audit
             .record_ranked_qr(DenseQrRankedOperation::Solve(receipt), s)?;
         Ok(Value::TrackedQrResult(shape, Arc::new(out.share())))
+    }
+    #[inline(never)]
+    pub(in crate::runtime_foundation) fn complex(
+        &mut self,
+        real: &Value,
+        imag: &Value,
+        shape: Shape,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        let result = (|| {
+            if !matches!(self.audit.dense, DenseAudit::Complex) {
+                return Err(diag("R_NATIVE_COMPLEX_SCOPE", "execute", k));
+            }
+            if real.shape() != shape || imag.shape() != shape {
+                return Err(diag("R_NATIVE_COMPLEX_SHAPE", "execute", k));
+            }
+            let owner = |v: &Value| -> O<TrackedF64V1> {
+                let (d, l) = v
+                    .native_parts()
+                    .ok_or_else(|| diag("R_NATIVE_COMPLEX_SCOPE", "execute", k))?;
+                let o = d
+                    .tracked_f64_owner()
+                    .ok_or_else(|| diag("R_NATIVE_COMPLEX_SCOPE", "execute", k))?;
+                if !native_layout::canonical(native_layout::NativeLayout {
+                    layout: l,
+                    backing_len: o.len(),
+                }) {
+                    return Err(diag("R_NATIVE_COMPLEX_SCOPE", "execute", k));
+                }
+                Ok(o.clone())
+            };
+            let a = owner(real)?;
+            let b = owner(imag)?;
+            let r = self
+                .job
+                .pin_f64(&a, self.cancel)
+                .map_err(|e| ledger(e, "execute", k))?;
+            let i = self
+                .job
+                .pin_f64(&b, self.cancel)
+                .map_err(|e| ledger(e, "execute", k))?;
+            if r.owner_id() != a.owner_id() || i.owner_id() != b.owner_id() {
+                return Err(diag("R_NATIVE_RESOURCE", "execute", k));
+            }
+            let v = Value::dense(
+                Dense::from_proven_tracked_c64(shape, [r.share(), i.share()])
+                    .map_err(|_| diag("R_NATIVE_COMPLEX_SHAPE", "execute", k))?,
+            );
+            cancel_check(self.cancel, k)?;
+            Ok(v)
+        })();
+        let v = result.map_err(|mut d| {
+            d.start = s.start;
+            d.end = s.end;
+            let f = Failure {
+                kind: d.code,
+                span: s,
+                kernels_started: k,
+            };
+            self.failure = Some(d);
+            f
+        })?;
+        self.audit.record_complex(None, s)?;
+        Ok(v)
+    }
+    #[inline(never)]
+    pub(in crate::runtime_foundation) fn complex_project(
+        &mut self,
+        value: &Value,
+        imag: bool,
+        shape: Shape,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        let result = (|| {
+            if !matches!(self.audit.dense, DenseAudit::Complex) {
+                return Err(diag("R_NATIVE_COMPLEX_SCOPE", "execute", k));
+            }
+            if value.shape() != shape {
+                return Err(diag("R_NATIVE_COMPLEX_SHAPE", "execute", k));
+            }
+            let o = &value
+                .native_complex_owners()
+                .ok_or_else(|| diag("R_NATIVE_COMPLEX_SCOPE", "execute", k))?[usize::from(imag)];
+            let pin = self
+                .job
+                .pin_f64(o, self.cancel)
+                .map_err(|e| ledger(e, "execute", k))?;
+            if pin.owner_id() != o.owner_id() || pin.len() != shape.logical() {
+                return Err(diag("R_NATIVE_RESOURCE", "execute", k));
+            }
+            let v = Value::dense(Dense::from_proven_tracked_f64(shape, pin.share()));
+            cancel_check(self.cancel, k)?;
+            Ok(v)
+        })();
+        let v = result.map_err(|mut d| {
+            d.start = s.start;
+            d.end = s.end;
+            let f = Failure {
+                kind: d.code,
+                span: s,
+                kernels_started: k,
+            };
+            self.failure = Some(d);
+            f
+        })?;
+        self.audit.record_complex(Some(imag), s)?;
+        Ok(v)
     }
     #[inline(never)]
     fn fail_cod(
@@ -2466,6 +2599,7 @@ struct DenseQrPresentation<'a> {
     solution_calls: usize,
     residual_calls: usize,
 }
+const COMPLEX_RESPONSE_EXTRA: usize = 128;
 fn write_dense_qr_receipt(
     out: &mut impl Write,
     dense: Option<DenseQrPresentation<'_>>,
@@ -2473,6 +2607,23 @@ fn write_dense_qr_receipt(
     let Some(d) = dense else {
         return Ok(());
     };
+    // Reuse the existing exclusive typed presentation slot, without
+    // adding another optional argument to every old stream/inline caller.
+    if matches!(d.operations, DenseAudit::Complex) {
+        let completed = d
+            .factor_calls
+            .checked_add(d.solution_calls)
+            .and_then(|n| n.checked_add(d.residual_calls))
+            .ok_or(std::fmt::Error)?;
+        if completed != d.operation_count || d.solve_calls != 0 {
+            return Err(std::fmt::Error);
+        }
+        return write!(
+            out,
+            r#","complex_calls":{},"real_calls":{},"imag_calls":{}"#,
+            d.factor_calls, d.solution_calls, d.residual_calls
+        );
+    }
     if let DenseAudit::QrCod(v) = d.operations {
         let f = d.factor_calls;
         let c = d.solve_calls; // exclusive COD presentation: actual COD factor count
@@ -2638,6 +2789,9 @@ fn write_selected_logical(
     cancel: &AtomicBool,
     mut observe: impl FnMut(bool, u64, usize),
 ) -> O<()> {
+    if let Some(owners) = value.native_complex_owners() {
+        return write_selected_complex(out, name, value.shape(), owners, job, k, cancel, observe);
+    }
     let writer = |_: std::fmt::Error| diag("R5_RESPONSE_RESOURCE", "serialize", k);
     let h = NativeArrayHandleV1::from_value(value)
         .map_err(|_| diag("R_NATIVE_RESOURCE", "serialize", k))?;
@@ -2679,6 +2833,66 @@ fn write_selected_logical(
         at += elements;
     }
     out.write_str("]}").map_err(writer)?;
+    Ok(())
+}
+#[allow(clippy::too_many_arguments)]
+fn write_selected_complex(
+    out: &mut public_api::BoundedJson,
+    name: &str,
+    shape: Shape,
+    owners: &[TrackedF64V1; 2],
+    job: &JobBudgetV1,
+    k: usize,
+    cancel: &AtomicBool,
+    mut observe: impl FnMut(bool, u64, usize),
+) -> O<()> {
+    let writer = |_: std::fmt::Error| diag("R5_RESPONSE_RESOURCE", "serialize", k);
+    let pins = [
+        job.pin_f64(&owners[0], cancel)
+            .map_err(|e| ledger(e, "serialize", k))?,
+        job.pin_f64(&owners[1], cancel)
+            .map_err(|e| ledger(e, "serialize", k))?,
+    ];
+    let n = shape.logical();
+    if pins.iter().any(|p| p.len() != n) {
+        return Err(diag("R_NATIVE_RESOURCE", "serialize", k));
+    }
+    write!(
+        out,
+        r#""{name}":{{"kind":"dense","dtype":"complex128","shape":"#
+    )
+    .map_err(writer)?;
+    write_shape(out, shape).map_err(writer)?;
+    out.write_str(r#","encoding":"ieee754-binary64-hex-planar""#)
+        .map_err(writer)?;
+    for (plane, pin) in pins.iter().enumerate() {
+        out.write_str(if plane == 0 {
+            r#","real_bits":["#
+        } else {
+            r#","imag_bits":["#
+        })
+        .map_err(writer)?;
+        let mut at = 0u64;
+        while at < n {
+            let count = (n - at).min(256);
+            observe(false, at, count as usize);
+            job.debit_work(u128::from(count), cancel)
+                .map_err(|e| ledger(e, "serialize", k))?;
+            for i in at..at + count {
+                if i != 0 {
+                    out.write_char(',').map_err(writer)?;
+                }
+                let word = pin
+                    .presentation_word(i, i)
+                    .ok_or_else(|| diag("R_NATIVE_RESOURCE", "serialize", k))?;
+                write!(out, "\"{word:016x}\"").map_err(writer)?;
+            }
+            observe(true, at, count as usize);
+            at += count;
+        }
+        out.write_char(']').map_err(writer)?;
+    }
+    out.write_char('}').map_err(writer)?;
     Ok(())
 }
 #[allow(clippy::too_many_arguments)] // Explicit independent resource limits at this entry boundary.
@@ -2768,6 +2982,7 @@ pub(crate) fn run_named_profiled(
                 | "R_NATIVE_DENSE_CHOL_SCOPE"
                 | "R_NATIVE_DENSE_QR_SCOPE"
                 | "R_NATIVE_DENSE_QR_COD_SCOPE"
+                | "R_NATIVE_COMPLEX_SCOPE"
         ) {
             return d;
         }
@@ -2867,6 +3082,15 @@ fn run_named_inner(
     drop(seeds);
     program.verify_witness()?;
     crate::runtime_experimental::validate_gemm_profile(audit.requested)?;
+    let complex_count = program
+        .complex_counts()?
+        .into_iter()
+        .try_fold(0usize, |a, v| a.checked_add(v))
+        .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
+    let has_complex = complex_count != 0;
+    let complex_metadata = (complex_count as u64)
+        .checked_mul(std::mem::size_of::<ComplexDenseMetadataRole>() as u64)
+        .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
     let dense_count = usize::from(program.quote.dense_factors)
         .checked_add(usize::from(program.quote.dense_solves))
         .ok_or_else(|| diag("R_NATIVE_RESOURCE", "admission", 0))?;
@@ -3017,7 +3241,9 @@ fn run_named_inner(
             )
         })
         .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
-    let shell = if has_cod {
+    let shell = if has_complex {
+        NATIVE_COMPLEX_CALC_METADATA_SHELL_BYTES_V1
+    } else if has_cod {
         NATIVE_DENSE_QR_COD_CALC_METADATA_SHELL_BYTES_V1
     } else if ranked_qr {
         NATIVE_DENSE_QR_RANKED_CALC_METADATA_SHELL_BYTES_V2
@@ -3050,8 +3276,9 @@ fn run_named_inner(
         .and_then(|v| v.checked_add(dense_metadata))
         .and_then(|v| v.checked_add(chol_metadata))
         .and_then(|v| v.checked_add(qr_metadata))
+        .and_then(|v| v.checked_add(complex_metadata))
         .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
-    if (has_lu || has_dense_lu || has_dense_chol || has_dense_qr)
+    if (has_lu || has_dense_lu || has_dense_chol || has_dense_qr || has_complex)
         && program_metadata
             .checked_add(shell)
             .is_none_or(|v| v > metadata_limit)
@@ -3125,6 +3352,18 @@ fn run_named_inner(
             audit.dense = DenseAudit::Qr(v);
         }
     }
+    if has_complex {
+        if has_csc
+            || has_lu
+            || has_dense_lu
+            || has_dense_chol
+            || has_dense_qr
+            || !matches!(&audit.dense,DenseAudit::Lu(v) if v.is_empty()&&v.capacity()==0)
+        {
+            return Err(diag("R_NATIVE_COMPLEX_SCOPE", "compile", 0));
+        }
+        audit.dense = DenseAudit::Complex;
+    }
     let mut names = program.final_specs().clone();
     if let Some(name) = result {
         if !names.contains_key(name) {
@@ -3167,6 +3406,12 @@ fn run_named_inner(
     }
     if output.is_some() {
         for (spec, span) in names.values() {
+            if (format == NativeOutputFormatV1::NvCompl1) != (spec.desc.kind == Kind::DenseC64) {
+                return Err(diag("R_NATIVE_OUTPUT_FORMAT", "admission", 0));
+            }
+            if spec.desc.kind == Kind::DenseC64 {
+                continue;
+            }
             native_layout::require_canonical(
                 spec.layout
                     .ok_or_else(|| from_failure(err("R_NATIVE_CSC_SCOPE", *span), "compile"))?,
@@ -3185,7 +3430,9 @@ fn run_named_inner(
         f.format == carrier::NativeInputFormat::Dense(NativeOutputFormatV1::NvArray1)
     }) || program.array
         || output.is_some() && format == NativeOutputFormatV1::NvArray1;
-    let plan_name = if has_cod {
+    let plan_name = if matches!(audit.dense, DenseAudit::Complex) {
+        "native-complex-f64-v1"
+    } else if has_cod {
         "native-dense-qr-cod-v1"
     } else if ranked_qr {
         "native-dense-qr-ranked-v2"
@@ -3217,21 +3464,32 @@ fn run_named_inner(
         + csc_bound as u128
         + dense_bound as u128
         + chol_bound as u128
-        + qr_bound as u128;
+        + qr_bound as u128
+        + if matches!(audit.dense, DenseAudit::Complex) {
+            COMPLEX_RESPONSE_EXTRA as u128
+        } else {
+            0
+        };
     let mut presented = 0u128;
     let mut presentation_credits = 0u128;
     if file_bytes.is_none() {
         for (name, (spec, _)) in &names {
             let n = u128::from(spec.desc.shape.logical());
-            presented = add(presented, n)?;
-            presentation_credits = add(
-                presentation_credits,
-                presentation_work(
-                    spec.layout
-                        .ok_or_else(|| diag("R_NATIVE_CSC_SCOPE", "compile", 0))?,
-                ),
-            )?;
-            bound = add(bound, 384 + name.len() as u128 + 19 * n)?;
+            if spec.desc.kind == Kind::DenseC64 {
+                presented = add(presented, 2 * n)?;
+                presentation_credits = add(presentation_credits, 2 * n)?;
+                bound = add(bound, 512 + name.len() as u128 + 38 * n)?;
+            } else {
+                presented = add(presented, n)?;
+                presentation_credits = add(
+                    presentation_credits,
+                    presentation_work(
+                        spec.layout
+                            .ok_or_else(|| diag("R_NATIVE_CSC_SCOPE", "compile", 0))?,
+                    ),
+                )?;
+                bound = add(bound, 384 + name.len() as u128 + 19 * n)?;
+            }
         }
         if bound > presentation.response_bytes as u128
             || presented > presentation.max_components as u128
@@ -3239,13 +3497,24 @@ fn run_named_inner(
             return Err(diag("R5_RESPONSE_RESOURCE", "compile", 0));
         }
     }
-    if (has_csc || has_dense_lu || has_dense_chol || has_dense_qr)
+    if (has_csc
+        || has_dense_lu
+        || has_dense_chol
+        || has_dense_qr
+        || matches!(audit.dense, DenseAudit::Complex))
         && file_bytes.is_some()
         && stream_output::RESPONSE_BOUND
             .checked_add(csc_bound)
             .and_then(|v| v.checked_add(dense_bound))
             .and_then(|v| v.checked_add(chol_bound))
             .and_then(|v| v.checked_add(qr_bound))
+            .and_then(|v| {
+                v.checked_add(if matches!(audit.dense, DenseAudit::Complex) {
+                    COMPLEX_RESPONSE_EXTRA
+                } else {
+                    0
+                })
+            })
             .is_none_or(|v| v > presentation.response_bytes)
     {
         return Err(diag("R5_RESPONSE_RESOURCE", "compile", 0));
@@ -3271,7 +3540,11 @@ fn run_named_inner(
     let resident = program.quote.resident;
     let mut work = add(source_work, program.quote.work)?;
     let export_work = if file_bytes.is_some() {
-        3 * u128::from(selected_n)
+        (if format == NativeOutputFormatV1::NvCompl1 {
+            6
+        } else {
+            3
+        }) * u128::from(selected_n)
             + u128::from(format.header(selected_shape).expect("preflight").words())
     } else {
         presentation_credits
@@ -3385,6 +3658,14 @@ fn run_named_inner(
             }
         });
     }
+    #[cfg(test)]
+    if matches!(audit.dense, DenseAudit::Complex) {
+        crate::resource_context_v1::ledger_v1::TEST_NATIVE_COMPLEX_CALC_CONTEXT_PROBE.with(|p| {
+            if let Some(probe) = *p.borrow() {
+                probe(&context);
+            }
+        });
+    }
     let job = context
         .open_job(limits, cancel)
         .map_err(|e| ledger(e, "admission", 0))?;
@@ -3459,19 +3740,39 @@ fn run_named_inner(
     {
         return Err(diag("R_NATIVE_RESOURCE", "execute", k));
     }
-    let qr = has_dense_qr.then(|| DenseQrPresentation {
-        operations: &audit.dense,
-        operation_count: audit.qr_operations_len(),
-        factor_calls: audit.qr_factor_calls(),
-        solve_calls: if has_cod {
-            audit.cod_factor_calls()
-        } else {
-            audit.qr_solve_calls()
-        },
-        extra_bound: qr_bound,
-        solution_calls: usize::from(audit.dense_completed.solution),
-        residual_calls: usize::from(audit.dense_completed.residual),
-    });
+    let qr = if matches!(audit.dense, DenseAudit::Complex) {
+        let completed = audit.complex_completed();
+        if completed != program.complex_counts()? {
+            return Err(diag("R_NATIVE_RESOURCE", "execute", k));
+        }
+        let operation_count = completed
+            .into_iter()
+            .try_fold(0usize, |a, v| a.checked_add(v))
+            .ok_or_else(|| diag("R_NATIVE_RESOURCE", "execute", k))?;
+        Some(DenseQrPresentation {
+            operations: &audit.dense,
+            operation_count,
+            factor_calls: completed[0],
+            solve_calls: 0,
+            extra_bound: COMPLEX_RESPONSE_EXTRA,
+            solution_calls: completed[1],
+            residual_calls: completed[2],
+        })
+    } else {
+        has_dense_qr.then(|| DenseQrPresentation {
+            operations: &audit.dense,
+            operation_count: audit.qr_operations_len(),
+            factor_calls: audit.qr_factor_calls(),
+            solve_calls: if has_cod {
+                audit.cod_factor_calls()
+            } else {
+                audit.qr_solve_calls()
+            },
+            extra_bound: qr_bound,
+            solution_calls: usize::from(audit.dense_completed.solution),
+            residual_calls: usize::from(audit.dense_completed.residual),
+        })
+    };
     let csc = has_csc.then_some(CscPresentation {
         sources: &csc_sources,
         base: &base,
@@ -3757,6 +4058,10 @@ pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<Nat
                     u128::from(f.output_bytes / 8) + u128::from(f.residual_bytes / 8),
                     u128::from(f.work),
                 )
+            }
+            Op::NativeComplex { .. } | Op::NativeComplexProject { .. } => {
+                q.view_calls = q.view_calls.checked_add(1).ok_or_else(overflow)?;
+                continue;
             }
             Op::NativeQrProject { residual, .. } => {
                 let count = if residual {
@@ -5143,6 +5448,100 @@ pub(crate) const NATIVE_DENSE_QR_COD_CALC_METADATA_SHELL_BYTES_V1: u64 = max_rol
             ),
     ),
 ) as u64;
+
+#[repr(C)]
+struct ComplexDenseMetadataRole {
+    strong: std::sync::atomic::AtomicUsize,
+    weak: std::sync::atomic::AtomicUsize,
+    dense: Dense,
+}
+const COMPLEX_EXEC_BASE: usize = std::mem::size_of::<&mut NativeExecution>()
+    + 2 * std::mem::size_of::<&Value>()
+    + std::mem::size_of::<Shape>()
+    + std::mem::size_of::<Span>()
+    + std::mem::size_of::<usize>()
+    + 2 * std::mem::size_of::<TrackedF64V1>()
+    + std::mem::size_of::<&JobBudgetV1>()
+    + std::mem::size_of::<&AtomicBool>()
+    + std::mem::size_of::<O<Value>>()
+    + std::mem::size_of::<R<Value>>();
+const COMPLEX_OWNER_LOCAL: usize = std::mem::size_of::<&Value>()
+    + std::mem::size_of::<&TrackedF64V1>()
+    + std::mem::size_of::<Option<(&Arc<Dense>, crate::value_foundation::views::StridedLayout)>>()
+    + std::mem::size_of::<native_layout::NativeLayout>()
+    + std::mem::size_of::<O<TrackedF64V1>>();
+const COMPLEX_PIN_LOCAL: usize = 2 * std::mem::size_of::<PinnedF64V1>()
+    + std::mem::size_of::<Result<PinnedF64V1, ResourceLedgerErrorV1>>()
+    + crate::resource_context_v1::ledger_v1::F64_EXPORT_PIN_LEDGER_ROLE_BYTES_V1;
+const COMPLEX_PUBLISH_LOCAL: usize = 2 * std::mem::size_of::<PinnedF64V1>()
+    + std::mem::size_of::<[TrackedF64V1; 2]>()
+    + std::mem::size_of::<Result<Dense, crate::value_foundation::Reject>>()
+    + std::mem::size_of::<Dense>()
+    + std::mem::size_of::<Arc<Dense>>()
+    + std::mem::size_of::<Value>()
+    + std::mem::size_of::<O<()>>();
+const COMPLEX_ERROR_LOCAL: usize = std::mem::size_of::<CalcDiagnostic>()
+    + std::mem::size_of::<Failure>()
+    + std::mem::size_of::<ResourceLedgerErrorV1>();
+const COMPLEX_RECORD_LOCAL: usize = std::mem::size_of::<&mut GemmAudit>()
+    + std::mem::size_of::<Option<bool>>()
+    + std::mem::size_of::<&mut u16>()
+    + std::mem::size_of::<Span>()
+    + std::mem::size_of::<R<()>>();
+const COMPLEX_EXEC_ROLE: usize = COMPLEX_EXEC_BASE
+    + max_role(
+        COMPLEX_OWNER_LOCAL,
+        max_role(
+            COMPLEX_PIN_LOCAL,
+            max_role(
+                COMPLEX_PUBLISH_LOCAL,
+                max_role(COMPLEX_ERROR_LOCAL, COMPLEX_RECORD_LOCAL),
+            ),
+        ),
+    );
+const COMPLEX_INLINE_BASE: usize = std::mem::size_of::<public_api::BoundedJson>()
+    + std::mem::size_of::<&mut public_api::BoundedJson>()
+    + std::mem::size_of::<usize>()
+    + std::mem::size_of::<&usize>()
+    + std::mem::size_of::<&str>()
+    + std::mem::size_of::<Shape>()
+    + std::mem::size_of::<&[TrackedF64V1; 2]>()
+    + std::mem::size_of::<[PinnedF64V1; 2]>()
+    + std::mem::size_of::<&JobBudgetV1>()
+    + std::mem::size_of::<&AtomicBool>()
+    + std::mem::size_of::<O<()>>();
+const COMPLEX_INLINE_ROLE: usize = COMPLEX_INLINE_BASE
+    + max_role(
+        std::mem::size_of::<Result<PinnedF64V1, ResourceLedgerErrorV1>>()
+            + crate::resource_context_v1::ledger_v1::F64_EXPORT_PIN_LEDGER_ROLE_BYTES_V1,
+        std::mem::size_of::<std::iter::Enumerate<std::slice::Iter<'static, PinnedF64V1<'static>>>>(
+        ) + std::mem::size_of::<&PinnedF64V1>()
+            + 2 * std::mem::size_of::<usize>()
+            + 3 * std::mem::size_of::<u64>()
+            + std::mem::size_of::<std::ops::Range<u64>>()
+            + std::mem::size_of::<Option<u64>>()
+            + crate::resource_context_v1::ledger_v1::F64_EXPORT_PIN_LEDGER_ROLE_BYTES_V1,
+    );
+const COMPLEX_PRESENT_ROLE: usize = std::mem::size_of::<GemmAudit>()
+    + 2 * std::mem::size_of::<Option<DenseQrPresentation>>()
+    + std::mem::size_of::<DenseQrPresentation>()
+    + std::mem::size_of::<&DenseAudit>()
+    + std::mem::size_of::<[usize; 3]>()
+    + std::mem::size_of::<O<[usize; 3]>>()
+    + std::mem::size_of::<std::slice::Iter<'static, Inst>>()
+    + std::mem::size_of::<&Inst>();
+pub(crate) const NATIVE_COMPLEX_CALC_METADATA_SHELL_BYTES_V1: u64 = max_role(
+    NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize,
+    max_role(
+        native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE + COMPLEX_EXEC_ROLE,
+        native_program::NATIVE_PROGRAM_PRESENT_CALLER_ROLE
+            + COMPLEX_PRESENT_ROLE
+            + max_role(
+                COMPLEX_INLINE_ROLE,
+                stream_output::COMPLEX_EXPORT_ROLE_BYTES,
+            ),
+    ),
+) as u64;
 #[cfg(test)]
 #[path = "n7b1_dense_lu_exact_calc_roles_r.rs"]
 mod n7b1_dense_lu_exact_calc_roles_r;
@@ -5162,3 +5561,15 @@ mod n7d2_qr_ranked_exact_roles_r;
 #[cfg(test)]
 #[path = "n7d3b_cod_calc_exact_roles_r.rs"]
 mod n7d3b_cod_calc_exact_roles_r;
+
+#[cfg(test)]
+#[path = "native_calc/n7e0_complex_execution_r.rs"]
+mod n7e0_complex_execution_r;
+
+#[cfg(test)]
+#[path = "native_calc/n7e0_complex_pin_pressure_r.rs"]
+mod n7e0_complex_pin_pressure_r;
+
+#[cfg(test)]
+#[path = "native_calc/n7e0_complex_exact_roles_r.rs"]
+mod n7e0_complex_exact_roles_r;

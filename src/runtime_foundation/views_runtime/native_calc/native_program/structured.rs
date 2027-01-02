@@ -1108,6 +1108,12 @@ impl OwnerProof {
                 }
                 (Value::TrackedQrResult(_, a), Value::TrackedQrResult(_, b)) => a.same_owner(b),
                 (Value::TrackedDenseQrCod(_, a), Value::TrackedDenseQrCod(_, b)) => a.same_owner(b),
+                _ if a.native_complex_owners().is_some() || b.native_complex_owners().is_some() => {
+                    match (a.native_complex_owners(), b.native_complex_owners()) {
+                        (Some(a), Some(b)) => a[0].same_owner(&b[0]) && a[1].same_owner(&b[1]),
+                        _ => false,
+                    }
+                }
                 _ => match (
                     a.native_parts().and_then(|(d, _)| d.tracked_f64_owner()),
                     b.native_parts().and_then(|(d, _)| d.tracked_f64_owner()),
@@ -1359,7 +1365,12 @@ impl OwnerAnalysis {
                         .checked_add(
                             plan.inst
                                 .iter()
-                                .filter(|i| matches!(i.op, Op::NativeQrCodSolve { .. }))
+                                .filter(|i| {
+                                    matches!(
+                                        i.op,
+                                        Op::NativeQrCodSolve { .. } | Op::NativeComplex { .. }
+                                    )
+                                })
                                 .count(),
                         )
                         .ok_or_else(metadata_refusal)?;
@@ -1457,6 +1468,30 @@ impl OwnerAnalysis {
                                     components: [xc, rc],
                                 });
                                 bundle
+                            }
+                            Op::NativeComplex { real, imag } => {
+                                let mut bundle = self.fresh(0, 0)?;
+                                bundle.physical_slots = 0;
+                                let components = [regs[real].clone(), regs[imag].clone()];
+                                if pairs.len() == pairs.capacity()
+                                    || components
+                                        .iter()
+                                        .any(|c| c.root.as_ref().is_some_and(|n| n.capacity() > 48))
+                                {
+                                    return Err(metadata_refusal());
+                                }
+                                pairs.push(PairClasses {
+                                    bundle: bundle.id,
+                                    components,
+                                });
+                                bundle
+                            }
+                            Op::NativeComplexProject { source, imag } => {
+                                let p = pairs
+                                    .iter()
+                                    .find(|p| p.bundle == regs[source].id)
+                                    .ok_or_else(|| resource(ins.span))?;
+                                p.components[usize::from(imag)].clone()
                             }
                             Op::NativeQrProject { pair, residual } => {
                                 let p = pairs
@@ -1594,6 +1629,32 @@ impl StructuredProgram {
             })
         };
         let has_cod = calls("qr_cod_factor") || calls("qr_cod_solve");
+        let has_complex = ["complex", "real", "imag"].iter().any(|n| calls(n));
+        if has_complex
+            && (structured
+                || binding != NativeBindingPolicy::FreshInputsFrozen
+                || gemm_profile != GemmProfile::OrdinaryF64V1
+                || inputs.iter().any(|(_, s)| s.desc.kind == Kind::CscF64)
+                || [
+                    "dense_qr",
+                    "dense_qr_ranked",
+                    "dense_qr_solve",
+                    "qr_cod_factor",
+                    "qr_cod_solve",
+                    "dense_lu",
+                    "dense_solve",
+                    "dense_chol",
+                    "dense_chol_solve",
+                    "csc_lu",
+                    "csc_solve",
+                    "spmv",
+                ]
+                .iter()
+                .any(|n| calls(n)))
+        {
+            return Err(ctl_error("R_NATIVE_COMPLEX_SCOPE", ROOT));
+        }
+
         if has_cod
             && (structured
                 || binding != NativeBindingPolicy::FreshInputsFrozen
@@ -1774,10 +1835,28 @@ impl StructuredProgram {
                             .plan
                             .inst
                             .iter()
-                            .filter(|i| matches!(i.op, Op::NativeQrCodSolve { .. }))
+                            .filter(|i| {
+                                matches!(
+                                    i.op,
+                                    Op::NativeQrCodSolve { .. } | Op::NativeComplex { .. }
+                                )
+                            })
                             .count() as u64,
                     )
                     .ok_or_else(metadata_refusal)?,
+                _ => 0,
+            }
+        } else {
+            0
+        };
+        let complex_pair_count = if !structured {
+            match &tree.nodes[0] {
+                Node::Region { region, .. } => region
+                    .plan
+                    .inst
+                    .iter()
+                    .filter(|i| matches!(i.op, Op::NativeComplex { .. }))
+                    .count() as u64,
                 _ => 0,
             }
         } else {
@@ -1791,6 +1870,7 @@ impl StructuredProgram {
                         .ok_or_else(metadata_refusal)?,
                 )
                 .and_then(|v| v.checked_add(QR_PAIR_ANALYSIS_ROLE as u64))
+                .and_then(|v| v.checked_add(complex_pair_count.checked_mul(96)?))
                 .filter(|v| *v <= metadata_cap)
                 .ok_or_else(metadata_refusal)?
         } else {
@@ -1961,6 +2041,28 @@ impl StructuredProgram {
             }
         }
         Ok((f, s, pins))
+    }
+    pub(in crate::runtime_foundation::views_runtime) fn complex_counts(&self) -> O<[usize; 3]> {
+        let mut counts = [0usize; 3];
+        for node in &self.tree.nodes {
+            if let Node::Region { region, .. } = node {
+                for i in &region.plan.inst {
+                    let slot = match i.op {
+                        Op::NativeComplex { .. } => 0,
+                        Op::NativeComplexProject { imag, .. } => {
+                            if imag {
+                                2
+                            } else {
+                                1
+                            }
+                        }
+                        _ => continue,
+                    };
+                    counts[slot] = counts[slot].checked_add(1).ok_or_else(|| resource(ROOT))?;
+                }
+            }
+        }
+        Ok(counts)
     }
     pub(in crate::runtime_foundation::views_runtime) fn final_specs(&self) -> &Specs {
         &self.tree.end
@@ -3268,3 +3370,11 @@ mod n7d4b_rect_cod_witness_r;
 #[cfg(test)]
 #[path = "n7d4b_rect_cod_exact_roles_r.rs"]
 mod n7d4b_rect_cod_exact_roles_r;
+
+#[cfg(test)]
+#[path = "n7e0_complex_witness_r.rs"]
+mod n7e0_complex_witness_r;
+
+#[cfg(test)]
+#[path = "n7e0_complex_pair_roles_r.rs"]
+mod n7e0_complex_pair_roles_r;

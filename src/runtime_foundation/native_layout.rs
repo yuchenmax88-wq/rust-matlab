@@ -83,6 +83,26 @@ fn canonical_rank_shape(
         }
 }
 pub(super) fn actual(value: &Value, s: Span) -> R<NativeInputSpec> {
+    if let Some(owners) = value.native_complex_owners() {
+        let shape = value.shape();
+        let n = shape.logical();
+        let bytes = n.checked_mul(16).ok_or(err("R_NATIVE_COMPLEX_SHAPE", s))?;
+        if owners
+            .iter()
+            .any(|o| o.len() != n || o.capacity_bytes() < bytes / 2)
+        {
+            return Err(err("R_IR_TYPE", s));
+        }
+        return Ok(NativeInputSpec {
+            desc: Desc {
+                kind: Kind::DenseC64,
+                shape,
+                nnz: 0,
+            },
+            layout: None,
+        });
+    }
+
     if let Value::TrackedCsc(shape, owner) = value {
         let d = owner.descriptor();
         if shape.axes() != [d.shape.rows, d.shape.cols] {
@@ -267,7 +287,9 @@ pub(super) fn transform(l: NativeLayout, t: ArrayTransform, s: Span) -> R<Native
     })
 }
 fn opaque_scope(d: Desc) -> &'static str {
-    if d.kind == Kind::DenseQrCodFactor {
+    if d.kind == Kind::DenseC64 {
+        "R_NATIVE_COMPLEX_SCOPE"
+    } else if d.kind == Kind::DenseQrCodFactor {
         "R_NATIVE_DENSE_QR_COD_SCOPE"
     } else if matches!(d.kind, Kind::DenseQrFactor | Kind::DenseQrResult) {
         "R_NATIVE_DENSE_QR_SCOPE"
@@ -553,6 +575,47 @@ pub(super) fn infer(
                 },
                 None,
             ));
+        }
+        Op::NativeComplex { real, imag } => {
+            let code = "R_NATIVE_COMPLEX_SCOPE";
+            if sig.binding != NativeBindingPolicy::FreshInputsFrozen
+                || sig.gemm_profile != GemmProfile::OrdinaryF64V1
+                || sig.specs.iter().any(|s| s.desc.kind == Kind::CscF64)
+            {
+                return Err(err(code, s));
+            }
+            let a = reg(prior, *real, s)?;
+            let b = reg(prior, *imag, s)?;
+            if a.desc.kind != Kind::DenseF64
+                || b.desc.kind != Kind::DenseF64
+                || !a.native_layout.is_some_and(canonical)
+                || !b.native_layout.is_some_and(canonical)
+            {
+                return Err(err(code, s));
+            }
+            if a.desc.shape != b.desc.shape || a.desc.shape.logical().checked_mul(16).is_none() {
+                return Err(err("R_NATIVE_COMPLEX_SHAPE", s));
+            }
+            return Ok((
+                Desc {
+                    kind: Kind::DenseC64,
+                    shape: a.desc.shape,
+                    nnz: 0,
+                },
+                None,
+            ));
+        }
+        Op::NativeComplexProject { source, .. } => {
+            let code = "R_NATIVE_COMPLEX_SCOPE";
+            let a = reg(prior, *source, s)?;
+            if sig.binding != NativeBindingPolicy::FreshInputsFrozen
+                || sig.gemm_profile != GemmProfile::OrdinaryF64V1
+                || a.desc.kind != Kind::DenseC64
+                || !matches!(a.op, Op::NativeComplex { .. })
+            {
+                return Err(err(code, s));
+            }
+            from_shape(a.desc.shape, s)?
         }
         Op::NativeQrCodFactor {
             matrix,
@@ -987,6 +1050,26 @@ pub(super) fn lower(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<
             s,
         );
     }
+    if matches!(name, "complex" | "real" | "imag") {
+        let code = "R_NATIVE_COMPLEX_SCOPE";
+        if args.len() != if name == "complex" { 2 } else { 1 } {
+            return Err(err(code, s));
+        }
+        let mut a = args.into_iter();
+        let first = c.lower(expr(a.next().unwrap(), code)?)?;
+        return if name == "complex" {
+            let imag = c.lower(expr(a.next().unwrap(), code)?)?;
+            c.emit(Op::NativeComplex { real: first, imag }, s)
+        } else {
+            c.emit(
+                Op::NativeComplexProject {
+                    source: first,
+                    imag: name == "imag",
+                },
+                s,
+            )
+        };
+    }
     if matches!(name, "qr_cod_factor" | "qr_cod_solve") {
         let code = "R_NATIVE_DENSE_QR_COD_SCOPE";
         if (name == "qr_cod_factor" && !matches!(args.len(), 2 | 3))
@@ -1164,6 +1247,33 @@ pub(super) fn lower(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<
     }
     if matches!(name, "fill_f64" | "zeros_f64" | "ones_f64") {
         return construct(c, name, args, s);
+    }
+    if matches!(name, "conj" | "fft" | "ifft") && args.len() == 1 {
+        // Detect the actual typed argument, including a nested constructor,
+        // without waking the old real-only unsupported call path.
+        fn direct_complex(e: &Expr) -> bool {
+            match &e.kind {
+                ExprKind::Apply(n, _) => n == "complex",
+                ExprKind::Group(x) => direct_complex(x),
+                _ => false,
+            }
+        }
+        if c.plan.inst.iter().any(|i| i.desc.kind == Kind::DenseC64)
+            || matches!(&args[0],Arg::Expr(e) if direct_complex(e))
+        {
+            let source = c.lower(expr(
+                args.into_iter().next().unwrap(),
+                "R_NATIVE_COMPLEX_SCOPE",
+            )?)?;
+            return Err(err(
+                if c.plan.inst[source].desc.kind == Kind::DenseC64 {
+                    "R_NATIVE_COMPLEX_SCOPE"
+                } else {
+                    "R_PLAN_PROFILE"
+                },
+                s,
+            ));
+        }
     }
     let (code, min, max) = match name {
         "nd_slice" => ("R_ND_INDEX", 5, 5),
