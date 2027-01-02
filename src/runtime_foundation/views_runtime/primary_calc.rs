@@ -158,7 +158,10 @@ fn serialize(
                 (words.checked_add(row.len()).ok_or_else(refusal)?, bytes)
             }
             #[cfg(feature = "runtime-scalable-value-experimental")]
-            Value::TrackedCsc(..) | Value::TrackedLu(..) | Value::TrackedDenseLu(..) => {
+            Value::TrackedCsc(..)
+            | Value::TrackedLu(..)
+            | Value::TrackedDenseLu(..)
+            | Value::TrackedDenseChol(..) => {
                 return Err(encoding());
             }
             Value::SparseCoo(t) => {
@@ -206,7 +209,10 @@ fn serialize(
             Value::Dense(_) | Value::DenseView(_) => "dense",
             Value::SparseCsc(_) => "csc",
             #[cfg(feature = "runtime-scalable-value-experimental")]
-            Value::TrackedCsc(..) | Value::TrackedLu(..) | Value::TrackedDenseLu(..) => {
+            Value::TrackedCsc(..)
+            | Value::TrackedLu(..)
+            | Value::TrackedDenseLu(..)
+            | Value::TrackedDenseChol(..) => {
                 return Err(encoding());
             }
             Value::SparseCoo(_) => "coo",
@@ -276,7 +282,10 @@ fn serialize(
                 j.write_str("]}").map_err(w)?;
             }
             #[cfg(feature = "runtime-scalable-value-experimental")]
-            Value::TrackedCsc(..) | Value::TrackedLu(..) | Value::TrackedDenseLu(..) => {
+            Value::TrackedCsc(..)
+            | Value::TrackedLu(..)
+            | Value::TrackedDenseLu(..)
+            | Value::TrackedDenseChol(..) => {
                 return Err(encoding());
             }
             Value::SparseCoo(t) => {

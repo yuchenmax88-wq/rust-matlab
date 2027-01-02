@@ -132,6 +132,12 @@ impl GemmAudit {
 }
 
 use crate::resource_context_v1::ledger_v1::{
+    NATIVE_DENSE_CHOL_FACTOR_METADATA_ROLES_V1, NATIVE_DENSE_CHOL_REPIN_ROLE_V1,
+    NATIVE_DENSE_CHOL_SOLVE_METADATA_ROLES_V1, NativeDenseCholCauseV1, NativeDenseCholDescriptorV1,
+    NativeDenseCholErrorV1, NativeDenseCholFactorReceiptV1, NativeDenseCholFactorV1,
+    NativeDenseCholSolveReceiptV1, TrackedNativeDenseCholFactorV1,
+};
+use crate::resource_context_v1::ledger_v1::{
     NATIVE_DENSE_LU_FACTOR_METADATA_ROLES_V1, NATIVE_DENSE_LU_REPIN_ROLE_V1,
     NATIVE_DENSE_LU_SOLVE_METADATA_ROLES_V1, NativeDenseLuCauseV1, NativeDenseLuDescriptorV1,
     NativeDenseLuErrorV1, NativeDenseLuFactorReceiptV1, NativeDenseLuFactorV1,
@@ -142,6 +148,10 @@ use crate::resource_context_v1::ledger_v1::{
     NativeCscLuProfileV1, NativeCscLuSolvePolicyV1, TrackedNativeCscLuFactorV1,
     native_csc_lu_factor_lengths_v1, native_csc_lu_solve_lengths_v1,
 };
+use crate::runtime_experimental::native_dense_chol_wire::{
+    DenseCholAttempt, DenseCholDiagnostic, DenseCholOperation,
+    write_operation as write_chol_operation,
+};
 use crate::runtime_experimental::native_dense_lu_wire::{
     DenseLuAttempt, DenseLuDiagnostic, DenseLuOperation, write_operation as write_dense_operation,
 };
@@ -151,6 +161,13 @@ use crate::runtime_experimental::native_dense_lu_wire::{
 use crate::runtime_experimental::native_lu_wire::{
     LuAttempt, LuDiagnostic, LuOperation, write_operation,
 };
+// A fresh native program may use exactly one dense factor family. Retain
+// its actual typed receipts, not two simultaneous Vec headers/counters.
+#[derive(Debug)]
+enum DenseAudit {
+    Lu(Vec<DenseLuOperation>),
+    Chol(Vec<DenseCholOperation>),
+}
 #[derive(Debug)]
 pub(super) struct GemmAudit {
     pub(super) requested: GemmExecutionProfileV2,
@@ -162,9 +179,8 @@ pub(super) struct GemmAudit {
     lu_operations: Vec<LuOperation>,
     factor_calls: usize,
     solve_calls: usize,
-    dense_operations: Vec<DenseLuOperation>,
-    dense_factor_calls: usize,
-    dense_solve_calls: usize,
+    dense: DenseAudit,
+    dense_factors_completed: usize,
 }
 impl GemmAudit {
     pub(super) fn new(requested: GemmExecutionProfileV2) -> Self {
@@ -178,10 +194,77 @@ impl GemmAudit {
             lu_operations: Vec::new(),
             factor_calls: 0,
             solve_calls: 0,
-            dense_operations: Vec::new(),
-            dense_factor_calls: 0,
-            dense_solve_calls: 0,
+            dense: DenseAudit::Lu(Vec::new()),
+            dense_factors_completed: 0,
         }
+    }
+    fn dense_operations(&self) -> &[DenseLuOperation] {
+        match &self.dense {
+            DenseAudit::Lu(v) => v,
+            DenseAudit::Chol(_) => &[],
+        }
+    }
+    fn chol_operations(&self) -> &[DenseCholOperation] {
+        match &self.dense {
+            DenseAudit::Chol(v) => v,
+            DenseAudit::Lu(_) => &[],
+        }
+    }
+    fn dense_factor_calls(&self) -> usize {
+        match self.dense {
+            DenseAudit::Lu(_) => self.dense_factors_completed,
+            DenseAudit::Chol(_) => 0,
+        }
+    }
+    fn chol_factor_calls(&self) -> usize {
+        match self.dense {
+            DenseAudit::Chol(_) => self.dense_factors_completed,
+            DenseAudit::Lu(_) => 0,
+        }
+    }
+    fn dense_solve_calls(&self) -> usize {
+        self.dense_operations()
+            .len()
+            .checked_sub(self.dense_factor_calls())
+            .expect("actual dense receipt count")
+    }
+    fn chol_solve_calls(&self) -> usize {
+        self.chol_operations()
+            .len()
+            .checked_sub(self.chol_factor_calls())
+            .expect("actual chol receipt count")
+    }
+    fn dense_available(&self) -> bool {
+        matches!(&self.dense,DenseAudit::Lu(v) if v.len()<v.capacity())
+    }
+    fn chol_available(&self) -> bool {
+        matches!(&self.dense,DenseAudit::Chol(v) if v.len()<v.capacity())
+    }
+    fn record_dense(&mut self, op: DenseLuOperation, s: Span) -> R<()> {
+        let DenseAudit::Lu(v) = &mut self.dense else {
+            return Err(err("R_NATIVE_RESOURCE", s));
+        };
+        if v.len() >= v.capacity() {
+            return Err(err("R_NATIVE_RESOURCE", s));
+        }
+        if matches!(op, DenseLuOperation::Factor(_)) {
+            self.dense_factors_completed += 1;
+        }
+        v.push(op);
+        Ok(())
+    }
+    fn record_chol(&mut self, op: DenseCholOperation, s: Span) -> R<()> {
+        let DenseAudit::Chol(v) = &mut self.dense else {
+            return Err(err("R_NATIVE_RESOURCE", s));
+        };
+        if v.len() >= v.capacity() {
+            return Err(err("R_NATIVE_RESOURCE", s));
+        }
+        if matches!(op, DenseCholOperation::Factor(_)) {
+            self.dense_factors_completed += 1;
+        }
+        v.push(op);
+        Ok(())
     }
     fn succeeded(&mut self, actual: ActualGemmBackendV1) {
         self.attempted = Some(actual);
@@ -215,6 +298,21 @@ fn canonical_dense_owner(value: &Value, s: Span) -> R<&TrackedF64V1> {
     }
     Ok(owner)
 }
+fn canonical_chol_owner(value: &Value, s: Span) -> R<&TrackedF64V1> {
+    let (dense, layout) = value
+        .native_parts()
+        .ok_or(err("R_NATIVE_DENSE_CHOL_SCOPE", s))?;
+    let owner = dense
+        .tracked_f64_owner()
+        .ok_or(err("R_NATIVE_DENSE_CHOL_SCOPE", s))?;
+    if !native_layout::canonical(native_layout::NativeLayout {
+        layout,
+        backing_len: owner.len(),
+    }) {
+        return Err(err("R_NATIVE_DENSE_CHOL_SHAPE", s));
+    }
+    Ok(owner)
+}
 impl NativeExecution<'_> {
     fn fail_dense_lu(
         &mut self,
@@ -229,8 +327,8 @@ impl NativeExecution<'_> {
         d.sparse = Some(NativeCscCalcDiagnostic::DenseLu(Arc::new(
             DenseLuDiagnostic {
                 operation,
-                dense_factor_calls: self.audit.dense_factor_calls,
-                dense_solve_calls: self.audit.dense_solve_calls,
+                dense_factor_calls: self.audit.dense_factor_calls(),
+                dense_solve_calls: self.audit.dense_solve_calls(),
                 error,
             },
         )));
@@ -273,7 +371,7 @@ impl NativeExecution<'_> {
         k: usize,
     ) -> R<Value> {
         let owner = canonical_dense_owner(matrix, s)?;
-        if self.audit.dense_operations.len() == self.audit.dense_operations.capacity() {
+        if !self.audit.dense_available() {
             return Err(err("R_NATIVE_RESOURCE", s));
         }
         let job = self.job;
@@ -294,9 +392,7 @@ impl NativeExecution<'_> {
             return Err(err("R_IR_TYPE", s));
         }
         self.audit
-            .dense_operations
-            .push(DenseLuOperation::Factor(receipt));
-        self.audit.dense_factor_calls += 1;
+            .record_dense(DenseLuOperation::Factor(receipt), s)?;
         Ok(Value::TrackedDenseLu(shape, Arc::new(f.share())))
     }
     #[inline(never)]
@@ -314,7 +410,7 @@ impl NativeExecution<'_> {
         let Value::TrackedDenseLu(_, factor) = factor else {
             return Err(err("R_NATIVE_DENSE_LU_SCOPE", s));
         };
-        if self.audit.dense_operations.len() == self.audit.dense_operations.capacity() {
+        if !self.audit.dense_available() {
             return Err(err("R_NATIVE_RESOURCE", s));
         }
         let job = self.job;
@@ -344,9 +440,140 @@ impl NativeExecution<'_> {
             return Err(err("R_IR_TYPE", s));
         }
         self.audit
-            .dense_operations
-            .push(DenseLuOperation::Solve(receipt));
-        self.audit.dense_solve_calls += 1;
+            .record_dense(DenseLuOperation::Solve(receipt), s)?;
+        Ok(Value::dense(Dense::from_proven_tracked_f64(
+            shape,
+            out.share(),
+        )))
+    }
+
+    fn fail_dense_chol(
+        &mut self,
+        error: NativeDenseCholErrorV1,
+        operation: DenseCholAttempt,
+        s: Span,
+        k: usize,
+    ) -> Failure {
+        let mut d = diag("R_NATIVE_DENSE_CHOL", "execute", k);
+        d.start = s.start;
+        d.end = s.end;
+        d.sparse = Some(NativeCscCalcDiagnostic::DenseChol(Arc::new(
+            DenseCholDiagnostic {
+                operation,
+                chol_factor_calls: self.audit.chol_factor_calls(),
+                chol_solve_calls: self.audit.chol_solve_calls(),
+                error,
+            },
+        )));
+        self.failure = Some(d);
+        Failure {
+            kind: "R_NATIVE_DENSE_CHOL",
+            span: s,
+            kernels_started: k,
+        }
+    }
+    fn chol_pin_error(
+        &mut self,
+        e: ResourceLedgerErrorV1,
+        operation: DenseCholAttempt,
+        s: Span,
+        k: usize,
+    ) -> Failure {
+        self.fail_dense_chol(
+            NativeDenseCholErrorV1 {
+                cause: NativeDenseCholCauseV1::Ledger {
+                    role: None,
+                    phase: None,
+                    error: e,
+                },
+                reserved_work: 0,
+                requested_bytes: [0; 1],
+                actual_capacity_bytes: [None; 1],
+            },
+            operation,
+            s,
+            k,
+        )
+    }
+    #[inline(never)]
+    pub(in crate::runtime_foundation) fn dense_chol(
+        &mut self,
+        matrix: &Value,
+        shape: Shape,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        let owner = canonical_chol_owner(matrix, s)?;
+        if !self.audit.chol_available() {
+            return Err(err("R_NATIVE_RESOURCE", s));
+        }
+        let job = self.job;
+        let cancel = self.cancel;
+        let a = match job.pin_f64(owner, cancel) {
+            Ok(a) => a,
+            Err(e) => return Err(self.chol_pin_error(e, DenseCholAttempt::Factor, s, k)),
+        };
+        let (f, receipt) = match job.factor_native_dense_chol_v1(&a, shape.axes()[0], cancel) {
+            Ok(v) => v,
+            Err(e) => return Err(self.fail_dense_chol(e, DenseCholAttempt::Factor, s, k)),
+        };
+        if receipt.descriptor != f.descriptor()
+            || receipt.descriptor.source_owner_id != a.owner_id()
+            || receipt.descriptor.source_capacity_bytes != a.capacity_bytes()
+            || receipt.descriptor.n != shape.axes()[0]
+        {
+            return Err(err("R_IR_TYPE", s));
+        }
+        self.audit
+            .record_chol(DenseCholOperation::Factor(receipt), s)?;
+        Ok(Value::TrackedDenseChol(shape, Arc::new(f.share())))
+    }
+    #[inline(never)]
+    pub(in crate::runtime_foundation) fn dense_chol_solve(
+        &mut self,
+        matrix: &Value,
+        factor: &Value,
+        rhs: &Value,
+        shape: Shape,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        let owner = canonical_chol_owner(matrix, s)?;
+        let rhs = canonical_chol_owner(rhs, s)?;
+        let Value::TrackedDenseChol(_, factor) = factor else {
+            return Err(err("R_NATIVE_DENSE_CHOL_SCOPE", s));
+        };
+        if !self.audit.chol_available() {
+            return Err(err("R_NATIVE_RESOURCE", s));
+        }
+        let job = self.job;
+        let cancel = self.cancel;
+        let a = match job.pin_f64(owner, cancel) {
+            Ok(a) => a,
+            Err(e) => return Err(self.chol_pin_error(e, DenseCholAttempt::Solve, s, k)),
+        };
+        let f = match job.pin_native_dense_chol_factor(factor, cancel) {
+            Ok(f) => f,
+            Err(e) => return Err(self.fail_dense_chol(e, DenseCholAttempt::Repin, s, k)),
+        };
+        let b = match job.pin_f64(rhs, cancel) {
+            Ok(b) => b,
+            Err(e) => return Err(self.chol_pin_error(e, DenseCholAttempt::Solve, s, k)),
+        };
+        let (out, receipt) =
+            match job.solve_native_dense_chol_v1(&a, &f, &b, shape.axes()[1], cancel) {
+                Ok(v) => v,
+                Err(e) => return Err(self.fail_dense_chol(e, DenseCholAttempt::Solve, s, k)),
+            };
+        if receipt.factor != f.descriptor()
+            || receipt.rhs_owner_id != b.owner_id()
+            || receipt.output_owner_id != out.owner_id()
+            || receipt.rhs_shape != [shape.axes()[0], shape.axes()[1]]
+        {
+            return Err(err("R_IR_TYPE", s));
+        }
+        self.audit
+            .record_chol(DenseCholOperation::Solve(receipt), s)?;
         Ok(Value::dense(Dense::from_proven_tracked_f64(
             shape,
             out.share(),
@@ -1460,6 +1687,33 @@ fn write_dense_lu_receipt(
     }
     out.write_char(']')
 }
+#[derive(Clone, Copy)]
+struct DenseCholPresentation<'a> {
+    operations: &'a [DenseCholOperation],
+    factor_calls: usize,
+    solve_calls: usize,
+    extra_bound: usize,
+}
+fn write_dense_chol_receipt(
+    out: &mut impl Write,
+    dense: Option<DenseCholPresentation<'_>>,
+) -> std::fmt::Result {
+    let Some(d) = dense else {
+        return Ok(());
+    };
+    write!(
+        out,
+        r#","chol_factor_calls":{},"chol_solve_calls":{},"chol_operations":["#,
+        d.factor_calls, d.solve_calls
+    )?;
+    for (i, op) in d.operations.iter().enumerate() {
+        if i != 0 {
+            out.write_char(',')?;
+        }
+        write_chol_operation(out, op)?;
+    }
+    out.write_char(']')
+}
 fn write_csc_receipt(out: &mut impl Write, csc: Option<CscPresentation<'_>>) -> std::fmt::Result {
     let Some(csc) = csc else {
         return Ok(());
@@ -1690,7 +1944,10 @@ pub(crate) fn run_named_profiled(
     .map_err(|d| {
         // A refused CSC profile never entered a fast numerical backend.
         // Keep the typed CSC scope diagnostic in its ordinary schema.
-        if matches!(d.code, "R_NATIVE_CSC_SCOPE" | "R_NATIVE_DENSE_LU_SCOPE") {
+        if matches!(
+            d.code,
+            "R_NATIVE_CSC_SCOPE" | "R_NATIVE_DENSE_LU_SCOPE" | "R_NATIVE_DENSE_CHOL_SCOPE"
+        ) {
             return d;
         }
         if let Err(unavailable) = crate::runtime_experimental::validate_gemm_profile(profile) {
@@ -1789,10 +2046,13 @@ fn run_named_inner(
     drop(seeds);
     program.verify_witness()?;
     crate::runtime_experimental::validate_gemm_profile(audit.requested)?;
-    let dense_count = program
-        .quote
-        .dense_factors
-        .checked_add(program.quote.dense_solves)
+    let dense_count = usize::try_from(program.quote.dense_factors)
+        .ok()
+        .and_then(|f| {
+            usize::try_from(program.quote.dense_solves)
+                .ok()
+                .and_then(|s| f.checked_add(s))
+        })
         .ok_or_else(|| diag("R_NATIVE_RESOURCE", "admission", 0))?;
     let has_dense_lu = dense_count != 0;
     if has_dense_lu && has_csc {
@@ -1815,6 +2075,40 @@ fn run_named_inner(
     } else {
         0
     };
+    let chol_count = usize::try_from(program.quote.chol_factors)
+        .ok()
+        .and_then(|f| {
+            usize::try_from(program.quote.chol_solves)
+                .ok()
+                .and_then(|s| f.checked_add(s))
+        })
+        .ok_or_else(|| diag("R_NATIVE_RESOURCE", "admission", 0))?;
+    let has_dense_chol = chol_count != 0;
+    if has_dense_chol
+        && (has_csc
+            || has_dense_lu
+            || program.quote.lu_factors != 0
+            || program.quote.lu_solves != 0)
+    {
+        return Err(diag("R_NATIVE_DENSE_CHOL_SCOPE", "compile", 0));
+    }
+    let chol_metadata = (chol_count as u64)
+        .checked_mul(std::mem::size_of::<DenseCholOperation>() as u64)
+        .and_then(|v| {
+            v.checked_add(
+                (program.quote.chol_factors as u64)
+                    .checked_mul(DENSE_CHOL_FACTOR_METADATA_BYTES as u64)?,
+            )
+        })
+        .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
+    let chol_bound = if has_dense_chol {
+        chol_count
+            .checked_mul(4096)
+            .and_then(|v| v.checked_add(128))
+            .ok_or_else(|| diag("R5_RESPONSE_RESOURCE", "compile", 0))?
+    } else {
+        0
+    };
     let lu_count = program
         .quote
         .lu_factors
@@ -1829,7 +2123,9 @@ fn run_named_inner(
             )
         })
         .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
-    let shell = if has_dense_lu {
+    let shell = if has_dense_chol {
+        NATIVE_DENSE_CHOL_CALC_METADATA_SHELL_BYTES_V1
+    } else if has_dense_lu {
         NATIVE_DENSE_LU_CALC_METADATA_SHELL_BYTES_V1
     } else if has_lu {
         NATIVE_CSC_LU_CALC_METADATA_SHELL_BYTES_V1
@@ -1852,8 +2148,9 @@ fn run_named_inner(
         .checked_add(csc_metadata)
         .and_then(|v| v.checked_add(lu_metadata))
         .and_then(|v| v.checked_add(dense_metadata))
+        .and_then(|v| v.checked_add(chol_metadata))
         .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
-    if (has_lu || has_dense_lu)
+    if (has_lu || has_dense_lu || has_dense_chol)
         && program_metadata
             .checked_add(shell)
             .is_none_or(|v| v > metadata_limit)
@@ -1870,13 +2167,28 @@ fn run_named_inner(
         }
     }
     if has_dense_lu {
-        audit
-            .dense_operations
-            .try_reserve_exact(dense_count)
+        let DenseAudit::Lu(v) = &mut audit.dense else {
+            return Err(diag("R_NATIVE_RESOURCE", "admission", 0));
+        };
+        v.try_reserve_exact(dense_count)
             .map_err(|_| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
-        if audit.dense_operations.capacity() != dense_count {
+        if v.capacity() != dense_count {
             return Err(diag("R_NATIVE_METADATA_LIMIT", "admission", 0));
         }
+    }
+    if has_dense_chol {
+        if !matches!(&audit.dense,DenseAudit::Lu(v) if v.is_empty()&&v.capacity()==0)
+            || audit.dense_factors_completed != 0
+        {
+            return Err(diag("R_NATIVE_RESOURCE", "admission", 0));
+        }
+        let mut v = Vec::new();
+        v.try_reserve_exact(chol_count)
+            .map_err(|_| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
+        if v.capacity() != chol_count {
+            return Err(diag("R_NATIVE_METADATA_LIMIT", "admission", 0));
+        }
+        audit.dense = DenseAudit::Chol(v);
     }
     let mut names = program.final_specs().clone();
     if let Some(name) = result {
@@ -1889,6 +2201,12 @@ fn run_named_inner(
         if spec.desc.kind == Kind::DenseLuFactor {
             return Err(from_failure(
                 err("R_NATIVE_DENSE_LU_SCOPE", *span),
+                "compile",
+            ));
+        }
+        if spec.desc.kind == Kind::DenseCholFactor {
+            return Err(from_failure(
+                err("R_NATIVE_DENSE_CHOL_SCOPE", *span),
                 "compile",
             ));
         }
@@ -1916,7 +2234,9 @@ fn run_named_inner(
         f.format == carrier::NativeInputFormat::Dense(NativeOutputFormatV1::NvArray1)
     }) || program.array
         || output.is_some() && format == NativeOutputFormatV1::NvArray1;
-    let plan_name = if has_dense_lu {
+    let plan_name = if has_dense_chol {
+        "native-dense-chol-v1"
+    } else if has_dense_lu {
         "native-dense-lu-v1"
     } else if has_lu {
         "native-csc-lu-v1"
@@ -1938,7 +2258,8 @@ fn run_named_inner(
         + (if program.structured { 1024 } else { 0 })
         + fast_extra(audit.requested) as u128
         + csc_bound as u128
-        + dense_bound as u128;
+        + dense_bound as u128
+        + chol_bound as u128;
     let mut presented = 0u128;
     let mut presentation_credits = 0u128;
     if file_bytes.is_none() {
@@ -1960,11 +2281,12 @@ fn run_named_inner(
             return Err(diag("R5_RESPONSE_RESOURCE", "compile", 0));
         }
     }
-    if (has_csc || has_dense_lu)
+    if (has_csc || has_dense_lu || has_dense_chol)
         && file_bytes.is_some()
         && stream_output::RESPONSE_BOUND
             .checked_add(csc_bound)
             .and_then(|v| v.checked_add(dense_bound))
+            .and_then(|v| v.checked_add(chol_bound))
             .is_none_or(|v| v > presentation.response_bytes)
     {
         return Err(diag("R5_RESPONSE_RESOURCE", "compile", 0));
@@ -2033,7 +2355,11 @@ fn run_named_inner(
             } else {
                 1
             }),
-        pins: if program.quote.dense_solves != 0 {
+        pins: if program.quote.chol_solves != 0 {
+            4
+        } else if program.quote.chol_factors != 0 {
+            if program.quote.two_sources { 3 } else { 2 }
+        } else if program.quote.dense_solves != 0 {
             5
         } else if program.quote.dense_factors != 0 {
             3
@@ -2079,6 +2405,16 @@ fn run_named_inner(
             }
         });
     }
+    #[cfg(test)]
+    if has_dense_chol {
+        crate::resource_context_v1::ledger_v1::TEST_NATIVE_DENSE_CHOL_CALC_CONTEXT_PROBE.with(
+            |p| {
+                if let Some(probe) = *p.borrow() {
+                    probe(&context);
+                }
+            },
+        );
+    }
     let job = context
         .open_job(limits, cancel)
         .map_err(|e| ledger(e, "admission", 0))?;
@@ -2117,17 +2453,38 @@ fn run_named_inner(
         return Err(diag("R_NATIVE_RESOURCE", "execute", k));
     }
     if has_dense_lu
-        && (audit.dense_operations.len() != dense_count
-            || audit.dense_factor_calls != program.quote.dense_factors
-            || audit.dense_solve_calls != program.quote.dense_solves)
+        && (audit.dense_operations().len() != dense_count
+            || audit.dense_factor_calls()
+                != usize::try_from(program.quote.dense_factors)
+                    .map_err(|_| diag("R_NATIVE_RESOURCE", "execute", k))?
+            || audit.dense_solve_calls()
+                != usize::try_from(program.quote.dense_solves)
+                    .map_err(|_| diag("R_NATIVE_RESOURCE", "execute", k))?)
     {
         return Err(diag("R_NATIVE_RESOURCE", "execute", k));
     }
-    let dense = has_dense_lu.then_some(DenseLuPresentation {
-        operations: &audit.dense_operations,
-        factor_calls: audit.dense_factor_calls,
-        solve_calls: audit.dense_solve_calls,
+    let dense = has_dense_lu.then(|| DenseLuPresentation {
+        operations: audit.dense_operations(),
+        factor_calls: audit.dense_factor_calls(),
+        solve_calls: audit.dense_solve_calls(),
         extra_bound: dense_bound,
+    });
+    if has_dense_chol
+        && (audit.chol_operations().len() != chol_count
+            || audit.chol_factor_calls()
+                != usize::try_from(program.quote.chol_factors)
+                    .map_err(|_| diag("R_NATIVE_RESOURCE", "execute", k))?
+            || audit.chol_solve_calls()
+                != usize::try_from(program.quote.chol_solves)
+                    .map_err(|_| diag("R_NATIVE_RESOURCE", "execute", k))?)
+    {
+        return Err(diag("R_NATIVE_RESOURCE", "execute", k));
+    }
+    let chol = has_dense_chol.then(|| DenseCholPresentation {
+        operations: audit.chol_operations(),
+        factor_calls: audit.chol_factor_calls(),
+        solve_calls: audit.chol_solve_calls(),
+        extra_bound: chol_bound,
     });
     let csc = has_csc.then_some(CscPresentation {
         sources: &csc_sources,
@@ -2161,6 +2518,7 @@ fn run_named_inner(
             audit.completed,
             csc,
             dense,
+            chol,
         );
     }
     let refusal = || diag("R5_RESPONSE_RESOURCE", "serialize", k);
@@ -2209,11 +2567,21 @@ fn run_named_inner(
     native_program::write_control(&mut out, control).map_err(writer)?;
     write_csc_receipt(&mut out, csc).map_err(writer)?;
     write_dense_lu_receipt(&mut out, dense).map_err(writer)?;
+    write_dense_chol_receipt(&mut out, chol).map_err(writer)?;
     out.write_str("}}").map_err(writer)?;
     cancel_check(cancel, k)?;
     Ok(out.text)
 }
 
+// Each native region has at most 4096 instructions, and the dense
+// factor families are admitted only in one fresh straight-line region.
+// These four actual counters therefore fit losslessly in half a native
+// index word on 32/64-bit hosts, without increasing the existing quote
+// role or introducing a new limit.
+#[cfg(target_pointer_width = "64")]
+pub(in crate::runtime_foundation) type DenseOpCount = u32;
+#[cfg(target_pointer_width = "32")]
+pub(in crate::runtime_foundation) type DenseOpCount = u16;
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::runtime_foundation) struct NativeOperationQuote {
     pub new_words: u128,
@@ -2229,8 +2597,10 @@ pub(in crate::runtime_foundation) struct NativeOperationQuote {
     pub lu_factors: usize,
     pub lu_solves: usize,
     pub lu_reservations: u32,
-    pub dense_factors: usize,
-    pub dense_solves: usize,
+    pub dense_factors: DenseOpCount,
+    pub dense_solves: DenseOpCount,
+    pub chol_factors: DenseOpCount,
+    pub chol_solves: DenseOpCount,
 }
 pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<NativeOperationQuote> {
     let overflow = || diag("R_NATIVE_RESOURCE", "admission", 0);
@@ -2247,7 +2617,7 @@ pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<Nat
                 );
                 let f = crate::matrix::factor_v1::factor_price(&ctx, n, d.shape.logical())
                     .map_err(|_| overflow())?;
-                q.dense_factors += 1;
+                q.dense_factors = q.dense_factors.checked_add(1).ok_or_else(overflow)?;
                 q.new_owners += 1;
                 (
                     u128::from(f.packed_bytes / 8) + u128::from(f.pivot_bytes / 8),
@@ -2269,7 +2639,36 @@ pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<Nat
                     false,
                 )
                 .map_err(|_| overflow())?;
-                q.dense_solves += 1;
+                q.dense_solves = q.dense_solves.checked_add(1).ok_or_else(overflow)?;
+                (u128::from(f.output_bytes / 8), u128::from(f.work))
+            }
+            Op::NativeDenseChol(matrix) => {
+                let d = plan.inst[matrix].desc;
+                let n = d.dims().0;
+                let ctx = crate::matrix::chol_v1::Context::<u64>::new(
+                    crate::matrix::chol_v1::CholStageV1::Factor,
+                );
+                let f = crate::matrix::chol_v1::factor_price(&ctx, n, d.shape.logical())
+                    .map_err(|_| overflow())?;
+                q.chol_factors = q.chol_factors.checked_add(1).ok_or_else(overflow)?;
+                (u128::from(f.packed_bytes / 8), u128::from(f.work))
+            }
+            Op::NativeDenseCholSolve { matrix, rhs, .. } => {
+                let d = plan.inst[matrix].desc;
+                let b = plan.inst[rhs].desc;
+                let ctx = crate::matrix::chol_v1::Context::<u64>::new(
+                    crate::matrix::chol_v1::CholStageV1::Solve,
+                );
+                let f = crate::matrix::chol_v1::solve_price(
+                    &ctx,
+                    d.dims().0,
+                    b.dims().1,
+                    d.shape.logical(),
+                    b.shape.logical(),
+                    false,
+                )
+                .map_err(|_| overflow())?;
+                q.chol_solves = q.chol_solves.checked_add(1).ok_or_else(overflow)?;
                 (u128::from(f.output_bytes / 8), u128::from(f.work))
             }
             Op::NativeCscLu { matrix, policy } => {
@@ -2985,6 +3384,129 @@ pub(crate) const NATIVE_DENSE_LU_CALC_METADATA_SHELL_BYTES_V1: u64 = max_role(
     ),
 ) as u64;
 
+// Actual extra shared immutable metadata allocations; one per factor, at most
+// one cold typed failure for a whole program. No numerical buffer in these.
+#[repr(C)]
+struct DenseCholFactorMetadataRole {
+    strong: std::sync::atomic::AtomicUsize,
+    weak: std::sync::atomic::AtomicUsize,
+    value: TrackedNativeDenseCholFactorV1,
+}
+#[repr(C)]
+struct DenseCholDiagnosticMetadataRole {
+    strong: std::sync::atomic::AtomicUsize,
+    weak: std::sync::atomic::AtomicUsize,
+    value: DenseCholDiagnostic,
+}
+const DENSE_CHOL_FACTOR_METADATA_BYTES: usize = std::mem::size_of::<DenseCholFactorMetadataRole>();
+const DENSE_CHOL_DIAGNOSTIC_METADATA_BYTES: usize =
+    std::mem::size_of::<DenseCholDiagnosticMetadataRole>();
+const DENSE_CHOL_EXEC_BASE: usize = std::mem::size_of::<&mut NativeExecution>()
+    + std::mem::size_of::<&JobBudgetV1>()
+    + std::mem::size_of::<&AtomicBool>()
+    + std::mem::size_of::<Shape>()
+    + std::mem::size_of::<Span>()
+    + std::mem::size_of::<usize>()
+    + std::mem::size_of::<&TrackedF64V1>()
+    + std::mem::size_of::<PinnedF64V1>()
+    + std::mem::size_of::<Result<PinnedF64V1, ResourceLedgerErrorV1>>()
+    + std::mem::size_of::<R<Value>>();
+const DENSE_CHOL_FACTOR_LOCAL: usize = DENSE_CHOL_EXEC_BASE
+    + std::mem::size_of::<&Value>()
+    + std::mem::size_of::<NativeDenseCholFactorV1>()
+    + std::mem::size_of::<NativeDenseCholFactorReceiptV1>()
+    + std::mem::size_of::<
+        Result<(NativeDenseCholFactorV1, NativeDenseCholFactorReceiptV1), NativeDenseCholErrorV1>,
+    >()
+    + std::mem::size_of::<TrackedNativeDenseCholFactorV1>()
+    + std::mem::size_of::<NativeDenseCholDescriptorV1>()
+    + std::mem::size_of::<DenseCholOperation>();
+const DENSE_CHOL_SOLVE_LOCAL: usize = DENSE_CHOL_EXEC_BASE
+    + 3 * std::mem::size_of::<&Value>()
+    + std::mem::size_of::<&TrackedF64V1>()
+    + std::mem::size_of::<&Arc<TrackedNativeDenseCholFactorV1>>()
+    + std::mem::size_of::<NativeDenseCholFactorV1>()
+    + std::mem::size_of::<Result<NativeDenseCholFactorV1, NativeDenseCholErrorV1>>()
+    + 2 * std::mem::size_of::<PinnedF64V1>()
+    + std::mem::size_of::<NativeDenseCholSolveReceiptV1>()
+    + std::mem::size_of::<
+        Result<(PinnedF64V1, NativeDenseCholSolveReceiptV1), NativeDenseCholErrorV1>,
+    >()
+    + std::mem::size_of::<DenseCholOperation>();
+const DENSE_CHOL_ERROR_LOCAL: usize = std::mem::size_of::<NativeDenseCholErrorV1>()
+    + std::mem::size_of::<DenseCholAttempt>()
+    + std::mem::size_of::<DenseCholDiagnostic>()
+    + std::mem::size_of::<CalcDiagnostic>()
+    + std::mem::size_of::<Failure>()
+    + std::mem::size_of::<&mut NativeExecution>()
+    + std::mem::size_of::<Span>()
+    + std::mem::size_of::<usize>()
+    + DENSE_CHOL_DIAGNOSTIC_METADATA_BYTES;
+// chol_pin_error forwards the concrete ledger failure into the same
+// immutable diagnostic mapper; both small call frames coexist.
+const DENSE_CHOL_PIN_ERROR_LOCAL: usize = DENSE_CHOL_ERROR_LOCAL
+    + std::mem::size_of::<ResourceLedgerErrorV1>()
+    + std::mem::size_of::<NativeDenseCholCauseV1>()
+    + std::mem::size_of::<&mut NativeExecution>()
+    + std::mem::size_of::<Span>()
+    + std::mem::size_of::<usize>()
+    + std::mem::size_of::<DenseCholAttempt>();
+const DENSE_CHOL_INPUT_LOCAL: usize = std::mem::size_of::<&Value>()
+    + std::mem::size_of::<Span>()
+    + std::mem::size_of::<&Arc<Dense>>()
+    + std::mem::size_of::<crate::value_foundation::views::StridedLayout>()
+    + std::mem::size_of::<native_layout::NativeLayout>()
+    + std::mem::size_of::<Result<&TrackedF64V1, Failure>>();
+const DENSE_CHOL_PRESENT_LOCAL: usize = std::mem::size_of::<GemmAudit>()
+    + 2 * std::mem::size_of::<Option<DenseCholPresentation>>()
+    + std::mem::size_of::<DenseCholPresentation>()
+    + std::mem::size_of::<&DenseCholOperation>()
+    + std::mem::size_of::<&NativeDenseCholDescriptorV1>()
+    + std::mem::size_of::<std::iter::Enumerate<std::slice::Iter<'static, DenseCholOperation>>>()
+    + std::mem::size_of::<crate::resource_context_v1::ledger_v1::ResourceOwnerIdV1>()
+    + std::mem::size_of::<usize>()
+    + std::mem::size_of::<&mut public_api::BoundedJson>()
+    + max_role(
+        std::mem::size_of::<&crate::matrix::chol_v1::CholWideCountsV1>(),
+        std::mem::size_of::<&crate::matrix::chol_v1::CholWideCountsV1>(),
+    )
+    + max_role(
+        std::mem::size_of::<&[u8; 32]>() + std::mem::size_of::<std::slice::Iter<'static, u8>>(),
+        std::mem::size_of::<&[u64]>()
+            + std::mem::size_of::<std::iter::Enumerate<std::slice::Iter<'static, u64>>>(),
+    );
+pub(crate) const NATIVE_DENSE_CHOL_CALC_METADATA_SHELL_BYTES_V1: u64 = max_role(
+    NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize,
+    max_role(
+        native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE
+            + max_role(
+                DENSE_CHOL_FACTOR_LOCAL
+                    + max_role(
+                        role_array_max(NATIVE_DENSE_CHOL_FACTOR_METADATA_ROLES_V1),
+                        max_role(DENSE_CHOL_PIN_ERROR_LOCAL, DENSE_CHOL_INPUT_LOCAL),
+                    ),
+                DENSE_CHOL_SOLVE_LOCAL
+                    + max_role(
+                        role_array_max(NATIVE_DENSE_CHOL_SOLVE_METADATA_ROLES_V1),
+                        max_role(
+                            NATIVE_DENSE_CHOL_REPIN_ROLE_V1,
+                            max_role(DENSE_CHOL_PIN_ERROR_LOCAL, DENSE_CHOL_INPUT_LOCAL),
+                        ),
+                    ),
+            ),
+        native_program::NATIVE_PROGRAM_PRESENT_CALLER_ROLE
+            + DENSE_CHOL_PRESENT_LOCAL
+            + max_role(
+                NATIVE_LOGICAL_PRESENT_EXTRA_ROLE + std::mem::size_of::<public_api::BoundedJson>(),
+                stream_output::EXPORT_ROLE_BYTES,
+            ),
+    ),
+) as u64;
+
 #[cfg(test)]
 #[path = "n7b1_dense_lu_exact_calc_roles_r.rs"]
 mod n7b1_dense_lu_exact_calc_roles_r;
+
+#[cfg(test)]
+#[path = "n7c1_dense_chol_exact_calc_roles_r.rs"]
+mod n7c1_dense_chol_exact_calc_roles_r;

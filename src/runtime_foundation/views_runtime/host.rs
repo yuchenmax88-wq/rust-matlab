@@ -101,9 +101,10 @@ fn capacity(v: &Value) -> H<u64> {
         Value::SparseCoo(t) => mul(t.triples.capacity() as u64, 24),
         Value::SparseCsc(c) => c.native_capacities().into_iter().try_fold(0, add),
         #[cfg(feature = "runtime-scalable-value-experimental")]
-        Value::TrackedCsc(..) | Value::TrackedLu(..) | Value::TrackedDenseLu(..) => {
-            Err(bad("R_A03B_TYPE"))
-        }
+        Value::TrackedCsc(..)
+        | Value::TrackedLu(..)
+        | Value::TrackedDenseLu(..)
+        | Value::TrackedDenseChol(..) => Err(bad("R_A03B_TYPE")),
     }
 }
 impl Handle {
@@ -176,7 +177,9 @@ impl Handle {
                 Kind::DenseF64 => ValueKind::Dense,
                 Kind::CooF64 => ValueKind::Coo,
                 Kind::CscF64 => ValueKind::Csc,
-                Kind::CscLuFactor | Kind::DenseLuFactor => return Err(bad("R_A03B_TYPE")),
+                Kind::CscLuFactor | Kind::DenseLuFactor | Kind::DenseCholFactor => {
+                    return Err(bad("R_A03B_TYPE"));
+                }
             },
             shape: [d.dims().0, d.dims().1],
             stored_entries: d.nnz,

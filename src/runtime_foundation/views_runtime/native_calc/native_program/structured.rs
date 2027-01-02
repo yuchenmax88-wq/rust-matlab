@@ -1083,6 +1083,7 @@ impl OwnerProof {
                 (Value::TrackedCsc(_, a), Value::TrackedCsc(_, b)) => a.same_owner(b),
                 (Value::TrackedLu(_, a), Value::TrackedLu(_, b)) => a.same_owner(b),
                 (Value::TrackedDenseLu(_, a), Value::TrackedDenseLu(_, b)) => a.same_owner(b),
+                (Value::TrackedDenseChol(_, a), Value::TrackedDenseChol(_, b)) => a.same_owner(b),
                 _ => match (
                     a.native_parts().and_then(|(d, _)| d.tracked_f64_owner()),
                     b.native_parts().and_then(|(d, _)| d.tracked_f64_owner()),
@@ -1124,8 +1125,10 @@ pub(in crate::runtime_foundation) struct ControlQuote {
     pub lu_factors: usize,
     pub lu_solves: usize,
     pub lu_reservations: u32,
-    pub dense_factors: usize,
-    pub dense_solves: usize,
+    pub dense_factors: DenseOpCount,
+    pub dense_solves: DenseOpCount,
+    pub chol_factors: DenseOpCount,
+    pub chol_solves: DenseOpCount,
 }
 struct OwnerAnalysis {
     roots: Classes,
@@ -1329,6 +1332,16 @@ impl OwnerAnalysis {
                                 let mut c = self.fresh(u128::from(words) * 8, words)?;
                                 c.physical_slots = 2;
                                 c
+                            }
+                            Op::NativeDenseChol(matrix) => {
+                                let d = plan.inst[matrix].desc;
+                                let n = d.dims().0;
+                                let words = n
+                                    .checked_add(1)
+                                    .and_then(|v| v.checked_mul(n))
+                                    .map(|v| v / 2)
+                                    .ok_or_else(|| resource(ins.span))?;
+                                self.fresh(u128::from(words) * 8, words)?
                             }
                             Op::NativeCscLu { matrix, policy } => {
                                 let d = plan.inst[matrix].desc;
@@ -1635,6 +1648,14 @@ impl StructuredProgram {
         } else {
             (0, 0)
         };
+        let (chol_factors, chol_solves) = if !structured {
+            match &tree.nodes[0] {
+                Node::Region { ops, .. } => (ops.chol_factors, ops.chol_solves),
+                _ => return Err(resource(ROOT)),
+            }
+        } else {
+            (0, 0)
+        };
         let quote = ControlQuote {
             work: tree.work,
             resident: a.peak,
@@ -1645,6 +1666,8 @@ impl StructuredProgram {
             lu_reservations,
             dense_factors,
             dense_solves,
+            chol_factors,
+            chol_solves,
         };
         let mut p = Self {
             tree,
@@ -2508,6 +2531,10 @@ fn seal_block(h: &mut crate::content_digest::StreamSha, b: &TypedBlock) {
                     seal_u(h, ops.dense_factors as u128);
                     seal_u(h, ops.dense_solves as u128);
                 }
+                if ops.chol_factors != 0 || ops.chol_solves != 0 {
+                    seal_u(h, ops.chol_factors as u128);
+                    seal_u(h, ops.chol_solves as u128);
+                }
                 seal_owner(h, owner);
             }
             Node::If {
@@ -2575,6 +2602,10 @@ impl StructuredProgram {
         if self.quote.dense_factors != 0 || self.quote.dense_solves != 0 {
             seal_u(&mut h, self.quote.dense_factors as u128);
             seal_u(&mut h, self.quote.dense_solves as u128);
+        }
+        if self.quote.chol_factors != 0 || self.quote.chol_solves != 0 {
+            seal_u(&mut h, self.quote.chol_factors as u128);
+            seal_u(&mut h, self.quote.chol_solves as u128);
         }
         seal_block(&mut h, &self.tree);
         seal_u(&mut h, self.functions.len() as u128);
@@ -2915,3 +2946,7 @@ mod n7a2_lu_witness_r;
 #[cfg(test)]
 #[path = "n7b1_dense_lu_witness_r.rs"]
 mod n7b1_dense_lu_witness_r;
+
+#[cfg(test)]
+#[path = "n7c1_dense_chol_witness_r.rs"]
+mod n7c1_dense_chol_witness_r;

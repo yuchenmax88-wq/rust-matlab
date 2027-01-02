@@ -472,7 +472,10 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
         // Preserve the original feature/backend refusal for dense-only and
         // malformed requests. Only actual native CSC classification may
         // override that error, before ledger admission or payload reads.
-        if matches!(e.code, "R_NATIVE_CSC_SCOPE" | "R_NATIVE_DENSE_LU_SCOPE") {
+        if matches!(
+            e.code,
+            "R_NATIVE_CSC_SCOPE" | "R_NATIVE_DENSE_LU_SCOPE" | "R_NATIVE_DENSE_CHOL_SCOPE"
+        ) {
             return e;
         }
         if let Err(unavailable) = ruat::runtime_experimental::validate_gemm_profile(profile) {

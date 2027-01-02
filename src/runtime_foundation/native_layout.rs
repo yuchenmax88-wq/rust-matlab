@@ -110,6 +110,20 @@ pub(super) fn actual(value: &Value, s: Span) -> R<NativeInputSpec> {
             layout: None,
         });
     }
+    if let Value::TrackedDenseChol(shape, owner) = value {
+        let d = owner.descriptor();
+        if shape.axes() != [d.n, d.n] {
+            return Err(err("R_IR_TYPE", s));
+        }
+        return Ok(NativeInputSpec {
+            desc: Desc {
+                kind: Kind::DenseCholFactor,
+                shape: *shape,
+                nnz: 0,
+            },
+            layout: None,
+        });
+    }
     let (d, layout) = value.native_parts().ok_or(err("R_ND_LAYOUT", s))?;
     let owner = d.tracked_f64_owner().ok_or(err("R_ND_LAYOUT", s))?;
     let layout = NativeLayout {
@@ -172,7 +186,9 @@ pub(super) fn transform(l: NativeLayout, t: ArrayTransform, s: Span) -> R<Native
     })
 }
 fn opaque_scope(d: Desc) -> &'static str {
-    if d.kind == Kind::DenseLuFactor {
+    if d.kind == Kind::DenseCholFactor {
+        "R_NATIVE_DENSE_CHOL_SCOPE"
+    } else if d.kind == Kind::DenseLuFactor {
         "R_NATIVE_DENSE_LU_SCOPE"
     } else {
         "R_NATIVE_CSC_SCOPE"
@@ -282,6 +298,80 @@ pub(super) fn infer(
                 false,
             )
             .map_err(|_| err("R_NATIVE_DENSE_LU_SHAPE", s))?;
+            from_shape(b.desc.shape, s)?
+        }
+        Op::NativeDenseChol(matrix) => {
+            let code = "R_NATIVE_DENSE_CHOL_SCOPE";
+            if sig.binding != NativeBindingPolicy::FreshInputsFrozen
+                || sig.gemm_profile != GemmProfile::OrdinaryF64V1
+                || sig.specs.iter().any(|sp| sp.desc.kind == Kind::CscF64)
+            {
+                return Err(err(code, s));
+            }
+            let d = reg(prior, *matrix, s)?;
+            let layout = d.native_layout.ok_or(err(code, s))?;
+            if !canonical(layout)
+                || d.desc.shape.axes().len() != 2
+                || d.desc.dims().0 == 0
+                || d.desc.dims().0 != d.desc.dims().1
+            {
+                return Err(err("R_NATIVE_DENSE_CHOL_SHAPE", s));
+            }
+            let ctx = crate::matrix::chol_v1::Context::<u64>::new(
+                crate::matrix::chol_v1::CholStageV1::Factor,
+            );
+            crate::matrix::chol_v1::factor_price(&ctx, d.desc.dims().0, layout.backing_len)
+                .map_err(|_| err("R_NATIVE_DENSE_CHOL_SHAPE", s))?;
+            return Ok((
+                Desc {
+                    kind: Kind::DenseCholFactor,
+                    ..d.desc
+                },
+                None,
+            ));
+        }
+        Op::NativeDenseCholSolve {
+            matrix,
+            factor,
+            rhs,
+        } => {
+            let code = "R_NATIVE_DENSE_CHOL_SCOPE";
+            if sig.binding != NativeBindingPolicy::FreshInputsFrozen
+                || sig.gemm_profile != GemmProfile::OrdinaryF64V1
+                || sig.specs.iter().any(|sp| sp.desc.kind == Kind::CscF64)
+            {
+                return Err(err(code, s));
+            }
+            let d = reg(prior, *matrix, s)?;
+            let f = reg(prior, *factor, s)?;
+            let b = reg(prior, *rhs, s)?;
+            if f.desc.kind != Kind::DenseCholFactor || !matches!(f.op, Op::NativeDenseChol(..)) {
+                return Err(err(code, s));
+            }
+            let a = d.native_layout.ok_or(err(code, s))?;
+            let bl = b.native_layout.ok_or(err(code, s))?;
+            if !canonical(a)
+                || !canonical(bl)
+                || d.desc.shape != f.desc.shape
+                || d.desc.shape.axes().len() != 2
+                || b.desc.shape.axes().len() != 2
+                || b.desc.dims().0 != d.desc.dims().0
+                || b.desc.dims().1 == 0
+            {
+                return Err(err("R_NATIVE_DENSE_CHOL_SHAPE", s));
+            }
+            let ctx = crate::matrix::chol_v1::Context::<u64>::new(
+                crate::matrix::chol_v1::CholStageV1::Solve,
+            );
+            crate::matrix::chol_v1::solve_price(
+                &ctx,
+                d.desc.dims().0,
+                b.desc.dims().1,
+                a.backing_len,
+                bl.backing_len,
+                false,
+            )
+            .map_err(|_| err("R_NATIVE_DENSE_CHOL_SHAPE", s))?;
             from_shape(b.desc.shape, s)?
         }
         Op::NativeCscLu { matrix, policy } => {
@@ -558,6 +648,29 @@ pub(super) fn lower(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<
         let rhs = c.lower(expr(a.next().unwrap(), code)?)?;
         return c.emit(
             Op::NativeDenseSolve {
+                matrix,
+                factor,
+                rhs,
+            },
+            s,
+        );
+    }
+    if matches!(name, "dense_chol" | "dense_chol_solve") {
+        let code = "R_NATIVE_DENSE_CHOL_SCOPE";
+        if (name == "dense_chol" && args.len() != 1)
+            || (name == "dense_chol_solve" && args.len() != 3)
+        {
+            return Err(err(code, s));
+        }
+        let mut a = args.into_iter();
+        let matrix = c.lower(expr(a.next().unwrap(), code)?)?;
+        if name == "dense_chol" {
+            return c.emit(Op::NativeDenseChol(matrix), s);
+        }
+        let factor = c.lower(expr(a.next().unwrap(), code)?)?;
+        let rhs = c.lower(expr(a.next().unwrap(), code)?)?;
+        return c.emit(
+            Op::NativeDenseCholSolve {
                 matrix,
                 factor,
                 rhs,

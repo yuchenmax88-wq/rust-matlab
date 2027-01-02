@@ -865,6 +865,11 @@ jobs:
           cargo test --release --locked --offline --test native_calc_dense_lu_resource_public_r -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-lu-public-release.log"
           cargo test --release --locked --offline --lib n7b1_r_ -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-lu-private-release.log"
           python -B validation/native-dense-lu-calc-v/score.py "$bin" "$out/dense-lu-actual" --scale 2>&1 | tee "$out/dense-lu-actual-cli-oracle.log"
+          cargo test --locked --offline --test native_calc_dense_chol_resource_public_r -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-chol-public-debug.log"
+          cargo test --locked --offline --lib n7c1_r_ -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-chol-private-debug.log"
+          cargo test --release --locked --offline --test native_calc_dense_chol_resource_public_r -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-chol-public-release.log"
+          cargo test --release --locked --offline --lib n7c1_r_ -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-chol-private-release.log"
+          python -B validation/native-dense-chol-calc-v/score.py "$bin" "$out/dense-chol-actual" --scale 2>&1 | tee "$out/dense-chol-actual-cli-oracle.log"
       - name: Upload actual CSC input and output evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

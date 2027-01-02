@@ -382,6 +382,7 @@ pub(super) fn complete(
         committed,
         None,
         None,
+        None,
     )
 }
 #[allow(clippy::too_many_arguments)]
@@ -405,6 +406,7 @@ pub(super) fn complete_with_csc(
     committed: u128,
     csc: Option<CscPresentation<'_>>,
     dense: Option<DenseLuPresentation<'_>>,
+    chol: Option<DenseCholPresentation<'_>>,
 ) -> O<String> {
     complete_with_records(
         value,
@@ -423,7 +425,8 @@ pub(super) fn complete_with_csc(
                 + (if control.is_some() { 1024 } else { 0 })
                 + fast_extra(profile)
                 + csc.map_or(0, |x| x.extra_bound)
-                + dense.map_or(0, |x| x.extra_bound);
+                + dense.map_or(0, |x| x.extra_bound)
+                + chol.map_or(0, |x| x.extra_bound);
             let mut out = public_api::BoundedJson::new(response_bound, k).map_err(|_| refusal())?;
             write_header(&mut out, profile, committed, plan_name).map_err(writer)?;
             for b in source_digest {
@@ -465,6 +468,7 @@ pub(super) fn complete_with_csc(
             native_program::write_control(&mut out, control).map_err(writer)?;
             write_csc_receipt(&mut out, csc).map_err(writer)?;
             write_dense_lu_receipt(&mut out, dense).map_err(writer)?;
+            write_dense_chol_receipt(&mut out, chol).map_err(writer)?;
             out.write_str(r#","temporary_cleanup_pending":"#)
                 .map_err(writer)?;
             // Both bounded records allocated/formatted before commit; only choose

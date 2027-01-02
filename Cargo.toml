@@ -21,7 +21,7 @@ runtime-sparse-symbolic-experimental = ["runtime-qr-experimental"]
 runtime-sparse-llt-experimental = ["runtime-sparse-symbolic-experimental"]
 runtime-sparse-llt-solve-experimental = ["runtime-sparse-llt-experimental"]
 runtime-resource-context-experimental = []
-runtime-scalable-value-experimental = ["runtime-resource-context-experimental", "runtime-sparse-llt-solve-experimental"]
+runtime-scalable-value-experimental = ["runtime-resource-context-experimental", "runtime-sparse-llt-solve-experimental", "runtime-cholesky-experimental"]
 runtime-linux-resource-observation-experimental = ["runtime-resource-context-experimental"]
 native-gemm-pulp-experimental = ["runtime-scalable-value-experimental", "dep:ruat-gemm-pulp"]
 

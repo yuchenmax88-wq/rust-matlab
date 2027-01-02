@@ -39,61 +39,61 @@ pub enum CholPhaseV1 {
     Commit,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CholArithmeticCountsV1 {
-    pub normalize_divide: u32,
-    pub dot_product: u32,
-    pub dot_add: u32,
-    pub cell_subtract: u32,
-    pub diag_ratio: u32,
-    pub diag_sqrt: u32,
-    pub offdiag_divide: u32,
-    pub forward_product: u32,
-    pub forward_add: u32,
-    pub forward_numerator: u32,
-    pub forward_divide: u32,
-    pub backward_product: u32,
-    pub backward_add: u32,
-    pub backward_numerator: u32,
-    pub backward_divide: u32,
+pub struct CholArithmeticCountsV1<W = u32> {
+    pub normalize_divide: W,
+    pub dot_product: W,
+    pub dot_add: W,
+    pub cell_subtract: W,
+    pub diag_ratio: W,
+    pub diag_sqrt: W,
+    pub offdiag_divide: W,
+    pub forward_product: W,
+    pub forward_add: W,
+    pub forward_numerator: W,
+    pub forward_divide: W,
+    pub backward_product: W,
+    pub backward_add: W,
+    pub backward_numerator: W,
+    pub backward_divide: W,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CholCountsV1 {
-    pub owner_scan_words: u32,
-    pub visible_scan_words: u32,
-    pub affine_reads: u32,
-    pub diagonal_checks: u32,
-    pub symmetry_checks: u32,
-    pub normalization_attempts: u32,
-    pub normalized_words: u32,
-    pub diagonal_pivots: u32,
-    pub pivots_completed: u32,
-    pub factor_cells_completed: u32,
-    pub forward_rows_completed: u32,
-    pub backward_rows_completed: u32,
-    pub staged_columns: u32,
-    pub arithmetic: CholArithmeticCountsV1,
-    pub polls: u32,
-    pub source_hash_bytes: u32,
-    pub factor_hash_bytes: u32,
-    pub packed_capacity_bytes: u32,
-    pub x_capacity_bytes: u32,
-    pub output_adopt_scan_words: u32,
-    pub output_adoptions: u32,
-    pub mirror_reads: u32,
-    pub packed_cell_reads: u32,
-    pub packed_cell_writes: u32,
-    pub packed_dot_reads: u32,
-    pub factor_cursor_advances: u32,
-    pub packed_col_advances: u32,
-    pub forward_term_reads: u32,
-    pub backward_term_reads: u32,
-    pub forward_cursor_advances: u32,
-    pub backward_cursor_advances: u32,
-    pub forward_x_term_reads: u32,
-    pub backward_x_term_reads: u32,
-    pub forward_diagonal_reads: u32,
-    pub backward_diagonal_reads: u32,
-    pub backward_col_retreats: u32,
+pub struct CholCountsV1<W = u32> {
+    pub owner_scan_words: W,
+    pub visible_scan_words: W,
+    pub affine_reads: W,
+    pub diagonal_checks: W,
+    pub symmetry_checks: W,
+    pub normalization_attempts: W,
+    pub normalized_words: W,
+    pub diagonal_pivots: W,
+    pub pivots_completed: W,
+    pub factor_cells_completed: W,
+    pub forward_rows_completed: W,
+    pub backward_rows_completed: W,
+    pub staged_columns: W,
+    pub arithmetic: CholArithmeticCountsV1<W>,
+    pub polls: W,
+    pub source_hash_bytes: W,
+    pub factor_hash_bytes: W,
+    pub packed_capacity_bytes: W,
+    pub x_capacity_bytes: W,
+    pub output_adopt_scan_words: W,
+    pub output_adoptions: W,
+    pub mirror_reads: W,
+    pub packed_cell_reads: W,
+    pub packed_cell_writes: W,
+    pub packed_dot_reads: W,
+    pub factor_cursor_advances: W,
+    pub packed_col_advances: W,
+    pub forward_term_reads: W,
+    pub backward_term_reads: W,
+    pub forward_cursor_advances: W,
+    pub backward_cursor_advances: W,
+    pub forward_x_term_reads: W,
+    pub backward_x_term_reads: W,
+    pub forward_diagonal_reads: W,
+    pub backward_diagonal_reads: W,
+    pub backward_col_retreats: W,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Coords {
@@ -105,7 +105,7 @@ pub(crate) struct Coords {
     pub term: Option<u64>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CholErrorV1 {
+pub struct CholErrorV1<W = u32> {
     pub code: &'static str,
     pub stage: CholStageV1,
     pub phase: CholPhaseV1,
@@ -118,25 +118,65 @@ pub struct CholErrorV1 {
     pub operation: Option<&'static str>,
     pub raw_word: Option<u64>,
     pub mirror_raw_word: Option<u64>,
-    pub counts_prefix: CholCountsV1,
+    pub counts_prefix: CholCountsV1<W>,
     pub scale_so_far: Option<u64>,
     pub threshold_bits: Option<u64>,
 }
-impl std::fmt::Display for CholErrorV1 {
+impl<W: std::fmt::Debug> std::fmt::Display for CholErrorV1<W> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} {:?}/{:?}", self.code, self.stage, self.phase)
     }
 }
-impl std::error::Error for CholErrorV1 {}
-pub(crate) type R<T> = Result<T, CholErrorV1>;
+impl<W: std::fmt::Debug> std::error::Error for CholErrorV1<W> {}
+pub type CholWideCountsV1 = CholCountsV1<u64>;
+pub type CholWideErrorV1 = CholErrorV1<u64>;
+pub(crate) type R<T, W = u32> = Result<T, CholErrorV1<W>>;
+pub(crate) trait Counter: Copy + Default + std::fmt::Debug + Into<u64> {
+    fn add(self, v: u64) -> Option<Self>;
+    #[cfg(test)]
+    fn native_poll(
+        _stage: CholStageV1,
+        _phase: CholPhaseV1,
+        _coords: Coords,
+        _counts: CholCountsV1<Self>,
+    ) {
+    }
+}
+impl Counter for u32 {
+    fn add(self, v: u64) -> Option<Self> {
+        self.checked_add(u32::try_from(v).ok()?)
+    }
+}
+impl Counter for u64 {
+    fn add(self, v: u64) -> Option<Self> {
+        self.checked_add(v)
+    }
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    fn native_poll(
+        stage: CholStageV1,
+        phase: CholPhaseV1,
+        coords: Coords,
+        counts: CholWideCountsV1,
+    ) {
+        crate::resource_context_v1::ledger_v1::native_dense_chol_poll_test(
+            stage, phase, coords, counts,
+        );
+    }
+}
+// All original arithmetic/progress increments use one checked same-width path.
+macro_rules! count {
+    ($c:ident, $($field:ident).+, $v:expr) => {{
+        $c.counts.$($field).+ = $c.counts.$($field).+.add($v).ok_or_else(|| overflow($c))?;
+    }};
+}
 #[derive(Clone, Copy)]
-pub(crate) struct Context {
+pub(crate) struct Context<W = u32> {
     pub stage: CholStageV1,
-    pub counts: CholCountsV1,
+    pub counts: CholCountsV1<W>,
     scale_bits: Option<u64>,
     threshold_bits: Option<u64>,
 }
-impl Context {
+impl<W: Counter> Context<W> {
     pub fn new(stage: CholStageV1) -> Self {
         Self {
             stage,
@@ -152,7 +192,7 @@ impl Context {
         pos: Coords,
         operation: Option<&'static str>,
         raw_word: Option<u64>,
-    ) -> CholErrorV1 {
+    ) -> CholErrorV1<W> {
         CholErrorV1 {
             code,
             stage: self.stage,
@@ -171,10 +211,10 @@ impl Context {
             threshold_bits: self.threshold_bits,
         }
     }
-    pub fn admission(&self, code: &'static str) -> CholErrorV1 {
+    pub fn admission(&self, code: &'static str) -> CholErrorV1<W> {
         self.error(code, CholPhaseV1::Admission, Coords::default(), None, None)
     }
-    fn identity(&self, phase: CholPhaseV1, pos: Coords) -> CholErrorV1 {
+    fn identity(&self, phase: CholPhaseV1, pos: Coords) -> CholErrorV1<W> {
         self.error("R_A04_CHOL_FACTOR_IDENTITY", phase, pos, None, None)
     }
     pub fn poll(
@@ -182,8 +222,10 @@ impl Context {
         phase: CholPhaseV1,
         pos: Coords,
         poll: &mut impl FnMut(CholPhaseV1, Coords) -> bool,
-    ) -> R<()> {
-        self.counts.polls += 1;
+    ) -> R<(), W> {
+        count!(self, polls, 1);
+        #[cfg(test)]
+        W::native_poll(self.stage, phase, pos, self.counts);
         if poll(phase, pos) {
             Err(self.error("R_CANCELLED", phase, pos, None, None))
         } else {
@@ -277,7 +319,67 @@ pub(crate) struct Packed {
     factor_digest: [u8; 32],
     words: Vec<f64>,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct PackedSeed {
+    scale: f64,
+    threshold: f64,
+    source_digest: [u8; 32],
+}
+#[derive(Clone, Copy)]
+pub(crate) struct PackedMeta {
+    n: usize,
+    scale: f64,
+    threshold: f64,
+    source_digest: [u8; 32],
+    factor_digest: [u8; 32],
+}
+impl PackedMeta {
+    pub(crate) fn n(self) -> usize {
+        self.n
+    }
+    pub(crate) fn scale(self) -> f64 {
+        self.scale
+    }
+    pub(crate) fn threshold(self) -> f64 {
+        self.threshold
+    }
+    pub(crate) fn source_digest(self) -> [u8; 32] {
+        self.source_digest
+    }
+    pub(crate) fn factor_digest(self) -> [u8; 32] {
+        self.factor_digest
+    }
+    pub(crate) fn borrow(self, words: &[f64]) -> Option<PackedRef<'_>> {
+        (self.n > 0
+            && self
+                .n
+                .checked_add(1)
+                .and_then(|v| v.checked_mul(self.n))
+                .map(|v| v / 2)
+                == Some(words.len())
+            && self.scale.is_finite()
+            && self.scale > 0.
+            && self.threshold == (32. * f64::EPSILON) * self.n as f64)
+            .then_some(PackedRef {
+                n: self.n,
+                scale: self.scale,
+                words,
+            })
+    }
+}
+pub(crate) struct PackedRef<'a> {
+    n: usize,
+    scale: f64,
+    words: &'a [f64],
+}
 impl Packed {
+    fn borrow(&self) -> PackedRef<'_> {
+        PackedRef {
+            n: self.n,
+            scale: self.scale,
+            words: &self.words,
+        }
+    }
     pub fn n(&self) -> usize {
         self.n
     }
@@ -352,25 +454,25 @@ pub(crate) fn admit(
     }
     Ok(())
 }
-fn overflow(c: &Context) -> CholErrorV1 {
+fn overflow<W: Counter>(c: &Context<W>) -> CholErrorV1<W> {
     c.admission("R_A04_CHOL_RESOURCE_OVERFLOW")
 }
-fn add(c: &Context, a: u64, b: u64) -> R<u64> {
+fn add<W: Counter>(c: &Context<W>, a: u64, b: u64) -> R<u64, W> {
     a.checked_add(b).ok_or_else(|| overflow(c))
 }
-fn sub(c: &Context, a: u64, b: u64) -> R<u64> {
+fn sub<W: Counter>(c: &Context<W>, a: u64, b: u64) -> R<u64, W> {
     a.checked_sub(b).ok_or_else(|| overflow(c))
 }
-fn mul(c: &Context, a: u64, b: u64) -> R<u64> {
+fn mul<W: Counter>(c: &Context<W>, a: u64, b: u64) -> R<u64, W> {
     a.checked_mul(b).ok_or_else(|| overflow(c))
 }
-fn sum(c: &Context, x: &[u64]) -> R<u64> {
+fn sum<W: Counter>(c: &Context<W>, x: &[u64]) -> R<u64, W> {
     x.iter().try_fold(0, |a, &b| add(c, a, b))
 }
 fn chunks(n: u64) -> u64 {
     n.div_ceil(256)
 }
-fn hash_price(c: &Context, n: u64) -> R<(u64, u64)> {
+fn hash_price<W: Counter>(c: &Context<W>, n: u64) -> R<(u64, u64), W> {
     let blocks = add(c, n, 9)?.div_ceil(64);
     Ok((add(c, n, mul(c, 64, blocks)?)?, blocks))
 }
@@ -384,32 +486,62 @@ struct Stats {
     factor_dot_chunks: u64,
     row_dot_chunks: u64,
 }
-fn stats(c: &Context, n: u64) -> R<Stats> {
+// Actual checked constant-time stats pricing temporaries, including the
+// grouped u128 terms and returned scalar extent record.
+pub(crate) const CHOL_QUOTE_STATS_ROLE: usize = std::mem::size_of::<Stats>()
+    + 7 * std::mem::size_of::<u128>()
+    + 7 * std::mem::size_of::<u64>()
+    + std::mem::size_of::<R<Stats, u64>>()
+    + std::mem::size_of::<&Context<u64>>();
+fn stats<W: Counter>(c: &Context<W>, n: u64) -> R<Stats, W> {
     let l = mul(c, n, n)?;
     let down = sub(c, n, 1)?;
     let up = add(c, n, 1)?;
     let s = mul(c, n, up)? / 2;
     let t = mul(c, n, down)? / 2;
     let d = mul(c, mul(c, n, down)?, up)? / 6;
-    let mut z = Stats {
+    let q = u128::from(down / 256);
+    let r = u128::from(down % 256);
+    // n^3 has already been checked in u64 above; all of these
+    // nonnegative grouped intermediates are therefore bounded in u128.
+    let tri = q.checked_mul(q + 1).ok_or_else(|| overflow(c))? / 2;
+    let cubic = if q == 0 {
+        0
+    } else {
+        q.checked_mul(q + 1)
+            .and_then(|v| v.checked_mul(q - 1))
+            .ok_or_else(|| overflow(c))?
+            / 3
+    };
+    let row = 256u128
+        .checked_mul(tri)
+        .and_then(|v| v.checked_add(r * (q + 1)))
+        .ok_or_else(|| overflow(c))?;
+    let weighted = 65536u128
+        .checked_mul(cubic)
+        .and_then(|v| v.checked_add(32896 * tri))
+        .and_then(|v| v.checked_add((q + 1) * (256 * q * r + r * (r + 1) / 2)))
+        .ok_or_else(|| overflow(c))?;
+    let factor = u128::from(n)
+        .checked_mul(row)
+        .and_then(|v| v.checked_sub(weighted))
+        .ok_or_else(|| overflow(c))?;
+    let narrow = |v| u64::try_from(v).map_err(|_| overflow(c));
+    Ok(Stats {
         l,
         s,
         t,
         d,
-        pack_chunks: 0,
-        factor_dot_chunks: 0,
-        row_dot_chunks: 0,
-    };
-    // Square typed logical cap implies n<=316; no pricing loop per RHS.
-    for j in 0..n {
-        let h = sub(c, n, j)?;
-        z.pack_chunks = add(c, z.pack_chunks, chunks(h))?;
-        z.factor_dot_chunks = add(c, z.factor_dot_chunks, mul(c, h, chunks(j))?)?;
-        z.row_dot_chunks = add(c, z.row_dot_chunks, chunks(j))?;
-    }
-    Ok(z)
+        pack_chunks: narrow(row + u128::from(chunks(n)))?,
+        factor_dot_chunks: narrow(factor)?,
+        row_dot_chunks: narrow(row)?,
+    })
 }
-pub(crate) fn factor_price(c: &Context, n: u64, r_a: u64) -> R<CholFactorQuoteV1> {
+pub(crate) fn factor_price<W: Counter>(
+    c: &Context<W>,
+    n: u64,
+    r_a: u64,
+) -> R<CholFactorQuoteV1, W> {
     let z = stats(c, n)?;
     let source_retained_full_bytes = mul(c, 8, r_a)?;
     let packed_bytes = mul(c, 8, z.s)?;
@@ -501,14 +633,14 @@ pub(crate) fn factor_price(c: &Context, n: u64, r_a: u64) -> R<CholFactorQuoteV1
         poll,
     })
 }
-pub(crate) fn solve_price(
-    c: &Context,
+pub(crate) fn solve_price<W: Counter>(
+    c: &Context<W>,
     n: u64,
     p: u64,
     r_a: u64,
     r_b: u64,
     shared: bool,
-) -> R<CholSolveQuoteV1> {
+) -> R<CholSolveQuoteV1, W> {
     let z = stats(c, n)?;
     let np = mul(c, n, p)?;
     let tp = mul(c, z.t, p)?;
@@ -585,7 +717,7 @@ pub(crate) fn solve_price(
         poll,
     })
 }
-fn reserve<T>(len: usize, c: &Context) -> R<Vec<T>> {
+fn reserve<T, W: Counter>(len: usize, c: &Context<W>) -> R<Vec<T>, W> {
     exact_reserve(len).map_err(|e| {
         c.error(
             match e {
@@ -599,11 +731,11 @@ fn reserve<T>(len: usize, c: &Context) -> R<Vec<T>> {
         )
     })
 }
-fn scan(
+fn scan<W: Counter>(
     a: &NativeAffine<'_>,
-    c: &mut Context,
+    c: &mut Context<W>,
     poll: &mut impl FnMut(CholPhaseV1, Coords) -> bool,
-) -> R<()> {
+) -> R<(), W> {
     scan_owner(a, c, |c, event| match event {
         ScanEvent::Chunk(start) => c.poll(
             CholPhaseV1::ScanChunk,
@@ -618,7 +750,7 @@ fn scan(
             bits,
             finite,
         } => {
-            c.counts.owner_scan_words += 1;
+            count!(c, owner_scan_words, 1);
             if finite {
                 Ok(())
             } else {
@@ -662,21 +794,27 @@ fn spos(i: usize, j: usize, k: Option<usize>) -> Coords {
         ..Coords::default()
     }
 }
-fn read(
+fn read<W: Counter>(
     a: &NativeAffine<'_>,
     i: usize,
     j: usize,
-    c: &mut Context,
+    c: &mut Context<W>,
     phase: CholPhaseV1,
     pos: Coords,
-) -> R<f64> {
-    c.counts.affine_reads += 1;
+) -> R<f64, W> {
+    count!(c, affine_reads, 1);
     a.read(i, j)
         .ok_or_else(|| c.error("R_A04_CHOL_LAYOUT", phase, pos, None, None))
 }
-fn normalize_word(v: f64, scale: f64, c: &mut Context, phase: CholPhaseV1, pos: Coords) -> R<f64> {
-    c.counts.normalization_attempts += 1;
-    c.counts.arithmetic.normalize_divide += 1;
+fn normalize_word<W: Counter>(
+    v: f64,
+    scale: f64,
+    c: &mut Context<W>,
+    phase: CholPhaseV1,
+    pos: Coords,
+) -> R<f64, W> {
+    count!(c, normalization_attempts, 1);
+    count!(c, arithmetic.normalize_divide, 1);
     let z = normalize(v, scale).map_err(|e| {
         let (code, bits) = match (c.stage, e) {
             (CholStageV1::Factor, NormError::NonFinite(x)) => {
@@ -694,10 +832,16 @@ fn normalize_word(v: f64, scale: f64, c: &mut Context, phase: CholPhaseV1, pos: 
         };
         c.error(code, phase, pos, Some("normalize_divide"), Some(bits))
     })?;
-    c.counts.normalized_words += 1;
+    count!(c, normalized_words, 1);
     Ok(z)
 }
-fn finite(v: f64, c: &Context, phase: CholPhaseV1, pos: Coords, op: &'static str) -> R<f64> {
+fn finite<W: Counter>(
+    v: f64,
+    c: &Context<W>,
+    phase: CholPhaseV1,
+    pos: Coords,
+    op: &'static str,
+) -> R<f64, W> {
     if v.is_finite() {
         return Ok(v);
     }
@@ -713,48 +857,68 @@ fn finite(v: f64, c: &Context, phase: CholPhaseV1, pos: Coords, op: &'static str
     ))
 }
 macro_rules! rn {
-    ($c:expr,$name:ident,$value:expr,$phase:expr,$pos:expr) => {{
-        $c.counts.arithmetic.$name += 1;
+    ($c:ident,$name:ident,$value:expr,$phase:expr,$pos:expr) => {{
+        count!($c, arithmetic.$name, 1);
         let v = $value;
         finite(v, $c, $phase, $pos, stringify!($name))
     }};
 }
-fn advance(
+fn advance<W: Counter>(
     n: usize,
     k: usize,
     cursor: usize,
-    c: &Context,
+    c: &Context<W>,
     phase: CholPhaseV1,
     pos: Coords,
-) -> R<usize> {
+) -> R<usize, W> {
     n.checked_sub(k)
         .and_then(|x| x.checked_sub(1))
         .and_then(|x| cursor.checked_add(x))
         .ok_or_else(|| c.identity(phase, pos))
 }
-fn get(words: &[f64], i: usize, c: &Context, phase: CholPhaseV1, pos: Coords) -> R<f64> {
+fn get<W: Counter>(
+    words: &[f64],
+    i: usize,
+    c: &Context<W>,
+    phase: CholPhaseV1,
+    pos: Coords,
+) -> R<f64, W> {
     words.get(i).copied().ok_or_else(|| c.identity(phase, pos))
 }
-fn put(words: &mut [f64], i: usize, v: f64, c: &Context, phase: CholPhaseV1, pos: Coords) -> R<()> {
+fn put<W: Counter>(
+    words: &mut [f64],
+    i: usize,
+    v: f64,
+    c: &Context<W>,
+    phase: CholPhaseV1,
+    pos: Coords,
+) -> R<(), W> {
     *words.get_mut(i).ok_or_else(|| c.identity(phase, pos))? = v;
     Ok(())
 }
-fn source_bytes(h: &mut StreamSha, data: &[u8], c: &mut Context) -> R<()> {
+fn source_bytes<W: Counter>(h: &mut StreamSha, data: &[u8], c: &mut Context<W>) -> R<(), W> {
     h.update(data).ok_or_else(|| overflow(c))?;
-    c.counts.source_hash_bytes += data.len() as u32;
+    count!(
+        c,
+        source_hash_bytes,
+        u64::try_from(data.len()).map_err(|_| overflow(c))?
+    );
     Ok(())
 }
-fn factor_bytes(h: &mut StreamSha, data: &[u8], c: &mut Context) -> R<()> {
+fn factor_bytes<W: Counter>(h: &mut StreamSha, data: &[u8], c: &mut Context<W>) -> R<(), W> {
     h.update(data).ok_or_else(|| overflow(c))?;
-    c.counts.factor_hash_bytes += data.len() as u32;
+    count!(
+        c,
+        factor_hash_bytes,
+        u64::try_from(data.len()).map_err(|_| overflow(c))?
+    );
     Ok(())
 }
-pub(crate) fn factor_kernel(
+pub(crate) fn factor_scan<W: Counter>(
     a: &NativeAffine<'_>,
-    q: &CholFactorQuoteV1,
-    c: &mut Context,
+    c: &mut Context<W>,
     poll: &mut impl FnMut(CholPhaseV1, Coords) -> bool,
-) -> R<Packed> {
+) -> R<PackedSeed, W> {
     use CholPhaseV1::*;
     let n = a.rows;
     let threshold = (32.0 * f64::EPSILON) * n as f64;
@@ -775,13 +939,13 @@ pub(crate) fn factor_kernel(
             for i in start..(start + 256).min(n) {
                 let pos = fpos(i, j);
                 let w = read(a, i, j, c, SourceColumnChunk, pos)?;
-                c.counts.visible_scan_words += 1;
+                count!(c, visible_scan_words, 1);
                 scale = scale.max(w.abs());
                 c.scale_bits = Some(scale.to_bits());
                 // Include the primary raw word even on a subsequent guard refusal.
                 source_bytes(&mut source, &w.to_bits().to_le_bytes(), c)?;
                 if i == j {
-                    c.counts.diagonal_checks += 1;
+                    count!(c, diagonal_checks, 1);
                     if w <= 0.0 {
                         return Err(c.error(
                             "R_A04_CHOL_DIAGONAL_NONPOSITIVE",
@@ -792,9 +956,9 @@ pub(crate) fn factor_kernel(
                         ));
                     }
                 } else if i > j {
-                    c.counts.mirror_reads += 1;
+                    count!(c, mirror_reads, 1);
                     let mirror = read(a, j, i, c, SourceColumnChunk, pos)?;
-                    c.counts.symmetry_checks += 1;
+                    count!(c, symmetry_checks, 1);
                     if w != mirror {
                         let mut e = c.error(
                             "R_A04_CHOL_NOT_SYMMETRIC",
@@ -816,8 +980,49 @@ pub(crate) fn factor_kernel(
     c.poll(SourceFinalize, Coords::default(), poll)?;
     let source_digest = source.finish();
     c.poll(BeforeAlloc, Coords::default(), poll)?;
-    let mut words = reserve::<f64>((q.packed_bytes / 8) as usize, c)?;
-    c.counts.packed_capacity_bytes = (8 * words.capacity()) as u32;
+    Ok(PackedSeed {
+        scale,
+        threshold,
+        source_digest,
+    })
+}
+pub(crate) fn factor_kernel(
+    a: &NativeAffine<'_>,
+    q: &CholFactorQuoteV1,
+    c: &mut Context,
+    poll: &mut impl FnMut(CholPhaseV1, Coords) -> bool,
+) -> R<Packed> {
+    let seed = factor_scan(a, c, poll)?;
+    let mut words = reserve::<f64, u32>((q.packed_bytes / 8) as usize, c)?;
+    count!(c, packed_capacity_bytes, words.capacity() as u64 * 8);
+    let meta = factor_into(a, q, c, poll, seed, &mut words)?;
+    Ok(Packed {
+        n: meta.n,
+        scale: meta.scale,
+        threshold: meta.threshold,
+        source_digest: meta.source_digest,
+        factor_digest: meta.factor_digest,
+        words,
+    })
+}
+pub(crate) fn factor_into<W: Counter>(
+    a: &NativeAffine<'_>,
+    q: &CholFactorQuoteV1,
+    c: &mut Context<W>,
+    poll: &mut impl FnMut(CholPhaseV1, Coords) -> bool,
+    seed: PackedSeed,
+    words: &mut Vec<f64>,
+) -> R<PackedMeta, W> {
+    use CholPhaseV1::*;
+    let n = a.rows;
+    let PackedSeed {
+        scale,
+        threshold,
+        source_digest,
+    } = seed;
+    if !words.is_empty() || words.capacity() as u64 * 8 < q.packed_bytes {
+        return Err(c.identity(BeforeAlloc, Coords::default()));
+    }
     for j in 0..n {
         for start in (j..n).step_by(256) {
             c.poll(PackLowerChunk, fpos(start, j), poll)?;
@@ -840,8 +1045,8 @@ pub(crate) fn factor_kernel(
             let idx = base
                 .checked_add(delta)
                 .ok_or_else(|| c.identity(FactorCell, pos))?;
-            c.counts.packed_cell_reads += 1;
-            let original = get(&words, idx, c, FactorCell, pos)?;
+            count!(c, packed_cell_reads, 1);
+            let original = get(words, idx, c, FactorCell, pos)?;
             let mut dot = 0.0_f64;
             let mut cursor_j = j;
             for start in (0..j).step_by(256) {
@@ -851,14 +1056,14 @@ pub(crate) fn factor_kernel(
                     let idx_i = cursor_j
                         .checked_add(delta)
                         .ok_or_else(|| c.identity(FactorDotChunk, term))?;
-                    c.counts.packed_dot_reads += 1;
-                    let li = get(&words, idx_i, c, FactorDotChunk, term)?;
-                    c.counts.packed_dot_reads += 1;
-                    let lj = get(&words, cursor_j, c, FactorDotChunk, term)?;
+                    count!(c, packed_dot_reads, 1);
+                    let li = get(words, idx_i, c, FactorDotChunk, term)?;
+                    count!(c, packed_dot_reads, 1);
+                    let lj = get(words, cursor_j, c, FactorDotChunk, term)?;
                     let product = rn!(c, dot_product, li * lj, FactorDotChunk, term)?;
                     dot = rn!(c, dot_add, dot + product, FactorDotChunk, term)?;
                     cursor_j = advance(n, k, cursor_j, c, FactorDotChunk, term)?;
-                    c.counts.factor_cursor_advances += 1;
+                    count!(c, factor_cursor_advances, 1);
                 }
             }
             if cursor_j != base {
@@ -866,7 +1071,7 @@ pub(crate) fn factor_kernel(
             }
             let mut d = rn!(c, cell_subtract, original - dot, FactorCell, pos)?;
             if i == j {
-                c.counts.diagonal_pivots += 1;
+                count!(c, diagonal_pivots, 1);
                 if d <= 0.0 {
                     return Err(c.error(
                         "R_A04_CHOL_NOT_SPD",
@@ -898,18 +1103,18 @@ pub(crate) fn factor_kernel(
             } else {
                 d = rn!(c, offdiag_divide, d / cached_diag, FactorCell, pos)?;
             }
-            put(&mut words, idx, d, c, FactorCell, pos)?;
-            c.counts.packed_cell_writes += 1;
-            c.counts.factor_cells_completed += 1;
+            put(words, idx, d, c, FactorCell, pos)?;
+            count!(c, packed_cell_writes, 1);
+            count!(c, factor_cells_completed, 1);
             if i == j {
-                c.counts.pivots_completed += 1;
+                count!(c, pivots_completed, 1);
             }
         }
         base = n
             .checked_sub(j)
             .and_then(|x| base.checked_add(x))
             .ok_or_else(|| c.identity(FactorCell, cell(j, j, None)))?;
-        c.counts.packed_col_advances += 1;
+        count!(c, packed_col_advances, 1);
     }
     if base != words.len() {
         return Err(c.identity(FactorHeader, Coords::default()));
@@ -943,34 +1148,57 @@ pub(crate) fn factor_kernel(
     }
     c.poll(FactorFinalize, Coords::default(), poll)?;
     let factor_digest = hash.finish();
-    if u64::from(c.counts.source_hash_bytes) != q.source_hash_bytes
-        || u64::from(c.counts.factor_hash_bytes) != q.factor_hash_bytes
+    if c.counts.source_hash_bytes.into() != q.source_hash_bytes
+        || c.counts.factor_hash_bytes.into() != q.factor_hash_bytes
     {
         return Err(c.identity(FactorFinalize, Coords::default()));
     }
-    Ok(Packed {
+    Ok(PackedMeta {
         n,
         scale,
         threshold,
         source_digest,
         factor_digest,
-        words,
     })
 }
-#[rustfmt::skip] pub(crate) fn solve_kernel(
+pub(crate) fn solve_scan<W: Counter>(
+    b: &NativeAffine<'_>,
+    c: &mut Context<W>,
+    poll: &mut impl FnMut(CholPhaseV1, Coords) -> bool,
+) -> R<(), W> {
+    scan(b, c, poll)?;
+    c.poll(CholPhaseV1::BeforeAlloc, Coords::default(), poll)
+}
+pub(crate) fn solve_kernel(
     f: &Packed,
     b: &NativeAffine<'_>,
     q: &CholSolveQuoteV1,
     c: &mut Context,
     poll: &mut impl FnMut(CholPhaseV1, Coords) -> bool,
 ) -> R<Vec<f64>> {
+    solve_scan(b, c, poll)?;
+    let mut x = reserve::<f64, u32>((q.output_bytes / 8) as usize, c)?;
+    count!(c, x_capacity_bytes, x.capacity() as u64 * 8);
+    solve_into(&f.borrow(), b, q, c, poll, &mut x)?;
+    if x.capacity() as u64 * 8 != q.output_bytes {
+        return Err(c.identity(CholPhaseV1::BeforeAdoptX, Coords::default()));
+    }
+    Ok(x)
+}
+pub(crate) fn solve_into<W: Counter>(
+    f: &PackedRef<'_>,
+    b: &NativeAffine<'_>,
+    q: &CholSolveQuoteV1,
+    c: &mut Context<W>,
+    poll: &mut impl FnMut(CholPhaseV1, Coords) -> bool,
+    x: &mut Vec<f64>,
+) -> R<(), W> {
     use CholPhaseV1::*;
-    scan(b, c, poll)?;
     let n = f.n;
     let p = b.cols;
-    c.poll(BeforeAlloc, Coords::default(), poll)?;
-    let mut x = reserve::<f64>((q.output_bytes / 8) as usize, c)?;
-    c.counts.x_capacity_bytes = (8 * x.capacity()) as u32;
+    if !x.is_empty() || x.capacity() as u64 * 8 < q.output_bytes {
+        return Err(c.identity(BeforeAlloc, Coords::default()));
+    }
     for j in 0..p {
         let from = x.len();
         for start in (0..n).step_by(256) {
@@ -989,93 +1217,11 @@ pub(crate) fn factor_kernel(
             .ok_or_else(|| c.identity(ForwardRow, spos(0, j, None)))?;
         self::apply_chol_column!(f, n, j, col, c, poll);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        c.counts.staged_columns += 1;
+        count!(c, staged_columns, 1);
     }
-    if x.len() as u64 != q.output_bytes / 8 || 8 * x.capacity() as u64 != q.output_bytes {
+    if x.len() as u64 != q.output_bytes / 8
+        || 8 * x.capacity() as u64 != c.counts.x_capacity_bytes.into()
+    {
         return Err(c.error(
             "R_A04_CHOL_CAPACITY",
             BeforeAdoptX,
@@ -1084,7 +1230,7 @@ pub(crate) fn factor_kernel(
             None,
         ));
     }
-    Ok(x)
+    Ok(())
 }
 
 // Shared normalized-column triangular body; one arithmetic source for both routes.
@@ -1102,23 +1248,23 @@ macro_rules! apply_chol_column {
                 $c.poll(ForwardDotChunk, spos(i, $j, Some(start)), $poll)?;
                 for k in start..(start + 256).min(i) {
                     let term = spos(i, $j, Some(k));
-                    $c.counts.forward_term_reads += 1;
+                    count!($c, forward_term_reads, 1);
                     let l = get(&$f.words, cursor, $c, ForwardDotChunk, term)?;
-                    $c.counts.forward_x_term_reads += 1;
+                    count!($c, forward_x_term_reads, 1);
                     let v = get($col, k, $c, ForwardDotChunk, term)?;
                     let product = rn!($c, forward_product, l * v, ForwardDotChunk, term)?;
                     z = rn!($c, forward_add, z + product, ForwardDotChunk, term)?;
                     cursor = advance($n, k, cursor, $c, ForwardDotChunk, term)?;
-                    $c.counts.forward_cursor_advances += 1;
+                    count!($c, forward_cursor_advances, 1);
                 }
             }
             let orig = get($col, i, $c, ForwardRow, pos)?;
             let v = rn!($c, forward_numerator, orig - z, ForwardRow, pos)?;
-            $c.counts.forward_diagonal_reads += 1;
+            count!($c, forward_diagonal_reads, 1);
             let diag = get(&$f.words, cursor, $c, ForwardRow, pos)?;
             let result = rn!($c, forward_divide, v / diag, ForwardRow, pos)?;
             put($col, i, result, $c, ForwardRow, pos)?;
-            $c.counts.forward_rows_completed += 1;
+            count!($c, forward_rows_completed, 1);
         }
         // Reverse column base begins at final packed scalar and retreats
         // by preceding column length. Dot terms within a column contiguous.
@@ -1138,16 +1284,16 @@ macro_rules! apply_chol_column {
                 $c.poll(BackwardDotChunk, spos(i, $j, Some(start)), $poll)?;
                 for k in start..(start + 256).min($n) {
                     let term = spos(i, $j, Some(k));
-                    $c.counts.backward_term_reads += 1;
+                    count!($c, backward_term_reads, 1);
                     let l = get(&$f.words, cursor, $c, BackwardDotChunk, term)?;
-                    $c.counts.backward_x_term_reads += 1;
+                    count!($c, backward_x_term_reads, 1);
                     let v = get($col, k, $c, BackwardDotChunk, term)?;
                     let product = rn!($c, backward_product, l * v, BackwardDotChunk, term)?;
                     z = rn!($c, backward_add, z + product, BackwardDotChunk, term)?;
                     cursor = cursor
                         .checked_add(1)
                         .ok_or_else(|| $c.identity(BackwardDotChunk, term))?;
-                    $c.counts.backward_cursor_advances += 1;
+                    count!($c, backward_cursor_advances, 1);
                 }
             }
             let expected = $n
@@ -1159,18 +1305,18 @@ macro_rules! apply_chol_column {
             }
             let orig = get($col, i, $c, BackwardRow, pos)?;
             let v = rn!($c, backward_numerator, orig - z, BackwardRow, pos)?;
-            $c.counts.backward_diagonal_reads += 1;
+            count!($c, backward_diagonal_reads, 1);
             let diag = get(&$f.words, base, $c, BackwardRow, pos)?;
             let result = rn!($c, backward_divide, v / diag, BackwardRow, pos)?;
             put($col, i, result, $c, BackwardRow, pos)?;
-            $c.counts.backward_rows_completed += 1;
+            count!($c, backward_rows_completed, 1);
             if i > 0 {
                 base = $n
                     .checked_sub(i)
                     .and_then(|x| x.checked_add(1))
                     .and_then(|x| base.checked_sub(x))
                     .ok_or_else(|| $c.identity(BackwardRow, pos))?;
-                $c.counts.backward_col_retreats += 1;
+                count!($c, backward_col_retreats, 1);
             }
         }
         if base != 0 {
@@ -1322,7 +1468,7 @@ mod normalized_column {
     ) -> Result<NormalizedColumnQuoteV1, NormalizedColumnBoundaryErrorV1> {
         // Use the same checked integer statistics and charge coefficients as
         // physical solve; no fictitious physical carrier or full solve quote.
-        let c = Context::new(CholStageV1::Solve);
+        let c = Context::<u32>::new(CholStageV1::Solve);
         let calculate = || -> R<NormalizedColumnQuoteV1> {
             let z = stats(&c, n)?;
             let dot_arithmetic = mul(&c, 8, z.t)?;
@@ -1494,3 +1640,7 @@ pub(crate) use normalized_column::*;
 
 #[cfg(all(test, feature = "runtime-condition-experimental"))]
 mod normalized_column_tests;
+
+#[cfg(test)]
+#[path = "n7c1_chol_counter_quote_boundary_r.rs"]
+mod n7c1_chol_counter_quote_boundary_r;

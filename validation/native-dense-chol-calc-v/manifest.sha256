@@ -1,0 +1,6 @@
+f2c2e1bd5c2a64709e964acc86ffb80f2ee4c97ef656af341acaeff3125ab9f7  README.md
+e8b6d7fbb3df9d2adf8b531a4ca13ce3ffe2a50c7fe20083f698fec6ef423cf2  score.py
+92d2809e6b823051fc0c2c41feb80c4db8f2630318a8edb10985f187cae4f750  runtime-chol-v1-oracle.py
+98a02ad2b75567c645b55e38615613f0610300982a4c7f0d34e7414b5721aa76  runtime-chol-v1-quote-polls.py
+650158329ffe81621de62c17edf237ca9deb66b3e109086e14d58095e8b0cf8a  runtime-factor-v1-oracle.py
+a0efe2cf49057de1037a43e17dcae83477c5367af2589dba45642831ad4091dc  runtime-qr-v1-oracle.py

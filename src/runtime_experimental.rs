@@ -140,7 +140,10 @@ pub(crate) enum NativeCscCalcDiagnostic {
     Spmv(crate::resource_context_v1::ledger_v1::SpmvInputErrorV1),
     Lu(std::sync::Arc<native_lu_wire::LuDiagnostic>),
     DenseLu(std::sync::Arc<native_dense_lu_wire::DenseLuDiagnostic>),
+    DenseChol(std::sync::Arc<native_dense_chol_wire::DenseCholDiagnostic>),
 }
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) mod native_dense_chol_wire;
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub(crate) mod native_dense_lu_wire;
 #[cfg(feature = "runtime-scalable-value-experimental")]
@@ -165,6 +168,11 @@ impl NativeCscCalcDiagnostic {
                 json.write_str(r#","dense_lu_detail":"#)
                     .expect("String write");
                 native_dense_lu_wire::write_error(json, e).expect("String write");
+                json.write_char('}').expect("String write");
+            }
+            Self::DenseChol(e) => {
+                json.write_str(r#","chol_detail":"#).expect("String write");
+                native_dense_chol_wire::write_error(json, e).expect("String write");
                 json.write_char('}').expect("String write");
             }
             Self::Lu(e) => {

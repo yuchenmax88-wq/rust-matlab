@@ -2879,6 +2879,58 @@ enum TestPoint {
         prepared: bool,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseCholPoll {
+        stage: crate::matrix::chol_v1::CholStageV1,
+        phase: crate::matrix::chol_v1::CholPhaseV1,
+        coords: crate::matrix::chol_v1::Coords,
+        counts: crate::matrix::chol_v1::CholWideCountsV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseCholBeforeAdoptChunk {
+        offset: u64,
+        elements: u64,
+        counts: crate::matrix::chol_v1::CholWideCountsV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseCholBeforeCommit {
+        stage: crate::matrix::chol_v1::CholStageV1,
+        counts: crate::matrix::chol_v1::CholWideCountsV1,
+        reserved_work: u64,
+        actual_capacity_bytes: [Option<u64>; 1],
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseCholBeforeNative {
+        role: NativeDenseCholRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseCholAfterNative {
+        role: NativeDenseCholRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseCholAfterMaterialization {
+        role: NativeDenseCholRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseCholBeforePrepare {
+        role: NativeDenseCholRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseCholAfterPrepare {
+        role: NativeDenseCholRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseCholAfterVecDrop {
+        role: NativeDenseCholRoleV1,
+        prepared: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaDrivePwlBeforeAdmit {
         elements: u64,
         requested_bytes: u128,
@@ -5832,6 +5884,7 @@ pub(crate) use f64_file::FILE_SECTION_METADATA_ROLE as NATIVE_FILE_SECTION_METAD
 std::thread_local! {
     pub(crate) static TEST_NATIVE_CSC_CALC_CONTEXT_PROBE: std::cell::RefCell<Option<fn(&ResourceContextV1)>> = const { std::cell::RefCell::new(None) };
     pub(crate) static TEST_NATIVE_DENSE_LU_CALC_CONTEXT_PROBE: std::cell::RefCell<Option<fn(&ResourceContextV1)>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static TEST_NATIVE_DENSE_CHOL_CALC_CONTEXT_PROBE: std::cell::RefCell<Option<fn(&ResourceContextV1)>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
@@ -6600,7 +6653,35 @@ pub use group_native::{
     NativeDenseLuErrorV1, NativeDenseLuFactorReceiptV1, NativeDenseLuFactorV1, NativeDenseLuRoleV1,
     NativeDenseLuSolveReceiptV1, NativeDenseLuSourceCodeV1, TrackedNativeDenseLuFactorV1,
 };
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+pub(crate) fn native_dense_chol_poll_test(
+    stage: crate::matrix::chol_v1::CholStageV1,
+    phase: crate::matrix::chol_v1::CholPhaseV1,
+    coords: crate::matrix::chol_v1::Coords,
+    counts: crate::matrix::chol_v1::CholWideCountsV1,
+) {
+    checkpoint(TestPoint::NativeDenseCholPoll {
+        stage,
+        phase,
+        coords,
+        counts,
+    });
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use crate::matrix::chol_v1::{CholWideCountsV1, CholWideErrorV1};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NATIVE_DENSE_CHOL_FACTOR_METADATA_ROLES_V1, NATIVE_DENSE_CHOL_REPIN_ROLE_V1,
+    NATIVE_DENSE_CHOL_SOLVE_METADATA_ROLES_V1, NativeDenseCholCauseV1, NativeDenseCholDescriptorV1,
+    NativeDenseCholErrorV1, NativeDenseCholFactorReceiptV1, NativeDenseCholFactorV1,
+    NativeDenseCholRoleV1, NativeDenseCholSolveReceiptV1, NativeDenseCholSourceCodeV1,
+    TrackedNativeDenseCholFactorV1,
+};
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[path = "ledger_v1/n7b1_dense_lu_paid_boundary_r.rs"]
 mod n7b1_dense_lu_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[path = "ledger_v1/n7c1_dense_chol_paid_boundary_r.rs"]
+mod n7c1_dense_chol_paid_boundary_r;
