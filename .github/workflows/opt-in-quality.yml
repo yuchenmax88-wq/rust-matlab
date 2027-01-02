@@ -120,7 +120,8 @@ jobs:
             toolchain: stable-x86_64-pc-windows-gnu
             suffix: ".exe"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Windows N7d3b passed tests, then reached the 20-minute release build limit.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 40 || 20 }}
     env:
       RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
       CARGO_TARGET_DIR: target/mixed-host-opt-in
@@ -296,7 +297,8 @@ jobs:
             toolchain: stable-x86_64-pc-windows-gnu
             suffix: ".exe"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Windows N7d3b reached the 20-minute job limit after real verification.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 40 || 20 }}
     env:
       RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
       CARGO_TARGET_DIR: target/cholesky-opt-in
@@ -493,7 +495,8 @@ jobs:
           - os: windows-latest
             toolchain: stable-x86_64-pc-windows-gnu
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    # Windows N7d3b passed tests, then reached the limit during release compilation.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 45 || 25 }}
     env:
       RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
       CARGO_TARGET_DIR: target/sparse-llt-opt-in

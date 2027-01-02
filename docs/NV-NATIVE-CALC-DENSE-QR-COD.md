@@ -152,3 +152,6 @@ SHA-256 `7ae55f29faf191c9d6759281391fa3f86c01702a7a7af88f7073c62bb8055910`.
 Previous exact N7d3a [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53285822542)
 8/8 and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53285822561)
 30/30 Windows/Linux succeeded, new revision CI independently follows.
+
+
+Remote exact N7d3b: [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53292180416) 8/8 succeeded; [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53292180385) 27/30 succeeded, with three Windows tasks cancelled at job time limits. The Cholesky job reached its 20-minute limit after test/oracle pass markers; mixed-host and sparse LLT passed their normal tests but were cancelled during release compilation, so their complete opt-in checks are not counted as passed. N7d4a extends only those Windows task limits to 40/40/45 minutes (Linux unchanged); no test or numerical gate was removed.

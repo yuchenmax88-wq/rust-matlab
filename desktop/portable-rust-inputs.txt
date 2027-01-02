@@ -89,6 +89,8 @@ src/matrix/n7d1_qr_quote_r.rs
 src/matrix/n7d2_qr_ranked_quote_r.rs
 src/matrix/n7d3a_cod_quote_r.rs
 src/matrix/n7d3a_cod_quote_role_r.rs
+src/matrix/n7d4a_rect_quote_r.rs
+src/matrix/n7d4a_rect_stats_role_r.rs
 src/matrix/projection.rs
 src/matrix/qr_v1.rs
 src/model.rs
@@ -222,6 +224,7 @@ src/resource_context_v1/ledger_v1/group_native/n7b1_dense_lu_exact_lower_roles_r
 src/resource_context_v1/ledger_v1/group_native/n7c1_dense_chol_exact_lower_roles_r.rs
 src/resource_context_v1/ledger_v1/group_native/n7d1_dense_qr_exact_lower_roles_r.rs
 src/resource_context_v1/ledger_v1/group_native/n7d2_rank_stamp_and_roles_r.rs
+src/resource_context_v1/ledger_v1/group_native/n7d4a_rect_rank_stamp_r.rs
 src/resource_context_v1/ledger_v1/group_native/symbolic_group_reference_tests.rs
 src/resource_context_v1/ledger_v1/group_resource.rs
 src/resource_context_v1/ledger_v1/n2d10_diode_wire_paid_boundary_r.rs
@@ -284,6 +287,8 @@ src/resource_context_v1/ledger_v1/n7d3a_cod_auth_adoption_r.rs
 src/resource_context_v1/ledger_v1/n7d3a_cod_resource_r.rs
 src/resource_context_v1/ledger_v1/n7d3b_cod_cap_context_r.rs
 src/resource_context_v1/ledger_v1/n7d3b_cod_cap_zero_r.rs
+src/resource_context_v1/ledger_v1/n7d4a_rect_resource_r.rs
+src/resource_context_v1/ledger_v1/n7d4a_rect_shape_direct_r.rs
 src/resource_context_v1/ledger_v1/native_physics.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_file.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_observation.rs

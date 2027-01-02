@@ -890,6 +890,10 @@ jobs:
           cargo test --release --locked --offline --lib n7d3b_r_ -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-qr-cod-calc-private-release.log"
           python -B validation/native-dense-qr-cod-calc-v/score.py "$bin" "$out/dense-qr-cod-calc-actual" --scale 2>&1 | tee "$out/dense-qr-cod-calc-actual-cli-oracle.log"
           python -B validation/native-dense-qr-cod-calc-v/supplemental/opaque_scope_supp.py validation/native-dense-qr-cod-calc-v "$bin" "$out/dense-qr-cod-calc-supp-actual" 2>&1 | tee "$out/dense-qr-cod-calc-supp-cli-oracle.log"
+          cargo test --locked --offline --test native_dense_qr_rect_public_v -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-qr-rect-numeric-debug.log"
+          cargo test --locked --offline --lib n7d4a_r_ -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-qr-rect-private-debug.log"
+          cargo test --release --locked --offline --test native_dense_qr_rect_public_v -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-qr-rect-numeric-release.log"
+          cargo test --release --locked --offline --lib n7d4a_r_ -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-qr-rect-private-release.log"
       - name: Upload actual CSC input and output evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

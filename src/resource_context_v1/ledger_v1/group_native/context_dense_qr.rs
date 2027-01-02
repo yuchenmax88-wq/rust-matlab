@@ -749,7 +749,7 @@ fn factor_commit<'j, P: RankPolicy>(
     let mut rank_valid = true;
     if let Some(p) = policy.progress() {
         rank = p.completed_rank;
-        rank_valid = rank <= meta.n() as u64
+        rank_valid = rank <= meta.m().min(meta.n()) as u64
             && p.decision.is_some_and(|d| d.numerical_rank == rank)
             && p.padded_words == (meta.n() as u64).saturating_sub(rank);
     }
@@ -911,7 +911,7 @@ impl JobBudgetV1 {
         c.poll(QrPhaseV1::Entry, Coords::default(), &mut poll)
             .map_err(|e| r.lower(e))?;
         let words = bind_dense(self, a, cancel, r)?;
-        if m < n {
+        if m < n && policy.progress().is_none() {
             return Err(r.source(Code::Shape));
         }
         let rows = shape(r, m, n, words.len() as u64)?;
@@ -1343,6 +1343,9 @@ impl JobBudgetV1 {
         c.poll(QrPhaseV1::Entry, Coords::default(), &mut poll)
             .map_err(|e| r.lower(e))?;
         let i = solve_bind(self, a, f, b, p, cancel, r, rank)?;
+        if i.desc.m < i.desc.n {
+            return Err(r.source(Code::Shape));
+        }
         let q = if rank.is_some() {
             core::solve_ranked_price(&c, [i.desc.m, i.desc.n, p], [a.len(), b.len()], i.shared)
         } else {
@@ -1892,3 +1895,7 @@ mod n7d1_dense_qr_exact_lower_roles_r;
 #[cfg(test)]
 #[path = "n7d2_rank_stamp_and_roles_r.rs"]
 mod n7d2_rank_stamp_and_roles_r;
+
+#[cfg(test)]
+#[path = "n7d4a_rect_rank_stamp_r.rs"]
+mod n7d4a_rect_rank_stamp_r;

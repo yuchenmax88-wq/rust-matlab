@@ -1,0 +1,16 @@
+running 12 tests
+test matrix::qr_v1::n7d4a_rect_quote_r::n7d4a_r_actual_rect_grouped_formula_vs_literal_tall_and_wide ... ok
+test matrix::qr_v1::n7d4a_rect_stats_role_r::n7d4a_r_actual_rect_stats_live_phase_max_within_old_role ... ok
+test resource_context_v1::ledger_v1::group_native::context_dense_qr::n7d4a_rect_rank_stamp_r::n7d4a_r_actual_wide_rank_stamp_reason_and_bound_tamper ... ok
+test resource_context_v1::ledger_v1::n7d4a_rect_resource_r::n7d4a_r_actual_full_row_rank_last_pivot_and_wide_cod_owners ... ok
+test resource_context_v1::ledger_v1::n7d4a_rect_resource_r::n7d4a_r_actual_full_row_rank_second_tau_padding_cancel ... ok
+test resource_context_v1::ledger_v1::n7d4a_rect_resource_r::n7d4a_r_actual_rect_shape_auth_and_cap_no_numeric_debit ... ok
+test resource_context_v1::ledger_v1::n7d4a_rect_resource_r::n7d4a_r_actual_wide_copy_scatter_and_pair_cancel ... ok
+test resource_context_v1::ledger_v1::n7d4a_rect_resource_r::n7d4a_r_actual_wide_full_swap_second_chunk_prefix ... ok
+test resource_context_v1::ledger_v1::n7d4a_rect_resource_r::n7d4a_r_actual_wide_solve_resident_and_work_one_short ... ok
+test resource_context_v1::ledger_v1::n7d4a_rect_resource_r::n7d4a_r_actual_wide_zero_marker_scratch_stays_m ... ok
+test resource_context_v1::ledger_v1::n7d4a_rect_shape_direct_r::n7d4a_r_actual_wide_cod_secondary_one_short_and_wrong_job ... ok
+test resource_context_v1::ledger_v1::n7d4a_rect_shape_direct_r::n7d4a_r_actual_wide_ranked_one_short_preflight ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 746 filtered out; finished in 0.06s
+

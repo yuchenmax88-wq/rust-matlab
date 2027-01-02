@@ -109,6 +109,7 @@ cargo build --locked --offline --release --bin ruat
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最新完整远端CI检查点 | [N7d3a 55c72f0](https://github.com/yuchenmax88-wq/rust-matlab/commit/55c72f028f6385e4bcdb6381c829a2fa8be36c15)：[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53285822542) 8/8、[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53285822561) 30/30全部通过（Windows/Linux）。 |
+| 最近标准CI检查点 | [N7d3b 3c34657](https://github.com/yuchenmax88-wq/rust-matlab/commit/3c346571955667e5f31f8d203d029f69f55acdec)：[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53292180416) 8/8，[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53292180385) 27/30，3个Windows任务超时未计通过。本轮只定向调整相应任务时限，不删除测试。 |
 | **主计算引擎原生CSC与稀疏SpMV（N7a1）** | 实际100,003阶/300,007非零，及100,003×100,001稀疏矩阵；48/48真实CLI，1,908/1,946项零失败。[命令及证据](docs/NV-NATIVE-CALC-CSC.md#简体中文) |
 | **主计算引擎可复用稀疏LU（N7a2）** | 十万阶、249,999非零、49,999实际填充，一次认证分解，两次独立求解，54/54真实CLI。 [命令与证据](docs/NV-NATIVE-CALC-CSC-LU.md#简体中文) |
 | **主计算引擎原生稠密LU（N7b1）** | 512/1024阶真实全量稠密分解复用，两次多列右端求解，40/40真实CLI。 [命令与证据](docs/NV-NATIVE-CALC-DENSE-LU.md#简体中文) |
@@ -117,6 +118,7 @@ cargo build --locked --offline --release --bin ruat
 | **主计算引擎秩感知基本最小二乘（N7d2）** | 真实10万×3秩2相关矩阵，两组独立多列右端，54/54真实CLI。已选列基本解，不是最小范数。[命令与证据](docs/NV-NATIVE-CALC-DENSE-QR-RANKED.md#简体中文) |
 | **可复用最小范数COD底层（N7d3a）** | 真实直接接口、虚拟上梯形转置和共享第二次QR；真实10万×3秩2验证。2,015/2,051项零失败；直接底层。[接口与证据](docs/NV-NATIVE-DENSE-QR-COD.md#简体中文) |
 | **主计算引擎可复用最小范数COD（N7d3b）** | 真实脚本、10万×3秩2与两组多列右端，79/79实际CLI，2,027/2,063项零失败。[命令与证据](docs/NV-NATIVE-CALC-DENSE-QR-COD.md#简体中文) |
+| **矩形欠定最小范数底层（N7d4a）** | 真实直接API，3×10万全存储秩2、两组右端，40万输出逐位核验，2,050/2,086项零失败。[接口与证据](docs/NV-NATIVE-DENSE-QR-RECT.md#简体中文) |
 | **通用自适应Text7工程文件与CLI（N6b3）** | 真实可编辑SI模型、100,001未知量、500,005观测、15,667帧、28/28实际CLI；1,898/1,936项零失败。[命令与证据](docs/NV-NATIVE-PHYSICS-GENERAL-ADAPTIVE-FILE.md#简体中文) |
 | **通用自动步长控制器（N6b2）** | 真实100,001未知量完整轨迹：一次拒绝、两次接受、九次求解至Finished；1,886/1,924项零失败。[接口及证据](docs/NV-NATIVE-MNA-GENERAL-ADAPTIVE-CONTROLLER.md#简体中文) |
 | **通用自适应BE试算（N6b1）** | 共用真实通用稀疏LU/BE，100,001未知量、299,997器件、三次真实求解，1,874/1,912项零失败。Host API，控制器/CLI下一步。[接口及证据](docs/NV-NATIVE-MNA-GENERAL-ADAPTIVE-BE.md#简体中文) |

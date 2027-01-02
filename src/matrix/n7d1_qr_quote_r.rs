@@ -70,7 +70,18 @@ fn n7d1_r_exact_qr_stats_and_legacy_abi() {
         } // quote only, no giant arithmetic claim
     }
     assert!(stats(&wide, 0, 0).is_err());
-    assert!(stats(&wide, 2, 3).is_err());
+    // The shared grouped helper is now rectangular; strict public pricing
+    // still refuses wide matrices. Two real pivot rows, three then two
+    // candidate columns, one reflector tail word, three trailing applications.
+    let x = stats(&wide, 2, 3).unwrap();
+    assert_eq!(
+        [x.q, x.v, x.t, x.u, x.d, x.cc_h, x.c_h, x.c_t, x.sc_h, x.c_s],
+        [5, 8, 1, 3, 2, 5, 2, 1, 3, 1]
+    );
+    assert!(factor_price(&wide, 2, 3, 6).is_err());
+    assert!(factor_price(&old, 2, 3, 6).is_err());
+    assert!(solve_price(&wide, [2, 3, 1], [6, 2], false).is_err());
+    assert!(solve_price(&old, [2, 3, 1], [6, 2], false).is_err());
     assert!(stats(&wide, u64::MAX, u64::MAX).is_err());
     let mut c = Context::<u64>::new(QrStageV1::Solve);
     c.counts.polls = u64::from(u32::MAX);
@@ -99,8 +110,8 @@ fn n7d1_r_actual_qr_nested_math_role() {
 #[test]
 fn n7d1_r_actual_qr_grouped_prefix_role() {
     use std::mem::size_of as z;
-    // 18 outer checked stats scalars, plus 7 nested prefix scalars
-    // x,q,r,tri,cube,c,j while the outer prefix calculation is live.
+    // Preserve the original reserved envelope. The new actual rectangular
+    // scalar/prefix phase maxima are checked independently by the N7d4a role test.
     assert_eq!(
         QR_QUOTE_STATS_ROLE,
         z::<Stats>()

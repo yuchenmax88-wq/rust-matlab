@@ -6843,3 +6843,11 @@ mod n7d3b_cod_cap_zero_r;
 #[cfg(test)]
 #[path = "ledger_v1/n7d3b_cod_cap_context_r.rs"]
 mod n7d3b_cod_cap_context_r;
+
+#[cfg(test)]
+#[path = "ledger_v1/n7d4a_rect_resource_r.rs"]
+mod n7d4a_rect_resource_r;
+
+#[cfg(test)]
+#[path = "ledger_v1/n7d4a_rect_shape_direct_r.rs"]
+mod n7d4a_rect_shape_direct_r;

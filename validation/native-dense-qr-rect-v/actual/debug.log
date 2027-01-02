@@ -1,0 +1,28 @@
+running 11 tests
+test n7d4a_v_auth_and_wide_basic_refusals ... ok
+test n7d4a_v_fullrow_2x4_swap ... rect COD actual 2x4, rank 2, RHS 2, scratch 32 work 2279 polls 47 residual raw [0, 0]
+rect COD actual 2x4, rank 2, RHS 2, scratch 32 work 2279 polls 47 residual raw [0, 0]
+ok
+test n7d4a_v_old_tall_duplicate ... rect COD actual 2x2, rank 1, RHS 2, scratch 16 work 1985 polls 34 residual raw [0, 3ff0000000000000]
+ok
+test n7d4a_v_old_tall_fullcolumn ... rect COD actual 3x2, rank 2, RHS 2, scratch 24 work 2127 polls 39 residual raw [4008000000000000, 4010000000000000]
+ok
+test n7d4a_v_row_1x4 ... rect COD actual 1x4, rank 1, RHS 2, scratch 32 work 2119 polls 31 residual raw [0, 0]
+rect COD actual 1x4, rank 1, RHS 2, scratch 32 work 2119 polls 31 residual raw [0, 0]
+ok
+test n7d4a_v_wide_1x257_pad ... rect COD actual 1x257, rank 1, RHS 2, scratch 2056 work 27429 polls 41 residual raw [0, 0]
+ok
+test n7d4a_v_wide_3x5_exact_dependent ... rect COD actual 3x5, rank 2, RHS 2, scratch 40 work 2481 polls 55 residual raw [3fdc9f25c5bfedd8, 3c95000000000000]
+ok
+test n7d4a_v_wide_rank0_signed_zero ... rect COD actual 2x5, rank 0, RHS 2, scratch 16 work 2067 polls 19 residual raw [4014000000000000, 4000000000000000]
+ok
+test n7d4a_v_wide_threshold_equal ... rect COD actual 3x5, rank 2, RHS 1, scratch 40 work 2205 polls 24 residual raw [3ff0000000000000]
+ok
+test n7d4a_v_wide_threshold_nextup ... rect COD actual 3x5, rank 3, RHS 1, scratch 40 work 2256 polls 26 residual raw [0]
+ok
+test n7d4a_v_wide_true_3x100000 ... rect COD actual 3x100000, rank 2, RHS 2, scratch 800000 work 11807351 polls 5515 residual raw [3cd1c87310e2deb0, 3fcf0b6848d2af20]
+rect COD actual 3x100000, rank 2, RHS 2, scratch 800000 work 11807351 polls 5514 residual raw [4007488e369e0355, 0]
+ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.14s
+

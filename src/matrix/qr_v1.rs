@@ -168,6 +168,7 @@ pub enum QrRankReasonV2 {
     FullColumnRank,
     Threshold,
     ZeroScale,
+    FullRowRank,
 }
 impl QrRankReasonV2 {
     pub fn label(self) -> &'static str {
@@ -175,6 +176,7 @@ impl QrRankReasonV2 {
             Self::FullColumnRank => "full-column-rank",
             Self::Threshold => "threshold",
             Self::ZeroScale => "zero-scale",
+            Self::FullRowRank => "full-row-rank",
         }
     }
     fn code(self) -> u64 {
@@ -182,6 +184,7 @@ impl QrRankReasonV2 {
             Self::FullColumnRank => 0,
             Self::Threshold => 1,
             Self::ZeroScale => 2,
+            Self::FullRowRank => 3,
         }
     }
 }
@@ -498,15 +501,16 @@ impl PackedMeta {
                 let orig = f64::from_bits(r.original_scale_bits);
                 let stop = r.stopping_pivot_norm_bits.map(f64::from_bits);
                 match r.rank_reason {
-                    QrRankReasonV2::FullColumnRank => {
-                        r.numerical_rank == self.n as u64
+                    QrRankReasonV2::FullColumnRank | QrRankReasonV2::FullRowRank => {
+                        (self.m < self.n) == matches!(r.rank_reason, QrRankReasonV2::FullRowRank)
+                            && r.numerical_rank == self.m.min(self.n) as u64
                             && r.original_scale_bits == self.scale.to_bits()
                             && self.initial.is_finite()
                             && self.initial > 0.
                             && stop.is_none()
                     }
                     QrRankReasonV2::Threshold => {
-                        r.numerical_rank < self.n as u64
+                        r.numerical_rank < self.m.min(self.n) as u64
                             && orig.is_finite()
                             && orig > 0.
                             && r.original_scale_bits == self.scale.to_bits()
@@ -526,7 +530,8 @@ impl PackedMeta {
             }
         };
         (rank_ok
-            && self.m >= self.n
+            && (rank.is_some() || self.m >= self.n)
+            && self.m > 0
             && self.n > 0
             && self.m.checked_mul(self.n) == Some(words.len())
             && tau.len() == self.n
@@ -711,6 +716,23 @@ fn chunk_prefix(x: u128) -> Option<(u128, u128)> {
         )?;
     Some((c, j))
 }
+// The same concrete old shell contains either rectangular phase:
+// scalar: m,n,d,down,a,b,s1,s2 and at most four checked-expression
+// operands, plus narrowed values and their returned five-word tuple;
+// prefix: m,down,a,b,cm,jm,ca,ja,c_h,c_t (d,n and s1/s2 are
+// finished), seven chunk_prefix scalars, three expression operands,
+// and the five already narrowed scalar sums. The Option prefix pair,
+// context, Stats and outer Result are separately retained below.
+const QR_RECT_STATS_SCALAR_ROLE: usize =
+    (6 + 2 + 4) * std::mem::size_of::<u128>() + 2 * std::mem::size_of::<[u64; 5]>();
+const QR_RECT_STATS_PREFIX_ROLE: usize =
+    (10 + 7 + 3) * std::mem::size_of::<u128>() + std::mem::size_of::<[u64; 5]>();
+const QR_RECT_STATS_LOCAL_ROLE: usize = if QR_RECT_STATS_SCALAR_ROLE > QR_RECT_STATS_PREFIX_ROLE {
+    QR_RECT_STATS_SCALAR_ROLE
+} else {
+    QR_RECT_STATS_PREFIX_ROLE
+};
+const _: () = assert!(QR_RECT_STATS_LOCAL_ROLE <= 25 * std::mem::size_of::<u128>());
 pub(crate) const QR_QUOTE_STATS_ROLE: usize = std::mem::size_of::<Stats>()
     + std::mem::size_of::<R<Stats, u64>>()
     + 25 * std::mem::size_of::<u128>()
@@ -720,14 +742,33 @@ fn stats<W: Counter>(c: &Context<W>, m: u64, n: u64) -> R<Stats, W> {
     let calculate = || -> Option<Stats> {
         let m = u128::from(m);
         let n = u128::from(n);
-        let down = n.checked_sub(1)?;
-        let a = m.checked_sub(n)?.checked_add(1)?;
-        let s1 = n.checked_mul(down)? / 2;
-        let s2 = n.checked_mul(down)?.checked_mul(2 * n - 1)? / 6;
-        let q = s1.checked_add(n)?;
-        let v = a.checked_mul(q)?.checked_add(s2)?.checked_add(s1)?;
-        let t = n.checked_mul(a - 1)?.checked_add(s1)?;
-        let d = (a - 1).checked_mul(s1)?.checked_add(s2)?;
+        let d = m.min(n);
+        let down = d.checked_sub(1)?;
+        let a = m.checked_sub(d)?.checked_add(1)?;
+        let b = n.checked_sub(d)?.checked_add(1)?;
+        let narrow = |x| u64::try_from(x).ok();
+        // The old tall case b=1 gives the same grouped polynomial. Narrow
+        // the five scalar sums before visiting the chunk-prefix routine.
+        let (q, v, t, u, di) = {
+            let s1 = d.checked_mul(down)? / 2;
+            let s2 = d.checked_mul(down)?.checked_mul(2 * d - 1)? / 6;
+            let q = narrow(d.checked_mul(b)?.checked_add(s1)?)?;
+            let v = narrow(
+                d.checked_mul(a)?
+                    .checked_mul(b)?
+                    .checked_add(a.checked_add(b)?.checked_mul(s1)?)?
+                    .checked_add(s2)?,
+            )?;
+            let t = narrow(d.checked_mul(a - 1)?.checked_add(s1)?)?;
+            let u = narrow(d.checked_mul(b - 1)?.checked_add(s1)?)?;
+            let di = narrow(
+                d.checked_mul(a - 1)?
+                    .checked_mul(b - 1)?
+                    .checked_add(a.checked_add(b)?.checked_sub(2)?.checked_mul(s1)?)?
+                    .checked_add(s2)?,
+            )?;
+            (q, v, t, u, di)
+        };
         let (cm, jm) = chunk_prefix(m)?;
         let (ca, ja) = chunk_prefix(a - 1)?;
         let c_h = cm.checked_sub(ca)?;
@@ -736,15 +777,16 @@ fn stats<W: Counter>(c: &Context<W>, m: u64, n: u64) -> R<Stats, W> {
                 .0
                 .checked_sub(if a == 1 { 0 } else { chunk_prefix(a - 2)?.0 })?;
         let c_s = chunk_prefix(down)?.0;
-        let sc_h = jm.checked_sub(ja)?.checked_sub(a.checked_mul(c_h)?)?;
-        let narrow = |x| u64::try_from(x).ok();
+        let offset = jm.checked_sub(ja)?.checked_sub(a.checked_mul(c_h)?)?;
+        let cc_h = b.checked_mul(c_h)?.checked_add(offset)?;
+        let sc_h = cc_h.checked_sub(c_h)?;
         Some(Stats {
-            q: narrow(q)?,
-            v: narrow(v)?,
-            t: narrow(t)?,
-            u: narrow(s1)?,
-            d: narrow(d)?,
-            cc_h: narrow(sc_h.checked_add(c_h)?)?,
+            q,
+            v,
+            t,
+            u,
+            d: di,
+            cc_h: narrow(cc_h)?,
             c_h: narrow(c_h)?,
             c_t: narrow(c_t)?,
             sc_h: narrow(sc_h)?,
@@ -753,7 +795,19 @@ fn stats<W: Counter>(c: &Context<W>, m: u64, n: u64) -> R<Stats, W> {
     };
     calculate().ok_or_else(|| overflow(c))
 }
+#[inline(always)]
 pub(crate) fn factor_price<W: Counter>(
+    c: &Context<W>,
+    m: u64,
+    n: u64,
+    r_a: u64,
+) -> R<QrFactorQuoteV1, W> {
+    if m < n {
+        return Err(overflow(c));
+    }
+    factor_price_rect(c, m, n, r_a)
+}
+fn factor_price_rect<W: Counter>(
     c: &Context<W>,
     m: u64,
     n: u64,
@@ -783,10 +837,10 @@ pub(crate) fn factor_price<W: Counter>(
     let candidate_norm = add(c, mul(c, 8, z.v)?, mul(c, 4, z.q)?)?;
     let candidate_select = mul(c, 3, z.q)?;
     let perm_init = n;
-    let swap_max = mul(c, 3, mul(c, add(c, m, 1)?, sub(c, n, 1)?)?)?;
+    let swap_max = mul(c, 3, mul(c, add(c, m, 1)?, m.min(sub(c, n, 1)?))?)?;
     let reflector_tail_zero = mul(c, 2, z.t)?;
     let tail_pack = mul(c, 5, z.t)?;
-    let scalar = mul(c, 20, n)?;
+    let scalar = mul(c, 20, m.min(n))?;
     let trailing_apply = add(c, mul(c, 6, z.u)?, mul(c, 9, z.d)?)?;
     let source_hash_bytes = add(c, 35, packed_bytes)?;
     let factor_hash_bytes = sum(c, &[84, tau_bytes, permutation_bytes, packed_bytes])?;
@@ -801,8 +855,8 @@ pub(crate) fn factor_price<W: Counter>(
             mul(c, 3, mul(c, n, chunks(m))?)?,
             mul(c, 3, chunks(n))?,
             mul(c, 2, z.cc_h)?,
-            mul(c, sub(c, n, 1)?, chunks(m))?,
-            mul(c, 2, n)?,
+            mul(c, m.min(sub(c, n, 1)?), chunks(m))?,
+            mul(c, 2, m.min(n))?,
             mul(c, 2, z.c_t)?,
             mul(c, 2, z.sc_h)?,
         ],
@@ -869,6 +923,9 @@ pub(crate) fn solve_price<W: Counter>(
 ) -> R<QrSolveQuoteV1, W> {
     let [m, n, p] = shape;
     let [r_a, r_b] = owners;
+    if m < n {
+        return Err(overflow(c));
+    }
     let z = stats(c, m, n)?;
     let l = mul(c, m, n)?;
     let mp = mul(c, m, p)?;
@@ -997,7 +1054,7 @@ pub(crate) fn factor_ranked_price<W: Counter>(
     n: u64,
     owner: u64,
 ) -> R<QrFactorQuoteV1, W> {
-    let mut q = factor_price(c, m, n, owner)?;
+    let mut q = factor_price_rect(c, m, n, owner)?;
     let bytes = add(c, q.factor_hash_bytes, 41)?;
     let (price, blocks) = hash_price(c, bytes)?;
     q.work = sum(
@@ -1110,7 +1167,7 @@ pub(crate) fn solve_cod_price<W: Counter>(
 ) -> R<CodSolveQuoteV1, W> {
     let [m, n, r, p] = shape;
     let [a, b] = owners;
-    if n == 0 || m < n || r > n || p == 0 {
+    if n == 0 || m == 0 || r > m.min(n) || p == 0 {
         return Err(overflow(c));
     }
     let mn = mul(c, m, n)?;
@@ -1126,7 +1183,7 @@ pub(crate) fn solve_cod_price<W: Counter>(
         let z2 = stats(c, n, r)?;
         (z.u, z.t, z2.t, z.c_h, z2.c_h, z.c_s)
     };
-    let scratch_bytes = mul(c, 8, m)?;
+    let scratch_bytes = mul(c, 8, if r == 0 { m } else { m.max(n) })?;
     let output_bytes = mul(c, 8, np)?;
     let residual_bytes = mul(c, 8, p)?;
     let resident_bytes = mul(
@@ -1141,7 +1198,7 @@ pub(crate) fn solve_cod_price<W: Counter>(
                 nr,
                 mul(c, 2, r)?,
                 if shared { 0 } else { b },
-                m,
+                scratch_bytes / 8,
                 np,
                 p,
             ],
@@ -1719,7 +1776,7 @@ pub(crate) fn factor_into_policy<W: Counter, P: RankPolicy, S: QrSource>(
     }
     let mut initial = 0.0;
     let mut threshold = 0.0;
-    for k in 0..n {
+    for k in 0..m.min(n) {
         let mut best = k;
         let mut chosen = 0.0;
         for j in k..n {
@@ -1870,7 +1927,11 @@ pub(crate) fn factor_into_policy<W: Counter, P: RankPolicy, S: QrSource>(
         if progress.decision.is_none() {
             progress.decision = Some(QrRankDecisionV2 {
                 numerical_rank: progress.completed_rank,
-                rank_reason: QrRankReasonV2::FullColumnRank,
+                rank_reason: if m < n {
+                    QrRankReasonV2::FullRowRank
+                } else {
+                    QrRankReasonV2::FullColumnRank
+                },
                 original_scale_bits,
                 stopping_pivot_norm_bits: None,
             });
@@ -2245,7 +2306,10 @@ pub(crate) fn solve_cod_into(
     use QrPhaseV1::*;
     let (m, n, p) = (f.m, f.n, b.cols);
     let r = usize::try_from(rank).map_err(|_| overflow(c))?;
-    if r > n || secondary.is_some_and(|z| z.m != n || z.n != r) || secondary.is_none() != (r == 0) {
+    if r > m.min(n)
+        || secondary.is_some_and(|z| z.m != n || z.n != r)
+        || secondary.is_none() != (r == 0)
+    {
         return Err(c.error(
             "R_A04_QR_FACTOR_IDENTITY",
             Entry,
@@ -2257,7 +2321,7 @@ pub(crate) fn solve_cod_into(
     if !scratch.is_empty()
         || !x.is_empty()
         || !residuals.is_empty()
-        || scratch.capacity() < m
+        || scratch.capacity() < if r == 0 { m } else { m.max(n) }
         || x.capacity() as u64 * 8 < q.output_bytes
         || residuals.capacity() < p
     {
@@ -2370,9 +2434,22 @@ pub(crate) fn solve_cod_into(
             for start in (0..n).step_by(256) {
                 c.poll(CodCopyChunk, spos(Some(start), j, None, None), poll)?;
                 for i in start..(start + 256).min(n) {
-                    scratch[i] = col[i];
+                    if i < m {
+                        scratch[i] = col[i];
+                    } else {
+                        scratch.push(col[i]);
+                    }
                     cod_count!(c, counts, copy_words);
                 }
+            }
+            if scratch.len() != m.max(n) {
+                return Err(c.error(
+                    "R_A04_QR_CAPACITY",
+                    CodCopyChunk,
+                    spos(None, j, None, None),
+                    None,
+                    None,
+                ));
             }
             for start in (0..n).step_by(256) {
                 c.poll(CodScatterChunk, spos(Some(start), j, None, None), poll)?;
@@ -2425,3 +2502,11 @@ mod n7d3a_cod_quote_r;
 #[cfg(test)]
 #[path = "n7d3a_cod_quote_role_r.rs"]
 mod n7d3a_cod_quote_role_r;
+
+#[cfg(test)]
+#[path = "n7d4a_rect_quote_r.rs"]
+mod n7d4a_rect_quote_r;
+
+#[cfg(test)]
+#[path = "n7d4a_rect_stats_role_r.rs"]
+mod n7d4a_rect_stats_role_r;

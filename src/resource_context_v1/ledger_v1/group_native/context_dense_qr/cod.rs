@@ -392,7 +392,7 @@ fn factor_cod_inner<'j, Capacity: CodRankCapacity>(
     bind_primary(j, a, f, cancel, report)?;
     let d = &f.common.desc;
     let accepted = f.rank.numerical_rank;
-    capacity.validate(d.n, accepted, report)?;
+    capacity.validate(d.m.min(d.n), accepted, report)?;
     let mut c = Context::new(QrStageV1::Factor);
     let mut poll = |_, _| cancel.load(Ordering::Acquire);
     if accepted == 0 {
