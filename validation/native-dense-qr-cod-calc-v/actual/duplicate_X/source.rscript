@@ -1,0 +1,1 @@
+F=dense_qr_ranked(A);G=F;K=qr_cod_factor(A,G);L=K;P=qr_cod_solve(A,G,L,B);Q=P;X=qr_solution(P);R=qr_residual(Q);

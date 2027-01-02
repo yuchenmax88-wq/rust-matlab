@@ -1106,6 +1106,7 @@ impl OwnerProof {
                     a.same_owner(b)
                 }
                 (Value::TrackedQrResult(_, a), Value::TrackedQrResult(_, b)) => a.same_owner(b),
+                (Value::TrackedDenseQrCod(_, a), Value::TrackedDenseQrCod(_, b)) => a.same_owner(b),
                 _ => match (
                     a.native_parts().and_then(|(d, _)| d.tracked_f64_owner()),
                     b.native_parts().and_then(|(d, _)| d.tracked_f64_owner()),
@@ -1353,7 +1354,14 @@ impl OwnerAnalysis {
                 } => {
                     let plan = &region.plan;
                     let mut pairs = Vec::<PairClasses>::new();
-                    let pair_count = usize::from(ops.qr_solves);
+                    let pair_count = usize::from(ops.qr_solves)
+                        .checked_add(
+                            plan.inst
+                                .iter()
+                                .filter(|i| matches!(i.op, Op::NativeQrCodSolve { .. }))
+                                .count(),
+                        )
+                        .ok_or_else(metadata_refusal)?;
                     if pair_count != 0 {
                         pairs
                             .try_reserve_exact(pair_count)
@@ -1409,7 +1417,22 @@ impl OwnerAnalysis {
                                 c.physical_slots = 3;
                                 c
                             }
-                            Op::NativeDenseQrSolve { matrix, rhs, .. } => {
+                            Op::NativeQrCodFactor {
+                                matrix, capacity, ..
+                            } => {
+                                let n = plan.inst[matrix].desc.dims().1;
+                                let words = n
+                                    .checked_mul(capacity)
+                                    .and_then(|x| {
+                                        capacity.checked_mul(2).and_then(|z| x.checked_add(z))
+                                    })
+                                    .ok_or_else(|| resource(ins.span))?;
+                                let mut c = self.fresh(u128::from(words) * 8, words)?;
+                                c.physical_slots = if capacity == 0 { 0 } else { 3 };
+                                c
+                            }
+                            Op::NativeDenseQrSolve { matrix, rhs, .. }
+                            | Op::NativeQrCodSolve { matrix, rhs, .. } => {
                                 let (m, n) = plan.inst[matrix].desc.dims();
                                 let p = plan.inst[rhs].desc.dims().1;
                                 let x = n.checked_mul(p).ok_or_else(|| resource(ins.span))?;
@@ -1558,6 +1581,34 @@ impl StructuredProgram {
         let tokens = lex_mode(source, true).map_err(|f| from_failure(f, "compile"))?;
         let metadata = program_metadata(&tokens, lexical, inputs.len(), metadata_cap)?;
         let structured = structured_tokens(&tokens);
+        let calls = |name: &str| {
+            tokens.windows(2).any(|p| {
+                matches!(&p[0].kind,Tok::Name(n) if n==name) && matches!(p[1].kind, Tok::LP)
+            })
+        };
+        let has_cod = calls("qr_cod_factor") || calls("qr_cod_solve");
+        if has_cod
+            && (structured
+                || binding != NativeBindingPolicy::FreshInputsFrozen
+                || gemm_profile != GemmProfile::OrdinaryF64V1
+                || inputs.iter().any(|(_, s)| s.desc.kind == Kind::CscF64)
+                || [
+                    "dense_qr",
+                    "dense_qr_solve",
+                    "dense_lu",
+                    "dense_solve",
+                    "dense_chol",
+                    "dense_chol_solve",
+                    "csc_lu",
+                    "csc_solve",
+                    "spmv",
+                ]
+                .iter()
+                .any(|n| calls(n)))
+        {
+            return Err(ctl_error("R_NATIVE_DENSE_QR_COD_SCOPE", ROOT));
+        }
+
         if inputs.iter().any(|(_, s)| s.desc.kind == Kind::CscF64)
             && (structured
                 || binding != NativeBindingPolicy::FreshInputsFrozen
@@ -1629,7 +1680,13 @@ impl StructuredProgram {
             }
             let origins: Vec<_> = ast.iter().map(|s| s.expr.span).collect();
             let plan = compile_native_region(owned, digest, ast, inputs, l, binding, gemm_profile)
-                .map_err(|f| from_failure(f, "compile"))?;
+                .map_err(|f| {
+                    let mut d = from_failure(f, "compile");
+                    if has_cod && d.code == "R_NATIVE_DENSE_QR_SCOPE" {
+                        d.code = "R_NATIVE_DENSE_QR_COD_SCOPE";
+                    }
+                    d
+                })?;
             verify_compiler_witness(&plan).map_err(|f| from_failure(f, "compile"))?;
             let estimate = verify_signature_version(&plan, &plan.inputs, l, 10)
                 .map_err(|f| from_failure(f, "compile"))?;
@@ -1695,7 +1752,16 @@ impl StructuredProgram {
         };
         let qr_count = if !structured {
             match &tree.nodes[0] {
-                Node::Region { ops, .. } => u64::from(ops.qr_solves),
+                Node::Region { ops, region, .. } => u64::from(ops.qr_solves)
+                    .checked_add(
+                        region
+                            .plan
+                            .inst
+                            .iter()
+                            .filter(|i| matches!(i.op, Op::NativeQrCodSolve { .. }))
+                            .count() as u64,
+                    )
+                    .ok_or_else(metadata_refusal)?,
                 _ => 0,
             }
         } else {
@@ -1849,6 +1915,36 @@ impl StructuredProgram {
             }
         }
         (strict, ranked)
+    }
+    pub(in crate::runtime_foundation::views_runtime) fn cod_counts(
+        &self,
+    ) -> O<(usize, usize, u32)> {
+        let (mut f, mut s, mut pins) = (0usize, 0usize, 4u32);
+        for node in &self.tree.nodes {
+            if let Node::Region { region, .. } = node {
+                for i in &region.plan.inst {
+                    match i.op {
+                        Op::NativeQrCodFactor { capacity, .. } => {
+                            f = f.checked_add(1).ok_or_else(|| resource(ROOT))?;
+                            if capacity > 0 {
+                                pins = pins.max(7);
+                            }
+                        }
+                        Op::NativeQrCodSolve { cod, .. } => {
+                            s = s.checked_add(1).ok_or_else(|| resource(ROOT))?;
+                            if matches!(region.plan.inst[cod].op,Op::NativeQrCodFactor{capacity,..} if capacity>0)
+                            {
+                                pins = 10;
+                            } else {
+                                pins = pins.max(7);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Ok((f, s, pins))
     }
     pub(in crate::runtime_foundation::views_runtime) fn final_specs(&self) -> &Specs {
         &self.tree.end
@@ -3126,3 +3222,7 @@ mod n7d1_qr_pair_witness_r;
 #[cfg(test)]
 #[path = "n7d2_qr_ranked_witness_r.rs"]
 mod n7d2_qr_ranked_witness_r;
+
+#[cfg(test)]
+#[path = "n7d3b_cod_witness_r.rs"]
+mod n7d3b_cod_witness_r;

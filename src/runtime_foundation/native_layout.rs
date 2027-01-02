@@ -152,6 +152,30 @@ pub(super) fn actual(value: &Value, s: Span) -> R<NativeInputSpec> {
             layout: None,
         });
     }
+    if let Value::TrackedDenseQrCod(shape, owner) = value {
+        let d = owner.descriptor();
+        if shape.axes() != [d.primary.common.m, d.primary.common.n]
+            || d.primary.rank.numerical_rank > d.primary.common.n
+            || match d.secondary {
+                Some(s) => {
+                    d.primary.rank.numerical_rank == 0
+                        || s.m != d.primary.common.n
+                        || s.n != d.primary.rank.numerical_rank
+                }
+                None => d.primary.rank.numerical_rank != 0,
+            }
+        {
+            return Err(err("R_IR_TYPE", s));
+        }
+        return Ok(NativeInputSpec {
+            desc: Desc {
+                kind: Kind::DenseQrCodFactor,
+                shape: *shape,
+                nnz: 0,
+            },
+            layout: None,
+        });
+    }
     if let Value::TrackedQrResult(shape, owner) = value {
         let d = owner.descriptor();
         if shape.axes() != d.output_shape {
@@ -228,7 +252,9 @@ pub(super) fn transform(l: NativeLayout, t: ArrayTransform, s: Span) -> R<Native
     })
 }
 fn opaque_scope(d: Desc) -> &'static str {
-    if matches!(d.kind, Kind::DenseQrFactor | Kind::DenseQrResult) {
+    if d.kind == Kind::DenseQrCodFactor {
+        "R_NATIVE_DENSE_QR_COD_SCOPE"
+    } else if matches!(d.kind, Kind::DenseQrFactor | Kind::DenseQrResult) {
         "R_NATIVE_DENSE_QR_SCOPE"
     } else if d.kind == Kind::DenseCholFactor {
         "R_NATIVE_DENSE_CHOL_SCOPE"
@@ -502,12 +528,119 @@ pub(super) fn infer(
                 None,
             ));
         }
+        Op::NativeQrCodFactor {
+            matrix,
+            factor,
+            capacity,
+        } => {
+            let code = "R_NATIVE_DENSE_QR_COD_SCOPE";
+            if sig.binding != NativeBindingPolicy::FreshInputsFrozen
+                || sig.gemm_profile != GemmProfile::OrdinaryF64V1
+                || sig.specs.iter().any(|sp| sp.desc.kind == Kind::CscF64)
+            {
+                return Err(err(code, s));
+            }
+            let a = reg(prior, *matrix, s)?;
+            let f = reg(prior, *factor, s)?;
+            if !matches!(f.op, Op::NativeDenseQrRanked(..)) || f.desc.kind != Kind::DenseQrFactor {
+                return Err(err(code, s));
+            }
+            let l = a.native_layout.ok_or(err(code, s))?;
+            let &[m, n] = a.desc.shape.axes() else {
+                return Err(err("R_NATIVE_DENSE_QR_SHAPE", s));
+            };
+            if !canonical(l) || a.desc.shape != f.desc.shape || m < n || n == 0 || *capacity > n {
+                return Err(err("R_NATIVE_DENSE_QR_SHAPE", s));
+            }
+            if *capacity != 0 {
+                let c = crate::matrix::qr_v1::Context::<u64>::new(
+                    crate::matrix::qr_v1::QrStageV1::Factor,
+                );
+                crate::matrix::qr_v1::factor_cod_price(&c, n, *capacity, l.backing_len)
+                    .map_err(|_| err("R_NATIVE_DENSE_QR_SHAPE", s))?;
+            }
+            return Ok((
+                Desc {
+                    kind: Kind::DenseQrCodFactor,
+                    ..a.desc
+                },
+                None,
+            ));
+        }
+        Op::NativeQrCodSolve {
+            matrix,
+            factor,
+            cod,
+            rhs,
+        } => {
+            let code = "R_NATIVE_DENSE_QR_COD_SCOPE";
+            if sig.binding != NativeBindingPolicy::FreshInputsFrozen
+                || sig.gemm_profile != GemmProfile::OrdinaryF64V1
+                || sig.specs.iter().any(|sp| sp.desc.kind == Kind::CscF64)
+            {
+                return Err(err(code, s));
+            }
+            let a = reg(prior, *matrix, s)?;
+            let f = reg(prior, *factor, s)?;
+            let c = reg(prior, *cod, s)?;
+            let b = reg(prior, *rhs, s)?;
+            let Op::NativeQrCodFactor { capacity, .. } = c.op else {
+                return Err(err(code, s));
+            };
+            if !matches!(f.op, Op::NativeDenseQrRanked(..))
+                || f.desc.kind != Kind::DenseQrFactor
+                || c.desc.kind != Kind::DenseQrCodFactor
+            {
+                return Err(err(code, s));
+            }
+            let al = a.native_layout.ok_or(err(code, s))?;
+            let bl = b.native_layout.ok_or(err(code, s))?;
+            let &[m, n] = a.desc.shape.axes() else {
+                return Err(err("R_NATIVE_DENSE_QR_SHAPE", s));
+            };
+            let &[br, p] = b.desc.shape.axes() else {
+                return Err(err("R_NATIVE_DENSE_QR_SHAPE", s));
+            };
+            if !canonical(al)
+                || !canonical(bl)
+                || a.desc.shape != f.desc.shape
+                || a.desc.shape != c.desc.shape
+                || a.desc.shape.axes().len() != 2
+                || b.desc.shape.axes().len() != 2
+                || br != m
+                || p == 0
+            {
+                return Err(err("R_NATIVE_DENSE_QR_SHAPE", s));
+            }
+            let q =
+                crate::matrix::qr_v1::Context::<u64>::new(crate::matrix::qr_v1::QrStageV1::Solve);
+            crate::matrix::qr_v1::solve_cod_price(
+                &q,
+                [m, n, capacity, p],
+                [al.backing_len, bl.backing_len],
+                false,
+            )
+            .map_err(|_| err("R_NATIVE_DENSE_QR_SHAPE", s))?;
+            let shape =
+                Shape::new(&[n, p], POLICY).map_err(|_| err("R_NATIVE_DENSE_QR_SHAPE", s))?;
+            return Ok((
+                Desc {
+                    kind: Kind::DenseQrResult,
+                    shape,
+                    nnz: 0,
+                },
+                None,
+            ));
+        }
         Op::NativeQrProject { pair, residual } => {
             let code = "R_NATIVE_DENSE_QR_SCOPE";
             let d = reg(prior, *pair, s)?;
             if sig.binding != NativeBindingPolicy::FreshInputsFrozen
                 || d.desc.kind != Kind::DenseQrResult
-                || !matches!(d.op, Op::NativeDenseQrSolve { .. })
+                || !matches!(
+                    d.op,
+                    Op::NativeDenseQrSolve { .. } | Op::NativeQrCodSolve { .. }
+                )
             {
                 return Err(err(code, s));
             }
@@ -818,6 +951,58 @@ pub(super) fn lower(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<
             Op::NativeDenseCholSolve {
                 matrix,
                 factor,
+                rhs,
+            },
+            s,
+        );
+    }
+    if matches!(name, "qr_cod_factor" | "qr_cod_solve") {
+        let code = "R_NATIVE_DENSE_QR_COD_SCOPE";
+        if (name == "qr_cod_factor" && !matches!(args.len(), 2 | 3))
+            || (name == "qr_cod_solve" && args.len() != 4)
+        {
+            return Err(err(code, s));
+        }
+        let mut a = args.into_iter();
+        let matrix = c.lower(expr(a.next().unwrap(), code)?)?;
+        let factor = c.lower(expr(a.next().unwrap(), code)?)?;
+        if name == "qr_cod_factor" {
+            let capacity = if let Some(arg) = a.next() {
+                let e = expr(arg, code)?;
+                let raw = c
+                    .plan
+                    .source
+                    .get(e.span.start..e.span.end)
+                    .ok_or(err(code, e.span))?;
+                if !matches!(e.kind, ExprKind::Number(_))
+                    || raw.is_empty()
+                    || !raw.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return Err(err(code, e.span));
+                }
+                raw.parse::<u64>().map_err(|_| err(code, e.span))?
+            } else {
+                let &[_, n] = c.plan.inst[matrix].desc.shape.axes() else {
+                    return Err(err("R_NATIVE_DENSE_QR_SHAPE", s));
+                };
+                n
+            };
+            return c.emit(
+                Op::NativeQrCodFactor {
+                    matrix,
+                    factor,
+                    capacity,
+                },
+                s,
+            );
+        }
+        let cod = c.lower(expr(a.next().unwrap(), code)?)?;
+        let rhs = c.lower(expr(a.next().unwrap(), code)?)?;
+        return c.emit(
+            Op::NativeQrCodSolve {
+                matrix,
+                factor,
+                cod,
                 rhs,
             },
             s,

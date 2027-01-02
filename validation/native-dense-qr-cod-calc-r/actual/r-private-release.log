@@ -1,0 +1,13 @@
+running 9 tests
+test resource_context_v1::ledger_v1::group_native::context_dense_qr::cod::n7d3b_cod_capped_role_r::n7d3b_r_actual_cap_metadata_and_old_zst_policy ... ok
+test resource_context_v1::ledger_v1::n7d3b_cod_cap_context_r::n7d3b_r_actual_cap_binding_priority_and_no_numeric_pay ... ok
+test resource_context_v1::ledger_v1::n7d3b_cod_cap_context_r::primary::n7d3b_r_actual_primary_cod_cancel_no_output_no_leaks ... ok
+test resource_context_v1::ledger_v1::n7d3b_cod_cap_context_r::primary::n7d3b_r_actual_primary_rank_cap_cleanup_prefix ... ok
+test resource_context_v1::ledger_v1::n7d3b_cod_cap_zero_r::n7d3b_r_actual_rank_zero_cap_zero_paid_64_or_refuses_63 ... ok
+test runtime_foundation::views_runtime::native_calc::n7d3b_cod_calc_exact_roles_r::n7d3b_r_actual_cod_audit_lane_preserves_old_layout_and_counts ... ok
+test runtime_foundation::views_runtime::native_calc::n7d3b_cod_calc_exact_roles_r::n7d3b_r_actual_cod_primary_phase_roles ... ok
+test runtime_foundation::views_runtime::native_calc::native_program::structured::n7d3b_cod_witness_r::n7d3b_r_actual_cod_cap_leaf_tamper_rejected ... ok
+test runtime_foundation::views_runtime::native_calc::native_program::structured::n7d3b_cod_witness_r::n7d3b_r_actual_compiled_authorized_cap_and_alias_classes ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 737 filtered out; finished in 0.00s
+

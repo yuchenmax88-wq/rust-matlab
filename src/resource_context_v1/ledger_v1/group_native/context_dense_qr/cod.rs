@@ -240,6 +240,27 @@ fn match_secondary(d: &NativeDenseQrCodDescriptorV1, r: Report) -> A<()> {
         _ => Err(r.source(Code::Invariant)),
     }
 }
+trait CodRankCapacity {
+    fn validate(self, n: u64, rank: u64, report: Report) -> A<()>;
+}
+impl CodRankCapacity for () {
+    fn validate(self, _: u64, _: u64, _: Report) -> A<()> {
+        Ok(())
+    }
+}
+impl CodRankCapacity for u64 {
+    fn validate(self, n: u64, rank: u64, report: Report) -> A<()> {
+        let (need, cap) = if self > n { (self, n) } else { (rank, self) };
+        if need > cap {
+            return Err(report.fail(Cause::Source {
+                code: Code::RankCapacity,
+                need: Some(u128::from(need)),
+                cap: Some(u128::from(cap)),
+            }));
+        }
+        Ok(())
+    }
+}
 impl JobBudgetV1 {
     pub fn factor_native_dense_qr_cod_v1<'j>(
         &'j self,
@@ -250,8 +271,33 @@ impl JobBudgetV1 {
         NativeDenseQrCodFactorV1<'j>,
         NativeDenseQrCodFactorReceiptV1,
     )> {
+        self.factor_cod_with_policy(a, f, (), cancel)
+    }
+    pub fn factor_native_dense_qr_cod_with_rank_cap_v1<'j>(
+        &'j self,
+        a: &PinnedF64V1<'_>,
+        f: &NativeDenseQrRankedFactorV2<'_>,
+        rank_capacity: u64,
+        cancel: &AtomicBool,
+    ) -> CResult<(
+        NativeDenseQrCodFactorV1<'j>,
+        NativeDenseQrCodFactorReceiptV1,
+    )> {
+        self.factor_cod_with_policy(a, f, rank_capacity, cancel)
+    }
+    #[inline(always)]
+    fn factor_cod_with_policy<'j, Capacity: CodRankCapacity>(
+        &'j self,
+        a: &PinnedF64V1<'_>,
+        f: &NativeDenseQrRankedFactorV2<'_>,
+        capacity: Capacity,
+        cancel: &AtomicBool,
+    ) -> CResult<(
+        NativeDenseQrCodFactorV1<'j>,
+        NativeDenseQrCodFactorReceiptV1,
+    )> {
         let counts = Cell::new(CodViewCountsV1::default());
-        let (secondary, receipt) = factor_cod_inner(self, a, f, cancel, &counts)
+        let (secondary, receipt) = factor_cod_inner(self, a, f, capacity, cancel, &counts)
             .map_err(|e| NativeDenseQrCodErrorV1::factor(e, counts.get()))?;
         let primary = f.descriptor();
         let descriptor = NativeDenseQrCodDescriptorV1 {
@@ -331,10 +377,11 @@ impl JobBudgetV1 {
     }
 }
 #[inline(never)]
-fn factor_cod_inner<'j>(
+fn factor_cod_inner<'j, Capacity: CodRankCapacity>(
     j: &'j JobBudgetV1,
     a: &PinnedF64V1<'_>,
     f: &NativeDenseQrRankedFactorV2<'_>,
+    capacity: Capacity,
     cancel: &AtomicBool,
     counts: &Cell<CodViewCountsV1>,
 ) -> A<(
@@ -345,6 +392,7 @@ fn factor_cod_inner<'j>(
     bind_primary(j, a, f, cancel, report)?;
     let d = &f.common.desc;
     let accepted = f.rank.numerical_rank;
+    capacity.validate(d.n, accepted, report)?;
     let mut c = Context::new(QrStageV1::Factor);
     let mut poll = |_, _| cancel.load(Ordering::Acquire);
     if accepted == 0 {
@@ -642,6 +690,28 @@ pub const NATIVE_DENSE_QR_COD_FACTOR_METADATA_ROLES_V1: [usize; 6] = [
     NATIVE_DENSE_QR_FACTOR_METADATA_ROLES_V1[3] - size_of::<Affine>() + COD_FACTOR_SHARED_RETAIN,
     max_role(COD_FACTOR_PROJECT_ROLE, COD_ZERO_ROLE),
 ];
+// The capped lane retains one actual u64 through authentication. The
+// validation helper itself has two arguments, local pair and Report, and
+// a typed result. The capacity is consumed before the shared allocation.
+const COD_CAP_VALIDATE_ROLE: usize = COD_FACTOR_OUTER_RETAIN
+    + size_of::<&JobBudgetV1>()
+    + size_of::<&AtomicBool>()
+    + 5 * size_of::<u64>()
+    + size_of::<&NativeDenseQrDescriptorV1>()
+    + 2 * size_of::<Report>()
+    + size_of::<A<()>>()
+    + ERROR_MAP;
+pub const NATIVE_DENSE_QR_COD_CAPPED_FACTOR_METADATA_ROLES_V1: [usize; 6] = [
+    max_role(
+        NATIVE_DENSE_QR_COD_FACTOR_METADATA_ROLES_V1[0] + size_of::<u64>(),
+        COD_CAP_VALIDATE_ROLE,
+    ),
+    NATIVE_DENSE_QR_COD_FACTOR_METADATA_ROLES_V1[1],
+    NATIVE_DENSE_QR_COD_FACTOR_METADATA_ROLES_V1[2],
+    NATIVE_DENSE_QR_COD_FACTOR_METADATA_ROLES_V1[3],
+    NATIVE_DENSE_QR_COD_FACTOR_METADATA_ROLES_V1[4],
+    NATIVE_DENSE_QR_COD_FACTOR_METADATA_ROLES_V1[5],
+];
 const COD_SOLVE_OUTER_RETAIN: usize = size_of::<CodSolveCountsV1>()
     + size_of::<&mut CodSolveCountsV1>()
     + size_of::<&NativeDenseQrCodFactorV1>()
@@ -751,6 +821,7 @@ const _: () = {
     let mut i = 0;
     while i < 6 {
         assert!(NATIVE_DENSE_QR_COD_FACTOR_METADATA_ROLES_V1[i] <= SHELL_BYTES as usize);
+        assert!(NATIVE_DENSE_QR_COD_CAPPED_FACTOR_METADATA_ROLES_V1[i] <= SHELL_BYTES as usize);
         assert!(NATIVE_DENSE_QR_COD_SOLVE_METADATA_ROLES_V1[i] <= SHELL_BYTES as usize);
         i += 1;
     }
@@ -763,3 +834,7 @@ mod n7d3a_cod_stamp_r;
 #[cfg(test)]
 #[path = "n7d3a_cod_exact_roles_r.rs"]
 mod n7d3a_cod_exact_roles_r;
+
+#[cfg(test)]
+#[path = "n7d3b_cod_capped_role_r.rs"]
+mod n7d3b_cod_capped_role_r;

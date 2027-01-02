@@ -97,3 +97,6 @@ The previous exact N7d2 GitHub [standard CI](https://github.com/yuchenmax88-wq/r
 8/8 and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53279188445)
 30/30 succeeded across Windows/Linux; the new revision has its own CI.
 No version-release or same-machine MATLAB performance claim is made.
+
+
+Remote verification of exact N7d3a `55c72f0`: [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53285822542) 8/8 and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53285822561) 30/30 succeeded on Windows/Linux (2027-01-02). Primary calculation binding is implemented in [N7d3b](NV-NATIVE-CALC-DENSE-QR-COD.md).

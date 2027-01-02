@@ -13,6 +13,27 @@ pub(crate) enum DenseQrRankedOperation {
     Solve(NativeDenseQrRankedSolveReceiptV2),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
+pub(crate) enum DenseQrCodOperation {
+    PrimaryFactor(NativeDenseQrRankedFactorReceiptV2),
+    CodFactor {
+        capacity: u64,
+        receipt: NativeDenseQrCodFactorReceiptV1,
+    },
+    CodSolve(NativeDenseQrCodSolveReceiptV1),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DenseQrCodDiagnostic {
+    pub common: DenseQrDiagnostic,
+    pub rank_progress: Option<QrRankProgressV2>,
+    pub cod_stage: Option<NativeDenseQrCodStageV1>,
+    pub rank_capacity: Option<u64>,
+    pub cod_factor_calls: usize,
+    pub cod_solve_calls: usize,
+    pub view_counts: Option<CodViewCountsV1>,
+    pub cod_counts: Option<CodSolveCountsV1>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DenseQrRankedDiagnostic {
     pub common: DenseQrDiagnostic,
     pub rank_progress: Option<QrRankProgressV2>,
@@ -22,6 +43,9 @@ pub(crate) enum DenseQrAttempt {
     Factor,
     Solve,
     Repin,
+    CodFactor,
+    CodSolve,
+    CodRepin,
 }
 impl DenseQrAttempt {
     fn label(self) -> &'static str {
@@ -29,6 +53,9 @@ impl DenseQrAttempt {
             Self::Factor => "factor",
             Self::Solve => "solve",
             Self::Repin => "repin",
+            Self::CodFactor => "cod_factor",
+            Self::CodSolve => "cod_solve",
+            Self::CodRepin => "cod_repin",
         }
     }
 }
@@ -253,6 +280,14 @@ fn write_solve(
     rank: Option<&QrRankDecisionV2>,
 ) -> fmt::Result {
     o.write_str("{\"kind\":\"solve\",\"factor\":")?;
+    solve_fields(o, s, rank)?;
+    o.write_char('}')
+}
+fn solve_fields(
+    o: &mut impl Write,
+    s: &NativeDenseQrSolveReceiptV1,
+    rank: Option<&QrRankDecisionV2>,
+) -> fmt::Result {
     descriptor(o, &s.factor, rank)?;
     o.write_str(",\"rhs_shape\":")?;
     arr(o, &s.rhs_shape)?;
@@ -287,8 +322,80 @@ fn write_solve(
     o.write_str(",\"requested_bytes\":")?;
     arr(o, &s.requested_bytes)?;
     o.write_str(",\"actual_capacity_bytes\":")?;
-    arr(o, &s.actual_capacity_bytes)?;
+    arr(o, &s.actual_capacity_bytes)
+}
+fn cod_descriptor(o: &mut impl Write, d: &NativeDenseQrCodDescriptorV1) -> fmt::Result {
+    o.write_str("{\"primary\":")?;
+    descriptor(o, &d.primary.common, Some(&d.primary.rank))?;
+    o.write_str(",\"secondary\":")?;
+    if let Some(s) = &d.secondary {
+        descriptor(o, s, None)?;
+    } else {
+        o.write_str("null")?;
+    }
     o.write_char('}')
+}
+fn views(o: &mut impl Write, c: &CodViewCountsV1) -> fmt::Result {
+    write!(
+        o,
+        "{{\"stored_reads\":{},\"implicit_zero_reads\":{}}}",
+        c.stored_reads, c.implicit_zero_reads
+    )
+}
+fn cod_counts(o: &mut impl Write, c: &CodSolveCountsV1) -> fmt::Result {
+    write!(o, "{{\"gather_words\":{}", c.gather_words)?;
+    fields!(
+        o,
+        c,
+        gather_normalize_attempts,
+        gather_normalized_words,
+        forward_product_attempts,
+        forward_add_attempts,
+        forward_numerator_attempts,
+        forward_divide_attempts,
+        forward_rows_completed,
+        secondary_decisions,
+        secondary_applications,
+        secondary_identity_skips,
+        copy_words,
+        cod_scatter_words
+    );
+    o.write_char('}')
+}
+pub(crate) fn write_cod_operation(o: &mut impl Write, r: &DenseQrCodOperation) -> fmt::Result {
+    match r {
+        DenseQrCodOperation::PrimaryFactor(f) => {
+            write_factor(o, &f.common, Some(&f.rank), Some(f.rank_tail_words))
+        }
+        DenseQrCodOperation::CodFactor {
+            capacity,
+            receipt: f,
+        } => {
+            write!(
+                o,
+                "{{\"kind\":\"cod_factor\",\"rank_capacity\":{capacity},\"descriptor\":"
+            )?;
+            cod_descriptor(o, &f.descriptor)?;
+            write!(o, ",\"reserved_work\":{},\"view_counts\":", f.reserved_work)?;
+            views(o, &f.view_counts)?;
+            o.write_str(",\"secondary_receipt\":")?;
+            if let Some(s) = &f.secondary {
+                write_factor(o, s, None, None)?;
+            } else {
+                o.write_str("null")?;
+            }
+            o.write_char('}')
+        }
+        DenseQrCodOperation::CodSolve(s) => {
+            o.write_str("{\"kind\":\"cod_solve\",\"descriptor\":")?;
+            cod_descriptor(o, &s.factor)?;
+            o.write_str(",\"factor\":")?;
+            solve_fields(o, &s.common, None)?;
+            o.write_str(",\"cod_counts\":")?;
+            cod_counts(o, &s.cod_counts)?;
+            o.write_char('}')
+        }
+    }
 }
 fn phase(x: QrPhaseV1) -> &'static str {
     match x {
@@ -351,6 +458,7 @@ fn source_code(x: NativeDenseQrSourceCodeV1) -> &'static str {
         NativeDenseQrSourceCodeV1::WrongSource => "wrong_source",
         NativeDenseQrSourceCodeV1::Shape => "shape",
         NativeDenseQrSourceCodeV1::Invariant => "invariant",
+        NativeDenseQrSourceCodeV1::RankCapacity => "rank_capacity",
     }
 }
 fn role_label(x: NativeDenseQrRoleV1) -> &'static str {
@@ -364,10 +472,12 @@ fn role_label(x: NativeDenseQrRoleV1) -> &'static str {
     }
 }
 pub(crate) fn write_error(o: &mut impl Write, d: &DenseQrDiagnostic) -> fmt::Result {
-    write_error_inner(o, d, None)
+    write_error_inner(o, d, None)?;
+    o.write_char('}')
 }
 pub(crate) fn write_ranked_error(o: &mut impl Write, d: &DenseQrRankedDiagnostic) -> fmt::Result {
-    write_error_inner(o, &d.common, d.rank_progress.as_ref())
+    write_error_inner(o, &d.common, d.rank_progress.as_ref())?;
+    o.write_char('}')
 }
 fn write_error_inner(
     o: &mut impl Write,
@@ -451,6 +561,39 @@ fn write_error_inner(
         o.write_str(r#","stopping_pivot_norm_bits":"#)?;
         bits(o, p.decision.and_then(|r| r.stopping_pivot_norm_bits))?;
         o.write_char('}')?;
+    }
+    Ok(())
+}
+pub(crate) fn write_cod_error(o: &mut impl Write, d: &DenseQrCodDiagnostic) -> fmt::Result {
+    write_error_inner(o, &d.common, d.rank_progress.as_ref())?;
+    write!(
+        o,
+        ",\"cod_factor_calls\":{},\"cod_solve_calls\":{},\"rank_capacity\":",
+        d.cod_factor_calls, d.cod_solve_calls
+    )?;
+    opt(o, d.rank_capacity)?;
+    if let Some(stage) = d.cod_stage {
+        o.write_str(",\"cod_stage\":")?;
+        txt(
+            o,
+            Some(match stage {
+                NativeDenseQrCodStageV1::Factor => "factor",
+                NativeDenseQrCodStageV1::Solve => "solve",
+                NativeDenseQrCodStageV1::Repin => "repin",
+            }),
+        )?;
+        o.write_str(",\"view_counts\":")?;
+        if let Some(c) = &d.view_counts {
+            views(o, c)?;
+        } else {
+            o.write_str("null")?;
+        }
+        o.write_str(",\"cod_counts\":")?;
+        if let Some(c) = &d.cod_counts {
+            cod_counts(o, c)?;
+        } else {
+            o.write_str("null")?;
+        }
     }
     o.write_char('}')
 }

@@ -144,6 +144,13 @@ use crate::resource_context_v1::ledger_v1::{
     NativeDenseLuSolveReceiptV1, TrackedNativeDenseLuFactorV1,
 };
 use crate::resource_context_v1::ledger_v1::{
+    NATIVE_DENSE_QR_COD_CAPPED_FACTOR_METADATA_ROLES_V1,
+    NATIVE_DENSE_QR_COD_REPIN_METADATA_ROLE_V1, NATIVE_DENSE_QR_COD_SOLVE_METADATA_ROLES_V1,
+    NativeDenseQrCodDescriptorV1, NativeDenseQrCodErrorV1, NativeDenseQrCodFactorReceiptV1,
+    NativeDenseQrCodFactorV1, NativeDenseQrCodSolveReceiptV1, NativeDenseQrCodStageV1,
+    TrackedNativeDenseQrCodFactorV1,
+};
+use crate::resource_context_v1::ledger_v1::{
     NATIVE_DENSE_QR_FACTOR_METADATA_ROLES_V1, NATIVE_DENSE_QR_RANKED_FACTOR_METADATA_ROLES_V2,
     NATIVE_DENSE_QR_RANKED_REPIN_ROLE_V2, NATIVE_DENSE_QR_RANKED_SOLVE_METADATA_ROLES_V2,
     NATIVE_DENSE_QR_REPIN_ROLE_V1, NATIVE_DENSE_QR_SOLVE_METADATA_ROLES_V1, NativeDenseQrCauseV1,
@@ -167,9 +174,9 @@ use crate::runtime_experimental::native_dense_lu_wire::{
     DenseLuAttempt, DenseLuDiagnostic, DenseLuOperation, write_operation as write_dense_operation,
 };
 use crate::runtime_experimental::native_dense_qr_wire::{
-    DenseQrAttempt, DenseQrDiagnostic, DenseQrOperation, DenseQrRankedDiagnostic,
-    DenseQrRankedOperation, write_operation as write_qr_operation,
-    write_ranked_operation as write_ranked_qr_operation,
+    DenseQrAttempt, DenseQrCodDiagnostic, DenseQrCodOperation, DenseQrDiagnostic, DenseQrOperation,
+    DenseQrRankedDiagnostic, DenseQrRankedOperation, write_cod_operation,
+    write_operation as write_qr_operation, write_ranked_operation as write_ranked_qr_operation,
 };
 /// One bounded transaction audit. Successful staged counts are separate
 /// from the failing operation's actual authorized prefix. The ledger owns
@@ -185,6 +192,7 @@ enum DenseAudit {
     Chol(Vec<DenseCholOperation>),
     Qr(Vec<DenseQrOperation>),
     QrRanked(Vec<DenseQrRankedOperation>),
+    QrCod(Vec<DenseQrCodOperation>),
 }
 #[derive(Debug, Default)]
 struct DenseCompleted {
@@ -305,11 +313,15 @@ impl GemmAudit {
         match &self.dense {
             DenseAudit::Qr(v) => v.len(),
             DenseAudit::QrRanked(v) => v.len(),
+            DenseAudit::QrCod(v) => v.len(),
             _ => 0,
         }
     }
     fn qr_factor_calls(&self) -> usize {
-        if matches!(self.dense, DenseAudit::Qr(_) | DenseAudit::QrRanked(_)) {
+        if matches!(
+            self.dense,
+            DenseAudit::Qr(_) | DenseAudit::QrRanked(_) | DenseAudit::QrCod(_)
+        ) {
             usize::from(self.dense_completed.factor)
         } else {
             0
@@ -321,6 +333,46 @@ impl GemmAudit {
         } else {
             0
         }
+    }
+    fn cod_available(&self) -> bool {
+        matches!(&self.dense,DenseAudit::QrCod(v) if v.len()<v.capacity())
+    }
+    fn cod_factor_calls(&self) -> usize {
+        if matches!(self.dense, DenseAudit::QrCod(_)) {
+            usize::from(self.dense_completed.solve)
+        } else {
+            0
+        }
+    }
+    fn cod_solve_calls(&self) -> usize {
+        if let DenseAudit::QrCod(v) = &self.dense {
+            v.len()
+                .checked_sub(
+                    usize::from(self.dense_completed.factor)
+                        + usize::from(self.dense_completed.solve),
+                )
+                .expect("completed COD row invariant")
+        } else {
+            0
+        }
+    }
+    fn record_cod(&mut self, op: DenseQrCodOperation, s: Span) -> R<()> {
+        let DenseAudit::QrCod(v) = &mut self.dense else {
+            return Err(err("R_NATIVE_RESOURCE", s));
+        };
+        if v.len() >= v.capacity() {
+            return Err(err("R_NATIVE_RESOURCE", s));
+        }
+        let count = match op {
+            DenseQrCodOperation::PrimaryFactor(_) => Some(&mut self.dense_completed.factor),
+            DenseQrCodOperation::CodFactor { .. } => Some(&mut self.dense_completed.solve),
+            DenseQrCodOperation::CodSolve(_) => None,
+        };
+        if let Some(c) = count {
+            *c = c.checked_add(1).ok_or(err("R_NATIVE_RESOURCE", s))?;
+        }
+        v.push(op);
+        Ok(())
     }
     fn qr_available(&self, ranked: bool) -> bool {
         match (&self.dense, ranked) {
@@ -362,7 +414,10 @@ impl GemmAudit {
         Ok(())
     }
     fn qr_projected(&mut self, residual: bool, s: Span) -> R<()> {
-        if !matches!(self.dense, DenseAudit::Qr(_) | DenseAudit::QrRanked(_)) {
+        if !matches!(
+            self.dense,
+            DenseAudit::Qr(_) | DenseAudit::QrRanked(_) | DenseAudit::QrCod(_)
+        ) {
             return Err(err("R_NATIVE_RESOURCE", s));
         }
         let v = if residual {
@@ -777,17 +832,37 @@ impl NativeExecution<'_> {
         let mut d = diag("R_NATIVE_DENSE_QR", "execute", k);
         d.start = s.start;
         d.end = s.end;
-        d.sparse = Some(NativeCscCalcDiagnostic::DenseQrRanked(Arc::new(
-            DenseQrRankedDiagnostic {
-                common: DenseQrDiagnostic {
-                    operation,
-                    qr_factor_calls: self.audit.qr_factor_calls(),
-                    qr_solve_calls: self.audit.qr_solve_calls(),
-                    error: error.common,
+        if matches!(self.audit.dense, DenseAudit::QrCod(_)) {
+            d.sparse = Some(NativeCscCalcDiagnostic::DenseQrCod(Arc::new(
+                DenseQrCodDiagnostic {
+                    common: DenseQrDiagnostic {
+                        operation,
+                        qr_factor_calls: self.audit.qr_factor_calls(),
+                        qr_solve_calls: 0,
+                        error: error.common,
+                    },
+                    rank_progress: error.rank_progress,
+                    cod_stage: None,
+                    rank_capacity: None,
+                    cod_factor_calls: self.audit.cod_factor_calls(),
+                    cod_solve_calls: self.audit.cod_solve_calls(),
+                    view_counts: None,
+                    cod_counts: None,
                 },
-                rank_progress: error.rank_progress,
-            },
-        )));
+            )));
+        } else {
+            d.sparse = Some(NativeCscCalcDiagnostic::DenseQrRanked(Arc::new(
+                DenseQrRankedDiagnostic {
+                    common: DenseQrDiagnostic {
+                        operation,
+                        qr_factor_calls: self.audit.qr_factor_calls(),
+                        qr_solve_calls: self.audit.qr_solve_calls(),
+                        error: error.common,
+                    },
+                    rank_progress: error.rank_progress,
+                },
+            )));
+        }
         self.failure = Some(d);
         Failure {
             kind: "R_NATIVE_DENSE_QR",
@@ -834,7 +909,7 @@ impl NativeExecution<'_> {
         k: usize,
     ) -> R<Value> {
         let owner = canonical_qr_owner(matrix, s)?;
-        if !self.audit.qr_available(true) {
+        if !self.audit.qr_available(true) && !self.audit.cod_available() {
             return Err(err("R_NATIVE_RESOURCE", s));
         }
         let job = self.job;
@@ -862,8 +937,13 @@ impl NativeExecution<'_> {
         {
             return Err(err("R_IR_TYPE", s));
         }
-        self.audit
-            .record_ranked_qr(DenseQrRankedOperation::Factor(receipt), s)?;
+        if matches!(self.audit.dense, DenseAudit::QrCod(_)) {
+            self.audit
+                .record_cod(DenseQrCodOperation::PrimaryFactor(receipt), s)?;
+        } else {
+            self.audit
+                .record_ranked_qr(DenseQrRankedOperation::Factor(receipt), s)?;
+        }
         Ok(Value::TrackedDenseQrRanked(shape, Arc::new(f.share())))
     }
     #[inline(never)]
@@ -906,6 +986,211 @@ impl NativeExecution<'_> {
         }
         self.audit
             .record_ranked_qr(DenseQrRankedOperation::Solve(receipt), s)?;
+        Ok(Value::TrackedQrResult(shape, Arc::new(out.share())))
+    }
+    #[inline(never)]
+    fn fail_cod(
+        &mut self,
+        error: NativeDenseQrCodErrorV1,
+        capacity: u64,
+        s: Span,
+        k: usize,
+    ) -> Failure {
+        let operation = match error.stage {
+            NativeDenseQrCodStageV1::Factor => DenseQrAttempt::CodFactor,
+            NativeDenseQrCodStageV1::Solve => DenseQrAttempt::CodSolve,
+            NativeDenseQrCodStageV1::Repin => DenseQrAttempt::CodRepin,
+        };
+        let code = "R_NATIVE_DENSE_QR_COD";
+        let mut d = diag(code, "execute", k);
+        d.start = s.start;
+        d.end = s.end;
+        d.sparse = Some(NativeCscCalcDiagnostic::DenseQrCod(Arc::new(
+            DenseQrCodDiagnostic {
+                common: DenseQrDiagnostic {
+                    operation,
+                    qr_factor_calls: self.audit.qr_factor_calls(),
+                    qr_solve_calls: 0,
+                    error: error.common,
+                },
+                rank_progress: None,
+                cod_stage: Some(error.stage),
+                rank_capacity: Some(capacity),
+                cod_factor_calls: self.audit.cod_factor_calls(),
+                cod_solve_calls: self.audit.cod_solve_calls(),
+                view_counts: error.view_counts,
+                cod_counts: error.cod_counts,
+            },
+        )));
+        self.failure = Some(d);
+        Failure {
+            kind: code,
+            span: s,
+            kernels_started: k,
+        }
+    }
+    fn cod_pin_error(
+        &mut self,
+        error: ResourceLedgerErrorV1,
+        stage: NativeDenseQrCodStageV1,
+        capacity: u64,
+        s: Span,
+        k: usize,
+    ) -> Failure {
+        self.fail_cod(
+            NativeDenseQrCodErrorV1 {
+                common: NativeDenseQrErrorV1 {
+                    cause: NativeDenseQrCauseV1::Ledger {
+                        role: None,
+                        phase: None,
+                        error,
+                    },
+                    reserved_work: 0,
+                    requested_bytes: [0; 3],
+                    actual_capacity_bytes: [None; 3],
+                },
+                stage,
+                view_counts: None,
+                cod_counts: None,
+            },
+            capacity,
+            s,
+            k,
+        )
+    }
+    #[inline(never)]
+    pub(in crate::runtime_foundation) fn qr_cod_factor(
+        &mut self,
+        matrix: &Value,
+        factor: &Value,
+        capacity: u64,
+        shape: Shape,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        use NativeDenseQrCodStageV1::Factor;
+        let owner = canonical_qr_owner(matrix, s)?;
+        let Value::TrackedDenseQrRanked(_, factor) = factor else {
+            return Err(err("R_NATIVE_DENSE_QR_COD_SCOPE", s));
+        };
+        if !self.audit.cod_available() {
+            return Err(err("R_NATIVE_RESOURCE", s));
+        }
+        let job = self.job;
+        let cancel = self.cancel;
+        let a = match job.pin_f64(owner, cancel) {
+            Ok(x) => x,
+            Err(e) => return Err(self.cod_pin_error(e, Factor, capacity, s, k)),
+        };
+        let f = match job.pin_native_dense_qr_ranked_factor_v2(factor, cancel) {
+            Ok(x) => x,
+            Err(e) => {
+                return Err(self.fail_cod(
+                    NativeDenseQrCodErrorV1 {
+                        common: e.common,
+                        stage: NativeDenseQrCodStageV1::Repin,
+                        view_counts: None,
+                        cod_counts: None,
+                    },
+                    capacity,
+                    s,
+                    k,
+                ));
+            }
+        };
+        let (c, receipt) =
+            match job.factor_native_dense_qr_cod_with_rank_cap_v1(&a, &f, capacity, cancel) {
+                Ok(x) => x,
+                Err(e) => return Err(self.fail_cod(e, capacity, s, k)),
+            };
+        let d = c.descriptor();
+        if receipt.descriptor != d
+            || d.primary != f.descriptor()
+            || shape.axes() != [d.primary.common.m, d.primary.common.n]
+            || d.primary.rank.numerical_rank > capacity
+            || receipt.secondary.as_ref().map(|r| r.descriptor) != d.secondary
+        {
+            return Err(err("R_IR_TYPE", s));
+        }
+        self.audit
+            .record_cod(DenseQrCodOperation::CodFactor { capacity, receipt }, s)?;
+        Ok(Value::TrackedDenseQrCod(shape, Arc::new(c.share())))
+    }
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::runtime_foundation) fn qr_cod_solve(
+        &mut self,
+        matrix: &Value,
+        factor: &Value,
+        cod: &Value,
+        rhs: &Value,
+        capacity: u64,
+        shape: Shape,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        use NativeDenseQrCodStageV1::{Repin, Solve};
+        let owner = canonical_qr_owner(matrix, s)?;
+        let rhs = canonical_qr_owner(rhs, s)?;
+        let (Value::TrackedDenseQrRanked(_, factor), Value::TrackedDenseQrCod(_, cod)) =
+            (factor, cod)
+        else {
+            return Err(err("R_NATIVE_DENSE_QR_COD_SCOPE", s));
+        };
+        if !self.audit.cod_available() {
+            return Err(err("R_NATIVE_RESOURCE", s));
+        }
+        let job = self.job;
+        let cancel = self.cancel;
+        let a = match job.pin_f64(owner, cancel) {
+            Ok(x) => x,
+            Err(e) => return Err(self.cod_pin_error(e, Solve, capacity, s, k)),
+        };
+        let f = match job.pin_native_dense_qr_ranked_factor_v2(factor, cancel) {
+            Ok(x) => x,
+            Err(e) => {
+                return Err(self.fail_cod(
+                    NativeDenseQrCodErrorV1 {
+                        common: e.common,
+                        stage: Repin,
+                        view_counts: None,
+                        cod_counts: None,
+                    },
+                    capacity,
+                    s,
+                    k,
+                ));
+            }
+        };
+        let c = match job.pin_native_dense_qr_cod_factor_v1(cod, &a, &f, cancel) {
+            Ok(x) => x,
+            Err(e) => return Err(self.fail_cod(e, capacity, s, k)),
+        };
+        let d = c.descriptor();
+        if capacity > d.primary.common.n
+            || d.primary.rank.numerical_rank > capacity
+            || d.primary.common.n != shape.axes()[0]
+        {
+            return Err(err("R_IR_TYPE", s));
+        }
+
+        let b = match job.pin_f64(rhs, cancel) {
+            Ok(x) => x,
+            Err(e) => return Err(self.cod_pin_error(e, Solve, capacity, s, k)),
+        };
+        let (out, receipt) =
+            match job.solve_native_dense_qr_cod_v1(&a, &f, &c, &b, shape.axes()[1], cancel) {
+                Ok(x) => x,
+                Err(e) => return Err(self.fail_cod(e, capacity, s, k)),
+            };
+        if receipt.factor != d
+            || d.primary != f.descriptor()
+            || !valid_qr_solve(&receipt.common, &d.primary.common, &b, &out, shape)
+        {
+            return Err(err("R_IR_TYPE", s));
+        }
+        self.audit
+            .record_cod(DenseQrCodOperation::CodSolve(receipt), s)?;
         Ok(Value::TrackedQrResult(shape, Arc::new(out.share())))
     }
     #[inline(never)]
@@ -2188,11 +2473,26 @@ fn write_dense_qr_receipt(
     let Some(d) = dense else {
         return Ok(());
     };
-    write!(
-        out,
-        r#","qr_factor_calls":{},"qr_solve_calls":{},"qr_solution_calls":{},"qr_residual_calls":{},"qr_operations":["#,
-        d.factor_calls, d.solve_calls, d.solution_calls, d.residual_calls
-    )?;
+    if let DenseAudit::QrCod(v) = d.operations {
+        let f = d.factor_calls;
+        let c = d.solve_calls; // exclusive COD presentation: actual COD factor count
+        let s = v
+            .len()
+            .checked_sub(f)
+            .and_then(|n| n.checked_sub(c))
+            .ok_or(std::fmt::Error)?;
+        write!(
+            out,
+            r#","qr_factor_calls":{f},"qr_solve_calls":0,"cod_factor_calls":{c},"cod_solve_calls":{s},"qr_solution_calls":{},"qr_residual_calls":{},"qr_operations":["#,
+            d.solution_calls, d.residual_calls
+        )?;
+    } else {
+        write!(
+            out,
+            r#","qr_factor_calls":{},"qr_solve_calls":{},"qr_solution_calls":{},"qr_residual_calls":{},"qr_operations":["#,
+            d.factor_calls, d.solve_calls, d.solution_calls, d.residual_calls
+        )?;
+    }
     match d.operations {
         DenseAudit::Qr(v) => {
             if v.len() != d.operation_count {
@@ -2214,6 +2514,17 @@ fn write_dense_qr_receipt(
                     out.write_char(',')?;
                 }
                 write_ranked_qr_operation(out, op)?;
+            }
+        }
+        DenseAudit::QrCod(v) => {
+            if v.len() != d.operation_count {
+                return Err(std::fmt::Error);
+            }
+            for (i, op) in v.iter().enumerate() {
+                if i != 0 {
+                    out.write_char(',')?;
+                }
+                write_cod_operation(out, op)?;
             }
         }
         _ => return Err(std::fmt::Error),
@@ -2456,6 +2767,7 @@ pub(crate) fn run_named_profiled(
                 | "R_NATIVE_DENSE_LU_SCOPE"
                 | "R_NATIVE_DENSE_CHOL_SCOPE"
                 | "R_NATIVE_DENSE_QR_SCOPE"
+                | "R_NATIVE_DENSE_QR_COD_SCOPE"
         ) {
             return d;
         }
@@ -2608,11 +2920,28 @@ fn run_named_inner(
     } else {
         0
     };
+    let (cod_factors, cod_solves, cod_pins) = program.cod_counts()?;
+    let has_cod = cod_factors != 0 || cod_solves != 0;
+    let cod_count = cod_factors
+        .checked_add(cod_solves)
+        .ok_or_else(|| diag("R_NATIVE_RESOURCE", "admission", 0))?;
     let qr_count = usize::from(program.quote.qr_factors)
         .checked_add(usize::from(program.quote.qr_solves))
+        .and_then(|n| n.checked_add(cod_count))
         .ok_or_else(|| diag("R_NATIVE_RESOURCE", "admission", 0))?;
     let has_dense_qr = qr_count != 0;
     let (strict_qr, ranked_qr) = program.qr_modes();
+    if has_cod
+        && (strict_qr
+            || program.quote.qr_solves != 0
+            || has_csc
+            || has_dense_lu
+            || has_dense_chol
+            || program.quote.lu_factors != 0
+            || program.quote.lu_solves != 0)
+    {
+        return Err(diag("R_NATIVE_DENSE_QR_COD_SCOPE", "compile", 0));
+    }
     if strict_qr && ranked_qr {
         return Err(diag("R_NATIVE_DENSE_QR_SCOPE", "compile", 0));
     }
@@ -2626,7 +2955,9 @@ fn run_named_inner(
         return Err(diag("R_NATIVE_DENSE_QR_SCOPE", "compile", 0));
     }
     let qr_metadata = (qr_count as u64)
-        .checked_mul(if ranked_qr {
+        .checked_mul(if has_cod {
+            std::mem::size_of::<DenseQrCodOperation>()
+        } else if ranked_qr {
             std::mem::size_of::<DenseQrRankedOperation>()
         } else {
             std::mem::size_of::<DenseQrOperation>()
@@ -2646,7 +2977,25 @@ fn run_named_inner(
             )
         })
         .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
-    let qr_bound = if has_dense_qr {
+    let qr_metadata = qr_metadata
+        .checked_add(
+            (cod_factors as u64)
+                .checked_mul(std::mem::size_of::<DenseQrCodFactorMetadataRole>() as u64)
+                .and_then(|n| {
+                    n.checked_add(
+                        (cod_solves as u64).checked_mul(DENSE_QR_RESULT_METADATA_BYTES as u64)?,
+                    )
+                })
+                .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?,
+        )
+        .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
+    let qr_bound = if has_cod {
+        usize::from(program.quote.qr_factors)
+            .checked_mul(4096)
+            .and_then(|n| n.checked_add(cod_count.checked_mul(8192)?))
+            .and_then(|n| n.checked_add(256))
+            .ok_or_else(|| diag("R5_RESPONSE_RESOURCE", "compile", 0))?
+    } else if has_dense_qr {
         qr_count
             .checked_mul(4096)
             .and_then(|v| v.checked_add(128))
@@ -2668,7 +3017,9 @@ fn run_named_inner(
             )
         })
         .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
-    let shell = if ranked_qr {
+    let shell = if has_cod {
+        NATIVE_DENSE_QR_COD_CALC_METADATA_SHELL_BYTES_V1
+    } else if ranked_qr {
         NATIVE_DENSE_QR_RANKED_CALC_METADATA_SHELL_BYTES_V2
     } else if has_dense_qr {
         NATIVE_DENSE_QR_CALC_METADATA_SHELL_BYTES_V1
@@ -2748,7 +3099,15 @@ fn run_named_inner(
         {
             return Err(diag("R_NATIVE_RESOURCE", "admission", 0));
         }
-        if ranked_qr {
+        if has_cod {
+            let mut v = Vec::new();
+            v.try_reserve_exact(qr_count)
+                .map_err(|_| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
+            if v.capacity() != qr_count {
+                return Err(diag("R_NATIVE_METADATA_LIMIT", "admission", 0));
+            }
+            audit.dense = DenseAudit::QrCod(v);
+        } else if ranked_qr {
             let mut v = Vec::new();
             v.try_reserve_exact(qr_count)
                 .map_err(|_| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
@@ -2786,9 +3145,19 @@ fn run_named_inner(
                 "compile",
             ));
         }
-        if matches!(spec.desc.kind, Kind::DenseQrFactor | Kind::DenseQrResult) {
+        if matches!(
+            spec.desc.kind,
+            Kind::DenseQrFactor | Kind::DenseQrResult | Kind::DenseQrCodFactor
+        ) {
             return Err(from_failure(
-                err("R_NATIVE_DENSE_QR_SCOPE", *span),
+                err(
+                    if has_cod {
+                        "R_NATIVE_DENSE_QR_COD_SCOPE"
+                    } else {
+                        "R_NATIVE_DENSE_QR_SCOPE"
+                    },
+                    *span,
+                ),
                 "compile",
             ));
         }
@@ -2816,7 +3185,9 @@ fn run_named_inner(
         f.format == carrier::NativeInputFormat::Dense(NativeOutputFormatV1::NvArray1)
     }) || program.array
         || output.is_some() && format == NativeOutputFormatV1::NvArray1;
-    let plan_name = if ranked_qr {
+    let plan_name = if has_cod {
+        "native-dense-qr-cod-v1"
+    } else if ranked_qr {
         "native-dense-qr-ranked-v2"
     } else if has_dense_qr {
         "native-dense-qr-v1"
@@ -2942,7 +3313,9 @@ fn run_named_inner(
         } else {
             1
         }),
-        pins: if program.quote.qr_solves != 0 {
+        pins: if has_cod {
+            cod_pins
+        } else if program.quote.qr_solves != 0 {
             7
         } else if program.quote.qr_factors != 0 || program.quote.chol_solves != 0 {
             4
@@ -3079,6 +3452,8 @@ fn run_named_inner(
         && (audit.qr_operations_len() != qr_count
             || audit.qr_factor_calls() != usize::from(program.quote.qr_factors)
             || audit.qr_solve_calls() != usize::from(program.quote.qr_solves)
+            || audit.cod_factor_calls() != cod_factors
+            || audit.cod_solve_calls() != cod_solves
             || audit.dense_completed.solution != program.quote.qr_solution_calls
             || audit.dense_completed.residual != program.quote.qr_residual_calls)
     {
@@ -3088,7 +3463,11 @@ fn run_named_inner(
         operations: &audit.dense,
         operation_count: audit.qr_operations_len(),
         factor_calls: audit.qr_factor_calls(),
-        solve_calls: audit.qr_solve_calls(),
+        solve_calls: if has_cod {
+            audit.cod_factor_calls()
+        } else {
+            audit.qr_solve_calls()
+        },
         extra_bound: qr_bound,
         solution_calls: usize::from(audit.dense_completed.solution),
         residual_calls: usize::from(audit.dense_completed.residual),
@@ -3323,6 +3702,57 @@ pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<Nat
                     .map_err(|_| overflow())?;
                 q.qr_solves = q.qr_solves.checked_add(1).ok_or_else(overflow)?;
                 q.new_owners += 1;
+                (
+                    u128::from(f.output_bytes / 8) + u128::from(f.residual_bytes / 8),
+                    u128::from(f.work),
+                )
+            }
+            Op::NativeQrCodFactor {
+                matrix, capacity, ..
+            } => {
+                if capacity == 0 {
+                    q.work = q.work.checked_add(64).ok_or_else(overflow)?;
+                    continue;
+                }
+                let a = plan.inst[matrix].desc;
+                let c = crate::matrix::qr_v1::Context::<u64>::new(
+                    crate::matrix::qr_v1::QrStageV1::Factor,
+                );
+                let f = crate::matrix::qr_v1::factor_cod_price(
+                    &c,
+                    a.dims().1,
+                    capacity,
+                    a.shape.logical(),
+                )
+                .map_err(|_| overflow())?;
+                q.new_owners = q.new_owners.checked_add(2).ok_or_else(overflow)?;
+                (
+                    u128::from(f.packed_bytes / 8)
+                        + u128::from(f.tau_bytes / 8)
+                        + u128::from(f.permutation_bytes / 8),
+                    u128::from(f.work),
+                )
+            }
+            Op::NativeQrCodSolve {
+                matrix, cod, rhs, ..
+            } => {
+                let a = plan.inst[matrix].desc;
+                let b = plan.inst[rhs].desc;
+                let (m, n) = a.dims();
+                let Op::NativeQrCodFactor { capacity, .. } = plan.inst[cod].op else {
+                    return Err(overflow());
+                };
+                let c = crate::matrix::qr_v1::Context::<u64>::new(
+                    crate::matrix::qr_v1::QrStageV1::Solve,
+                );
+                let f = crate::matrix::qr_v1::solve_cod_price(
+                    &c,
+                    [m, n, capacity, b.dims().1],
+                    [a.shape.logical(), b.shape.logical()],
+                    false,
+                )
+                .map_err(|_| overflow())?;
+                q.new_owners = q.new_owners.checked_add(1).ok_or_else(overflow)?;
                 (
                     u128::from(f.output_bytes / 8) + u128::from(f.residual_bytes / 8),
                     u128::from(f.work),
@@ -4478,6 +4908,241 @@ pub(crate) const NATIVE_DENSE_QR_RANKED_CALC_METADATA_SHELL_BYTES_V2: u64 = max_
             ),
     ),
 ) as u64;
+
+#[repr(C)]
+struct DenseQrCodFactorMetadataRole {
+    strong: std::sync::atomic::AtomicUsize,
+    weak: std::sync::atomic::AtomicUsize,
+    value: TrackedNativeDenseQrCodFactorV1,
+}
+#[repr(C)]
+struct DenseQrCodDiagnosticMetadataRole {
+    strong: std::sync::atomic::AtomicUsize,
+    weak: std::sync::atomic::AtomicUsize,
+    value: DenseQrCodDiagnostic,
+}
+// Actual COD operations retain the caller's immutable borrowed operands;
+// lower call and post-return publication hold alternative typed return phases.
+type CodFactorCall<'j> = Result<
+    (
+        NativeDenseQrCodFactorV1<'j>,
+        NativeDenseQrCodFactorReceiptV1,
+    ),
+    NativeDenseQrCodErrorV1,
+>;
+type CodSolveCall<'j> =
+    Result<(NativeDenseQrResultV1<'j>, NativeDenseQrCodSolveReceiptV1), NativeDenseQrCodErrorV1>;
+const DENSE_QR_COD_FACTOR_BASE: usize = DENSE_QR_EXEC_BASE
+    + 2 * std::mem::size_of::<&Value>()
+    + std::mem::size_of::<u64>()
+    + std::mem::size_of::<&Arc<TrackedNativeDenseQrRankedFactorV2>>()
+    + std::mem::size_of::<&TrackedNativeDenseQrRankedFactorV2>();
+const DENSE_QR_COD_FACTOR_REPIN_LOCAL: usize = DENSE_QR_COD_FACTOR_BASE
+    + std::mem::size_of::<Result<NativeDenseQrRankedFactorV2, NativeDenseQrRankedErrorV2>>();
+const DENSE_QR_COD_FACTOR_RETAIN: usize =
+    DENSE_QR_COD_FACTOR_BASE + std::mem::size_of::<NativeDenseQrRankedFactorV2>();
+const DENSE_QR_COD_FACTOR_LOCAL: usize = DENSE_QR_COD_FACTOR_RETAIN
+    + std::mem::size_of::<&PinnedF64V1>()
+    + std::mem::size_of::<&NativeDenseQrRankedFactorV2>()
+    + std::mem::size_of::<CodFactorCall>();
+const DENSE_QR_COD_FACTOR_PUBLISH_LOCAL: usize = DENSE_QR_COD_FACTOR_RETAIN
+    + std::mem::size_of::<NativeDenseQrCodFactorV1>()
+    + std::mem::size_of::<NativeDenseQrCodFactorReceiptV1>()
+    + std::mem::size_of::<NativeDenseQrCodDescriptorV1>()
+    + std::mem::size_of::<NativeDenseQrRankedDescriptorV2>()
+    + std::mem::size_of::<Option<NativeDenseQrDescriptorV1>>()
+    + max_role(
+        std::mem::size_of::<TrackedNativeDenseQrCodFactorV1>(),
+        std::mem::size_of::<DenseQrCodOperation>() + DENSE_QR_COD_RECORD_LOCAL,
+    );
+const DENSE_QR_COD_SOLVE_BASE: usize = DENSE_QR_EXEC_BASE
+    + 4 * std::mem::size_of::<&Value>()
+    + std::mem::size_of::<u64>()
+    + std::mem::size_of::<&Arc<TrackedNativeDenseQrRankedFactorV2>>()
+    + std::mem::size_of::<&Arc<TrackedNativeDenseQrCodFactorV1>>()
+    + std::mem::size_of::<&TrackedNativeDenseQrRankedFactorV2>()
+    + std::mem::size_of::<&TrackedNativeDenseQrCodFactorV1>()
+    + std::mem::size_of::<&TrackedF64V1>();
+const DENSE_QR_COD_SOLVE_F_REPIN_LOCAL: usize = DENSE_QR_COD_SOLVE_BASE
+    + std::mem::size_of::<Result<NativeDenseQrRankedFactorV2, NativeDenseQrRankedErrorV2>>();
+const DENSE_QR_COD_SOLVE_C_REPIN_LOCAL: usize = DENSE_QR_COD_SOLVE_BASE
+    + std::mem::size_of::<NativeDenseQrRankedFactorV2>()
+    + std::mem::size_of::<&NativeDenseQrRankedFactorV2>()
+    + std::mem::size_of::<&PinnedF64V1>()
+    + std::mem::size_of::<Result<NativeDenseQrCodFactorV1, NativeDenseQrCodErrorV1>>();
+const DENSE_QR_COD_SOLVE_RETAIN: usize = DENSE_QR_COD_SOLVE_BASE
+    + std::mem::size_of::<NativeDenseQrRankedFactorV2>()
+    + std::mem::size_of::<NativeDenseQrCodFactorV1>()
+    + std::mem::size_of::<NativeDenseQrCodDescriptorV1>()
+    + std::mem::size_of::<PinnedF64V1>();
+const DENSE_QR_COD_SOLVE_LOCAL: usize = DENSE_QR_COD_SOLVE_RETAIN
+    + 2 * std::mem::size_of::<&PinnedF64V1>()
+    + std::mem::size_of::<&NativeDenseQrRankedFactorV2>()
+    + std::mem::size_of::<&NativeDenseQrCodFactorV1>()
+    + std::mem::size_of::<CodSolveCall>();
+const DENSE_QR_COD_SOLVE_PUBLISH_LOCAL: usize = DENSE_QR_COD_SOLVE_RETAIN
+    + std::mem::size_of::<NativeDenseQrResultV1>()
+    + std::mem::size_of::<NativeDenseQrCodSolveReceiptV1>()
+    + std::mem::size_of::<NativeDenseQrRankedDescriptorV2>()
+    + max_role(
+        DENSE_QR_RANKED_RESULT_CHECK_LOCAL,
+        max_role(
+            std::mem::size_of::<TrackedNativeDenseQrResultV1>(),
+            std::mem::size_of::<DenseQrCodOperation>() + DENSE_QR_COD_RECORD_LOCAL,
+        ),
+    );
+const DENSE_QR_COD_ERROR_LOCAL: usize = std::mem::size_of::<NativeDenseQrCodErrorV1>()
+    + std::mem::size_of::<DenseQrCodDiagnostic>()
+    + std::mem::size_of::<DenseQrCodDiagnosticMetadataRole>()
+    + std::mem::size_of::<DenseQrAttempt>()
+    + std::mem::size_of::<u64>()
+    + std::mem::size_of::<CalcDiagnostic>()
+    + std::mem::size_of::<Failure>()
+    + std::mem::size_of::<&mut NativeExecution>()
+    + std::mem::size_of::<Span>()
+    + std::mem::size_of::<usize>();
+const DENSE_QR_COD_PIN_ERROR_LOCAL: usize = DENSE_QR_COD_ERROR_LOCAL
+    + std::mem::size_of::<ResourceLedgerErrorV1>()
+    + std::mem::size_of::<NativeDenseQrCauseV1>()
+    + std::mem::size_of::<NativeDenseQrCodStageV1>()
+    + std::mem::size_of::<&mut NativeExecution>()
+    + std::mem::size_of::<Span>()
+    + std::mem::size_of::<usize>()
+    + std::mem::size_of::<u64>()
+    + std::mem::size_of::<Failure>();
+const DENSE_QR_COD_PRIMARY_ERROR_LOCAL: usize = std::mem::size_of::<NativeDenseQrRankedErrorV2>()
+    + std::mem::size_of::<DenseQrAttempt>()
+    + std::mem::size_of::<DenseQrCodDiagnostic>()
+    + std::mem::size_of::<DenseQrCodDiagnosticMetadataRole>()
+    + std::mem::size_of::<CalcDiagnostic>()
+    + std::mem::size_of::<Failure>()
+    + std::mem::size_of::<&mut NativeExecution>()
+    + std::mem::size_of::<Span>()
+    + std::mem::size_of::<usize>()
+    + std::mem::size_of::<ResourceLedgerErrorV1>()
+    + std::mem::size_of::<NativeDenseQrCauseV1>()
+    + std::mem::size_of::<DenseQrAttempt>()
+    + std::mem::size_of::<&mut NativeExecution>()
+    + std::mem::size_of::<Span>()
+    + std::mem::size_of::<usize>();
+const DENSE_QR_COD_RECORD_LOCAL: usize = std::mem::size_of::<&mut GemmAudit>()
+    + std::mem::size_of::<&mut Vec<DenseQrCodOperation>>()
+    + std::mem::size_of::<Option<&mut u16>>()
+    + std::mem::size_of::<Span>()
+    + std::mem::size_of::<R<()>>();
+const DENSE_QR_COD_PRESENT_LOCAL: usize = std::mem::size_of::<GemmAudit>()
+    + 2 * std::mem::size_of::<Option<DenseQrPresentation>>()
+    + std::mem::size_of::<DenseQrPresentation>()
+    + std::mem::size_of::<&DenseAudit>()
+    + std::mem::size_of::<&Vec<DenseQrCodOperation>>()
+    + std::mem::size_of::<&DenseQrCodOperation>()
+    + std::mem::size_of::<std::iter::Enumerate<std::slice::Iter<'static, DenseQrCodOperation>>>()
+    + 3 * std::mem::size_of::<usize>()
+    + std::mem::size_of::<&mut public_api::BoundedJson>()
+    + std::mem::size_of::<&NativeDenseQrCodDescriptorV1>()
+    + max_role(
+        std::mem::size_of::<&NativeDenseQrCodFactorReceiptV1>()
+            + std::mem::size_of::<&NativeDenseQrFactorReceiptV1>()
+            + std::mem::size_of::<&crate::matrix::qr_v1::CodViewCountsV1>(),
+        std::mem::size_of::<&NativeDenseQrCodSolveReceiptV1>()
+            + std::mem::size_of::<&NativeDenseQrSolveReceiptV1>()
+            + std::mem::size_of::<&crate::matrix::qr_v1::CodSolveCountsV1>(),
+    )
+    + std::mem::size_of::<&NativeDenseQrDescriptorV1>()
+    + std::mem::size_of::<&crate::matrix::qr_v1::QrWideCountsV1>()
+    + std::mem::size_of::<Option<&crate::matrix::qr_v1::QrRankDecisionV2>>()
+    + std::mem::size_of::<Option<u64>>()
+    + std::mem::size_of::<crate::resource_context_v1::ledger_v1::ResourceOwnerIdV1>()
+    + max_role(
+        std::mem::size_of::<&[u8; 32]>() + std::mem::size_of::<std::slice::Iter<'static, u8>>(),
+        std::mem::size_of::<&[u64]>()
+            + std::mem::size_of::<std::iter::Enumerate<std::slice::Iter<'static, u64>>>(),
+    );
+const DENSE_QR_COD_PRIMARY_LOCAL: usize = DENSE_QR_EXEC_BASE
+    + std::mem::size_of::<&Value>()
+    + std::mem::size_of::<NativeDenseQrRankedFactorV2>()
+    + std::mem::size_of::<NativeDenseQrRankedFactorReceiptV2>()
+    + std::mem::size_of::<
+        Result<
+            (
+                NativeDenseQrRankedFactorV2,
+                NativeDenseQrRankedFactorReceiptV2,
+            ),
+            NativeDenseQrRankedErrorV2,
+        >,
+    >()
+    + std::mem::size_of::<NativeDenseQrRankedDescriptorV2>()
+    + std::mem::size_of::<TrackedNativeDenseQrRankedFactorV2>()
+    + std::mem::size_of::<DenseQrCodOperation>();
+const DENSE_QR_COD_FACTOR_PHASE: usize = max_role(
+    DENSE_QR_COD_FACTOR_REPIN_LOCAL
+        + max_role(
+            NATIVE_DENSE_QR_RANKED_REPIN_ROLE_V2,
+            DENSE_QR_COD_ERROR_LOCAL + std::mem::size_of::<NativeDenseQrRankedErrorV2>(),
+        ),
+    max_role(
+        DENSE_QR_COD_FACTOR_LOCAL
+            + max_role(
+                role_array_max(NATIVE_DENSE_QR_COD_CAPPED_FACTOR_METADATA_ROLES_V1),
+                DENSE_QR_COD_ERROR_LOCAL,
+            ),
+        max_role(
+            DENSE_QR_COD_FACTOR_PUBLISH_LOCAL,
+            DENSE_QR_COD_FACTOR_BASE + max_role(DENSE_QR_COD_PIN_ERROR_LOCAL, DENSE_QR_INPUT_LOCAL),
+        ),
+    ),
+);
+const DENSE_QR_COD_SOLVE_PHASE: usize = max_role(
+    DENSE_QR_COD_SOLVE_F_REPIN_LOCAL
+        + max_role(
+            NATIVE_DENSE_QR_RANKED_REPIN_ROLE_V2,
+            DENSE_QR_COD_ERROR_LOCAL + std::mem::size_of::<NativeDenseQrRankedErrorV2>(),
+        ),
+    max_role(
+        DENSE_QR_COD_SOLVE_C_REPIN_LOCAL
+            + max_role(
+                NATIVE_DENSE_QR_COD_REPIN_METADATA_ROLE_V1,
+                DENSE_QR_COD_ERROR_LOCAL,
+            ),
+        max_role(
+            DENSE_QR_COD_SOLVE_LOCAL
+                + max_role(
+                    role_array_max(NATIVE_DENSE_QR_COD_SOLVE_METADATA_ROLES_V1),
+                    DENSE_QR_COD_ERROR_LOCAL,
+                ),
+            max_role(
+                DENSE_QR_COD_SOLVE_PUBLISH_LOCAL,
+                DENSE_QR_COD_SOLVE_RETAIN + DENSE_QR_COD_PIN_ERROR_LOCAL,
+            ),
+        ),
+    ),
+);
+pub(crate) const NATIVE_DENSE_QR_COD_CALC_METADATA_SHELL_BYTES_V1: u64 = max_role(
+    NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize,
+    max_role(
+        native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE
+            + max_role(
+                DENSE_QR_PROJECT_LOCAL,
+                max_role(
+                    DENSE_QR_COD_PRIMARY_LOCAL
+                        + max_role(
+                            role_array_max(NATIVE_DENSE_QR_RANKED_FACTOR_METADATA_ROLES_V2),
+                            max_role(
+                                DENSE_QR_COD_PRIMARY_ERROR_LOCAL,
+                                max_role(DENSE_QR_INPUT_LOCAL, DENSE_QR_COD_RECORD_LOCAL),
+                            ),
+                        ),
+                    max_role(DENSE_QR_COD_FACTOR_PHASE, DENSE_QR_COD_SOLVE_PHASE),
+                ),
+            ),
+        native_program::NATIVE_PROGRAM_PRESENT_CALLER_ROLE
+            + DENSE_QR_COD_PRESENT_LOCAL
+            + max_role(
+                NATIVE_LOGICAL_PRESENT_EXTRA_ROLE + std::mem::size_of::<public_api::BoundedJson>(),
+                stream_output::EXPORT_ROLE_BYTES,
+            ),
+    ),
+) as u64;
 #[cfg(test)]
 #[path = "n7b1_dense_lu_exact_calc_roles_r.rs"]
 mod n7b1_dense_lu_exact_calc_roles_r;
@@ -4493,3 +5158,7 @@ mod n7d1_dense_qr_exact_calc_roles_r;
 #[cfg(test)]
 #[path = "n7d2_qr_ranked_exact_roles_r.rs"]
 mod n7d2_qr_ranked_exact_roles_r;
+
+#[cfg(test)]
+#[path = "n7d3b_cod_calc_exact_roles_r.rs"]
+mod n7d3b_cod_calc_exact_roles_r;

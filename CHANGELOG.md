@@ -8,6 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N7d3b：主Typed VM实际COD脚本、秩容量授权、真实认证与双输出投影；10万×3秩2、两组右端、79项真实CLI、2,027/2,063项零失败。[命令及证据](docs/NV-NATIVE-CALC-DENSE-QR-COD.md)。
 - N7d3a：真实可复用直接COD最小范数底层，虚拟三角转置、同一CPQR、两真实右端及原子双输出；10万×3秩2，22专项三种模式，2,015/2,051项零失败。主计算引擎接入下一阶段。[接口与证据](docs/NV-NATIVE-DENSE-QR-COD.md)。
 - N7a1：主计算引擎原生CSC输入、真实三所有者及同路径别名、共享SpMV；实际100,003阶和100,003×100,001稀疏矩阵逐值验证，48项真实CLI，1,908/1,946零失败；旧Windows Debug边界夹具收口，远端待验。[命令及证据](docs/NV-NATIVE-CALC-CSC.md)。
 - N6b3：通用自适应Text7真实SI文件和schema9 CLI；100,001未知量、500,005观测值、15,667帧、28项独立实际CLI全部通过。紧凑共享错误传递修复本地标准栈问题，1,898/1,936项零失败，远端Windows仍待验。[命令与证据](docs/NV-NATIVE-PHYSICS-GENERAL-ADAPTIVE-FILE.md)。

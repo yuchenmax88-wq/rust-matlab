@@ -36,6 +36,7 @@ pub enum NativeDenseQrSourceCodeV1 {
     WrongSource,
     Shape,
     Invariant,
+    RankCapacity,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(clippy::large_enum_variant)] // Fixed, preadmitted wide failure snapshot; cancellation must not allocate an untracked box.

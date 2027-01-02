@@ -107,6 +107,7 @@ fn capacity(v: &Value) -> H<u64> {
         | Value::TrackedDenseChol(..)
         | Value::TrackedDenseQr(..)
         | Value::TrackedDenseQrRanked(..)
+        | Value::TrackedDenseQrCod(..)
         | Value::TrackedQrResult(..) => Err(bad("R_A03B_TYPE")),
     }
 }
@@ -184,6 +185,7 @@ impl Handle {
                 | Kind::DenseLuFactor
                 | Kind::DenseCholFactor
                 | Kind::DenseQrFactor
+                | Kind::DenseQrCodFactor
                 | Kind::DenseQrResult => {
                     return Err(bad("R_A03B_TYPE"));
                 }

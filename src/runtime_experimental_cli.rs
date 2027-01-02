@@ -478,6 +478,7 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
                 | "R_NATIVE_DENSE_LU_SCOPE"
                 | "R_NATIVE_DENSE_CHOL_SCOPE"
                 | "R_NATIVE_DENSE_QR_SCOPE"
+                | "R_NATIVE_DENSE_QR_COD_SCOPE"
         ) {
             return e;
         }
