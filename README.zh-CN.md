@@ -94,13 +94,22 @@ cargo build --locked --offline --release --bin ruat
 
 真实离线 Chromium 159.0.8154.58：[21项浏览器验收通过](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53160500465/job/164619748233)，零外部请求、零页面错误。[查看器与证据](docs/NV-NATIVE-MNA-OPEN-TIMED-PLAN-VIEWER.md#简体中文)。
 
+### Schema-8 通用求解记录
+
+<p align="center">
+  <img src="docs/assets/native-general-viewer-long-ordinal.png" alt="真实49状态24事件的离线波形与事件前证明" width="48%">
+  <img src="docs/assets/native-general-viewer-fill-limit.png" alt="真实稀疏填充受限诊断" width="48%">
+</p>
+
+真实 Google Chrome 159.0.8154.112：[GitHub 浏览器验收](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53219405817) 12 项完整浏览器场景和 8 项截断/异常场景通过，旧/新格式切换与真实分块取消通过，零外部请求和页面错误。 [更多截图、使用方法与证据](docs/NV-NATIVE-GENERAL-TIMED-PLAN-VIEWER.md#简体中文)。
+
 ## 最新研发状态（2027-01-02）
 
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
 | 最新完整远端CI检查点 | [9c54604](https://github.com/yuchenmax88-wq/rust-matlab/commit/9c5460426b844c1471b4d839c5bcfe874b17c094) 的[标准Linux/Windows CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53176732633)及[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53176732645)均通过，含真实动态通用MNA规模及完整LTO私有测试。 |
-| **通用schema8预览与WASM（N6a7d1）** | 真实49状态/24事件、45项WASM对照、77个类型化诊断字段，1,860/1,898项零失败；真实Chromium待验。[预览及证据](docs/NV-NATIVE-GENERAL-TIMED-PLAN-VIEWER.md#简体中文) |
+| **通用schema8预览与离线界面（N6a7d）** | 真实49状态/24事件、45项WASM对照、77个类型化诊断字段，1,860/1,898项零失败；真实Chromium通过。[预览及证据](docs/NV-NATIVE-GENERAL-TIMED-PLAN-VIEWER.md#简体中文) |
 | **通用schema8增量解码器（N6a7c）** | 单一有界读取器、真实40万观测三个选定索引、原子证明/失败，1,853/1,891项零失败。[接口及证据](docs/NV-NATIVE-GENERAL-TIMED-PLAN-RECORDED.md#简体中文) |
 | **通用Text6 schema8命令行（N6a7b）** | 真实LU证明与类型化诊断、40万观测12,514帧，两套独立十万规模，1,842/1,880项零失败。[命令及证据](docs/NV-NATIVE-TEXT-GENERAL-TIMED-OBSERVATION.md#简体中文) |
 | **通用Text6定时工程文件（N6a7a）** | 可编辑SI文件接入同一通用内核，显式线性策略，独立两套真实十万未知量验证，1,827/1,865项零失败。[接口及证据](docs/NV-NATIVE-TEXT-GENERAL-TIMED-PLAN.md#简体中文) |
