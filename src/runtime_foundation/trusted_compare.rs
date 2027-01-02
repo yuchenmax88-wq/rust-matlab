@@ -189,6 +189,8 @@ fn compare_op(
         #[cfg(feature = "runtime-scalable-value-experimental")]
         Op::NativeDenseQr(m) => operands!(Op::NativeDenseQr(n)=>m==n),
         #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::NativeDenseQrRanked(m) => operands!(Op::NativeDenseQrRanked(n)=>m==n),
+        #[cfg(feature = "runtime-scalable-value-experimental")]
         Op::NativeDenseQrSolve {
             matrix,
             factor,

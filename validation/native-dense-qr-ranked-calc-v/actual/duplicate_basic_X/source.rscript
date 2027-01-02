@@ -1,0 +1,1 @@
+F=dense_qr_ranked(A);G=F;P=dense_qr_solve(A,G,B);Q=P;X=qr_solution(P);R=qr_residual(Q);

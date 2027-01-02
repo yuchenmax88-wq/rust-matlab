@@ -106,6 +106,7 @@ fn capacity(v: &Value) -> H<u64> {
         | Value::TrackedDenseLu(..)
         | Value::TrackedDenseChol(..)
         | Value::TrackedDenseQr(..)
+        | Value::TrackedDenseQrRanked(..)
         | Value::TrackedQrResult(..) => Err(bad("R_A03B_TYPE")),
     }
 }

@@ -2938,6 +2938,14 @@ enum TestPoint {
         counts: crate::matrix::qr_v1::QrWideCountsV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseQrRankTailChunk {
+        offset: u64,
+        elements: u64,
+        rank: u64,
+        counts: crate::matrix::qr_v1::QrWideCountsV1,
+        padded_words: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     NativeDenseQrBeforeAdoptChunk {
         role: NativeDenseQrRoleV1,
         offset: u64,
@@ -6757,14 +6765,36 @@ pub(crate) fn native_dense_qr_poll_test(
         counts,
     });
 }
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+pub(crate) fn native_dense_qr_rank_tail_test(
+    offset: u64,
+    elements: u64,
+    rank: u64,
+    counts: crate::matrix::qr_v1::QrWideCountsV1,
+    padded_words: u64,
+) {
+    checkpoint(TestPoint::NativeDenseQrRankTailChunk {
+        offset,
+        elements,
+        rank,
+        counts,
+        padded_words,
+    })
+}
 #[cfg(feature = "runtime-scalable-value-experimental")]
-pub use crate::matrix::qr_v1::{QrWideCountsV1, QrWideErrorV1};
+pub use crate::matrix::qr_v1::{
+    QrRankDecisionV2, QrRankProgressV2, QrRankReasonV2, QrWideCountsV1, QrWideErrorV1,
+};
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
-    NATIVE_DENSE_QR_FACTOR_METADATA_ROLES_V1, NATIVE_DENSE_QR_REPIN_ROLE_V1,
-    NATIVE_DENSE_QR_SOLVE_METADATA_ROLES_V1, NativeDenseQrCauseV1, NativeDenseQrDescriptorV1,
-    NativeDenseQrErrorV1, NativeDenseQrFactorReceiptV1, NativeDenseQrFactorV1, NativeDenseQrRoleV1,
-    NativeDenseQrSolveReceiptV1, NativeDenseQrSourceCodeV1, TrackedNativeDenseQrFactorV1,
+    NATIVE_DENSE_QR_FACTOR_METADATA_ROLES_V1, NATIVE_DENSE_QR_RANKED_FACTOR_METADATA_ROLES_V2,
+    NATIVE_DENSE_QR_RANKED_REPIN_ROLE_V2, NATIVE_DENSE_QR_RANKED_SOLVE_METADATA_ROLES_V2,
+    NATIVE_DENSE_QR_REPIN_ROLE_V1, NATIVE_DENSE_QR_SOLVE_METADATA_ROLES_V1, NativeDenseQrCauseV1,
+    NativeDenseQrDescriptorV1, NativeDenseQrErrorV1, NativeDenseQrFactorReceiptV1,
+    NativeDenseQrFactorV1, NativeDenseQrRankedDescriptorV2, NativeDenseQrRankedErrorV2,
+    NativeDenseQrRankedFactorReceiptV2, NativeDenseQrRankedFactorV2,
+    NativeDenseQrRankedSolveReceiptV2, NativeDenseQrRoleV1, NativeDenseQrSolveReceiptV1,
+    NativeDenseQrSourceCodeV1, TrackedNativeDenseQrFactorV1, TrackedNativeDenseQrRankedFactorV2,
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
@@ -6782,3 +6812,7 @@ mod n7c1_dense_chol_paid_boundary_r;
 #[cfg(test)]
 #[path = "ledger_v1/n7d1_dense_qr_resource_r.rs"]
 mod n7d1_dense_qr_resource_r;
+
+#[cfg(test)]
+#[path = "ledger_v1/n7d2_dense_qr_ranked_resource_r.rs"]
+mod n7d2_dense_qr_ranked_resource_r;

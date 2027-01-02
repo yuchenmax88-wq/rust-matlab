@@ -55,6 +55,7 @@ pub enum QrPhaseV1 {
     BeforeAdoptResidual,
     AfterAdoptResidual,
     Commit,
+    RankTailChunk,
 }
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct QrArithmeticCountsV1<W = u32> {
@@ -153,9 +154,83 @@ impl<W: std::fmt::Debug> std::fmt::Display for QrErrorV1<W> {
 impl<W: std::fmt::Debug> std::error::Error for QrErrorV1<W> {}
 pub type QrWideCountsV1 = QrCountsV1<u64>;
 pub type QrWideErrorV1 = QrErrorV1<u64>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QrRankReasonV2 {
+    FullColumnRank,
+    Threshold,
+    ZeroScale,
+}
+impl QrRankReasonV2 {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FullColumnRank => "full-column-rank",
+            Self::Threshold => "threshold",
+            Self::ZeroScale => "zero-scale",
+        }
+    }
+    fn code(self) -> u64 {
+        match self {
+            Self::FullColumnRank => 0,
+            Self::Threshold => 1,
+            Self::ZeroScale => 2,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QrRankDecisionV2 {
+    pub numerical_rank: u64,
+    pub rank_reason: QrRankReasonV2,
+    pub original_scale_bits: u64,
+    pub stopping_pivot_norm_bits: Option<u64>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct QrRankProgressV2 {
+    pub completed_rank: u64,
+    pub padded_words: u64,
+    pub decision: Option<QrRankDecisionV2>,
+}
+pub(crate) trait RankPolicy {
+    fn progress(&mut self) -> Option<&mut QrRankProgressV2>;
+    fn set_original_scale(&mut self, _bits: u64) {}
+    fn original_scale(&self) -> u64 {
+        0
+    }
+}
+pub(crate) struct StrictRank;
+impl RankPolicy for StrictRank {
+    fn progress(&mut self) -> Option<&mut QrRankProgressV2> {
+        None
+    }
+}
+#[derive(Default)]
+pub(crate) struct RankedPolicy {
+    pub progress: QrRankProgressV2,
+    original_scale: u64,
+}
+impl RankPolicy for RankedPolicy {
+    fn progress(&mut self) -> Option<&mut QrRankProgressV2> {
+        Some(&mut self.progress)
+    }
+    fn set_original_scale(&mut self, bits: u64) {
+        self.original_scale = bits;
+    }
+    fn original_scale(&self) -> u64 {
+        self.original_scale
+    }
+}
+
 pub(crate) type R<T, W = u32> = Result<T, QrErrorV1<W>>;
 pub(crate) trait Counter: Copy + Default + std::fmt::Debug + Into<u64> {
     fn add(self, v: u64) -> Option<Self>;
+    #[cfg(test)]
+    fn rank_tail_hook(
+        _offset: u64,
+        _elements: u64,
+        _rank: u64,
+        _counts: QrCountsV1<Self>,
+        _padded_words: u64,
+    ) {
+    }
     #[cfg(test)]
     fn native_poll(
         _stage: QrStageV1,
@@ -173,6 +248,22 @@ impl Counter for u32 {
 impl Counter for u64 {
     fn add(self, v: u64) -> Option<Self> {
         self.checked_add(v)
+    }
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    fn rank_tail_hook(
+        offset: u64,
+        elements: u64,
+        rank: u64,
+        counts: QrWideCountsV1,
+        padded_words: u64,
+    ) {
+        crate::resource_context_v1::ledger_v1::native_dense_qr_rank_tail_test(
+            offset,
+            elements,
+            rank,
+            counts,
+            padded_words,
+        )
     }
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     fn native_poll(stage: QrStageV1, phase: QrPhaseV1, coords: Coords, counts: QrWideCountsV1) {
@@ -383,15 +474,56 @@ impl PackedMeta {
         tau: &'a [f64],
         perm: &'a [u64],
     ) -> Option<PackedRef<'a>> {
-        (self.m >= self.n
+        self.borrow_ranked(words, tau, perm, None)
+    }
+    pub(crate) fn borrow_ranked<'a>(
+        self,
+        words: &'a [f64],
+        tau: &'a [f64],
+        perm: &'a [u64],
+        rank: Option<&QrRankDecisionV2>,
+    ) -> Option<PackedRef<'a>> {
+        let rank_ok = match rank {
+            None => self.initial.is_finite() && self.initial > 0.,
+            Some(r) => {
+                let orig = f64::from_bits(r.original_scale_bits);
+                let stop = r.stopping_pivot_norm_bits.map(f64::from_bits);
+                match r.rank_reason {
+                    QrRankReasonV2::FullColumnRank => {
+                        r.numerical_rank == self.n as u64
+                            && r.original_scale_bits == self.scale.to_bits()
+                            && self.initial.is_finite()
+                            && self.initial > 0.
+                            && stop.is_none()
+                    }
+                    QrRankReasonV2::Threshold => {
+                        r.numerical_rank < self.n as u64
+                            && orig.is_finite()
+                            && orig > 0.
+                            && r.original_scale_bits == self.scale.to_bits()
+                            && self.initial.is_finite()
+                            && self.initial > 0.
+                            && stop.is_some_and(|v| v.is_finite() && v >= 0. && v <= self.threshold)
+                    }
+                    QrRankReasonV2::ZeroScale => {
+                        r.numerical_rank == 0
+                            && r.original_scale_bits == 0
+                            && self.scale.to_bits() == 1.0f64.to_bits()
+                            && self.initial.to_bits() == 0
+                            && self.threshold.to_bits() == 0
+                            && r.stopping_pivot_norm_bits == Some(0)
+                    }
+                }
+            }
+        };
+        (rank_ok
+            && self.m >= self.n
             && self.n > 0
             && self.m.checked_mul(self.n) == Some(words.len())
             && tau.len() == self.n
             && perm.len() == self.n
             && self.scale.is_finite()
             && self.scale > 0.
-            && self.initial.is_finite()
-            && self.initial > 0.
             && self.threshold.is_finite()
             && self.threshold >= 0.)
             .then_some(PackedRef {
@@ -850,6 +982,41 @@ fn reserve<T, W: Counter>(len: usize, c: &Context<W>) -> R<Vec<T>, W> {
         )
     })
 }
+pub(crate) fn factor_ranked_price<W: Counter>(
+    c: &Context<W>,
+    m: u64,
+    n: u64,
+    owner: u64,
+) -> R<QrFactorQuoteV1, W> {
+    let mut q = factor_price(c, m, n, owner)?;
+    let bytes = add(c, q.factor_hash_bytes, 41)?;
+    let (price, blocks) = hash_price(c, bytes)?;
+    q.work = sum(
+        c,
+        &[sub(c, q.work, q.factor_hash)?, price, n, chunks(n), 64],
+    )?;
+    q.factor_hash_bytes = bytes;
+    q.factor_hash = price;
+    q.factor_hash_blocks = blocks;
+    q.metadata = add(c, q.metadata, 64)?;
+    q.poll = add(c, q.poll, chunks(n))?;
+    Ok(q)
+}
+pub(crate) fn solve_ranked_price<W: Counter>(
+    c: &Context<W>,
+    shape: [u64; 3],
+    owners: [u64; 2],
+    shared: bool,
+) -> R<QrSolveQuoteV1, W> {
+    let mut q = solve_price(c, shape, owners, shared)?;
+    let [_, n, p] = shape;
+    let residual = mul(c, 8, mul(c, n, p)?)?;
+    let poll = mul(c, 2, mul(c, p, chunks(n))?)?;
+    q.residual_norm = add(c, q.residual_norm, residual)?;
+    q.poll = add(c, q.poll, poll)?;
+    q.work = sum(c, &[q.work, residual, poll])?;
+    Ok(q)
+}
 fn scan<W: Counter>(
     a: &NativeAffine<'_>,
     c: &mut Context<W>,
@@ -1115,6 +1282,14 @@ pub(crate) fn factor_scan<W: Counter>(
     c: &mut Context<W>,
     poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
 ) -> R<PackedSeed, W> {
+    factor_scan_policy(a, c, poll, &mut StrictRank)
+}
+pub(crate) fn factor_scan_policy<W: Counter, P: RankPolicy>(
+    a: &NativeAffine<'_>,
+    c: &mut Context<W>,
+    poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
+    policy: &mut P,
+) -> R<PackedSeed, W> {
     use QrPhaseV1::*;
     scan(a, c, poll)?;
     let m = a.rows;
@@ -1136,7 +1311,7 @@ pub(crate) fn factor_scan<W: Counter>(
             }
         }
     }
-    if scale == 0.0 {
+    if scale == 0.0 && policy.progress().is_none() {
         return Err(c.error(
             "R_A04_QR_ZERO_SCALE",
             SourceColumnChunk,
@@ -1144,6 +1319,10 @@ pub(crate) fn factor_scan<W: Counter>(
             Some("scale"),
             None,
         ));
+    }
+    policy.set_original_scale(scale.to_bits());
+    if scale == 0.0 {
+        scale = 1.0;
     }
     c.poll(SourceFinalize, Coords::default(), poll)?;
     let source_digest = source_hash.finish();
@@ -1191,6 +1370,20 @@ pub(crate) fn factor_into<W: Counter>(
     words: &mut Vec<f64>,
     tau: &mut Vec<f64>,
     perm: &mut Vec<u64>,
+) -> R<PackedMeta, W> {
+    factor_into_policy(a, q, c, poll, seed, words, tau, perm, &mut StrictRank)
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn factor_into_policy<W: Counter, P: RankPolicy>(
+    a: &NativeAffine<'_>,
+    q: &QrFactorQuoteV1,
+    c: &mut Context<W>,
+    poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
+    seed: PackedSeed,
+    words: &mut Vec<f64>,
+    tau: &mut Vec<f64>,
+    perm: &mut Vec<u64>,
+    policy: &mut P,
 ) -> R<PackedMeta, W> {
     use QrPhaseV1::*;
     let m = a.rows;
@@ -1270,6 +1463,24 @@ pub(crate) fn factor_into<W: Counter>(
             )?;
         }
         if chosen <= threshold {
+            let original_scale_bits = policy.original_scale();
+            if let Some(progress) = policy.progress() {
+                // Only actual zero source admits rank zero; a nonzero source
+                // must retain the original failure if its first norm vanishes.
+                if k != 0 || original_scale_bits == 0 || chosen > 0. {
+                    progress.decision = Some(QrRankDecisionV2 {
+                        numerical_rank: k as u64,
+                        rank_reason: if original_scale_bits == 0 {
+                            QrRankReasonV2::ZeroScale
+                        } else {
+                            QrRankReasonV2::Threshold
+                        },
+                        original_scale_bits,
+                        stopping_pivot_norm_bits: Some(chosen.to_bits()),
+                    });
+                    break;
+                }
+            }
             return Err(c.error(
                 "R_A04_QR_RANK_DEFICIENT",
                 PivotDecision,
@@ -1348,6 +1559,9 @@ pub(crate) fn factor_into<W: Counter>(
         };
         tau.push(t);
         count!(c, pivots_completed, 1);
+        if let Some(progress) = policy.progress() {
+            progress.completed_rank = c.counts.pivots_completed.into();
+        }
         for j in k + 1..n {
             let site = ApplySite {
                 k,
@@ -1360,14 +1574,56 @@ pub(crate) fn factor_into<W: Counter>(
             apply(reflector, t, &mut right[..m], site, c, poll)?;
         }
     }
+    let original_scale_bits = policy.original_scale();
+    if let Some(progress) = policy.progress() {
+        if progress.decision.is_none() {
+            progress.decision = Some(QrRankDecisionV2 {
+                numerical_rank: progress.completed_rank,
+                rank_reason: QrRankReasonV2::FullColumnRank,
+                original_scale_bits,
+                stopping_pivot_norm_bits: None,
+            });
+        }
+        let r = usize::try_from(progress.completed_rank).map_err(|_| overflow(c))?;
+        for start in (r..n).step_by(256) {
+            let len = (n - start).min(256);
+            #[cfg(test)]
+            W::rank_tail_hook(
+                start as u64,
+                len as u64,
+                progress.completed_rank,
+                c.counts,
+                progress.padded_words,
+            );
+            c.poll(RankTailChunk, fpos(None, Some(start), None), poll)?;
+            tau.extend(std::iter::repeat_n(0., len));
+            progress.padded_words = add(c, progress.padded_words, len as u64)?;
+        }
+    }
     c.poll(FactorHeader, Coords::default(), poll)?;
     let mut hash = StreamSha::new();
-    factor_bytes(&mut hash, b"NV-A04-QR-CP-Ord-v1\0", c)?;
+    if policy.progress().is_some() {
+        factor_bytes(&mut hash, b"NV-A04-QR-CP-Rank-v2\0", c)?;
+    } else {
+        factor_bytes(&mut hash, b"NV-A04-QR-CP-Ord-v1\0", c)?;
+    }
     factor_bytes(&mut hash, &(m as u64).to_le_bytes(), c)?;
     factor_bytes(&mut hash, &(n as u64).to_le_bytes(), c)?;
     factor_bytes(&mut hash, &scale.to_bits().to_le_bytes(), c)?;
     factor_bytes(&mut hash, &threshold.to_bits().to_le_bytes(), c)?;
     factor_bytes(&mut hash, &source_digest, c)?;
+    if let Some(progress) = policy.progress() {
+        let d = progress.decision.ok_or_else(|| overflow(c))?;
+        for v in [
+            d.numerical_rank,
+            d.rank_reason.code(),
+            d.original_scale_bits,
+            d.stopping_pivot_norm_bits.unwrap_or(0),
+            initial.to_bits(),
+        ] {
+            factor_bytes(&mut hash, &v.to_le_bytes(), c)?;
+        }
+    }
     for (block, part) in perm.chunks(256).enumerate() {
         c.poll(PermDigest, fpos(None, Some(block * 256), None), poll)?;
         for &x in part {
@@ -1471,9 +1727,35 @@ pub(crate) fn solve_into<W: Counter>(
     x: &mut Vec<f64>,
     residuals: &mut Vec<f64>,
 ) -> R<(), W> {
+    solve_into_rank(f, b, q, c, poll, scratch, x, residuals, None)
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn solve_into_rank<W: Counter>(
+    f: &PackedRef<'_>,
+    b: &NativeAffine<'_>,
+    q: &QrSolveQuoteV1,
+    c: &mut Context<W>,
+    poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
+    scratch: &mut Vec<f64>,
+    x: &mut Vec<f64>,
+    residuals: &mut Vec<f64>,
+    rank: Option<u64>,
+) -> R<(), W> {
     use QrPhaseV1::*;
     let m = f.m;
     let n = f.n;
+    let r = rank
+        .map_or(Ok(n), usize::try_from)
+        .map_err(|_| overflow(c))?;
+    if r > n {
+        return Err(c.error(
+            "R_A04_QR_FACTOR_IDENTITY",
+            Entry,
+            Coords::default(),
+            None,
+            None,
+        ));
+    }
     let p = b.cols;
     if !scratch.is_empty()
         || !x.is_empty()
@@ -1503,7 +1785,7 @@ pub(crate) fn solve_into<W: Counter>(
                 count!(c, normalized_words, 1);
             }
         }
-        for k in 0..n {
+        for k in 0..r {
             let pos = spos(Some(k), j, Some(k), None);
             c.poll(ReflectorDecision, pos, poll)?;
             let site = ApplySite {
@@ -1523,10 +1805,10 @@ pub(crate) fn solve_into<W: Counter>(
         }
         let res_pos = spos(None, j, None, None);
         let local = norm(
-            &scratch[n..],
+            &scratch[r..],
             NormSite {
                 pos: res_pos,
-                row0: n,
+                row0: r,
                 max: ResidualMaxChunk,
                 sum: ResidualSumChunk,
             },
@@ -1551,13 +1833,13 @@ pub(crate) fn solve_into<W: Counter>(
             ));
         }
         residuals.push(residual);
-        for i in (0..n).rev() {
+        for i in (0..r).rev() {
             let pos = spos(Some(i), j, None, None);
             c.poll(BackRow, pos, poll)?;
             let mut z = -0.0_f64;
-            for start in (i + 1..n).step_by(256) {
+            for start in (i + 1..r).step_by(256) {
                 c.poll(BackTermChunk, spos(Some(i), j, None, Some(start)), poll)?;
-                for k in start..(start + 256).min(n) {
+                for k in start..(start + 256).min(r) {
                     let term = spos(Some(i), j, None, Some(k));
                     let product = rn!(
                         c,
@@ -1581,9 +1863,9 @@ pub(crate) fn solve_into<W: Counter>(
             x.extend(std::iter::repeat_n(0.0, len));
             count!(c, output_init_words, len as u64);
         }
-        for start in (0..n).step_by(256) {
+        for start in (0..r).step_by(256) {
             c.poll(ScatterChunk, spos(Some(start), j, None, None), poll)?;
-            for i in start..(start + 256).min(n) {
+            for i in start..(start + 256).min(r) {
                 let pi = f.perm[i];
                 if pi >= n as u64 {
                     return Err(c.error(
@@ -1622,3 +1904,7 @@ pub(crate) fn solve_into<W: Counter>(
 #[cfg(test)]
 #[path = "n7d1_qr_quote_r.rs"]
 mod n7d1_qr_quote_r;
+
+#[cfg(test)]
+#[path = "n7d2_qr_ranked_quote_r.rs"]
+mod n7d2_qr_ranked_quote_r;

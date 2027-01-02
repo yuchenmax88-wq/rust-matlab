@@ -142,6 +142,7 @@ pub(crate) enum NativeCscCalcDiagnostic {
     DenseLu(std::sync::Arc<native_dense_lu_wire::DenseLuDiagnostic>),
     DenseChol(std::sync::Arc<native_dense_chol_wire::DenseCholDiagnostic>),
     DenseQr(std::sync::Arc<native_dense_qr_wire::DenseQrDiagnostic>),
+    DenseQrRanked(std::sync::Arc<native_dense_qr_wire::DenseQrRankedDiagnostic>),
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub(crate) mod native_dense_chol_wire;
@@ -181,6 +182,11 @@ impl NativeCscCalcDiagnostic {
             Self::DenseQr(e) => {
                 json.write_str(r#","qr_detail":"#).expect("String write");
                 native_dense_qr_wire::write_error(json, e).expect("String write");
+                json.write_char('}').expect("String write");
+            }
+            Self::DenseQrRanked(e) => {
+                json.write_str(r#","qr_detail":"#).expect("String write");
+                native_dense_qr_wire::write_ranked_error(json, e).expect("String write");
                 json.write_char('}').expect("String write");
             }
             Self::Lu(e) => {

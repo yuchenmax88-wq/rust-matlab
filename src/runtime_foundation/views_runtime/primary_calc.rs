@@ -163,6 +163,7 @@ fn serialize(
             | Value::TrackedDenseLu(..)
             | Value::TrackedDenseChol(..)
             | Value::TrackedDenseQr(..)
+            | Value::TrackedDenseQrRanked(..)
             | Value::TrackedQrResult(..) => {
                 return Err(encoding());
             }
@@ -216,6 +217,7 @@ fn serialize(
             | Value::TrackedDenseLu(..)
             | Value::TrackedDenseChol(..)
             | Value::TrackedDenseQr(..)
+            | Value::TrackedDenseQrRanked(..)
             | Value::TrackedQrResult(..) => {
                 return Err(encoding());
             }
@@ -291,6 +293,7 @@ fn serialize(
             | Value::TrackedDenseLu(..)
             | Value::TrackedDenseChol(..)
             | Value::TrackedDenseQr(..)
+            | Value::TrackedDenseQrRanked(..)
             | Value::TrackedQrResult(..) => {
                 return Err(encoding());
             }

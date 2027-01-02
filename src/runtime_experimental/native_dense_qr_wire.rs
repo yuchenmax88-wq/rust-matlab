@@ -8,6 +8,16 @@ pub(crate) enum DenseQrOperation {
     Solve(NativeDenseQrSolveReceiptV1),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DenseQrRankedOperation {
+    Factor(NativeDenseQrRankedFactorReceiptV2),
+    Solve(NativeDenseQrRankedSolveReceiptV2),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DenseQrRankedDiagnostic {
+    pub common: DenseQrDiagnostic,
+    pub rank_progress: Option<QrRankProgressV2>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DenseQrAttempt {
     Factor,
     Solve,
@@ -84,7 +94,11 @@ fn digest(o: &mut impl Write, d: &[u8; 32]) -> fmt::Result {
     }
     o.write_char('"')
 }
-fn descriptor(o: &mut impl Write, d: &NativeDenseQrDescriptorV1) -> fmt::Result {
+fn descriptor(
+    o: &mut impl Write,
+    d: &NativeDenseQrDescriptorV1,
+    rank: Option<&QrRankDecisionV2>,
+) -> fmt::Result {
     write!(
         o,
         "{{\"algorithm\":\"dense-qr-cp-householder-v1\",\"profile\":\"ordinary-f64-v1\",\"shape\":[{},{}],\"source_owner_id\":",
@@ -111,6 +125,16 @@ fn descriptor(o: &mut impl Write, d: &NativeDenseQrDescriptorV1) -> fmt::Result 
     owner(o, d.factor_owner_ids[2])?;
     o.write_str("],\"factor_capacity_bytes\":")?;
     arr(o, &d.factor_capacity_bytes)?;
+    if let Some(r) = rank {
+        write!(
+            o,
+            r#","rank_policy":"cpqr-basic-truncation-v2","numerical_rank":{},"rank_reason":"{}","original_scale_bits":"{:016x}","stopping_pivot_norm_bits":"#,
+            r.numerical_rank,
+            r.rank_reason.label(),
+            r.original_scale_bits
+        )?;
+        bits(o, r.stopping_pivot_norm_bits)?;
+    }
     o.write_char('}')
 }
 macro_rules! fields{($o:expr,$p:expr,$($f:ident),+)=>{$(write!($o,concat!(",\"",stringify!($f),"\":{}"),$p.$f)?;)+};}
@@ -189,55 +213,81 @@ fn counts(o: &mut impl Write, p: &QrWideCountsV1) -> fmt::Result {
 }
 pub(crate) fn write_operation(o: &mut impl Write, r: &DenseQrOperation) -> fmt::Result {
     match r {
-        DenseQrOperation::Factor(f) => {
-            o.write_str("{\"kind\":\"factor\",\"descriptor\":")?;
-            descriptor(o, &f.descriptor)?;
-            write!(o, ",\"reserved_work\":{},\"counts\":", f.reserved_work)?;
-            counts(o, &f.counts)?;
-            o.write_str(",\"requested_bytes\":")?;
-            arr(o, &f.requested_bytes)?;
-            o.write_str(",\"actual_capacity_bytes\":")?;
-            arr(o, &f.actual_capacity_bytes)?;
-        }
-        DenseQrOperation::Solve(s) => {
-            o.write_str("{\"kind\":\"solve\",\"factor\":")?;
-            descriptor(o, &s.factor)?;
-            o.write_str(",\"rhs_shape\":")?;
-            arr(o, &s.rhs_shape)?;
-            o.write_str(",\"output_shape\":")?;
-            arr(o, &s.output_shape)?;
-            o.write_str(",\"residual_shape\":")?;
-            arr(o, &s.residual_shape)?;
-            o.write_str(",\"rhs_owner_id\":")?;
-            owner(o, s.rhs_owner_id)?;
-            write!(
-                o,
-                ",\"rhs_capacity_bytes\":{},\"output_owner_id\":",
-                s.rhs_capacity_bytes
-            )?;
-            owner(o, s.output_owner_id)?;
-            o.write_str(",\"residual_owner_id\":")?;
-            owner(o, s.residual_owner_id)?;
-            write!(
-                o,
-                ",\"residual_capacity_bytes\":{},\"scratch_capacity_bytes\":{}",
-                s.residual_capacity_bytes, s.scratch_capacity_bytes
-            )?;
-            write!(
-                o,
-                ",\"output_capacity_bytes\":{},\"rhs_owner_shared_with_retained_a\":{},\"distinct_input_bytes\":{},\"reserved_work\":{},\"counts\":",
-                s.output_capacity_bytes,
-                s.rhs_owner_shared_with_retained_a,
-                s.distinct_input_bytes,
-                s.reserved_work
-            )?;
-            counts(o, &s.counts)?;
-            o.write_str(",\"requested_bytes\":")?;
-            arr(o, &s.requested_bytes)?;
-            o.write_str(",\"actual_capacity_bytes\":")?;
-            arr(o, &s.actual_capacity_bytes)?;
-        }
+        DenseQrOperation::Factor(f) => write_factor(o, f, None, None),
+        DenseQrOperation::Solve(s) => write_solve(o, s, None),
     }
+}
+pub(crate) fn write_ranked_operation(
+    o: &mut impl Write,
+    r: &DenseQrRankedOperation,
+) -> fmt::Result {
+    match r {
+        DenseQrRankedOperation::Factor(f) => {
+            write_factor(o, &f.common, Some(&f.rank), Some(f.rank_tail_words))
+        }
+        DenseQrRankedOperation::Solve(s) => write_solve(o, &s.common, Some(&s.rank)),
+    }
+}
+fn write_factor(
+    o: &mut impl Write,
+    f: &NativeDenseQrFactorReceiptV1,
+    rank: Option<&QrRankDecisionV2>,
+    tail: Option<u64>,
+) -> fmt::Result {
+    o.write_str("{\"kind\":\"factor\",\"descriptor\":")?;
+    descriptor(o, &f.descriptor, rank)?;
+    write!(o, ",\"reserved_work\":{},\"counts\":", f.reserved_work)?;
+    counts(o, &f.counts)?;
+    o.write_str(",\"requested_bytes\":")?;
+    arr(o, &f.requested_bytes)?;
+    o.write_str(",\"actual_capacity_bytes\":")?;
+    arr(o, &f.actual_capacity_bytes)?;
+    if let Some(t) = tail {
+        write!(o, ",\"rank_tail_words\":{t}")?;
+    }
+    o.write_char('}')
+}
+fn write_solve(
+    o: &mut impl Write,
+    s: &NativeDenseQrSolveReceiptV1,
+    rank: Option<&QrRankDecisionV2>,
+) -> fmt::Result {
+    o.write_str("{\"kind\":\"solve\",\"factor\":")?;
+    descriptor(o, &s.factor, rank)?;
+    o.write_str(",\"rhs_shape\":")?;
+    arr(o, &s.rhs_shape)?;
+    o.write_str(",\"output_shape\":")?;
+    arr(o, &s.output_shape)?;
+    o.write_str(",\"residual_shape\":")?;
+    arr(o, &s.residual_shape)?;
+    o.write_str(",\"rhs_owner_id\":")?;
+    owner(o, s.rhs_owner_id)?;
+    write!(
+        o,
+        ",\"rhs_capacity_bytes\":{},\"output_owner_id\":",
+        s.rhs_capacity_bytes
+    )?;
+    owner(o, s.output_owner_id)?;
+    o.write_str(",\"residual_owner_id\":")?;
+    owner(o, s.residual_owner_id)?;
+    write!(
+        o,
+        ",\"residual_capacity_bytes\":{},\"scratch_capacity_bytes\":{}",
+        s.residual_capacity_bytes, s.scratch_capacity_bytes
+    )?;
+    write!(
+        o,
+        ",\"output_capacity_bytes\":{},\"rhs_owner_shared_with_retained_a\":{},\"distinct_input_bytes\":{},\"reserved_work\":{},\"counts\":",
+        s.output_capacity_bytes,
+        s.rhs_owner_shared_with_retained_a,
+        s.distinct_input_bytes,
+        s.reserved_work
+    )?;
+    counts(o, &s.counts)?;
+    o.write_str(",\"requested_bytes\":")?;
+    arr(o, &s.requested_bytes)?;
+    o.write_str(",\"actual_capacity_bytes\":")?;
+    arr(o, &s.actual_capacity_bytes)?;
     o.write_char('}')
 }
 fn phase(x: QrPhaseV1) -> &'static str {
@@ -282,6 +332,7 @@ fn phase(x: QrPhaseV1) -> &'static str {
         QrPhaseV1::BeforeAdoptResidual => "before_adopt_residual",
         QrPhaseV1::AfterAdoptResidual => "after_adopt_residual",
         QrPhaseV1::Commit => "commit",
+        QrPhaseV1::RankTailChunk => "rank_tail_chunk",
     }
 }
 fn source_code(x: NativeDenseQrSourceCodeV1) -> &'static str {
@@ -304,6 +355,16 @@ fn role_label(x: NativeDenseQrRoleV1) -> &'static str {
     }
 }
 pub(crate) fn write_error(o: &mut impl Write, d: &DenseQrDiagnostic) -> fmt::Result {
+    write_error_inner(o, d, None)
+}
+pub(crate) fn write_ranked_error(o: &mut impl Write, d: &DenseQrRankedDiagnostic) -> fmt::Result {
+    write_error_inner(o, &d.common, d.rank_progress.as_ref())
+}
+fn write_error_inner(
+    o: &mut impl Write,
+    d: &DenseQrDiagnostic,
+    progress: Option<&QrRankProgressV2>,
+) -> fmt::Result {
     let e = &d.error;
     write!(
         o,
@@ -370,6 +431,17 @@ pub(crate) fn write_error(o: &mut impl Write, d: &DenseQrDiagnostic) -> fmt::Res
             o.write_str(",\"counts_prefix\":")?;
             counts(o, &e.counts_prefix)?;
         }
+    }
+    if let Some(p) = progress {
+        write!(
+            o,
+            r#","rank_progress":{{"completed_rank":{},"rank_tail_words":{},"rank_reason":"#,
+            p.completed_rank, p.padded_words
+        )?;
+        txt(o, p.decision.map(|r| r.rank_reason.label()))?;
+        o.write_str(r#","stopping_pivot_norm_bits":"#)?;
+        bits(o, p.decision.and_then(|r| r.stopping_pivot_norm_bits))?;
+        o.write_char('}')?;
     }
     o.write_char('}')
 }

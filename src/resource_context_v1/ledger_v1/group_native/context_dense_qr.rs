@@ -3,7 +3,10 @@
 use super::*;
 use crate::matrix::factor_native::NativeAffine as Affine;
 use crate::matrix::qr_v1 as core;
-use core::{Coords, PackedMeta, QrPhaseV1, QrStageV1, QrWideCountsV1, QrWideErrorV1};
+use core::{
+    Coords, PackedMeta, QrPhaseV1, QrRankDecisionV2, QrRankProgressV2, QrStageV1, QrWideCountsV1,
+    QrWideErrorV1, RankPolicy, RankedPolicy, StrictRank,
+};
 type Context = core::Context<u64>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeDenseQrRoleV1 {
@@ -233,6 +236,106 @@ impl TrackedNativeDenseQrResultV1 {
             && self.residual.same_owner(&o.residual)
     }
 }
+/// Rank-aware wrappers retain the exact common authority. No way to extract
+/// the inner strict handle, or to supply a caller-selected numerical rank.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeDenseQrRankedDescriptorV2 {
+    pub common: NativeDenseQrDescriptorV1,
+    pub rank: QrRankDecisionV2,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RankStamp {
+    rank: QrRankDecisionV2,
+    factor_digest: [u8; 32],
+    source_owner_id: ResourceOwnerIdV1,
+    factor_owner_ids: [ResourceOwnerIdV1; 3],
+}
+impl RankStamp {
+    fn new(rank: QrRankDecisionV2, common: &NativeDenseQrDescriptorV1) -> Self {
+        Self {
+            rank,
+            factor_digest: common.factor_digest,
+            source_owner_id: common.source_owner_id,
+            factor_owner_ids: common.factor_owner_ids,
+        }
+    }
+    fn matches(&self, rank: &QrRankDecisionV2, common: &NativeDenseQrDescriptorV1) -> bool {
+        &self.rank == rank
+            && self.factor_digest == common.factor_digest
+            && self.source_owner_id == common.source_owner_id
+            && self.factor_owner_ids == common.factor_owner_ids
+    }
+}
+pub struct NativeDenseQrRankedFactorV2<'j> {
+    common: NativeDenseQrFactorV1<'j>,
+    rank: QrRankDecisionV2,
+    stamp: RankStamp,
+}
+impl NativeDenseQrRankedFactorV2<'_> {
+    pub fn descriptor(&self) -> NativeDenseQrRankedDescriptorV2 {
+        NativeDenseQrRankedDescriptorV2 {
+            common: self.common.descriptor(),
+            rank: self.rank,
+        }
+    }
+    pub fn words(&self) -> &[f64] {
+        self.common.words()
+    }
+    pub fn tau(&self) -> &[f64] {
+        self.common.tau()
+    }
+    pub fn permutation(&self) -> &[u64] {
+        self.common.permutation()
+    }
+    pub fn share(&self) -> TrackedNativeDenseQrRankedFactorV2 {
+        TrackedNativeDenseQrRankedFactorV2 {
+            common: self.common.share(),
+            rank: self.rank,
+            stamp: self.stamp,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrackedNativeDenseQrRankedFactorV2 {
+    common: TrackedNativeDenseQrFactorV1,
+    rank: QrRankDecisionV2,
+    stamp: RankStamp,
+}
+impl TrackedNativeDenseQrRankedFactorV2 {
+    pub fn descriptor(&self) -> NativeDenseQrRankedDescriptorV2 {
+        NativeDenseQrRankedDescriptorV2 {
+            common: self.common.descriptor(),
+            rank: self.rank,
+        }
+    }
+    pub fn same_owner(&self, o: &Self) -> bool {
+        self.rank == o.rank && self.stamp == o.stamp && self.common.same_owner(&o.common)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeDenseQrRankedFactorReceiptV2 {
+    pub common: NativeDenseQrFactorReceiptV1,
+    pub rank: QrRankDecisionV2,
+    pub rank_tail_words: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeDenseQrRankedSolveReceiptV2 {
+    pub common: NativeDenseQrSolveReceiptV1,
+    pub rank: QrRankDecisionV2,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeDenseQrRankedErrorV2 {
+    pub common: NativeDenseQrErrorV1,
+    pub rank_progress: Option<QrRankProgressV2>,
+}
+impl NativeDenseQrRankedErrorV2 {
+    fn from_common(common: NativeDenseQrErrorV1) -> Self {
+        Self {
+            common,
+            rank_progress: None,
+        }
+    }
+}
 use NativeDenseQrCauseV1 as Cause;
 use NativeDenseQrErrorV1 as Error;
 use NativeDenseQrRoleV1 as Role;
@@ -320,6 +423,7 @@ fn factor_consistent(
     words: &[f64],
     tau: &[f64],
     perm: &[u64],
+    rank: Option<&QrRankDecisionV2>,
 ) -> bool {
     let d = f.desc;
     std::ptr::eq(words, f.words())
@@ -343,13 +447,44 @@ fn factor_consistent(
         && d.initial_max_norm_bits == f.meta.initial().to_bits()
         && d.source_digest == f.meta.source_digest()
         && d.factor_digest == f.meta.factor_digest()
-        && f.meta.borrow(words, tau, perm).is_some()
+        && match rank {
+            None => f.meta.borrow(words, tau, perm),
+            Some(rank) => f.meta.borrow_ranked(words, tau, perm, Some(rank)),
+        }
+        .is_some()
 }
 impl JobBudgetV1 {
     pub fn pin_native_dense_qr_factor<'j>(
         &'j self,
         value: &TrackedNativeDenseQrFactorV1,
         cancel: &AtomicBool,
+    ) -> A<NativeDenseQrFactorV1<'j>> {
+        self.pin_dense_qr_factor_inner(value, cancel, None)
+    }
+    pub fn pin_native_dense_qr_ranked_factor_v2<'j>(
+        &'j self,
+        value: &TrackedNativeDenseQrRankedFactorV2,
+        cancel: &AtomicBool,
+    ) -> Result<NativeDenseQrRankedFactorV2<'j>, NativeDenseQrRankedErrorV2> {
+        if !value.stamp.matches(&value.rank, &value.common.desc) {
+            return Err(NativeDenseQrRankedErrorV2::from_common(
+                Report::default().source(Code::Invariant),
+            ));
+        }
+        let common = self
+            .pin_dense_qr_factor_inner(&value.common, cancel, Some(&value.rank))
+            .map_err(NativeDenseQrRankedErrorV2::from_common)?;
+        Ok(NativeDenseQrRankedFactorV2 {
+            common,
+            rank: value.rank,
+            stamp: value.stamp,
+        })
+    }
+    fn pin_dense_qr_factor_inner<'j>(
+        &'j self,
+        value: &TrackedNativeDenseQrFactorV1,
+        cancel: &AtomicBool,
+        rank: Option<&QrRankDecisionV2>,
     ) -> A<NativeDenseQrFactorV1<'j>> {
         let r = Report::default();
         {
@@ -385,7 +520,7 @@ impl JobBudgetV1 {
             let p = self
                 .bind_source(&mut g, f.perm.job, f.perm.key, &f.perm.owner.inner)
                 .map_err(|e| r.binding(e))?;
-            if !factor_consistent(&f, w, t, p) {
+            if !factor_consistent(&f, w, t, p, rank) {
                 g.health = H::InvariantUnavailable;
                 return Err(r.source(Code::Invariant));
             }
@@ -545,7 +680,8 @@ fn bind_dense<'a>(
     Ok(x)
 }
 #[inline(never)]
-fn factor_commit<'j>(
+#[allow(clippy::too_many_arguments)] // Explicit preadmitted role and rank authority; no unpriced aggregate.
+fn factor_commit<'j, P: RankPolicy>(
     j: &'j JobBudgetV1,
     mut d: FactorDraft<'j>,
     mut c: Context,
@@ -553,8 +689,29 @@ fn factor_commit<'j>(
     expected_poll: u64,
     r: Report,
     cancel: &AtomicBool,
+    policy: &mut P,
 ) -> A<(NativeDenseQrFactorV1<'j>, NativeDenseQrFactorReceiptV1)> {
     let (meta, a) = source;
+    if let Some(progress) = policy.progress() {
+        let valid = progress.decision.as_ref().is_some_and(|rank| {
+            meta.borrow_ranked(
+                d.packed.as_mut().expect("actual packed").get_mut(),
+                d.tau.as_mut().expect("actual tau").get_mut(),
+                d.perm.as_mut().expect("actual permutation").get_mut(),
+                Some(rank),
+            )
+            .is_some()
+        });
+        if !valid {
+            return Err(r.lower(c.error(
+                "R_A04_QR_FACTOR_IDENTITY",
+                QrPhaseV1::Commit,
+                Coords::default(),
+                None,
+                None,
+            )));
+        }
+    }
     prepare_shared(
         &d.res,
         Role::Packed.op(),
@@ -587,9 +744,21 @@ fn factor_commit<'j>(
     })
     .map_err(|e| r.lower(e))?;
     let counts = c.counts;
-    if counts.polls > expected_poll
-        || counts.pivots_completed != meta.n() as u64
-        || counts.identity_reflectors + counts.nontrivial_reflectors != meta.n() as u64
+    let mut rank = meta.n() as u64;
+    let mut rank_valid = true;
+    if let Some(p) = policy.progress() {
+        rank = p.completed_rank;
+        rank_valid = rank <= meta.n() as u64
+            && p.decision.is_some_and(|d| d.numerical_rank == rank)
+            && p.padded_words == (meta.n() as u64).saturating_sub(rank);
+    }
+    if !rank_valid
+        || counts.polls > expected_poll
+        || counts.pivots_completed != rank
+        || counts
+            .identity_reflectors
+            .checked_add(counts.nontrivial_reflectors)
+            != Some(rank)
         || counts.normalized_words != r.requested[0] / 8
         || counts.tau_capacity_bytes != r.actual[1].unwrap_or(0)
         || counts.perm_capacity_bytes != r.actual[2].unwrap_or(0)
@@ -686,6 +855,55 @@ impl JobBudgetV1 {
         n: u64,
         cancel: &AtomicBool,
     ) -> A<(NativeDenseQrFactorV1<'j>, NativeDenseQrFactorReceiptV1)> {
+        self.factor_dense_qr_inner(a, m, n, cancel, &mut StrictRank)
+    }
+    pub fn factor_native_dense_qr_ranked_v2<'j>(
+        &'j self,
+        a: &PinnedF64V1<'_>,
+        m: u64,
+        n: u64,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeDenseQrRankedFactorV2<'j>,
+            NativeDenseQrRankedFactorReceiptV2,
+        ),
+        NativeDenseQrRankedErrorV2,
+    > {
+        let mut policy = RankedPolicy::default();
+        let (common, receipt) = self
+            .factor_dense_qr_inner(a, m, n, cancel, &mut policy)
+            .map_err(|common| NativeDenseQrRankedErrorV2 {
+                common,
+                rank_progress: Some(policy.progress),
+            })?;
+        // The shared commit gate checks the actual decision and complete pad.
+        let rank = policy
+            .progress
+            .decision
+            .expect("ranked commit validated decision");
+        let stamp = RankStamp::new(rank, &receipt.descriptor);
+        Ok((
+            NativeDenseQrRankedFactorV2 {
+                common,
+                rank,
+                stamp,
+            },
+            NativeDenseQrRankedFactorReceiptV2 {
+                common: receipt,
+                rank,
+                rank_tail_words: policy.progress.padded_words,
+            },
+        ))
+    }
+    fn factor_dense_qr_inner<'j, P: RankPolicy>(
+        &'j self,
+        a: &PinnedF64V1<'_>,
+        m: u64,
+        n: u64,
+        cancel: &AtomicBool,
+        policy: &mut P,
+    ) -> A<(NativeDenseQrFactorV1<'j>, NativeDenseQrFactorReceiptV1)> {
         let mut r = Report::default();
         let mut c = Context::new(QrStageV1::Factor);
         let mut poll = |_, _| cancel.load(Ordering::Acquire);
@@ -697,7 +915,12 @@ impl JobBudgetV1 {
         }
         let rows = shape(r, m, n, words.len() as u64)?;
         let aview = affine(words, rows, n, r)?;
-        let q = core::factor_price(&c, m, n, words.len() as u64).map_err(|e| r.lower(e))?;
+        let q = if policy.progress().is_some() {
+            core::factor_ranked_price(&c, m, n, words.len() as u64)
+        } else {
+            core::factor_price(&c, m, n, words.len() as u64)
+        }
+        .map_err(|e| r.lower(e))?;
         r.requested = [q.packed_bytes, q.tau_bytes, q.permutation_bytes];
         let mut d = FactorDraft::new(self);
         d.res
@@ -713,7 +936,8 @@ impl JobBudgetV1 {
         r.paid = q.work;
         c.poll(QrPhaseV1::Admitted, Coords::default(), &mut poll)
             .map_err(|e| r.lower(e))?;
-        let seed = core::factor_scan(&aview, &mut c, &mut poll).map_err(|e| r.lower(e))?;
+        let seed =
+            core::factor_scan_policy(&aview, &mut c, &mut poll, policy).map_err(|e| r.lower(e))?;
         r.actual[0] = Some(
             allocate_shared(&d.res, Role::Packed.op(), &mut d.packed, cancel)
                 .map_err(|e| r.role(Role::Packed, e))?
@@ -732,7 +956,7 @@ impl JobBudgetV1 {
                 .1,
         );
         c.counts.perm_capacity_bytes = r.actual[2].expect("actual permutation");
-        let meta = core::factor_into(
+        let meta = core::factor_into_policy(
             &aview,
             &q,
             &mut c,
@@ -741,9 +965,10 @@ impl JobBudgetV1 {
             d.packed.as_mut().expect("admitted packed").get_mut(),
             d.tau.as_mut().expect("admitted tau").get_mut(),
             d.perm.as_mut().expect("admitted perm").get_mut(),
+            policy,
         )
         .map_err(|e| r.lower(e))?;
-        factor_commit(self, d, c, (meta, a), q.poll, r, cancel)
+        factor_commit(self, d, c, (meta, a), q.poll, r, cancel, policy)
     }
 }
 struct SolveInput<'a> {
@@ -753,6 +978,7 @@ struct SolveInput<'a> {
     shared: bool,
     distinct: u128,
 }
+#[allow(clippy::too_many_arguments)] // Explicit preadmitted role and rank authority; no unpriced aggregate.
 fn solve_bind<'a>(
     j: &'a JobBudgetV1,
     a: &'a PinnedF64V1<'_>,
@@ -761,6 +987,7 @@ fn solve_bind<'a>(
     p: u64,
     cancel: &AtomicBool,
     r: Report,
+    rank: Option<&QrRankDecisionV2>,
 ) -> A<SolveInput<'a>> {
     let mut g = j.ctx.admission(cancel).map_err(|e| r.ledger(e))?;
     let av = j
@@ -782,7 +1009,7 @@ fn solve_bind<'a>(
     if desc.source_owner_id != a.owner_id() || desc.source_capacity_bytes != a.capacity_bytes() {
         return Err(r.source(Code::WrongSource));
     }
-    if !factor_consistent(f, w, t, pv)
+    if !factor_consistent(f, w, t, pv, rank)
         || !std::ptr::eq(av, a.as_slice())
         || !std::ptr::eq(bv, b.as_slice())
     {
@@ -792,10 +1019,11 @@ fn solve_bind<'a>(
     shape(r, desc.m, desc.n, av.len() as u64)?;
     let rows = shape(r, desc.m, p, bv.len() as u64)?;
     let rhs = affine(bv, rows, p, r)?;
-    let packed = f
-        .meta
-        .borrow(w, t, pv)
-        .ok_or_else(|| r.source(Code::Invariant))?;
+    let packed = match rank {
+        None => f.meta.borrow(w, t, pv),
+        Some(rank) => f.meta.borrow_ranked(w, t, pv, Some(rank)),
+    }
+    .ok_or_else(|| r.source(Code::Invariant))?;
     let shared = a.owner.same_owner(&b.owner);
     let ids = [
         (a.owner_id(), a.capacity_bytes()),
@@ -895,11 +1123,13 @@ fn adopt_final(
     .map_err(|e| r.lower(e))
 }
 #[inline(never)]
+#[allow(clippy::too_many_arguments)] // Explicit preadmitted role and rank authority; no unpriced aggregate.
 fn solve_commit<'j>(
     j: &'j JobBudgetV1,
     mut d: SolveDraft<'j>,
     mut c: Context,
     operands: (&SolveInput<'_>, &PinnedF64V1<'_>, u64),
+    rank: Option<u64>,
     expected_poll: u64,
     r: Report,
     cancel: &AtomicBool,
@@ -936,7 +1166,15 @@ fn solve_commit<'j>(
     })
     .map_err(|e| r.lower(e))?;
     let counts = c.counts;
+    let applied = rank.unwrap_or(i.desc.n).checked_mul(p);
     if counts.polls > expected_poll
+        || (rank.is_some()
+            && (applied != Some(counts.back_rows_completed)
+                || applied != Some(counts.scatter_words)
+                || applied
+                    != counts
+                        .identity_applications_skipped
+                        .checked_add(counts.reflector_applications)))
         || counts.staged_columns != p
         || counts.output_adopt_scan_words != r.requested[1] / 8
         || counts.residual_adopt_scan_words != r.requested[2] / 8
@@ -1036,14 +1274,56 @@ impl JobBudgetV1 {
         p: u64,
         cancel: &AtomicBool,
     ) -> A<(NativeDenseQrResultV1<'j>, NativeDenseQrSolveReceiptV1)> {
+        self.solve_dense_qr_inner(a, f, b, p, cancel, None)
+    }
+    pub fn solve_native_dense_qr_ranked_v2<'j>(
+        &'j self,
+        a: &PinnedF64V1<'_>,
+        f: &NativeDenseQrRankedFactorV2<'_>,
+        b: &PinnedF64V1<'_>,
+        p: u64,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (NativeDenseQrResultV1<'j>, NativeDenseQrRankedSolveReceiptV2),
+        NativeDenseQrRankedErrorV2,
+    > {
+        if !f.stamp.matches(&f.rank, &f.common.desc) {
+            return Err(NativeDenseQrRankedErrorV2::from_common(
+                Report::default().source(Code::Invariant),
+            ));
+        }
+        let (out, common) = self
+            .solve_dense_qr_inner(a, &f.common, b, p, cancel, Some(&f.rank))
+            .map_err(NativeDenseQrRankedErrorV2::from_common)?;
+        Ok((
+            out,
+            NativeDenseQrRankedSolveReceiptV2 {
+                common,
+                rank: f.rank,
+            },
+        ))
+    }
+    fn solve_dense_qr_inner<'j>(
+        &'j self,
+        a: &PinnedF64V1<'_>,
+        f: &NativeDenseQrFactorV1<'_>,
+        b: &PinnedF64V1<'_>,
+        p: u64,
+        cancel: &AtomicBool,
+        rank: Option<&QrRankDecisionV2>,
+    ) -> A<(NativeDenseQrResultV1<'j>, NativeDenseQrSolveReceiptV1)> {
         let mut r = Report::default();
         let mut c = Context::new(QrStageV1::Solve);
         let mut poll = |_, _| cancel.load(Ordering::Acquire);
         c.poll(QrPhaseV1::Entry, Coords::default(), &mut poll)
             .map_err(|e| r.lower(e))?;
-        let i = solve_bind(self, a, f, b, p, cancel, r)?;
-        let q = core::solve_price(&c, [i.desc.m, i.desc.n, p], [a.len(), b.len()], i.shared)
-            .map_err(|e| r.lower(e))?;
+        let i = solve_bind(self, a, f, b, p, cancel, r, rank)?;
+        let q = if rank.is_some() {
+            core::solve_ranked_price(&c, [i.desc.m, i.desc.n, p], [a.len(), b.len()], i.shared)
+        } else {
+            core::solve_price(&c, [i.desc.m, i.desc.n, p], [a.len(), b.len()], i.shared)
+        }
+        .map_err(|e| r.lower(e))?;
         r.requested = [q.scratch_bytes, q.output_bytes, q.residual_bytes];
         let mut d = SolveDraft::new(self);
         d.res
@@ -1082,7 +1362,7 @@ impl JobBudgetV1 {
                 .1,
         );
         c.counts.residual_capacity_bytes = r.actual[2].expect("actual residual");
-        core::solve_into(
+        core::solve_into_rank(
             &i.factor,
             &i.rhs,
             &q,
@@ -1091,9 +1371,19 @@ impl JobBudgetV1 {
             d.scratch.as_mut().expect("admitted scratch").get_mut(),
             d.out.as_mut().expect("admitted X").get_mut(),
             d.residual.as_mut().expect("admitted R").get_mut(),
+            rank.map(|r| r.numerical_rank),
         )
         .map_err(|e| r.lower(e))?;
-        solve_commit(self, d, c, (&i, b, p), q.poll, r, cancel)
+        solve_commit(
+            self,
+            d,
+            c,
+            (&i, b, p),
+            rank.map(|x| x.numerical_rank),
+            q.poll,
+            r,
+            cancel,
+        )
     }
 }
 const fn max_role(a: usize, b: usize) -> usize {
@@ -1403,6 +1693,110 @@ const RESULT_REPIN_ROLE: usize = PAY
     + size_of::<Result<&[f64], SourceBindingError>>()
     + 2 * size_of::<A<usize>>();
 pub const NATIVE_DENSE_QR_REPIN_ROLE_V1: usize = max_role(FACTOR_REPIN_ROLE, RESULT_REPIN_ROLE);
+// During the shared lower call the only ranked-specific caller state
+// retained is the actual policy or the borrowed sealed factor. The fully
+// constructed ranked receipt/diagnostic belongs to the later projection
+// phase; it cannot coexist with live lower reservation drafts.
+const RANKED_FACTOR_RETAIN: usize = size_of::<RankedPolicy>() + size_of::<&mut RankedPolicy>();
+// The outer wrapper retains n across the shared price call; the later
+// checked adjustment holds n, bytes, price, blocks and the actual sum array.
+// These are alternative phases, not two simultaneously live quote traversals.
+const RANKED_FACTOR_PRICE_LOCAL: usize = max_role(
+    3 * size_of::<u64>() + size_of::<&Context>(),
+    4 * size_of::<u64>() + size_of::<[u64; 5]>() + size_of::<&Context>(),
+);
+
+const RANKED_FACTOR_TRAVERSE_LOCAL: usize = size_of::<&mut RankedPolicy>()
+    + size_of::<&mut QrRankProgressV2>()
+    + max_role(
+        size_of::<QrRankDecisionV2>() + size_of::<u64>(),
+        max_role(
+            size_of::<[u64; 5]>() + size_of::<QrRankDecisionV2>() + size_of::<u64>(),
+            3 * size_of::<usize>() + size_of::<u64>(),
+        ),
+    );
+const RANKED_FACTOR_COMMIT_LOCAL: usize = size_of::<&mut RankedPolicy>()
+    + size_of::<&QrRankProgressV2>()
+    + size_of::<Option<&QrRankDecisionV2>>()
+    + size_of::<Option<core::PackedRef>>()
+    + 2 * size_of::<&mut Vec<f64>>()
+    + size_of::<&mut Vec<u64>>()
+    + size_of::<u64>()
+    + size_of::<bool>();
+const RANKED_FACTOR_PROJECT_LOCAL: usize = size_of::<RankedPolicy>()
+    + max_role(
+        size_of::<FReturn>()
+            + size_of::<NativeDenseQrFactorV1>()
+            + size_of::<NativeDenseQrFactorReceiptV1>()
+            + size_of::<RankStamp>()
+            + 2 * size_of::<QrRankDecisionV2>()
+            + size_of::<&NativeDenseQrDescriptorV1>()
+            + size_of::<
+                Result<
+                    (
+                        NativeDenseQrRankedFactorV2,
+                        NativeDenseQrRankedFactorReceiptV2,
+                    ),
+                    NativeDenseQrRankedErrorV2,
+                >,
+            >(),
+        size_of::<FReturn>() + size_of::<Error>() + size_of::<NativeDenseQrRankedErrorV2>(),
+    );
+const RANKED_SOLVE_RETAIN: usize =
+    size_of::<&NativeDenseQrRankedFactorV2>() + size_of::<Option<&QrRankDecisionV2>>();
+// shape is retained for the post-price n,p extraction; then the actual
+// n,p,residual,poll locals and 3-word checked sum are the alternative phase.
+const RANKED_SOLVE_PRICE_LOCAL: usize = max_role(
+    size_of::<[u64; 3]>() + size_of::<&Context>(),
+    4 * size_of::<u64>() + size_of::<[u64; 3]>() + size_of::<&Context>(),
+);
+
+const RANKED_SOLVE_TRAVERSE_LOCAL: usize = size_of::<Option<u64>>() + size_of::<usize>();
+const RANKED_SOLVE_COMMIT_LOCAL: usize = size_of::<Option<u64>>() + size_of::<Option<u64>>();
+const RANKED_SOLVE_PROJECT_LOCAL: usize = size_of::<&NativeDenseQrRankedFactorV2>()
+    + max_role(
+        size_of::<SReturn>()
+            + size_of::<NativeDenseQrResultV1>()
+            + size_of::<NativeDenseQrSolveReceiptV1>()
+            + size_of::<
+                Result<
+                    (NativeDenseQrResultV1, NativeDenseQrRankedSolveReceiptV2),
+                    NativeDenseQrRankedErrorV2,
+                >,
+            >(),
+        size_of::<SReturn>() + size_of::<Error>() + size_of::<NativeDenseQrRankedErrorV2>(),
+    );
+const RANKED_REPIN_RETAIN: usize =
+    size_of::<&TrackedNativeDenseQrRankedFactorV2>() + size_of::<Option<&QrRankDecisionV2>>();
+const RANKED_REPIN_PROJECT_LOCAL: usize = size_of::<&TrackedNativeDenseQrRankedFactorV2>()
+    + max_role(
+        size_of::<A<NativeDenseQrFactorV1>>()
+            + size_of::<NativeDenseQrFactorV1>()
+            + size_of::<Result<NativeDenseQrRankedFactorV2, NativeDenseQrRankedErrorV2>>(),
+        size_of::<A<NativeDenseQrFactorV1>>()
+            + size_of::<Error>()
+            + size_of::<NativeDenseQrRankedErrorV2>(),
+    );
+pub const NATIVE_DENSE_QR_RANKED_FACTOR_METADATA_ROLES_V2: [usize; 5] = [
+    NATIVE_DENSE_QR_FACTOR_METADATA_ROLES_V1[0] + RANKED_FACTOR_RETAIN + RANKED_FACTOR_PRICE_LOCAL,
+    NATIVE_DENSE_QR_FACTOR_METADATA_ROLES_V1[1] + RANKED_FACTOR_RETAIN,
+    NATIVE_DENSE_QR_FACTOR_METADATA_ROLES_V1[2]
+        + RANKED_FACTOR_RETAIN
+        + RANKED_FACTOR_TRAVERSE_LOCAL,
+    NATIVE_DENSE_QR_FACTOR_METADATA_ROLES_V1[3] + RANKED_FACTOR_RETAIN + RANKED_FACTOR_COMMIT_LOCAL,
+    RANKED_FACTOR_PROJECT_LOCAL,
+];
+pub const NATIVE_DENSE_QR_RANKED_SOLVE_METADATA_ROLES_V2: [usize; 5] = [
+    NATIVE_DENSE_QR_SOLVE_METADATA_ROLES_V1[0] + RANKED_SOLVE_RETAIN + RANKED_SOLVE_PRICE_LOCAL,
+    NATIVE_DENSE_QR_SOLVE_METADATA_ROLES_V1[1] + RANKED_SOLVE_RETAIN,
+    NATIVE_DENSE_QR_SOLVE_METADATA_ROLES_V1[2] + RANKED_SOLVE_RETAIN + RANKED_SOLVE_TRAVERSE_LOCAL,
+    NATIVE_DENSE_QR_SOLVE_METADATA_ROLES_V1[3] + RANKED_SOLVE_RETAIN + RANKED_SOLVE_COMMIT_LOCAL,
+    RANKED_SOLVE_PROJECT_LOCAL,
+];
+pub const NATIVE_DENSE_QR_RANKED_REPIN_ROLE_V2: usize = max_role(
+    FACTOR_REPIN_ROLE + RANKED_REPIN_RETAIN,
+    RANKED_REPIN_PROJECT_LOCAL,
+);
 const _: () = {
     let mut i = 0;
     while i < 4 {
@@ -1411,8 +1805,19 @@ const _: () = {
         i += 1;
     }
     assert!(NATIVE_DENSE_QR_REPIN_ROLE_V1 <= SHELL_BYTES as usize);
+    let mut i = 0;
+    while i < 5 {
+        assert!(NATIVE_DENSE_QR_RANKED_FACTOR_METADATA_ROLES_V2[i] <= SHELL_BYTES as usize);
+        assert!(NATIVE_DENSE_QR_RANKED_SOLVE_METADATA_ROLES_V2[i] <= SHELL_BYTES as usize);
+        i += 1;
+    }
+    assert!(NATIVE_DENSE_QR_RANKED_REPIN_ROLE_V2 <= SHELL_BYTES as usize);
 };
 
 #[cfg(test)]
 #[path = "n7d1_dense_qr_exact_lower_roles_r.rs"]
 mod n7d1_dense_qr_exact_lower_roles_r;
+
+#[cfg(test)]
+#[path = "n7d2_rank_stamp_and_roles_r.rs"]
+mod n7d2_rank_stamp_and_roles_r;

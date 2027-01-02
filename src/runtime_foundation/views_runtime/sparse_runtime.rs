@@ -284,6 +284,7 @@ pub(super) fn retained_prior_capacity(base: &Session, l: Limits) -> R<u64> {
             | Value::TrackedDenseLu(..)
             | Value::TrackedDenseChol(..)
             | Value::TrackedDenseQr(..)
+            | Value::TrackedDenseQrRanked(..)
             | Value::TrackedQrResult(..) => {
                 return Err(err("R_A02_INPUT_TYPE", ROOT));
             }

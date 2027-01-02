@@ -1102,6 +1102,9 @@ impl OwnerProof {
                 (Value::TrackedDenseLu(_, a), Value::TrackedDenseLu(_, b)) => a.same_owner(b),
                 (Value::TrackedDenseChol(_, a), Value::TrackedDenseChol(_, b)) => a.same_owner(b),
                 (Value::TrackedDenseQr(_, a), Value::TrackedDenseQr(_, b)) => a.same_owner(b),
+                (Value::TrackedDenseQrRanked(_, a), Value::TrackedDenseQrRanked(_, b)) => {
+                    a.same_owner(b)
+                }
                 (Value::TrackedQrResult(_, a), Value::TrackedQrResult(_, b)) => a.same_owner(b),
                 _ => match (
                     a.native_parts().and_then(|(d, _)| d.tracked_f64_owner()),
@@ -1395,7 +1398,7 @@ impl OwnerAnalysis {
                                     .ok_or_else(|| resource(ins.span))?;
                                 self.fresh(u128::from(words) * 8, words)?
                             }
-                            Op::NativeDenseQr(matrix) => {
+                            Op::NativeDenseQr(matrix) | Op::NativeDenseQrRanked(matrix) => {
                                 let d = plan.inst[matrix].desc;
                                 let (m, n) = d.dims();
                                 let words = m
@@ -1830,6 +1833,22 @@ impl StructuredProgram {
         &self,
     ) -> impl Iterator<Item = &String> {
         self.initial.keys()
+    }
+    pub(in crate::runtime_foundation::views_runtime) fn qr_modes(&self) -> (bool, bool) {
+        let mut strict = false;
+        let mut ranked = false;
+        for n in &self.tree.nodes {
+            if let Node::Region { region, .. } = n {
+                for i in &region.plan.inst {
+                    match i.op {
+                        Op::NativeDenseQr(..) => strict = true,
+                        Op::NativeDenseQrRanked(..) => ranked = true,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        (strict, ranked)
     }
     pub(in crate::runtime_foundation::views_runtime) fn final_specs(&self) -> &Specs {
         &self.tree.end
@@ -3103,3 +3122,7 @@ mod n7c1_dense_chol_witness_r;
 #[cfg(test)]
 #[path = "n7d1_qr_pair_witness_r.rs"]
 mod n7d1_qr_pair_witness_r;
+
+#[cfg(test)]
+#[path = "n7d2_qr_ranked_witness_r.rs"]
+mod n7d2_qr_ranked_witness_r;

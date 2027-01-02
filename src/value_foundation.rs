@@ -1166,6 +1166,11 @@ pub(super) enum Value {
         Arc<crate::resource_context_v1::ledger_v1::TrackedNativeDenseQrFactorV1>,
     ),
     #[cfg(feature = "runtime-scalable-value-experimental")]
+    TrackedDenseQrRanked(
+        Shape,
+        Arc<crate::resource_context_v1::ledger_v1::TrackedNativeDenseQrRankedFactorV2>,
+    ),
+    #[cfg(feature = "runtime-scalable-value-experimental")]
     TrackedQrResult(
         Shape,
         Arc<crate::resource_context_v1::ledger_v1::TrackedNativeDenseQrResultV1>,
@@ -1233,6 +1238,7 @@ impl Value {
             | Self::TrackedDenseLu(..)
             | Self::TrackedDenseChol(..)
             | Self::TrackedDenseQr(..)
+            | Self::TrackedDenseQrRanked(..)
             | Self::TrackedQrResult(..) => {
                 return Err(Reject::LegacyType.into());
             }
@@ -1256,6 +1262,7 @@ impl Value {
             | Self::TrackedDenseLu(..)
             | Self::TrackedDenseChol(..)
             | Self::TrackedDenseQr(..)
+            | Self::TrackedDenseQrRanked(..)
             | Self::TrackedQrResult(..) => Err(Reject::LegacyType),
             Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType),
         }
@@ -1274,6 +1281,7 @@ impl Value {
             | Self::TrackedDenseLu(shape, _)
             | Self::TrackedDenseChol(shape, _)
             | Self::TrackedDenseQr(shape, _)
+            | Self::TrackedDenseQrRanked(shape, _)
             | Self::TrackedQrResult(shape, _) => *shape,
             Self::SparseCoo(v) => v.shape,
         }
@@ -1313,6 +1321,11 @@ impl Value {
                 validation_words: 0,
             },
             #[cfg(feature = "runtime-scalable-value-experimental")]
+            Self::TrackedDenseQrRanked(_, v) => Quote {
+                payload_bytes: v.descriptor().common.factor_capacity_bytes.iter().sum(),
+                validation_words: 0,
+            },
+            #[cfg(feature = "runtime-scalable-value-experimental")]
             Self::TrackedQrResult(_, v) => Quote {
                 payload_bytes: v.descriptor().output_capacity_bytes
                     + v.descriptor().residual_capacity_bytes,
@@ -1331,6 +1344,7 @@ impl Value {
             | Self::TrackedDenseLu(..)
             | Self::TrackedDenseChol(..)
             | Self::TrackedDenseQr(..)
+            | Self::TrackedDenseQrRanked(..)
             | Self::TrackedQrResult(..) => Err(Reject::LegacyType.into()),
             Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType.into()),
         }
@@ -1346,6 +1360,7 @@ impl Value {
             | Self::TrackedDenseLu(..)
             | Self::TrackedDenseChol(..)
             | Self::TrackedDenseQr(..)
+            | Self::TrackedDenseQrRanked(..)
             | Self::TrackedQrResult(..) => Err(Reject::LegacyType),
             Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType),
         }
@@ -1367,6 +1382,7 @@ impl Value {
             | Self::TrackedDenseLu(..)
             | Self::TrackedDenseChol(..)
             | Self::TrackedDenseQr(..)
+            | Self::TrackedDenseQrRanked(..)
             | Self::TrackedQrResult(..) => Err(Reject::LegacyType.into()),
             Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType.into()),
         }
@@ -1382,6 +1398,7 @@ impl Value {
                 | Self::TrackedDenseLu(..)
                 | Self::TrackedDenseChol(..)
                 | Self::TrackedDenseQr(..)
+                | Self::TrackedDenseQrRanked(..)
                 | Self::TrackedQrResult(..) => None,
                 Self::SparseCsc(_) | Self::SparseCoo(_) => None,
             }
@@ -1425,6 +1442,7 @@ impl Value {
             | Self::TrackedDenseLu(..)
             | Self::TrackedDenseChol(..)
             | Self::TrackedDenseQr(..)
+            | Self::TrackedDenseQrRanked(..)
             | Self::TrackedQrResult(..) => Err(Reject::LegacyType),
             Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType),
         }
