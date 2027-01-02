@@ -1,0 +1,57 @@
+{
+  "default": {
+    "passed": 1918,
+    "failed": 0,
+    "ignored": 88,
+    "summaries": 310
+  },
+  "expanded": {
+    "passed": 1956,
+    "failed": 0,
+    "ignored": 88,
+    "summaries": 312
+  },
+  "focused_debug": 10,
+  "focused_o3": 10,
+  "focused_direct_o3_1mib": 10,
+  "strict_clippy_configurations": 3,
+  "independent_acceptance_checks": 49,
+  "real_cli_cases": 54,
+  "prior_N7a1_raw_exact": 48,
+  "old_schema9_raw_exact": 84,
+  "old_schema8_raw_exact": 92,
+  "old_schema7_raw_exact": 29,
+  "historic_raw_exact": 173,
+  "actual_wasm_general_projection_cases": 45,
+  "gate_result": "passed",
+  "scope": "Cloud Linux exact source local gates; current Windows remote CI pending. Prior N7a1 standard 8/8 and opt-in 30/30 passed.",
+  "canonical": {
+    "artifacts": [
+      {
+        "bytes": 9032896,
+        "limit_bytes": 9437184,
+        "path": "target/release/ruat",
+        "sha256": "e45076b573528a43d8a8a4f9d2da30bff0afe7e238f84993acfb48c3d8ab1c83"
+      },
+      {
+        "bytes": 84644712,
+        "limit_bytes": null,
+        "path": "target/wasm32-unknown-unknown/release-size/libruat.rlib",
+        "sha256": "c820f67d0fa1721d6152e612eb2e199af05e9687eeb6f69e8994408a1ebdd416"
+      },
+      {
+        "bytes": 778147,
+        "limit_bytes": 27262976,
+        "path": "target/ruat-workbench.wasm",
+        "sha256": "14a76082b848dcc52b02b798553ed64d520fbffdc9af5282811350d821f18017"
+      },
+      {
+        "bytes": 1086538,
+        "limit_bytes": 27262976,
+        "path": "target/RUAT.html",
+        "sha256": "c73130cea1b06481a63195f4fe56201bb3b0a3e8a8e5d9132538958dc2ce7d83"
+      }
+    ],
+    "scope": "canonical_build_artifacts_only"
+  }
+}

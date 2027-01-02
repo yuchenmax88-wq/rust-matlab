@@ -158,7 +158,7 @@ fn serialize(
                 (words.checked_add(row.len()).ok_or_else(refusal)?, bytes)
             }
             #[cfg(feature = "runtime-scalable-value-experimental")]
-            Value::TrackedCsc(..) => return Err(encoding()),
+            Value::TrackedCsc(..) | Value::TrackedLu(..) => return Err(encoding()),
             Value::SparseCoo(t) => {
                 let n = t.triples.len();
                 (
@@ -204,7 +204,7 @@ fn serialize(
             Value::Dense(_) | Value::DenseView(_) => "dense",
             Value::SparseCsc(_) => "csc",
             #[cfg(feature = "runtime-scalable-value-experimental")]
-            Value::TrackedCsc(..) => return Err(encoding()),
+            Value::TrackedCsc(..) | Value::TrackedLu(..) => return Err(encoding()),
             Value::SparseCoo(_) => "coo",
         };
         write!(&mut j,r#""{name}":{{"kind":"{kind}","dtype":"f64","shape":[{rows},{cols}],"encoding":"ieee754-binary64-hex-word","#).map_err(w)?;
@@ -272,7 +272,7 @@ fn serialize(
                 j.write_str("]}").map_err(w)?;
             }
             #[cfg(feature = "runtime-scalable-value-experimental")]
-            Value::TrackedCsc(..) => return Err(encoding()),
+            Value::TrackedCsc(..) | Value::TrackedLu(..) => return Err(encoding()),
             Value::SparseCoo(t) => {
                 j.write_str(r#""triples":["#).map_err(w)?;
                 for (i, &[row, col, bits]) in t.triples.iter().enumerate() {

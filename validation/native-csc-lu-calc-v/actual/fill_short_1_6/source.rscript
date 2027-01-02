@@ -1,0 +1,1 @@
+F=csc_lu(A,6,1,0);out=csc_solve(A,F,b,1,0);

@@ -279,7 +279,9 @@ pub(super) fn retained_prior_capacity(base: &Session, l: Limits) -> R<u64> {
                     .capacity
             }
             #[cfg(feature = "runtime-scalable-value-experimental")]
-            Value::TrackedCsc(..) => return Err(err("R_A02_INPUT_TYPE", ROOT)),
+            Value::TrackedCsc(..) | Value::TrackedLu(..) => {
+                return Err(err("R_A02_INPUT_TYPE", ROOT));
+            }
             Value::SparseCoo(v) => checked_mul(v.triples.capacity() as u64, 24, ROOT)?,
             Value::SparseCsc(v) => v
                 .native_capacities()

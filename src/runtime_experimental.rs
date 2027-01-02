@@ -134,14 +134,17 @@ pub fn validate_gemm_profile(profile: GemmExecutionProfileV2) -> Result<(), Calc
         })
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum NativeCscCalcDiagnostic {
     Csc(crate::resource_context_v1::ledger_v1::CscInputErrorV1),
     Spmv(crate::resource_context_v1::ledger_v1::SpmvInputErrorV1),
+    Lu(std::sync::Arc<native_lu_wire::LuDiagnostic>),
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) mod native_lu_wire;
+#[cfg(feature = "runtime-scalable-value-experimental")]
 impl NativeCscCalcDiagnostic {
-    fn append(self, json: &mut String) {
+    fn append(&self, json: &mut String) {
         use crate::resource_context_v1::ledger_v1::{
             CscInputCodeV1 as CC, CscOperandV1 as CO, SpmvArithmeticOpV1 as SA,
             SpmvInputCodeV1 as SC, SpmvOperandV1 as SO,
@@ -155,6 +158,11 @@ impl NativeCscCalcDiagnostic {
         }
         json.pop();
         match self {
+            Self::Lu(e) => {
+                json.write_str(",\"lu_detail\":").expect("String write");
+                native_lu_wire::write_error(json, e).expect("String write");
+                json.write_char('}').expect("String write");
+            }
             Self::Csc(e) => {
                 let operand = match e.operand {
                     CO::Pointer => "pointer",
@@ -338,7 +346,7 @@ impl CalcDiagnostic {
             json.push('}');
         }
         #[cfg(feature = "runtime-scalable-value-experimental")]
-        if let Some(detail) = self.sparse {
+        if let Some(detail) = &self.sparse {
             detail.append(&mut json);
         }
         json

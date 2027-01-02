@@ -155,6 +155,19 @@ fn compare_op(
         Op::CowSet(i, edit) => {
             operands!(Op::CowSet(j,other) => i==j && edit.row==other.row && edit.col==other.col && edit.bits==other.bits)
         }
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::NativeCscLu { matrix, policy } => {
+            operands!(Op::NativeCscLu{matrix:m,policy:p}=>matrix==m&&policy==p)
+        }
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::NativeCscSolve {
+            matrix,
+            factor,
+            rhs,
+            policy,
+        } => {
+            operands!(Op::NativeCscSolve{matrix:m,factor:f,rhs:r,policy:p}=>matrix==m&&factor==f&&rhs==r&&policy==p)
+        }
         Op::NativeCoo(i) => operands!(Op::NativeCoo(j)=>i==j),
         Op::NativeSpmv(i, j) => operands!(Op::NativeSpmv(k,m)=>i==k&&j==m),
         Op::Input(i) => operands!(Op::Input(j)=>i==j),

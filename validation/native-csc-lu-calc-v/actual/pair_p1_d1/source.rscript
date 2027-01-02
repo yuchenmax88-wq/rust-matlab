@@ -1,0 +1,1 @@
+F=csc_lu(A,4,1,0);G=F;A2=A;x=csc_solve(A2,G,b,1,0);y=csc_solve(A,F,c,1,0);out=x+y;

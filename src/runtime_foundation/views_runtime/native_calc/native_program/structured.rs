@@ -1081,6 +1081,7 @@ impl OwnerProof {
         fn same_owner(a: &Value, b: &Value) -> bool {
             match (a, b) {
                 (Value::TrackedCsc(_, a), Value::TrackedCsc(_, b)) => a.same_owner(b),
+                (Value::TrackedLu(_, a), Value::TrackedLu(_, b)) => a.same_owner(b),
                 _ => match (
                     a.native_parts().and_then(|(d, _)| d.tracked_f64_owner()),
                     b.native_parts().and_then(|(d, _)| d.tracked_f64_owner()),
@@ -1119,6 +1120,9 @@ pub(in crate::runtime_foundation) struct ControlQuote {
     pub resident: u128,
     pub owners: u128,
     pub two_sources: bool,
+    pub lu_factors: usize,
+    pub lu_solves: usize,
+    pub lu_reservations: u32,
 }
 struct OwnerAnalysis {
     roots: Classes,
@@ -1311,6 +1315,32 @@ impl OwnerAnalysis {
                                 if !matches!(transform, ArrayTransform::Materialize) =>
                             {
                                 regs[source].clone()
+                            }
+                            Op::NativeCscLu { matrix, policy } => {
+                                let d = plan.inst[matrix].desc;
+                                let ls=crate::resource_context_v1::ledger_v1::native_csc_lu_factor_lengths_v1(d.dims().0,d.nnz,policy).map_err(|_| resource(ins.span))?;
+                                self.observe_extra(
+                                    env.values(),
+                                    regs.iter(),
+                                    ls.iter().map(|&x| u128::from(x) * 8).sum(),
+                                    2,
+                                )?;
+                                let n =
+                                    ls[0].checked_add(ls[1]).ok_or_else(|| resource(ins.span))?;
+                                let mut c = self.fresh(u128::from(n) * 8, n)?;
+                                c.physical_slots = 2;
+                                c
+                            }
+                            Op::NativeCscSolve { matrix, .. } => {
+                                let d = plan.inst[matrix].desc;
+                                let [n,l]=crate::resource_context_v1::ledger_v1::native_csc_lu_solve_lengths_v1(d.dims().0,d.nnz).ok_or_else(||resource(ins.span))?;
+                                self.observe_extra(
+                                    env.values(),
+                                    regs.iter(),
+                                    (u128::from(n) + u128::from(l)) * 8,
+                                    1,
+                                )?;
+                                self.fresh(u128::from(n) * 8, n)?
                             }
                             _ => {
                                 let n = ins.native_layout.expect("verified").backing_len;
@@ -1575,11 +1605,22 @@ impl StructuredProgram {
         frames
             .try_reserve_exact(tree.call_depth)
             .map_err(|_| metadata_refusal())?;
+        let (lu_factors, lu_solves, lu_reservations) = if !structured {
+            match &tree.nodes[0] {
+                Node::Region { ops, .. } => (ops.lu_factors, ops.lu_solves, ops.lu_reservations),
+                _ => return Err(resource(ROOT)),
+            }
+        } else {
+            (0, 0, 0)
+        };
         let quote = ControlQuote {
             work: tree.work,
             resident: a.peak,
             owners: a.slots.checked_add(retired).ok_or_else(|| resource(ROOT))?,
             two_sources: tree.two_sources,
+            lu_factors,
+            lu_solves,
+            lu_reservations,
         };
         let mut p = Self {
             tree,
@@ -2434,6 +2475,11 @@ fn seal_block(h: &mut crate::content_digest::StreamSha, b: &TypedBlock) {
                 seal_u(h, ops.dynamic_index_calls);
                 seal_u(h, ops.dynamic_selector_reads);
                 seal_u(h, ops.new_owners as u128);
+                if ops.lu_factors != 0 || ops.lu_solves != 0 || ops.lu_reservations != 0 {
+                    seal_u(h, ops.lu_factors as u128);
+                    seal_u(h, ops.lu_solves as u128);
+                    seal_u(h, ops.lu_reservations as u128);
+                }
                 seal_owner(h, owner);
             }
             Node::If {
@@ -2490,6 +2536,14 @@ impl StructuredProgram {
         seal_u(&mut h, self.quote.resident);
         seal_u(&mut h, self.quote.owners);
         seal_u(&mut h, self.quote.two_sources as u128);
+        if self.quote.lu_factors != 0
+            || self.quote.lu_solves != 0
+            || self.quote.lu_reservations != 0
+        {
+            seal_u(&mut h, self.quote.lu_factors as u128);
+            seal_u(&mut h, self.quote.lu_solves as u128);
+            seal_u(&mut h, self.quote.lu_reservations as u128);
+        }
         seal_block(&mut h, &self.tree);
         seal_u(&mut h, self.functions.len() as u128);
         for f in &self.functions {
@@ -2821,3 +2875,7 @@ pub(in crate::runtime_foundation::views_runtime) const NATIVE_PROGRAM_PRESENT_CA
         + std::mem::size_of::<StructuredProgram>()
         + 2 * std::mem::size_of::<Option<ControlReceipt>>()
         + 2 * std::mem::size_of::<u64>();
+
+#[cfg(test)]
+#[path = "n7a2_lu_witness_r.rs"]
+mod n7a2_lu_witness_r;

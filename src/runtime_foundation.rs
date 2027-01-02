@@ -566,6 +566,7 @@ enum Kind {
     DenseF64,
     CscF64,
     CooF64,
+    CscLuFactor,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Desc {
@@ -609,6 +610,7 @@ impl Desc {
             Kind::DenseF64 => dense_quote(self.shape, DType::F64, p),
             Kind::CscF64 => csc_quote(self.shape, self.nnz, p),
             Kind::CooF64 => crate::value_foundation::coo_quote(self.shape, self.nnz, p),
+            Kind::CscLuFactor => return Err(err("R_PLAN_PROFILE", s)),
         }
         .map_err(|_| err("R_VALUE_RESOURCE", s))
     }
@@ -780,6 +782,10 @@ impl CowEdit {
     CowSet(usize, CowEdit),
     NativeCoo(usize),
     NativeSpmv(usize, usize),
+    #[cfg(feature="runtime-scalable-value-experimental")]
+    NativeCscLu { matrix:usize, policy:crate::resource_context_v1::ledger_v1::NativeCscLuPolicyV1 },
+    #[cfg(feature="runtime-scalable-value-experimental")]
+    NativeCscSolve { matrix:usize, factor:usize, rhs:usize, policy:crate::resource_context_v1::ledger_v1::NativeCscLuSolvePolicyV1 },
     Input(usize),
     Literal(Literal),
     Flatten(usize),
@@ -965,7 +971,7 @@ fn gemm_quote(a: Desc, b: Desc, p: Policy, s: Span) -> R<(Desc, ordinary::Ordina
 ) -> R<(Desc, Cost)> {
     let (d, scratch, work, output) = match op { #[cfg(feature="runtime-mixed-array-experimental")] Op::ArrayTransform{source,transform}=>return array_static::infer_array(*source,transform,prior,p,s),
         #[cfg(feature="runtime-scalable-value-experimental")]
-        Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}=>return Err(err("R_PLAN_PROFILE",s)),
+        Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}|Op::NativeCscLu{..}|Op::NativeCscSolve{..}=>return Err(err("R_PLAN_PROFILE",s)),
         #[cfg(feature="runtime-scalable-value-experimental")]
         Op::ScaleF64(source,bits) => {
             let d=reg(prior,*source,s)?.desc;
@@ -1233,6 +1239,7 @@ impl SealRecord {
             Kind::DenseF64 => 1,
             Kind::CscF64 => 2,
             Kind::CooF64 => 3,
+            Kind::CscLuFactor => 4,
         });
         self.shape(d.shape);
         self.uint(d.nnz);
@@ -1310,6 +1317,10 @@ fn seal_step(state: &mut [u8; 32], tag: u8, index: u64, r: SealRecord) {
             Op::NativeIndexAssign{source,rhs,plan}=>{r.tag(47);r.uint(*source as u64);r.uint(*rhs as u64);native_layout::seal_index(&mut r,&plan.selector);r.tag(plan.mapping as u8);r.tag(u8::from(plan.empty));}
             #[cfg(feature="runtime-scalable-value-experimental")]
             Op::NativeDynamicIndex{source,plan}=>{r.tag(48);r.uint(*source as u64);native_layout::seal_dynamic_index(&mut r,plan);}
+            #[cfg(feature="runtime-scalable-value-experimental")]
+            Op::NativeCscLu{matrix,policy}=>{r.tag(49);r.uint(*matrix as u64);r.uint(policy.fill_slots);r.tag(policy.backend as u8);r.tag(policy.profile as u8);r.tag(policy.scaling as u8);}
+            #[cfg(feature="runtime-scalable-value-experimental")]
+            Op::NativeCscSolve{matrix,factor,rhs,policy}=>{r.tag(50);r.uint(*matrix as u64);r.uint(*factor as u64);r.uint(*rhs as u64);r.tag(policy.audit as u8);r.uint(policy.relative_tolerance_bits);}
             Op::NativeCoo(i) => {
                 r.tag(10);
                 r.uint(*i as u64);
@@ -1879,7 +1890,7 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     #[cfg(feature="runtime-scalable-value-experimental")]
     if version==10{
         let sig=plan.native_signature.as_ref().ok_or(err("R_PLAN_PROFILE",ROOT))?;
-        if plan.binds.is_empty() || sig.specs.len()!=plan.inputs.len() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|!matches!(d.kind,Kind::DenseF64|Kind::CscF64)) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || sig.binding==native_layout::NativeBindingPolicy::FreshInputsFrozen && plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n)) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..}|Op::ArrayTransform{..}|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}|Op::NativeSpmv(..))}) {return Err(err("R_PLAN_PROFILE",ROOT));}
+        if plan.binds.is_empty() || sig.specs.len()!=plan.inputs.len() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|!matches!(d.kind,Kind::DenseF64|Kind::CscF64)) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || sig.binding==native_layout::NativeBindingPolicy::FreshInputsFrozen && plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n)) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..}|Op::ArrayTransform{..}|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}|Op::NativeSpmv(..)|Op::NativeCscLu{..}|Op::NativeCscSolve{..})}) {return Err(err("R_PLAN_PROFILE",ROOT));}
         if actual!=plan.inputs || sig.specs.iter().zip(&plan.inputs).any(|(a,(_,b))|a.desc!=*b){return Err(err("R_INPUT_SIGNATURE",ROOT));}
         for (i,ins) in plan.inst.iter().enumerate(){
             let (d,layout)=native_layout::infer(&ins.op,&plan.inst[..i],sig,ins.span)?;
@@ -1891,7 +1902,7 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     #[cfg(feature="runtime-scalable-value-experimental")]
     if plan.native_signature.is_some() || plan.inst.iter().any(|i|i.native_layout.is_some()){return Err(err("R_PLAN_PROFILE",ROOT));}
     if !(cfg!(feature = "runtime-mixed-csc-experimental") && version == 8 || cfg!(feature="runtime-mixed-array-experimental")&&version==9) && plan.inst.iter().any(|i| match &i.op {
-        #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}=>version!=10,
+        #[cfg(feature="runtime-scalable-value-experimental")] Op::ScaleF64(..)|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}|Op::NativeCscLu{..}|Op::NativeCscSolve{..}=>version!=10,
         Op::NativeCoo(..) | Op::NativeSpmv(..) => version != 6,
         Op::CowSet(..) => !matches!(version, 5 | 7),
         Op::GemmF64 { .. } => !matches!(version, 4 | 5 | 7 | 10),
@@ -2314,7 +2325,14 @@ struct Receipt {
                             f.kernels_started = receipt.kernels;
                             f
                         })?
-                     } #[cfg(feature="runtime-scalable-value-experimental")] Op::NativeSpmv(a,b) if plan.version==10 => native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.spmv(&regs[*a],&regs[*b],ins.desc.shape,s,receipt.kernels)?, #[cfg(feature = "runtime-mixed-csc-experimental")] Op::NativeSpmv(a,b) if plan.version==8 => { let v=view.as_deref_mut().ok_or(Failure {kind:"R_PLAN_PROFILE",span:s,kernels_started:receipt.kernels})?; let proof=csc.ok_or(Failure {kind:"R_PLAN_PROFILE",span:s,kernels_started:receipt.kernels})?; v.proven_spmv((at,*a,*b),(&regs[*a],&regs[*b]),plan.inst[*a].desc,proof,l,s).map_err(|mut f| { f.kernels_started=receipt.kernels;f })? }
+                     }
+                    #[cfg(feature="runtime-scalable-value-experimental")]
+                    Op::NativeCscLu{matrix,policy} if plan.version==10=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.csc_lu(&regs[*matrix],*policy,ins.desc.shape,s,receipt.kernels)?,
+                    #[cfg(feature="runtime-scalable-value-experimental")]
+                    Op::NativeCscSolve{matrix,factor,rhs,policy} if plan.version==10=>native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.csc_solve((&regs[*matrix],&regs[*factor],&regs[*rhs]),*policy,ins.desc.shape,s,receipt.kernels)?,
+                    #[cfg(feature="runtime-scalable-value-experimental")]
+                    Op::NativeCscLu{..}|Op::NativeCscSolve{..}=>return Err(err("R_PLAN_PROFILE",s)),
+                    #[cfg(feature="runtime-scalable-value-experimental")] Op::NativeSpmv(a,b) if plan.version==10 => native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.spmv(&regs[*a],&regs[*b],ins.desc.shape,s,receipt.kernels)?, #[cfg(feature = "runtime-mixed-csc-experimental")] Op::NativeSpmv(a,b) if plan.version==8 => { let v=view.as_deref_mut().ok_or(Failure {kind:"R_PLAN_PROFILE",span:s,kernels_started:receipt.kernels})?; let proof=csc.ok_or(Failure {kind:"R_PLAN_PROFILE",span:s,kernels_started:receipt.kernels})?; v.proven_spmv((at,*a,*b),(&regs[*a],&regs[*b]),plan.inst[*a].desc,proof,l,s).map_err(|mut f| { f.kernels_started=receipt.kernels;f })? }
                     Op::NativeSpmv(a, b) => {
                         let v = view
                             .as_deref_mut()

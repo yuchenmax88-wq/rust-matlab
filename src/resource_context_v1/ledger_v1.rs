@@ -6312,13 +6312,14 @@ pub use group_native::{
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
-    NATIVE_CSC_LU_FACTOR_METADATA_ROLES_V1, NATIVE_CSC_LU_SOLVE_METADATA_ROLES_V1,
-    NativeCscLuAuditEvidenceV1, NativeCscLuAuditV1, NativeCscLuBackendV1, NativeCscLuCauseV1,
-    NativeCscLuDescriptorV1, NativeCscLuErrorV1, NativeCscLuFactorProgressV1,
-    NativeCscLuFactorReceiptV1, NativeCscLuFactorV1, NativeCscLuFailureCodeV1, NativeCscLuPolicyV1,
-    NativeCscLuProfileV1, NativeCscLuProgressV1, NativeCscLuRankEvidenceV1, NativeCscLuRatioV1,
-    NativeCscLuRoleV1, NativeCscLuScalingV1, NativeCscLuSiteV1, NativeCscLuSolvePolicyV1,
-    NativeCscLuSolveProgressV1, NativeCscLuSolveReceiptV1, NativeCscLuStageV1,
+    NATIVE_CSC_LU_FACTOR_METADATA_ROLES_V1, NATIVE_CSC_LU_REPIN_ROLE_V1,
+    NATIVE_CSC_LU_SOLVE_METADATA_ROLES_V1, NativeCscLuAuditEvidenceV1, NativeCscLuAuditV1,
+    NativeCscLuBackendV1, NativeCscLuCauseV1, NativeCscLuDescriptorV1, NativeCscLuErrorV1,
+    NativeCscLuFactorProgressV1, NativeCscLuFactorReceiptV1, NativeCscLuFactorV1,
+    NativeCscLuFailureCodeV1, NativeCscLuPolicyV1, NativeCscLuProfileV1, NativeCscLuProgressV1,
+    NativeCscLuRankEvidenceV1, NativeCscLuRatioV1, NativeCscLuRoleV1, NativeCscLuScalingV1,
+    NativeCscLuSiteV1, NativeCscLuSolvePolicyV1, NativeCscLuSolveProgressV1,
+    NativeCscLuSolveReceiptV1, NativeCscLuStageV1, TrackedNativeCscLuFactorV1,
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
@@ -6327,6 +6328,8 @@ pub use group_native::{
     NativeCscRankReceiptV1, NativeCscRankRoleV1, NativeCscRankSingularCodeV1, NativeCscRankSiteV1,
     NativeCscRankStageV1, NativeCscRankUnprovenCodeV1,
 };
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) use group_native::{native_csc_lu_factor_lengths_v1, native_csc_lu_solve_lengths_v1};
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n5b1a_csc_rank_paid_boundary_r;
 #[cfg(feature = "runtime-scalable-value-experimental")]
@@ -6516,3 +6519,6 @@ mod n6b3_general_adaptive_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n7a1_primary_csc_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n7a2_primary_lu_paid_boundary_r;

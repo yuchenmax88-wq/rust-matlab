@@ -37,7 +37,7 @@ The actual dense result is `[38,3,6]`, computed from `x=[18,-3,1]` and `y=[20,6,
 
 `NVCSC001`: eight-byte magic, three little-endian u64 words (`rows`, `cols`, `nnz`), then `cols+1` u64 zero-based column offsets, `nnz` u64 zero-based row indices, and `nnz` binary64 values. Exact extent is `32+8*(cols+1+2*nnz)`. Canonical validation requires sorted unique rows in each column, valid monotone pointers, finite nonzero stored numbers. Invalid files refuse with actual typed cause, index/column/raw bits when applicable, no sorting, normalization, duplicate summation or fallback. Numerical memory and work are admitted based on actual stored arrays, not the hypothetical dense matrix. Zero stored values are omitted; zero axes use the actual `NVARRAY1` dense vector/output carrier where necessary.
 
-Current verified scope is fresh straight-line primary calc, canonical sparse input, aliasing, and SpMV followed by admitted dense operations. CSC arithmetic/selection/serialization, persistent CSC session values, structured sparse control flow and fast/FMA combined with CSC are explicitly refused, not routed to another engine. The next stage adds true reusable sparse LU factor/solve via this same compiler and resource ledger. This stage does not claim MATLAB syntax/format equivalence or general toolbox parity.
+Current verified scope is fresh straight-line primary calc, canonical sparse input, aliasing, and SpMV followed by admitted dense operations. CSC arithmetic/selection/serialization, persistent CSC session values, structured sparse control flow and fast/FMA combined with CSC are explicitly refused, not routed to another engine. [N7a2 adds true reusable sparse LU factor/solve](NV-NATIVE-CALC-CSC-LU.md) via this same compiler and resource ledger. This stage does not claim MATLAB syntax/format equivalence or general toolbox parity.
 
 Run the independent verification on the real executable:
 
@@ -49,7 +49,7 @@ python -B validation/native-csc-calc-v/score.py target/release/ruat target/csc-p
 
 N7a1 将真实原生 CSC 稀疏矩阵接入主计算编译器和统一 VM，复用已有规范矩阵验证器、资源账本及稀疏矩阵向量乘法，不再依赖旧隔离解释器。CSC 只保存列指针、行索引和数值三份实际数组，不申请 `rows×cols` 稠密矩阵。相同文件路径只实际导入/数值验证一次，别名共享真实所有者，不同路径即使内容相同仍保留不同所有者。上方脚本可直接生成可运行的输入和小型工程计算示例，输出为 `[38,3,6]`。通过 `--output` 直接流式写入稠密结果。错误含实际输入位置或规范化失败细节，不静默排序、删零或合并重复项。资源预算根据真实存储与实际运算计量。
 
-本阶段为新启动的一次主 calc、CSC输入、普通脚本别名、稀疏矩阵向量乘法及后续稠密运算。零维使用合法 NVARRAY1；不支持的 CSC 运算、CSC 输出、持久化会话或复杂控制流明确拒绝，不回退旧内核。下一阶段接入同一个主计算引擎的真正可复用稀疏 LU 分解及求解。不是正式 MATLAB 等价承诺。
+本阶段为新启动的一次主 calc、CSC输入、普通脚本别名、稀疏矩阵向量乘法及后续稠密运算。零维使用合法 NVARRAY1；不支持的 CSC 运算、CSC 输出、持久化会话或复杂控制流明确拒绝，不回退旧内核。[N7a2已接入同一个主计算引擎的可复用稀疏 LU 分解及求解](NV-NATIVE-CALC-CSC-LU.md#简体中文)。不是正式 MATLAB 等价承诺。
 
 ## Verified numerical scale (2027-01-02)
 

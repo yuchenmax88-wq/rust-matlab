@@ -131,10 +131,18 @@ impl GemmAudit {
     }
 }
 
+use crate::resource_context_v1::ledger_v1::{
+    NativeCscDefectCauseV1, NativeCscLuCauseV1, NativeCscLuErrorV1, NativeCscLuPolicyV1,
+    NativeCscLuProfileV1, NativeCscLuSolvePolicyV1, TrackedNativeCscLuFactorV1,
+    native_csc_lu_factor_lengths_v1, native_csc_lu_solve_lengths_v1,
+};
 /// One bounded transaction audit. Successful staged counts are separate
 /// from the failing operation's actual authorized prefix. The ledger owns
 /// aggregate spent work; caller commits success count only after publication.
-#[derive(Clone, Copy, Debug)]
+use crate::runtime_experimental::native_lu_wire::{
+    LuAttempt, LuDiagnostic, LuOperation, write_operation,
+};
+#[derive(Debug)]
 pub(super) struct GemmAudit {
     pub(super) requested: GemmExecutionProfileV2,
     pub(super) attempted: Option<ActualGemmBackendV1>,
@@ -142,6 +150,9 @@ pub(super) struct GemmAudit {
     pub(super) paid_work: u128,
     pub(super) spmv_calls: u128,
     pub(super) spmv_work: u128,
+    lu_operations: Vec<LuOperation>,
+    factor_calls: usize,
+    solve_calls: usize,
 }
 impl GemmAudit {
     pub(super) fn new(requested: GemmExecutionProfileV2) -> Self {
@@ -152,6 +163,9 @@ impl GemmAudit {
             paid_work: 0,
             spmv_calls: 0,
             spmv_work: 0,
+            lu_operations: Vec::new(),
+            factor_calls: 0,
+            solve_calls: 0,
         }
     }
     fn succeeded(&mut self, actual: ActualGemmBackendV1) {
@@ -172,6 +186,164 @@ pub(in crate::runtime_foundation) struct NativeExecution<'a> {
     audit: &'a mut GemmAudit,
 }
 impl NativeExecution<'_> {
+    fn fail_lu(
+        &mut self,
+        error: NativeCscLuErrorV1,
+        operation: LuAttempt,
+        s: Span,
+        k: usize,
+    ) -> Failure {
+        let mut d = match error.cause {
+            NativeCscLuCauseV1::Ledger { error, .. }
+            | NativeCscLuCauseV1::Defect {
+                cause: NativeCscDefectCauseV1::Ledger { error, .. },
+                ..
+            } => ledger(error, "execute", k),
+            _ => diag("R_NATIVE_CSC_LU", "execute", k),
+        };
+        d.start = s.start;
+        d.end = s.end;
+        // A single immutable error allocation is priced in the admitted
+        // LU metadata shell; cloning the public diagnostic shares it.
+        d.sparse = Some(NativeCscCalcDiagnostic::Lu(Arc::new(LuDiagnostic {
+            operation,
+            factor_calls: self.audit.factor_calls,
+            solve_calls: self.audit.solve_calls,
+            error,
+        })));
+        let kind = d.code;
+        self.failure = Some(d);
+        Failure {
+            kind,
+            span: s,
+            kernels_started: k,
+        }
+    }
+    fn fail_csc_pin(&mut self, e: CscErrorV1, s: Span, k: usize) -> Failure {
+        let mut d = match e {
+            CscErrorV1::Ledger(e) => ledger(e, "execute", k),
+            CscErrorV1::Input(e) => CalcDiagnostic {
+                sparse: Some(NativeCscCalcDiagnostic::Csc(e)),
+                ..diag("R_NATIVE_CSC_SCOPE", "execute", k)
+            },
+        };
+        d.start = s.start;
+        d.end = s.end;
+        let kind = d.code;
+        self.failure = Some(d);
+        Failure {
+            kind,
+            span: s,
+            kernels_started: k,
+        }
+    }
+    #[inline(never)]
+    pub(in crate::runtime_foundation) fn csc_lu(
+        &mut self,
+        matrix: &Value,
+        policy: NativeCscLuPolicyV1,
+        shape: Shape,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        let Value::TrackedCsc(_, owner) = matrix else {
+            return Err(err("R_NATIVE_CSC_SCOPE", s));
+        };
+        if self.audit.lu_operations.len() == self.audit.lu_operations.capacity() {
+            return Err(err("R_NATIVE_RESOURCE", s));
+        }
+        let job = self.job;
+        let cancel = self.cancel;
+        let a = match job.pin_canonical_csc(owner, cancel) {
+            Ok(a) => a,
+            Err(e) => return Err(self.fail_csc_pin(e, s, k)),
+        };
+        let (f, receipt) = match job.factor_native_csc_lu_v1(&a.view(), policy, cancel) {
+            Ok(v) => v,
+            Err(e) => return Err(self.fail_lu(e, LuAttempt::Factor, s, k)),
+        };
+        if f.descriptor() != receipt.descriptor
+            || receipt.descriptor.source != owner.descriptor()
+            || receipt.descriptor.policy != policy
+        {
+            return Err(err("R_IR_TYPE", s));
+        }
+        self.audit.lu_operations.push(LuOperation::Factor(receipt));
+        self.audit.factor_calls += 1;
+        Ok(Value::TrackedLu(shape, Arc::new(f.share())))
+    }
+    #[inline(never)]
+    pub(in crate::runtime_foundation) fn csc_solve(
+        &mut self,
+        operands: (&Value, &Value, &Value),
+        policy: NativeCscLuSolvePolicyV1,
+        shape: Shape,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        let (matrix, factor, rhs) = operands;
+        let Value::TrackedCsc(_, owner) = matrix else {
+            return Err(err("R_NATIVE_CSC_SCOPE", s));
+        };
+        let Value::TrackedLu(_, factor) = factor else {
+            return Err(err("R_NATIVE_CSC_SCOPE", s));
+        };
+        let (dense, layout) = rhs.native_parts().ok_or(err("R_NATIVE_CSC_SCOPE", s))?;
+        let rhs = dense
+            .tracked_f64_owner()
+            .ok_or(err("R_NATIVE_CSC_SCOPE", s))?;
+        if !native_layout::canonical(native_layout::NativeLayout {
+            layout,
+            backing_len: rhs.len(),
+        }) {
+            return Err(err("R_NATIVE_CSC_SCOPE", s));
+        }
+        if self.audit.lu_operations.len() == self.audit.lu_operations.capacity() {
+            return Err(err("R_NATIVE_RESOURCE", s));
+        }
+        let job = self.job;
+        let cancel = self.cancel;
+        let a = match job.pin_canonical_csc(owner, cancel) {
+            Ok(a) => a,
+            Err(e) => return Err(self.fail_csc_pin(e, s, k)),
+        };
+        let f = match job.pin_native_csc_lu_factor(factor, cancel) {
+            Ok(f) => f,
+            Err(e) => return Err(self.fail_lu(e, LuAttempt::Repin, s, k)),
+        };
+        let b = match job.pin_f64(rhs, cancel) {
+            Ok(b) => b,
+            Err(e) => {
+                let mut d = ledger(e, "execute", k);
+                d.start = s.start;
+                d.end = s.end;
+                let kind = d.code;
+                self.failure = Some(d);
+                return Err(Failure {
+                    kind,
+                    span: s,
+                    kernels_started: k,
+                });
+            }
+        };
+        let (out, receipt) = match job.solve_native_csc_lu_v1(&a.view(), &f, &b, policy, cancel) {
+            Ok(v) => v,
+            Err(e) => return Err(self.fail_lu(e, LuAttempt::Solve, s, k)),
+        };
+        if receipt.factor != f.descriptor()
+            || receipt.rhs_owner_id != b.owner_id()
+            || receipt.output_owner_id != out.owner_id()
+            || receipt.policy != policy
+        {
+            return Err(err("R_IR_TYPE", s));
+        }
+        self.audit.lu_operations.push(LuOperation::Solve(receipt));
+        self.audit.solve_calls += 1;
+        Ok(Value::dense(Dense::from_proven_tracked_f64(
+            shape,
+            out.share(),
+        )))
+    }
     pub(in crate::runtime_foundation) fn spmv(
         &mut self,
         matrix: &Value,
@@ -1090,6 +1262,9 @@ struct CscPresentation<'a> {
     calls: u128,
     work: u128,
     extra_bound: usize,
+    lu_operations: &'a [LuOperation],
+    factor_calls: usize,
+    solve_calls: usize,
 }
 fn write_csc_receipt(out: &mut impl Write, csc: Option<CscPresentation<'_>>) -> std::fmt::Result {
     let Some(csc) = csc else {
@@ -1146,7 +1321,22 @@ fn write_csc_receipt(out: &mut impl Write, csc: Option<CscPresentation<'_>>) -> 
             source.validation_work
         )?;
     }
-    out.write_char(']')
+    out.write_char(']')?;
+    if !csc.lu_operations.is_empty() {
+        write!(
+            out,
+            r#","factor_calls":{},"solve_calls":{},"lu_operations":["#,
+            csc.factor_calls, csc.solve_calls
+        )?;
+        for (i, operation) in csc.lu_operations.iter().enumerate() {
+            if i != 0 {
+                out.write_char(',')?;
+            }
+            write_operation(out, operation)?;
+        }
+        out.write_char(']')?;
+    }
+    Ok(())
 }
 fn build_inputs(
     files: Vec<(carrier::NativeFile, usize)>,
@@ -1405,6 +1595,57 @@ fn run_named_inner(
     )?;
     drop(seeds);
     program.verify_witness()?;
+    let lu_count = program
+        .quote
+        .lu_factors
+        .checked_add(program.quote.lu_solves)
+        .ok_or_else(|| diag("R_NATIVE_RESOURCE", "admission", 0))?;
+    let has_lu = lu_count != 0;
+    let lu_metadata = (lu_count as u64)
+        .checked_mul(std::mem::size_of::<LuOperation>() as u64)
+        .and_then(|v| {
+            v.checked_add(
+                (program.quote.lu_factors as u64).checked_mul(LU_FACTOR_METADATA_BYTES as u64)?,
+            )
+        })
+        .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
+    let shell = if has_lu {
+        NATIVE_CSC_LU_CALC_METADATA_SHELL_BYTES_V1
+    } else {
+        shell
+    };
+    let lu_bound = if has_lu {
+        lu_count
+            .checked_mul(4096)
+            .and_then(|n| n.checked_add(128))
+            .ok_or_else(|| diag("R5_RESPONSE_RESOURCE", "compile", 0))?
+    } else {
+        0
+    };
+    let csc_bound = csc_bound
+        .checked_add(lu_bound)
+        .ok_or_else(|| diag("R5_RESPONSE_RESOURCE", "compile", 0))?;
+    let program_metadata = program
+        .metadata
+        .checked_add(csc_metadata)
+        .and_then(|v| v.checked_add(lu_metadata))
+        .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
+    if has_lu
+        && program_metadata
+            .checked_add(shell)
+            .is_none_or(|v| v > metadata_limit)
+    {
+        return Err(diag("R_NATIVE_METADATA_LIMIT", "admission", 0));
+    }
+    if has_lu {
+        audit
+            .lu_operations
+            .try_reserve_exact(lu_count)
+            .map_err(|_| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
+        if audit.lu_operations.capacity() != lu_count {
+            return Err(diag("R_NATIVE_METADATA_LIMIT", "admission", 0));
+        }
+    }
     let mut names = program.final_specs().clone();
     if let Some(name) = result {
         if !names.contains_key(name) {
@@ -1413,7 +1654,7 @@ fn run_named_inner(
         names.retain(|key, _| key == name);
     }
     for (spec, span) in names.values() {
-        if spec.desc.kind == Kind::CscF64 {
+        if matches!(spec.desc.kind, Kind::CscF64 | Kind::CscLuFactor) {
             return Err(from_failure(err("R_NATIVE_CSC_SCOPE", *span), "compile"));
         }
     }
@@ -1437,7 +1678,9 @@ fn run_named_inner(
         f.format == carrier::NativeInputFormat::Dense(NativeOutputFormatV1::NvArray1)
     }) || program.array
         || output.is_some() && format == NativeOutputFormatV1::NvArray1;
-    let plan_name = if has_csc {
+    let plan_name = if has_lu {
+        "native-csc-lu-v1"
+    } else if has_csc {
         "native-csc-v1"
     } else if program.structured {
         "native-control-v1"
@@ -1538,8 +1781,10 @@ fn run_named_inner(
     let slots = LedgerSlotsV1 {
         jobs: 1,
         owners: u32::try_from(program.quote.owners).map_err(|_| overflow())?,
-        reservations: 1,
-        pins: if has_csc {
+        reservations: program.quote.lu_reservations.max(1),
+        pins: if program.quote.lu_solves != 0 {
+            7
+        } else if has_csc {
             5
         } else if program.quote.two_sources {
             3
@@ -1547,8 +1792,7 @@ fn run_named_inner(
             2
         },
         metadata_bytes: metadata_limit
-            .checked_sub(program.metadata)
-            .and_then(|v| v.checked_sub(csc_metadata))
+            .checked_sub(program_metadata)
             .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?,
     };
     let request = ResourceRequestV1::ExplicitV1(limits);
@@ -1602,14 +1846,23 @@ fn run_named_inner(
         executed.ops,
         executed.control,
     );
+    if has_lu
+        && (audit.lu_operations.len() != lu_count
+            || audit.factor_calls != program.quote.lu_factors
+            || audit.solve_calls != program.quote.lu_solves)
+    {
+        return Err(diag("R_NATIVE_RESOURCE", "execute", k));
+    }
     let csc = has_csc.then_some(CscPresentation {
         sources: &csc_sources,
         base: &base,
         calls: audit.spmv_calls,
         work: audit.spmv_work,
         extra_bound: csc_bound,
+        lu_operations: &audit.lu_operations,
+        factor_calls: audit.factor_calls,
+        solve_calls: audit.solve_calls,
     });
-    let program_metadata = program.metadata + csc_metadata;
     if let (Some(path), Some(bytes)) = (output, file_bytes) {
         let (name, _) = names.iter().next().expect("selected binding proved");
         return stream_output::complete_with_csc(
@@ -1695,6 +1948,9 @@ pub(in crate::runtime_foundation) struct NativeOperationQuote {
     pub dynamic_index_calls: u128,
     pub dynamic_selector_reads: u128,
     pub new_owners: usize,
+    pub lu_factors: usize,
+    pub lu_solves: usize,
+    pub lu_reservations: u32,
 }
 pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<NativeOperationQuote> {
     let overflow = || diag("R_NATIVE_RESOURCE", "admission", 0);
@@ -1703,6 +1959,29 @@ pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<Nat
         let n = u128::from(ins.desc.shape.logical());
         let (words, work) = match ins.op {
             Op::Input(_) => continue,
+            Op::NativeCscLu { matrix, policy } => {
+                let md = plan.inst[matrix].desc;
+                let ls = native_csc_lu_factor_lengths_v1(md.dims().0, md.nnz, policy)
+                    .map_err(|_| overflow())?;
+                q.lu_factors += 1;
+                q.lu_reservations = q.lu_reservations.max(
+                    if policy.profile == NativeCscLuProfileV1::CertifiedPivots {
+                        4
+                    } else {
+                        3
+                    },
+                );
+                q.new_owners += 1; // second persistent owner; common increment is first
+                (u128::from(ls[0]) + u128::from(ls[1]), 64)
+            }
+            Op::NativeCscSolve { matrix, .. } => {
+                let md = plan.inst[matrix].desc;
+                let [n, _] =
+                    native_csc_lu_solve_lengths_v1(md.dims().0, md.nnz).ok_or_else(overflow)?;
+                q.lu_solves += 1;
+                q.lu_reservations = q.lu_reservations.max(2);
+                (u128::from(n), 64)
+            }
             Op::NativeSpmv(a, _) => {
                 let d = plan.inst[a].desc;
                 let (r, c) = d.dims();
@@ -2133,3 +2412,144 @@ pub(crate) const NATIVE_CSC_CALC_METADATA_SHELL_BYTES_V1: u64 = max_role(
 #[cfg(test)]
 #[path = "n7a1_csc_calc_exact_roles_r.rs"]
 mod n7a1_csc_calc_exact_roles_r;
+
+// The only additional factor metadata allocation is the shared opaque handle.
+// Logical allocation role explicitly covers the refcount words and payload;
+// numerical owners are metered separately by the lower ledger.
+#[repr(C)]
+struct LuFactorMetadataRole {
+    strong: std::sync::atomic::AtomicUsize,
+    weak: std::sync::atomic::AtomicUsize,
+    value: TrackedNativeCscLuFactorV1,
+}
+const LU_FACTOR_METADATA_BYTES: usize = std::mem::size_of::<LuFactorMetadataRole>();
+// One cold failure allocation, irrespective of operation count. Its Arc is
+// shared on diagnostic clone and the complete payload is admitted before
+// any LU operation. Old ordinary/SpMV diagnostics remain inline.
+#[repr(C)]
+struct LuDiagnosticMetadataRole {
+    strong: std::sync::atomic::AtomicUsize,
+    weak: std::sync::atomic::AtomicUsize,
+    value: LuDiagnostic,
+}
+const LU_DIAGNOSTIC_METADATA_BYTES: usize = std::mem::size_of::<LuDiagnosticMetadataRole>();
+const fn role_array_max<const N: usize>(r: [usize; N]) -> usize {
+    let mut i = 0;
+    let mut m = 0;
+    while i < N {
+        m = max_role(m, r[i]);
+        i += 1;
+    }
+    m
+}
+use crate::resource_context_v1::ledger_v1::{
+    CanonicalCscViewV1, NATIVE_CSC_LU_FACTOR_METADATA_ROLES_V1, NATIVE_CSC_LU_REPIN_ROLE_V1,
+    NATIVE_CSC_LU_SOLVE_METADATA_ROLES_V1, NativeCscLuAuditEvidenceV1, NativeCscLuDescriptorV1,
+    NativeCscLuFactorReceiptV1, NativeCscLuFactorV1, NativeCscLuRatioV1, NativeCscLuSolveReceiptV1,
+    PinnedCanonicalCscV1, PinnedF64V1, TrackedF64V1,
+};
+const LU_EXEC_BASE: usize = std::mem::size_of::<&mut NativeExecution>()
+    + std::mem::size_of::<&JobBudgetV1>()
+    + std::mem::size_of::<&AtomicBool>()
+    + std::mem::size_of::<PinnedCanonicalCscV1>()
+    + std::mem::size_of::<CanonicalCscViewV1>()
+    + std::mem::size_of::<&crate::resource_context_v1::ledger_v1::TrackedCanonicalCscV1>()
+    + std::mem::size_of::<Shape>()
+    + std::mem::size_of::<Span>()
+    + std::mem::size_of::<usize>()
+    + std::mem::size_of::<Result<PinnedCanonicalCscV1, CscErrorV1>>()
+    + std::mem::size_of::<R<Value>>();
+const LU_CSC_PIN_ERROR_LOCAL: usize = std::mem::size_of::<CscErrorV1>()
+    + std::mem::size_of::<&mut NativeExecution>()
+    + std::mem::size_of::<Span>()
+    + std::mem::size_of::<usize>()
+    + std::mem::size_of::<CalcDiagnostic>()
+    + std::mem::size_of::<&'static str>()
+    + std::mem::size_of::<Failure>();
+const LU_FACTOR_LOCAL: usize = LU_EXEC_BASE
+    + std::mem::size_of::<&Value>()
+    + std::mem::size_of::<NativeCscLuPolicyV1>()
+    + std::mem::size_of::<NativeCscLuFactorV1>()
+    + std::mem::size_of::<NativeCscLuFactorReceiptV1>()
+    + std::mem::size_of::<
+        Result<(NativeCscLuFactorV1, NativeCscLuFactorReceiptV1), NativeCscLuErrorV1>,
+    >()
+    + std::mem::size_of::<NativeCscLuDescriptorV1>()
+    + std::mem::size_of::<TrackedNativeCscLuFactorV1>()
+    + std::mem::size_of::<LuOperation>();
+const LU_SOLVE_LOCAL: usize = LU_EXEC_BASE
+    + 3 * std::mem::size_of::<&Value>()
+    + std::mem::size_of::<&Arc<TrackedNativeCscLuFactorV1>>()
+    + std::mem::size_of::<&Arc<Dense>>()
+    + std::mem::size_of::<&TrackedF64V1>()
+    + std::mem::size_of::<NativeCscLuSolvePolicyV1>()
+    + std::mem::size_of::<native_layout::NativeLayout>()
+    + std::mem::size_of::<crate::value_foundation::views::StridedLayout>()
+    + std::mem::size_of::<NativeCscLuFactorV1>()
+    + 2 * std::mem::size_of::<PinnedF64V1>()
+    + std::mem::size_of::<Result<NativeCscLuFactorV1, NativeCscLuErrorV1>>()
+    + std::mem::size_of::<Result<PinnedF64V1, ResourceLedgerErrorV1>>()
+    + std::mem::size_of::<NativeCscLuSolveReceiptV1>()
+    + std::mem::size_of::<Result<(PinnedF64V1, NativeCscLuSolveReceiptV1), NativeCscLuErrorV1>>()
+    + std::mem::size_of::<LuOperation>();
+const LU_ERROR_LOCAL: usize = std::mem::size_of::<NativeCscLuErrorV1>()
+    + std::mem::size_of::<NativeCscLuCauseV1>()
+    + std::mem::size_of::<LuDiagnostic>()
+    + std::mem::size_of::<CalcDiagnostic>()
+    + std::mem::size_of::<Failure>()
+    + std::mem::size_of::<LuAttempt>()
+    + std::mem::size_of::<&mut NativeExecution>()
+    + std::mem::size_of::<Span>()
+    + std::mem::size_of::<usize>()
+    + std::mem::size_of::<&'static str>()
+    + LU_DIAGNOSTIC_METADATA_BYTES;
+const LU_PRESENT_LOCAL: usize = std::mem::size_of::<GemmAudit>()
+    + std::mem::size_of::<&LuOperation>()
+    + std::mem::size_of::<std::iter::Enumerate<std::slice::Iter<'static, LuOperation>>>()
+    + std::mem::size_of::<&NativeCscLuDescriptorV1>()
+    + std::mem::size_of::<&NativeCscDescriptorV1>()
+    + std::mem::size_of::<&NativeCscLuAuditEvidenceV1>()
+    + std::mem::size_of::<&NativeCscLuRatioV1>()
+    + std::mem::size_of::<NativeCscLuPolicyV1>()
+    + std::mem::size_of::<NativeCscLuSolvePolicyV1>()
+    + std::mem::size_of::<crate::resource_context_v1::ledger_v1::ResourceOwnerIdV1>()
+    + std::mem::size_of::<(&str, u64)>()
+    + std::mem::size_of::<usize>();
+pub(crate) const NATIVE_CSC_LU_CALC_METADATA_SHELL_BYTES_V1: u64 = max_role(
+    NATIVE_CSC_CALC_METADATA_SHELL_BYTES_V1 as usize,
+    max_role(
+        native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE
+            + max_role(
+                LU_FACTOR_LOCAL
+                    + max_role(
+                        role_array_max(NATIVE_CSC_LU_FACTOR_METADATA_ROLES_V1),
+                        max_role(
+                            LU_ERROR_LOCAL,
+                            max_role(NATIVE_CSC_REPIN_ROLE, LU_CSC_PIN_ERROR_LOCAL),
+                        ),
+                    ),
+                LU_SOLVE_LOCAL
+                    + max_role(
+                        role_array_max(NATIVE_CSC_LU_SOLVE_METADATA_ROLES_V1),
+                        max_role(
+                            NATIVE_CSC_LU_REPIN_ROLE_V1,
+                            max_role(
+                                LU_ERROR_LOCAL,
+                                max_role(NATIVE_CSC_REPIN_ROLE, LU_CSC_PIN_ERROR_LOCAL),
+                            ),
+                        ),
+                    ),
+            ),
+        native_program::NATIVE_PROGRAM_PRESENT_CALLER_ROLE
+            + CSC_PRESENT_LOCAL
+            + LU_PRESENT_LOCAL
+            + max_role(
+                NATIVE_LOGICAL_PRESENT_EXTRA_ROLE + std::mem::size_of::<public_api::BoundedJson>(),
+                stream_output::EXPORT_ROLE_BYTES,
+            ),
+    ),
+) as u64;
+
+#[cfg(test)]
+#[path = "n7a2_lu_calc_exact_roles_r.rs"]
+mod n7a2_lu_calc_exact_roles_r;

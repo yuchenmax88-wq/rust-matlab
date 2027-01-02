@@ -82,6 +82,20 @@ pub(super) fn actual(value: &Value, s: Span) -> R<NativeInputSpec> {
             layout: None,
         });
     }
+    if let Value::TrackedLu(shape, owner) = value {
+        let d = owner.descriptor();
+        if shape.axes() != [d.source.shape.rows, d.source.shape.cols] {
+            return Err(err("R_IR_TYPE", s));
+        }
+        return Ok(NativeInputSpec {
+            desc: Desc {
+                kind: Kind::CscLuFactor,
+                shape: *shape,
+                nnz: d.source.nnz,
+            },
+            layout: None,
+        });
+    }
     let (d, layout) = value.native_parts().ok_or(err("R_ND_LAYOUT", s))?;
     let owner = d.tracked_f64_owner().ok_or(err("R_ND_LAYOUT", s))?;
     let layout = NativeLayout {
@@ -177,6 +191,67 @@ pub(super) fn infer(
                 .validate(layout.backing_len)
                 .map_err(|e| map_layout(e, s))?;
             layout
+        }
+        Op::NativeCscLu { matrix, policy } => {
+            let d = reg(prior, *matrix, s)?.desc;
+            if sig.binding != NativeBindingPolicy::FreshInputsFrozen
+                || sig.gemm_profile != GemmProfile::OrdinaryF64V1
+                || d.kind != Kind::CscF64
+                || d.shape.axes().len() != 2
+                || d.dims().0 == 0
+                || d.dims().0 != d.dims().1
+            {
+                return Err(err("R_NATIVE_CSC_SCOPE", s));
+            }
+            crate::resource_context_v1::ledger_v1::native_csc_lu_factor_lengths_v1(
+                d.dims().0,
+                d.nnz,
+                *policy,
+            )
+            .map_err(|_| err("R_NATIVE_CSC_LU_CAPACITY", s))?;
+            return Ok((
+                Desc {
+                    kind: Kind::CscLuFactor,
+                    ..d
+                },
+                None,
+            ));
+        }
+        Op::NativeCscSolve {
+            matrix,
+            factor,
+            rhs,
+            policy,
+        } => {
+            let d = reg(prior, *matrix, s)?.desc;
+            let f = reg(prior, *factor, s)?;
+            if sig.binding != NativeBindingPolicy::FreshInputsFrozen
+                || sig.gemm_profile != GemmProfile::OrdinaryF64V1
+                || d.kind != Kind::CscF64
+                || d.shape.axes().len() != 2
+                || d.dims().0 == 0
+                || d.dims().0 != d.dims().1
+                || f.desc.kind != Kind::CscLuFactor
+                || f.desc.shape != d.shape
+                || !matches!(f.op, Op::NativeCscLu { .. })
+            {
+                return Err(err("R_NATIVE_CSC_SCOPE", s));
+            }
+            let tol = f64::from_bits(policy.relative_tolerance_bits);
+            if !tol.is_finite() || !(0. ..=1.).contains(&tol) {
+                return Err(err("R_NATIVE_CSC_LU_POLICY", s));
+            }
+            let rhs = get(*rhs)?;
+            require_canonical(rhs, s)?;
+            if rhs.layout.shape.axes() != [d.dims().0, 1] {
+                return Err(err("R_NATIVE_CSC_SCOPE", s));
+            }
+            crate::resource_context_v1::ledger_v1::native_csc_lu_solve_lengths_v1(
+                d.dims().0,
+                d.nnz,
+            )
+            .ok_or(err("R_NATIVE_CSC_LU_CAPACITY", s))?;
+            from_shape(rhs.layout.shape, s)?
         }
         Op::NativeSpmv(a, b) => {
             let md = reg(prior, *a, s)?.desc;
@@ -377,6 +452,65 @@ fn construct(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<usize> 
     c.emit(Op::NativeFill { shape, bits }, s)
 }
 pub(super) fn lower(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<usize> {
+    if matches!(name, "csc_lu" | "csc_solve") {
+        use crate::resource_context_v1::ledger_v1::{
+            NativeCscLuAuditV1 as Audit, NativeCscLuBackendV1 as Backend,
+            NativeCscLuPolicyV1 as Factor, NativeCscLuProfileV1 as Profile,
+            NativeCscLuScalingV1 as Scaling, NativeCscLuSolvePolicyV1 as Solve,
+        };
+        let code = "R_NATIVE_CSC_LU_POLICY";
+        let scope = "R_NATIVE_CSC_SCOPE";
+        if (name == "csc_lu" && args.len() != 4) || (name == "csc_solve" && args.len() != 5) {
+            return Err(err(code, s));
+        }
+        let mut a = args.into_iter();
+        let matrix = c.lower(expr(a.next().unwrap(), scope)?)?;
+        if name == "csc_lu" {
+            let fill_slots = exact::<u64>(c, a.next().unwrap(), code)?;
+            let profile = match exact::<u8>(c, a.next().unwrap(), code)? {
+                0 => Profile::OrdinaryF64,
+                1 => Profile::CertifiedPivots,
+                _ => return Err(err(code, s)),
+            };
+            let scaling = match exact::<u8>(c, a.next().unwrap(), code)? {
+                0 => Scaling::None,
+                1 => Scaling::ExactPowerOfTwoRows,
+                _ => return Err(err(code, s)),
+            };
+            return c.emit(
+                Op::NativeCscLu {
+                    matrix,
+                    policy: Factor {
+                        backend: Backend::NativeRowPivotV1,
+                        profile,
+                        scaling,
+                        fill_slots,
+                    },
+                },
+                s,
+            );
+        }
+        let factor = c.lower(expr(a.next().unwrap(), scope)?)?;
+        let rhs = c.lower(expr(a.next().unwrap(), scope)?)?;
+        let audit = match exact::<u8>(c, a.next().unwrap(), code)? {
+            0 => Audit::RoundedComponentwise,
+            1 => Audit::ExactComponentwise,
+            _ => return Err(err(code, s)),
+        };
+        let relative_tolerance_bits = exact::<f64>(c, a.next().unwrap(), code)?.to_bits();
+        return c.emit(
+            Op::NativeCscSolve {
+                matrix,
+                factor,
+                rhs,
+                policy: Solve {
+                    audit,
+                    relative_tolerance_bits,
+                },
+            },
+            s,
+        );
+    }
     if name == "spmv" {
         if args.len() != 2 {
             return Err(err("R_NATIVE_CSC_SCOPE", s));

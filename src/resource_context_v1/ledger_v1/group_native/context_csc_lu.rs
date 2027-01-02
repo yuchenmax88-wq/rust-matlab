@@ -73,6 +73,106 @@ impl NativeCscLuFactorV1<'_> {
     pub fn factor_values(&self) -> &[f64] {
         self.values.as_slice()
     }
+
+    /// Share the actual immutable factor owners, retaining origin job authority.
+    pub fn share(&self) -> TrackedNativeCscLuFactorV1 {
+        TrackedNativeCscLuFactorV1 {
+            job: self.index.job.key,
+            desc: self.desc,
+            index: self.index.share(),
+            values: self.values.share(),
+        }
+    }
+}
+/// Opaque immutable factor issued only by successful native factorization.
+#[derive(Clone)]
+pub struct TrackedNativeCscLuFactorV1 {
+    job: Key,
+    desc: NativeCscLuDescriptorV1,
+    index: TrackedU64V1,
+    values: TrackedF64V1,
+}
+impl std::fmt::Debug for TrackedNativeCscLuFactorV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TrackedNativeCscLuFactorV1")
+            .field("descriptor", &self.desc)
+            .finish()
+    }
+}
+impl PartialEq for TrackedNativeCscLuFactorV1 {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_owner(other)
+    }
+}
+impl Eq for TrackedNativeCscLuFactorV1 {}
+impl TrackedNativeCscLuFactorV1 {
+    pub fn descriptor(&self) -> NativeCscLuDescriptorV1 {
+        self.desc
+    }
+    pub fn same_owner(&self, other: &Self) -> bool {
+        self.job == other.job
+            && self.desc == other.desc
+            && self.index.same_owner(&other.index)
+            && self.values.same_owner(&other.values)
+    }
+}
+impl JobBudgetV1 {
+    /// Reacquire two genuine pins in the original live job; no factor scan.
+    pub fn pin_native_csc_lu_factor<'j>(
+        &'j self,
+        source: &TrackedNativeCscLuFactorV1,
+        cancel: &AtomicBool,
+    ) -> A<NativeCscLuFactorV1<'j>> {
+        let report = Report::new(Progress::Factor(FP::default()));
+        let err = |cause| report.init(St::Bind, cause);
+        {
+            let g = self.ctx.admission(cancel).map_err(|e| err(ledger(e)))?;
+            g.job(self.key).map_err(|e| err(ledger(e)))?;
+            if !Arc::ptr_eq(&self.ctx, &source.index.inner.ctx)
+                || !Arc::ptr_eq(&self.ctx, &source.values.inner.ctx)
+            {
+                return Err(err(input(Code::ForeignContext)));
+            }
+            if source.job != self.key {
+                return Err(err(input(Code::WrongJob)));
+            }
+        }
+        let factor = NativeCscLuFactorV1 {
+            index: self
+                .pin_u64(&source.index, cancel)
+                .map_err(|e| err(ledger(e)))?,
+            values: self
+                .pin_f64(&source.values, cancel)
+                .map_err(|e| err(ledger(e)))?,
+            desc: source.desc,
+        };
+        {
+            let mut g = self.ctx.admission(cancel).map_err(|e| err(ledger(e)))?;
+            g.job(self.key).map_err(|e| err(ledger(e)))?;
+            let idx = self
+                .bind_source(
+                    &mut g,
+                    factor.index.job,
+                    factor.index.key,
+                    &factor.index.owner.inner,
+                )
+                .map_err(|e| err(map_source(e)))?;
+            let val = self
+                .bind_source(
+                    &mut g,
+                    factor.values.job,
+                    factor.values.key,
+                    &factor.values.owner.inner,
+                )
+                .map_err(|e| err(map_source(e)))?;
+            if !factor_consistent(&factor, idx, val) {
+                g.health = H::InvariantUnavailable;
+                return Err(err(input(Code::Invariant)));
+            }
+        }
+        check_cancel(cancel).map_err(|e| err(ledger(e)))?;
+        Ok(factor)
+    }
 }
 rec!(
     enum NativeCscLuAuditV1 {
@@ -563,23 +663,24 @@ fn authenticate<'a>(
     drop(g);
     Ok(a)
 }
-fn lengths(n: u64, z: u64, p: NativeCscLuPolicyV1, r: &mut Report) -> A<()> {
+pub(crate) fn native_csc_lu_factor_lengths_v1(
+    n: u64,
+    z: u64,
+    p: NativeCscLuPolicyV1,
+) -> Result<[u64; 4], Cause> {
     if n == 0 {
-        return Err(r.init(St::Validate, input(Code::Shape)));
+        return Err(input(Code::Shape));
     }
     let c = p.fill_slots;
     if c < n.max(z) || u128::from(c) > u128::from(n) * u128::from(n) {
-        return Err(r.init(
-            St::Validate,
-            Cause::Input {
-                code: Code::Capacity,
-                raw_word: None,
-                need: Some(u128::from(n.max(z))),
-                cap: Some(u128::from(c)),
-            },
-        ));
+        return Err(Cause::Input {
+            code: Code::Capacity,
+            raw_word: None,
+            need: Some(u128::from(n.max(z))),
+            cap: Some(u128::from(c)),
+        });
     }
-    let err = || r.init(St::Validate, input(Code::Overflow));
+    let err = || input(Code::Overflow);
     let l = [
         n.checked_add(c)
             .and_then(|x| x.checked_mul(4))
@@ -598,8 +699,17 @@ fn lengths(n: u64, z: u64, p: NativeCscLuPolicyV1, r: &mut Report) -> A<()> {
     {
         return Err(err());
     }
+    Ok(l)
+}
+fn lengths(n: u64, z: u64, p: NativeCscLuPolicyV1, r: &mut Report) -> A<()> {
+    let l =
+        native_csc_lu_factor_lengths_v1(n, z, p).map_err(|cause| r.init(St::Validate, cause))?;
     r.lengths(l);
     Ok(())
+}
+pub(crate) fn native_csc_lu_solve_lengths_v1(n: u64, z: u64) -> Option<[u64; 2]> {
+    let l = n.checked_add(z)?.checked_mul(2)?.checked_add(1)?;
+    (u128::from(l) * 8 <= isize::MAX as u128).then_some([n, l])
 }
 const FACTOR_TABLE: [RoleSpec; 4] = [
     RoleSpec::new(NativePrimitive::U64, true),
@@ -1388,6 +1498,27 @@ struct SolveInput<'a> {
     rhs_owner: ResourceOwnerIdV1,
     distinct: u128,
 }
+fn factor_consistent(f: &NativeCscLuFactorV1<'_>, idx: &[u64], val: &[f64]) -> bool {
+    let desc = f.desc;
+    let n = desc.source.shape.rows;
+    let original = [
+        desc.source.ptr_owner,
+        desc.source.row_owner,
+        desc.source.value_owner,
+    ];
+    desc.factor_owner_ids[0] != desc.factor_owner_ids[1]
+        && !desc.factor_owner_ids.iter().any(|id| original.contains(id))
+        && std::ptr::eq(idx, f.index_words())
+        && std::ptr::eq(val, f.factor_values())
+        && desc.factor_owner_ids == [f.index.owner_id(), f.values.owner_id()]
+        && desc.factor_capacity_bytes == [f.index.capacity_bytes(), f.values.capacity_bytes()]
+        && n.checked_add(desc.policy.fill_slots)
+            .and_then(|v| v.checked_mul(4))
+            == Some(idx.len() as u64)
+        && desc.policy.fill_slots == val.len() as u64
+        && desc.pivots == n
+        && desc.placements <= desc.policy.fill_slots
+}
 fn solve_bind<'a>(
     job: &'a JobBudgetV1,
     matrix: &'a CanonicalCscViewV1<'_>,
@@ -1415,29 +1546,7 @@ fn solve_bind<'a>(
     if a.descriptor() != desc.source {
         return Err(err(input(Code::WrongSource)));
     }
-    let original = [
-        desc.source.ptr_owner,
-        desc.source.row_owner,
-        desc.source.value_owner,
-    ];
-    if desc.factor_owner_ids[0] == desc.factor_owner_ids[1]
-        || desc.factor_owner_ids.iter().any(|id| original.contains(id))
-    {
-        g.health = H::InvariantUnavailable;
-        return Err(err(input(Code::Invariant)));
-    }
-    if !std::ptr::eq(idx, f.index_words())
-        || !std::ptr::eq(val, f.factor_values())
-        || !std::ptr::eq(rhs, b.as_slice())
-        || desc.factor_owner_ids != [f.index.owner_id(), f.values.owner_id()]
-        || desc.factor_capacity_bytes != [f.index.capacity_bytes(), f.values.capacity_bytes()]
-        || n.checked_add(desc.policy.fill_slots)
-            .and_then(|v| v.checked_mul(4))
-            != Some(idx.len() as u64)
-        || desc.policy.fill_slots != val.len() as u64
-        || desc.pivots != n
-        || desc.placements > desc.policy.fill_slots
-    {
+    if !factor_consistent(f, idx, val) || !std::ptr::eq(rhs, b.as_slice()) {
         g.health = H::InvariantUnavailable;
         return Err(err(input(Code::Invariant)));
     }
@@ -1933,11 +2042,7 @@ impl JobBudgetV1 {
         let i = solve_bind(self, matrix, factor, rhs, policy, cancel, r)?;
         let n = i.desc.source.shape.rows;
         let z = i.desc.source.nnz;
-        let l = n
-            .checked_add(z)
-            .and_then(|v| v.checked_mul(2))
-            .and_then(|v| v.checked_add(1))
-            .filter(|&v| u128::from(v) * 8 <= isize::MAX as u128)
+        let [_, l] = native_csc_lu_solve_lengths_v1(n, z)
             .ok_or_else(|| r.init(St::Validate, input(Code::Overflow)))?;
         r.lengths([n, l, 0, 0]);
         let mut m = Meter {
@@ -1964,6 +2069,25 @@ impl JobBudgetV1 {
 
 // Logical fixed metadata roles; actual arrays are separately admitted. Phase
 // boundaries keep factor preparation and row-local exact accumulators disjoint.
+pub const NATIVE_CSC_LU_REPIN_ROLE_V1: usize = size_of::<&JobBudgetV1>()
+    + size_of::<&TrackedNativeCscLuFactorV1>()
+    + size_of::<&AtomicBool>()
+    + 2 * size_of::<Report>()
+    + size_of::<&Report>()
+    + size_of::<NativeCscLuFactorV1>()
+    + size_of::<A<NativeCscLuFactorV1>>()
+    + size_of::<R<PinnedU64V1>>()
+    + size_of::<R<PinnedF64V1>>()
+    + size_of::<SourceBindingError>()
+    + size_of::<Cause>()
+    + PAY_ROLE
+    + 2 * size_of::<PinEntry>()
+    + 2 * size_of::<OwnerEntry>()
+    + size_of::<NativeCscLuDescriptorV1>()
+    + size_of::<[ResourceOwnerIdV1; 3]>()
+    + size_of::<&[u64]>()
+    + size_of::<&[f64]>();
+const _: () = assert!(NATIVE_CSC_LU_REPIN_ROLE_V1 <= SHELL_BYTES as usize);
 const PAY_ROLE: usize = size_of::<ContextInner>()
     + size_of::<MutexGuard<'static, LedgerState>>()
     + 2 * size_of::<JobEntry>()
@@ -2243,3 +2367,7 @@ mod invariant_latch_r {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "n7a2_lu_repin_exact_role_r.rs"]
+mod n7a2_lu_repin_exact_role_r;
