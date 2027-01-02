@@ -127,6 +127,8 @@ pub(crate) type L<T> = Result<T, LuErrorV1>;
 #[derive(Clone, Copy)]
 pub(crate) struct Context {
     pub counts: LuCountsPrefixV1,
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    native_dense_lu: bool,
 }
 impl Context {
     pub fn new(stage: LuStageV1) -> Self {
@@ -135,6 +137,21 @@ impl Context {
                 LuStageV1::Factor => LuCountsPrefixV1::Factor(LuFactorCountsV1::default()),
                 LuStageV1::Solve => LuCountsPrefixV1::Solve(LuSolveCountsV1::default()),
             },
+            #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+            native_dense_lu: false,
+        }
+    }
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub(crate) fn new_native_dense_lu(stage: LuStageV1) -> Self {
+        #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+        {
+            let mut c = Self::new(stage);
+            c.native_dense_lu = true;
+            c
+        }
+        #[cfg(not(test))]
+        {
+            Self::new(stage)
         }
     }
     pub fn f(&mut self) -> &mut LuFactorCountsV1 {
@@ -189,6 +206,14 @@ impl Context {
         match &mut self.counts {
             LuCountsPrefixV1::Factor(x) => x.polls += 1,
             LuCountsPrefixV1::Solve(x) => x.polls += 1,
+        }
+        #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+        if self.native_dense_lu {
+            crate::resource_context_v1::ledger_v1::native_dense_lu_poll_test(
+                phase,
+                coords,
+                self.counts,
+            );
         }
         if poll(phase, coords) {
             return Err(self.error("R_CANCELLED", phase, coords, None, None));
@@ -670,12 +695,95 @@ fn factor_bytes(h: &mut StreamSha, data: &[u8], c: &mut Context) -> L<()> {
     c.f().factor_hash_bytes += data.len() as u64;
     Ok(())
 }
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PackedSeed {
+    n: usize,
+    scale: f64,
+    eps: f64,
+    source_digest: [u8; 32],
+}
+/// Immutable metadata issued by the actual shared numerical core.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PackedMeta {
+    seed: PackedSeed,
+    factor_digest: [u8; 32],
+}
+impl PackedMeta {
+    pub(crate) fn n(&self) -> usize {
+        self.seed.n
+    }
+    pub(crate) fn scale(&self) -> f64 {
+        self.seed.scale
+    }
+    pub(crate) fn eps(&self) -> f64 {
+        self.seed.eps
+    }
+    pub(crate) fn source_digest(&self) -> [u8; 32] {
+        self.seed.source_digest
+    }
+    pub(crate) fn factor_digest(&self) -> [u8; 32] {
+        self.factor_digest
+    }
+    pub(crate) fn borrow<'a>(&self, words: &'a [f64], pivots: &'a [u64]) -> Option<PackedRef<'a>> {
+        (self.n() > 0
+            && self.n().checked_mul(self.n()) == Some(words.len())
+            && pivots.len() == self.n()
+            && self.scale().is_finite()
+            && self.scale() > 0.
+            && self.eps() == 16.0 * f64::EPSILON * self.n() as f64)
+            .then_some(PackedRef {
+                n: self.n(),
+                scale: self.scale(),
+                words,
+                pivots,
+            })
+    }
+}
+pub(crate) struct PackedRef<'a> {
+    n: usize,
+    scale: f64,
+    words: &'a [f64],
+    pivots: &'a [u64],
+}
 pub(crate) fn factor_kernel(
     a: &Affine<'_>,
     q: &LuFactorQuoteV1,
     c: &mut Context,
     poll: &mut impl FnMut(LuPhaseV1, Coords) -> bool,
 ) -> L<Packed> {
+    let seed = factor_scan(a, c, poll)?;
+    let mut words = reserve::<f64>((q.packed_bytes / 8) as usize, c, LuPhaseV1::PackRow)?;
+    c.f().packed_capacity_bytes = words.capacity() as u64 * 8;
+    let mut pivots = reserve::<u64>(seed.n, c, LuPhaseV1::PackRow)?;
+    c.f().pivot_capacity_bytes = pivots.capacity() as u64 * 8;
+    let meta = factor_into(a, q, c, poll, seed, &mut words, &mut pivots)?;
+    if meta.n() != seed.n
+        || words.capacity() as u64 * 8 != q.packed_bytes
+        || pivots.capacity() as u64 * 8 != q.pivot_bytes
+    {
+        return Err(c.error(
+            "R_A04_FACTOR_IDENTITY",
+            LuPhaseV1::DigestRow,
+            Coords::default(),
+            None,
+            None,
+        ));
+    }
+    Ok(Packed {
+        n: meta.n(),
+        scale: meta.scale(),
+        eps: meta.eps(),
+        source_digest: meta.source_digest(),
+        factor_digest: meta.factor_digest(),
+        words,
+        pivots,
+    })
+}
+pub(crate) fn factor_scan(
+    a: &Affine<'_>,
+    c: &mut Context,
+    poll: &mut impl FnMut(LuPhaseV1, Coords) -> bool,
+) -> L<PackedSeed> {
     use LuPhaseV1::*;
     scan(a, c, poll)?;
     let n = a.rows;
@@ -711,10 +819,42 @@ pub(crate) fn factor_kernel(
     }
     let source_digest = source.finish();
     let eps = 16.0 * f64::EPSILON * n as f64;
-    let mut words = reserve::<f64>((q.packed_bytes / 8) as usize, c, PackRow)?;
-    c.f().packed_capacity_bytes = words.capacity() as u64 * 8;
-    let mut pivots = reserve::<u64>(n, c, PackRow)?;
-    c.f().pivot_capacity_bytes = pivots.capacity() as u64 * 8;
+    Ok(PackedSeed {
+        n,
+        scale,
+        eps,
+        source_digest,
+    })
+}
+pub(crate) fn factor_into(
+    a: &Affine<'_>,
+    q: &LuFactorQuoteV1,
+    c: &mut Context,
+    poll: &mut impl FnMut(LuPhaseV1, Coords) -> bool,
+    seed: PackedSeed,
+    words: &mut Vec<f64>,
+    pivots: &mut Vec<u64>,
+) -> L<PackedMeta> {
+    use LuPhaseV1::*;
+    let PackedSeed {
+        n,
+        scale,
+        eps,
+        source_digest,
+    } = seed;
+    if !words.is_empty()
+        || !pivots.is_empty()
+        || words.capacity() < (q.packed_bytes / 8) as usize
+        || pivots.capacity() < n
+    {
+        return Err(c.error(
+            "R_A04_CAPACITY",
+            PackRow,
+            Coords::default(),
+            Some("allocate"),
+            None,
+        ));
+    }
     for i in 0..n {
         c.poll(
             PackRow,
@@ -824,7 +964,7 @@ pub(crate) fn factor_kernel(
     factor_bytes(&mut hash, &(n as u64).to_le_bytes(), c)?;
     factor_bytes(&mut hash, &scale.to_bits().to_le_bytes(), c)?;
     factor_bytes(&mut hash, &source_digest, c)?;
-    for &p in &pivots {
+    for &p in pivots.iter() {
         factor_bytes(&mut hash, &p.to_le_bytes(), c)?;
     }
     for i in 0..n {
@@ -846,8 +986,8 @@ pub(crate) fn factor_kernel(
         || pivots.len() != n
         || count.source_hash_bytes != q.source_hash_bytes
         || count.factor_hash_bytes != q.factor_hash_bytes
-        || count.packed_capacity_bytes != q.packed_bytes
-        || count.pivot_capacity_bytes != q.pivot_bytes
+        || count.packed_capacity_bytes != words.capacity() as u64 * 8
+        || count.pivot_capacity_bytes != pivots.capacity() as u64 * 8
     {
         return Err(c.error(
             "R_A04_FACTOR_IDENTITY",
@@ -857,16 +997,12 @@ pub(crate) fn factor_kernel(
             None,
         ));
     }
-    Ok(Packed {
-        n,
-        scale,
-        eps,
-        source_digest,
+    Ok(PackedMeta {
+        seed,
         factor_digest,
-        words,
-        pivots,
     })
 }
+
 impl Packed {
     pub(crate) fn identity_ok(&self) -> bool {
         self.n > 0
@@ -879,19 +1015,45 @@ impl Packed {
             && self.eps == 16.0 * f64::EPSILON * self.n as f64
     }
 }
-#[rustfmt::skip] pub(crate) fn solve_kernel(
+pub(crate) fn solve_kernel(
     f: &Packed,
     b: &Affine<'_>,
     q: &LuSolveQuoteV1,
     c: &mut Context,
     poll: &mut impl FnMut(LuPhaseV1, Coords) -> bool,
 ) -> L<Vec<f64>> {
-    use LuPhaseV1::*;
-    scan(b, c, poll)?;
-    let n = f.n;
-    let p = b.cols;
-    let mut x = reserve::<f64>((q.output_bytes / 8) as usize, c, NormalizeColumn)?;
+    solve_scan(b, c, poll)?;
+    let mut x = reserve::<f64>((q.output_bytes / 8) as usize, c, LuPhaseV1::NormalizeColumn)?;
     c.s().output_capacity_bytes = x.capacity() as u64 * 8;
+    let view = PackedRef {
+        n: f.n,
+        scale: f.scale,
+        words: &f.words,
+        pivots: &f.pivots,
+    };
+    solve_into(&view, b, q, c, poll, &mut x)?;
+    if x.capacity() as u64 * 8 != q.output_bytes {
+        return Err(c.error(
+            "R_A04_CAPACITY",
+            LuPhaseV1::BeforeAdopt,
+            Coords::default(),
+            None,
+            None,
+        ));
+    }
+    Ok(x)
+}
+pub(crate) fn solve_scan(
+    b: &Affine<'_>,
+    c: &mut Context,
+    poll: &mut impl FnMut(LuPhaseV1, Coords) -> bool,
+) -> L<()> {
+    scan(b, c, poll)
+}
+#[rustfmt::skip] pub(crate) fn solve_into(f:&PackedRef<'_>,b:&Affine<'_>,q:&LuSolveQuoteV1,c:&mut Context,poll:&mut impl FnMut(LuPhaseV1,Coords)->bool,x:&mut Vec<f64>)->L<()>{
+    use LuPhaseV1::*;
+    let n=f.n;let p=b.cols;
+    if !x.is_empty()||x.capacity()<(q.output_bytes/8) as usize{return Err(c.error("R_A04_CAPACITY",NormalizeColumn,Coords::default(),Some("allocate"),None));}
     // All RHS columns normalized before any elimination replay.
     for j in 0..p {
         c.poll(
@@ -1020,10 +1182,10 @@ impl Packed {
 
         );
     }
-    if x.len() != n * p || x.capacity() as u64 * 8 != q.output_bytes {
+    if x.len() != n * p || x.capacity() as u64 * 8 != c.s().output_capacity_bytes {
         return Err(c.error("R_A04_CAPACITY", BeforeAdopt, Coords::default(), None, None));
     }
-    Ok(x)
+    Ok(())
 }
 
 #[cfg(feature = "runtime-qr-experimental")]

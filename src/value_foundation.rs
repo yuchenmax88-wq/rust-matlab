@@ -1150,6 +1150,11 @@ pub(super) enum Value {
         Shape,
         Arc<crate::resource_context_v1::ledger_v1::TrackedNativeCscLuFactorV1>,
     ),
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    TrackedDenseLu(
+        Shape,
+        Arc<crate::resource_context_v1::ledger_v1::TrackedNativeDenseLuFactorV1>,
+    ),
     SparseCoo(Coo),
 }
 impl Value {
@@ -1208,7 +1213,9 @@ impl Value {
                 })?
             }
             #[cfg(feature = "runtime-scalable-value-experimental")]
-            Self::TrackedCsc(..) | Self::TrackedLu(..) => return Err(Reject::LegacyType.into()),
+            Self::TrackedCsc(..) | Self::TrackedLu(..) | Self::TrackedDenseLu(..) => {
+                return Err(Reject::LegacyType.into());
+            }
             Self::SparseCsc(_) | Self::SparseCoo(_) => return Err(Reject::LegacyType.into()),
         };
         if values.len() != expected {
@@ -1224,7 +1231,9 @@ impl Value {
             Self::Dense(d) => d.f64_at(coords),
             Self::DenseView(v) => v.f64_at(coords).map_err(ViewReject::into_value),
             #[cfg(feature = "runtime-scalable-value-experimental")]
-            Self::TrackedCsc(..) | Self::TrackedLu(..) => Err(Reject::LegacyType),
+            Self::TrackedCsc(..) | Self::TrackedLu(..) | Self::TrackedDenseLu(..) => {
+                Err(Reject::LegacyType)
+            }
             Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType),
         }
     }
@@ -1237,7 +1246,9 @@ impl Value {
             Self::DenseView(v) => v.shape(),
             Self::SparseCsc(v) => v.shape(),
             #[cfg(feature = "runtime-scalable-value-experimental")]
-            Self::TrackedCsc(shape, _) | Self::TrackedLu(shape, _) => *shape,
+            Self::TrackedCsc(shape, _)
+            | Self::TrackedLu(shape, _)
+            | Self::TrackedDenseLu(shape, _) => *shape,
             Self::SparseCoo(v) => v.shape,
         }
     }
@@ -1260,6 +1271,11 @@ impl Value {
                 payload_bytes: v.descriptor().factor_capacity_bytes.iter().sum(),
                 validation_words: 0,
             },
+            #[cfg(feature = "runtime-scalable-value-experimental")]
+            Self::TrackedDenseLu(_, v) => Quote {
+                payload_bytes: v.descriptor().factor_capacity_bytes.iter().sum(),
+                validation_words: 0,
+            },
             Self::SparseCoo(v) => v.quote,
         }
     }
@@ -1268,7 +1284,9 @@ impl Value {
             Self::Dense(v) => views::View::from_shared(Arc::clone(v), b),
             Self::DenseView(v) => v.checked_clone(b),
             #[cfg(feature = "runtime-scalable-value-experimental")]
-            Self::TrackedCsc(..) | Self::TrackedLu(..) => Err(Reject::LegacyType.into()),
+            Self::TrackedCsc(..) | Self::TrackedLu(..) | Self::TrackedDenseLu(..) => {
+                Err(Reject::LegacyType.into())
+            }
             Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType.into()),
         }
     }
@@ -1278,7 +1296,9 @@ impl Value {
             Self::Dense(v) => v.word(coords, plane),
             Self::DenseView(v) => v.word(coords, plane).map_err(ViewReject::into_value),
             #[cfg(feature = "runtime-scalable-value-experimental")]
-            Self::TrackedCsc(..) | Self::TrackedLu(..) => Err(Reject::LegacyType),
+            Self::TrackedCsc(..) | Self::TrackedLu(..) | Self::TrackedDenseLu(..) => {
+                Err(Reject::LegacyType)
+            }
             Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType),
         }
     }
@@ -1294,7 +1314,9 @@ impl Value {
             .backing_info(p),
             Self::DenseView(v) => v.backing_info(p),
             #[cfg(feature = "runtime-scalable-value-experimental")]
-            Self::TrackedCsc(..) | Self::TrackedLu(..) => Err(Reject::LegacyType.into()),
+            Self::TrackedCsc(..) | Self::TrackedLu(..) | Self::TrackedDenseLu(..) => {
+                Err(Reject::LegacyType.into())
+            }
             Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType.into()),
         }
     }
@@ -1304,7 +1326,7 @@ impl Value {
                 Self::Dense(d) => Some(Arc::as_ptr(d)),
                 Self::DenseView(v) => Some(v.backing_ptr()),
                 #[cfg(feature = "runtime-scalable-value-experimental")]
-                Self::TrackedCsc(..) | Self::TrackedLu(..) => None,
+                Self::TrackedCsc(..) | Self::TrackedLu(..) | Self::TrackedDenseLu(..) => None,
                 Self::SparseCsc(_) | Self::SparseCoo(_) => None,
             }
         };
@@ -1342,7 +1364,9 @@ impl Value {
                 .map(|(n, _)| n)
                 .map_err(ViewReject::into_value),
             #[cfg(feature = "runtime-scalable-value-experimental")]
-            Self::TrackedCsc(..) | Self::TrackedLu(..) => Err(Reject::LegacyType),
+            Self::TrackedCsc(..) | Self::TrackedLu(..) | Self::TrackedDenseLu(..) => {
+                Err(Reject::LegacyType)
+            }
             Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType),
         }
     }

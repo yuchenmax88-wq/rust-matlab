@@ -2827,6 +2827,58 @@ enum CscScanPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseLuPoll {
+        stage: crate::matrix::factor_v1::LuStageV1,
+        phase: crate::matrix::factor_v1::LuPhaseV1,
+        coords: crate::matrix::factor_v1::Coords,
+        counts: crate::matrix::factor_v1::LuCountsPrefixV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseLuBeforeAdoptChunk {
+        offset: u64,
+        elements: u64,
+        counts: crate::matrix::factor_v1::LuCountsPrefixV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseLuBeforeCommit {
+        stage: crate::matrix::factor_v1::LuStageV1,
+        counts: crate::matrix::factor_v1::LuCountsPrefixV1,
+        reserved_work: u64,
+        actual_capacity_bytes: [Option<u64>; 2],
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseLuBeforeNative {
+        role: NativeDenseLuRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseLuAfterNative {
+        role: NativeDenseLuRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseLuAfterMaterialization {
+        role: NativeDenseLuRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseLuBeforePrepare {
+        role: NativeDenseLuRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseLuAfterPrepare {
+        role: NativeDenseLuRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseLuAfterVecDrop {
+        role: NativeDenseLuRoleV1,
+        prepared: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaDrivePwlBeforeAdmit {
         elements: u64,
         requested_bytes: u128,
@@ -5779,6 +5831,7 @@ pub(crate) use f64_file::FILE_SECTION_METADATA_ROLE as NATIVE_FILE_SECTION_METAD
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 std::thread_local! {
     pub(crate) static TEST_NATIVE_CSC_CALC_CONTEXT_PROBE: std::cell::RefCell<Option<fn(&ResourceContextV1)>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static TEST_NATIVE_DENSE_LU_CALC_CONTEXT_PROBE: std::cell::RefCell<Option<fn(&ResourceContextV1)>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
@@ -6522,3 +6575,32 @@ mod n7a1_primary_csc_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n7a2_primary_lu_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+pub(crate) fn native_dense_lu_poll_test(
+    phase: crate::matrix::factor_v1::LuPhaseV1,
+    coords: crate::matrix::factor_v1::Coords,
+    counts: crate::matrix::factor_v1::LuCountsPrefixV1,
+) {
+    use crate::matrix::factor_v1::{LuCountsPrefixV1, LuStageV1};
+    checkpoint(TestPoint::NativeDenseLuPoll {
+        stage: match counts {
+            LuCountsPrefixV1::Factor(_) => LuStageV1::Factor,
+            LuCountsPrefixV1::Solve(_) => LuStageV1::Solve,
+        },
+        phase,
+        coords,
+        counts,
+    });
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NATIVE_DENSE_LU_FACTOR_METADATA_ROLES_V1, NATIVE_DENSE_LU_REPIN_ROLE_V1,
+    NATIVE_DENSE_LU_SOLVE_METADATA_ROLES_V1, NativeDenseLuCauseV1, NativeDenseLuDescriptorV1,
+    NativeDenseLuErrorV1, NativeDenseLuFactorReceiptV1, NativeDenseLuFactorV1, NativeDenseLuRoleV1,
+    NativeDenseLuSolveReceiptV1, NativeDenseLuSourceCodeV1, TrackedNativeDenseLuFactorV1,
+};
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+#[path = "ledger_v1/n7b1_dense_lu_paid_boundary_r.rs"]
+mod n7b1_dense_lu_paid_boundary_r;

@@ -1,0 +1,1 @@
+F=dense_lu(A);out=dense_solve(A,F,B);

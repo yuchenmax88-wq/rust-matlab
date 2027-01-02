@@ -111,6 +111,7 @@ cargo build --locked --offline --release --bin ruat
 | 最新完整远端CI检查点 | [98cfe6c](https://github.com/yuchenmax88-wq/rust-matlab/commit/98cfe6c785409c58b8164f4c739f4f960d8cb93c) 的[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53221221344)及[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53221221295)双绿。N6b3 Windows Debug文件边界栈溢出，N7a1已本地修正，远端待验。 |
 | **主计算引擎原生CSC与稀疏SpMV（N7a1）** | 实际100,003阶/300,007非零，及100,003×100,001稀疏矩阵；48/48真实CLI，1,908/1,946项零失败。[命令及证据](docs/NV-NATIVE-CALC-CSC.md#简体中文) |
 | **主计算引擎可复用稀疏LU（N7a2）** | 十万阶、249,999非零、49,999实际填充，一次认证分解，两次独立求解，54/54真实CLI。 [命令与证据](docs/NV-NATIVE-CALC-CSC-LU.md#简体中文) |
+| **主计算引擎原生稠密LU（N7b1）** | 512/1024阶真实全量稠密分解复用，两次多列右端求解，40/40真实CLI。 [命令与证据](docs/NV-NATIVE-CALC-DENSE-LU.md#简体中文) |
 | **通用自适应Text7工程文件与CLI（N6b3）** | 真实可编辑SI模型、100,001未知量、500,005观测、15,667帧、28/28实际CLI；1,898/1,936项零失败。[命令与证据](docs/NV-NATIVE-PHYSICS-GENERAL-ADAPTIVE-FILE.md#简体中文) |
 | **通用自动步长控制器（N6b2）** | 真实100,001未知量完整轨迹：一次拒绝、两次接受、九次求解至Finished；1,886/1,924项零失败。[接口及证据](docs/NV-NATIVE-MNA-GENERAL-ADAPTIVE-CONTROLLER.md#简体中文) |
 | **通用自适应BE试算（N6b1）** | 共用真实通用稀疏LU/BE，100,001未知量、299,997器件、三次真实求解，1,874/1,912项零失败。Host API，控制器/CLI下一步。[接口及证据](docs/NV-NATIVE-MNA-GENERAL-ADAPTIVE-BE.md#简体中文) |

@@ -168,6 +168,14 @@ fn compare_op(
         } => {
             operands!(Op::NativeCscSolve{matrix:m,factor:f,rhs:r,policy:p}=>matrix==m&&factor==f&&rhs==r&&policy==p)
         }
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::NativeDenseLu(m) => operands!(Op::NativeDenseLu(n)=>m==n),
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::NativeDenseSolve {
+            matrix,
+            factor,
+            rhs,
+        } => operands!(Op::NativeDenseSolve{matrix:m,factor:f,rhs:r}=>matrix==m&&factor==f&&rhs==r),
         Op::NativeCoo(i) => operands!(Op::NativeCoo(j)=>i==j),
         Op::NativeSpmv(i, j) => operands!(Op::NativeSpmv(k,m)=>i==k&&j==m),
         Op::Input(i) => operands!(Op::Input(j)=>i==j),

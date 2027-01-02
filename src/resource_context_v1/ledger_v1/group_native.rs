@@ -983,6 +983,7 @@ enum Lane {
     Defect(NativeCscDefectRoleV1),
     CscRank(NativeCscRankRoleV1),
     CscLu,
+    DenseLu(NativeDenseLuRoleV1),
     MnaVoltageGauge(NativeMnaVoltageGaugeRoleV1),
     MnaPhysical(NativeMnaPhysicalAuditRoleV1),
     DrivePwl,
@@ -1036,6 +1037,13 @@ impl RoleOp {
             role,
         }
     }
+    fn dense_lu(role: NativeDenseLuRoleV1, slot: usize) -> Self {
+        Self {
+            lane: Lane::DenseLu(role),
+            role: slot,
+        }
+    }
+
     fn csc_rank(public_role: NativeCscRankRoleV1, role: usize) -> Self {
         Self {
             lane: Lane::CscRank(public_role),
@@ -1091,6 +1099,11 @@ impl RoleOp {
     fn before_native(self, requested_elements: u64, requested_bytes: u64) {
         match self.lane {
             Lane::CscLu => {}
+            Lane::DenseLu(role) => checkpoint(TestPoint::NativeDenseLuBeforeNative {
+                role,
+                requested_elements,
+                requested_bytes,
+            }),
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlBeforeNative {
                 requested_elements,
                 requested_bytes,
@@ -1183,6 +1196,14 @@ impl RoleOp {
     ) {
         match self.lane {
             Lane::CscLu => {}
+            Lane::DenseLu(role) => checkpoint(TestPoint::NativeDenseLuAfterNative {
+                role,
+                requested_elements,
+                requested_bytes,
+                actual_capacity_elements,
+                actual_capacity_bytes,
+                ptr,
+            }),
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterNative {
                 requested_elements,
                 requested_bytes,
@@ -1306,6 +1327,9 @@ impl RoleOp {
     fn materialized(self) {
         match self.lane {
             Lane::CscLu => {}
+            Lane::DenseLu(role) => {
+                checkpoint(TestPoint::NativeDenseLuAfterMaterialization { role })
+            }
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterMaterialization),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterMaterialization { role }),
@@ -1340,6 +1364,7 @@ impl RoleOp {
     fn before_chunk(self, offset: u64, elements: u64, work: u128) {
         match self.lane {
             Lane::CscLu => {}
+            Lane::DenseLu(_) => unreachable!("dense LU uses shared prepaid core"),
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupBeforeChunk {
@@ -1379,6 +1404,7 @@ impl RoleOp {
     fn before_data(self, offset: u64, elements: u64, work: u128) {
         match self.lane {
             Lane::CscLu => {}
+            Lane::DenseLu(_) => unreachable!("dense LU uses shared prepaid core"),
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupBeforeData {
@@ -1418,6 +1444,7 @@ impl RoleOp {
     fn after_chunk(self, offset: u64, elements: u64, work: u128) {
         match self.lane {
             Lane::CscLu => {}
+            Lane::DenseLu(_) => unreachable!("dense LU uses shared prepaid core"),
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupAfterChunk {
@@ -1457,6 +1484,7 @@ impl RoleOp {
     fn before_scratch_drop(self) {
         match self.lane {
             Lane::CscLu => {}
+            Lane::DenseLu(_) => unreachable!("dense LU has no scratch role"),
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeScratchDrop { role }),
@@ -1487,6 +1515,7 @@ impl RoleOp {
     fn after_scratch_drop(self) {
         match self.lane {
             Lane::CscLu => {}
+            Lane::DenseLu(_) => unreachable!("dense LU has no scratch role"),
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterScratchDrop { role }),
@@ -1517,6 +1546,7 @@ impl RoleOp {
     fn after_scratch_release(self) {
         match self.lane {
             Lane::CscLu => {}
+            Lane::DenseLu(_) => unreachable!("dense LU has no scratch role"),
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterScratchRelease { role }),
@@ -1553,6 +1583,7 @@ impl RoleOp {
     fn before_shell(self) {
         match self.lane {
             Lane::CscLu => {}
+            Lane::DenseLu(role) => checkpoint(TestPoint::NativeDenseLuBeforePrepare { role }),
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlBeforeOwnerShell),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeOwnerShell { role }),
@@ -1586,6 +1617,7 @@ impl RoleOp {
     fn after_shell(self) {
         match self.lane {
             Lane::CscLu => {}
+            Lane::DenseLu(role) => checkpoint(TestPoint::NativeDenseLuAfterPrepare { role }),
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterOwnerShell),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterOwnerShell { role }),
@@ -1619,6 +1651,9 @@ impl RoleOp {
     fn after_drop(self, prepared: bool) {
         match self.lane {
             Lane::CscLu => {}
+            Lane::DenseLu(role) => {
+                checkpoint(TestPoint::NativeDenseLuAfterVecDrop { role, prepared })
+            }
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterDrop { prepared }),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterVecDrop { role, prepared }),
@@ -1762,6 +1797,7 @@ fn fill_shared<T: NativeElement, const N: usize>(
             | Lane::Defect(..)
             | Lane::CscRank(..)
             | Lane::CscLu
+            | Lane::DenseLu(_)
             | Lane::MnaVoltageGauge(..)
             | Lane::MnaPhysical(..)
             | Lane::DrivePwl
@@ -2570,5 +2606,7 @@ mod context_csc_rank;
 pub use context_csc_rank::*;
 mod context_csc_lu;
 pub use context_csc_lu::*;
+mod context_dense_lu;
+pub use context_dense_lu::*;
 mod context_mna_voltage_gauge;
 pub use context_mna_voltage_gauge::*;

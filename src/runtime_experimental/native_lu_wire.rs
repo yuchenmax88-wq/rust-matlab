@@ -289,7 +289,7 @@ fn site(
 fn defect_site(o: &mut impl Write, s: NativeCscDefectSiteV1) -> fmt::Result {
     site(o, s.row, s.column, s.slot, s.index)
 }
-fn ledger_error(o: &mut impl Write, e: &ResourceLedgerErrorV1) -> fmt::Result {
+pub(crate) fn ledger_error(o: &mut impl Write, e: &ResourceLedgerErrorV1) -> fmt::Result {
     write!(o, "{{\"code\":\"{}\",\"dimension\":", ledger_code(e.code))?;
     text(o, e.dimension.map(dimension))?;
     o.write_str(",\"layer\":")?;
@@ -539,7 +539,7 @@ fn lu_role(x: NativeCscLuRoleV1) -> &'static str {
         NativeCscLuRoleV1::RowPlan => "row_plan",
     }
 }
-fn group_phase(x: GroupPhaseV1) -> &'static str {
+pub(crate) fn group_phase(x: GroupPhaseV1) -> &'static str {
     match x {
         GroupPhaseV1::Entry => "entry",
         GroupPhaseV1::Admission => "admission",
@@ -607,7 +607,7 @@ fn defect_role(x: NativeCscDefectRoleV1) -> &'static str {
         NativeCscDefectRoleV1::PackedRows => "packed_rows",
     }
 }
-fn ledger_code(x: ResourceLedgerCodeV1) -> &'static str {
+pub(crate) fn ledger_code(x: ResourceLedgerCodeV1) -> &'static str {
     match x {
         ResourceLedgerCodeV1::Policy => "policy",
         ResourceLedgerCodeV1::Cancelled => "cancelled",

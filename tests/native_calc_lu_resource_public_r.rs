@@ -166,11 +166,11 @@ fn n7a2_r_actual_public_alias_exact_peak_and_admission_caps() {
 fn n7a2_r_actual_late_wrong_source_never_publishes_file() {
     let d = Dir::new();
     d.fixture();
-    std::fs::copy(d.path("A"), d.path("B")).unwrap();
+    std::fs::copy(d.path("A"), d.path("B-distinct-source.csc")).unwrap();
     let a = d.path("A");
     let b = d.path("b");
     let c = d.path("c");
-    let z = d.path("B");
+    let z = d.path("B-distinct-source.csc");
     let out = d.path("out");
     let inputs = [
         ("A", a.as_path()),

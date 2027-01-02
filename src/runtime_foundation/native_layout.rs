@@ -96,6 +96,20 @@ pub(super) fn actual(value: &Value, s: Span) -> R<NativeInputSpec> {
             layout: None,
         });
     }
+    if let Value::TrackedDenseLu(shape, owner) = value {
+        let d = owner.descriptor();
+        if shape.axes() != [d.n, d.n] {
+            return Err(err("R_IR_TYPE", s));
+        }
+        return Ok(NativeInputSpec {
+            desc: Desc {
+                kind: Kind::DenseLuFactor,
+                shape: *shape,
+                nnz: 0,
+            },
+            layout: None,
+        });
+    }
     let (d, layout) = value.native_parts().ok_or(err("R_ND_LAYOUT", s))?;
     let owner = d.tracked_f64_owner().ok_or(err("R_ND_LAYOUT", s))?;
     let layout = NativeLayout {
@@ -157,6 +171,13 @@ pub(super) fn transform(l: NativeLayout, t: ArrayTransform, s: Span) -> R<Native
         backing_len: backing,
     })
 }
+fn opaque_scope(d: Desc) -> &'static str {
+    if d.kind == Kind::DenseLuFactor {
+        "R_NATIVE_DENSE_LU_SCOPE"
+    } else {
+        "R_NATIVE_CSC_SCOPE"
+    }
+}
 pub(super) fn infer(
     op: &Op,
     prior: &[Inst],
@@ -164,9 +185,8 @@ pub(super) fn infer(
     s: Span,
 ) -> R<(Desc, Option<NativeLayout>)> {
     let get = |i: usize| {
-        reg(prior, i, s)?
-            .native_layout
-            .ok_or(err("R_NATIVE_CSC_SCOPE", s))
+        let i = reg(prior, i, s)?;
+        i.native_layout.ok_or(err(opaque_scope(i.desc), s))
     };
     let layout = match op {
         Op::Input(i) => {
@@ -191,6 +211,78 @@ pub(super) fn infer(
                 .validate(layout.backing_len)
                 .map_err(|e| map_layout(e, s))?;
             layout
+        }
+        Op::NativeDenseLu(matrix) => {
+            let code = "R_NATIVE_DENSE_LU_SCOPE";
+            if sig.binding != NativeBindingPolicy::FreshInputsFrozen
+                || sig.gemm_profile != GemmProfile::OrdinaryF64V1
+                || sig.specs.iter().any(|sp| sp.desc.kind == Kind::CscF64)
+            {
+                return Err(err(code, s));
+            }
+            let d = reg(prior, *matrix, s)?;
+            let layout = d.native_layout.ok_or(err(code, s))?;
+            if !canonical(layout)
+                || d.desc.shape.axes().len() != 2
+                || d.desc.dims().0 == 0
+                || d.desc.dims().0 != d.desc.dims().1
+            {
+                return Err(err("R_NATIVE_DENSE_LU_SHAPE", s));
+            }
+            let ctx =
+                crate::matrix::factor_v1::Context::new(crate::matrix::factor_v1::LuStageV1::Factor);
+            crate::matrix::factor_v1::factor_price(&ctx, d.desc.dims().0, layout.backing_len)
+                .map_err(|_| err("R_NATIVE_DENSE_LU_SHAPE", s))?;
+            return Ok((
+                Desc {
+                    kind: Kind::DenseLuFactor,
+                    ..d.desc
+                },
+                None,
+            ));
+        }
+        Op::NativeDenseSolve {
+            matrix,
+            factor,
+            rhs,
+        } => {
+            let code = "R_NATIVE_DENSE_LU_SCOPE";
+            if sig.binding != NativeBindingPolicy::FreshInputsFrozen
+                || sig.gemm_profile != GemmProfile::OrdinaryF64V1
+                || sig.specs.iter().any(|sp| sp.desc.kind == Kind::CscF64)
+            {
+                return Err(err(code, s));
+            }
+            let d = reg(prior, *matrix, s)?;
+            let f = reg(prior, *factor, s)?;
+            let b = reg(prior, *rhs, s)?;
+            if f.desc.kind != Kind::DenseLuFactor || !matches!(f.op, Op::NativeDenseLu(..)) {
+                return Err(err(code, s));
+            }
+            let a = d.native_layout.ok_or(err(code, s))?;
+            let bl = b.native_layout.ok_or(err(code, s))?;
+            if !canonical(a)
+                || !canonical(bl)
+                || d.desc.shape != f.desc.shape
+                || d.desc.shape.axes().len() != 2
+                || b.desc.shape.axes().len() != 2
+                || b.desc.dims().0 != d.desc.dims().0
+                || b.desc.dims().1 == 0
+            {
+                return Err(err("R_NATIVE_DENSE_LU_SHAPE", s));
+            }
+            let ctx =
+                crate::matrix::factor_v1::Context::new(crate::matrix::factor_v1::LuStageV1::Solve);
+            crate::matrix::factor_v1::solve_price(
+                &ctx,
+                d.desc.dims().0,
+                b.desc.dims().1,
+                a.backing_len,
+                bl.backing_len,
+                false,
+            )
+            .map_err(|_| err("R_NATIVE_DENSE_LU_SHAPE", s))?;
+            from_shape(b.desc.shape, s)?
         }
         Op::NativeCscLu { matrix, policy } => {
             let d = reg(prior, *matrix, s)?.desc;
@@ -452,6 +544,27 @@ fn construct(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<usize> 
     c.emit(Op::NativeFill { shape, bits }, s)
 }
 pub(super) fn lower(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<usize> {
+    if matches!(name, "dense_lu" | "dense_solve") {
+        let code = "R_NATIVE_DENSE_LU_SCOPE";
+        if (name == "dense_lu" && args.len() != 1) || (name == "dense_solve" && args.len() != 3) {
+            return Err(err(code, s));
+        }
+        let mut a = args.into_iter();
+        let matrix = c.lower(expr(a.next().unwrap(), code)?)?;
+        if name == "dense_lu" {
+            return c.emit(Op::NativeDenseLu(matrix), s);
+        }
+        let factor = c.lower(expr(a.next().unwrap(), code)?)?;
+        let rhs = c.lower(expr(a.next().unwrap(), code)?)?;
+        return c.emit(
+            Op::NativeDenseSolve {
+                matrix,
+                factor,
+                rhs,
+            },
+            s,
+        );
+    }
     if matches!(name, "csc_lu" | "csc_solve") {
         use crate::resource_context_v1::ledger_v1::{
             NativeCscLuAuditV1 as Audit, NativeCscLuBackendV1 as Backend,
@@ -924,7 +1037,7 @@ pub(super) fn index(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<
     let source = c.env[name];
     let old = c.plan.inst[source]
         .native_layout
-        .ok_or(err("R_NATIVE_CSC_SCOPE", s))?;
+        .ok_or(err(opaque_scope(c.plan.inst[source].desc), s))?;
     if args.iter().any(dynamic_expr) {
         return dynamic_index(c, source, old, args, s);
     }
@@ -969,13 +1082,13 @@ pub(super) fn index_assign(
     let source = *c.env.get(name).ok_or(err("R_UNKNOWN_NAME", target_span))?;
     let a = c.plan.inst[source]
         .native_layout
-        .ok_or(err("R_NATIVE_CSC_SCOPE", lhs))?;
+        .ok_or(err(opaque_scope(c.plan.inst[source].desc), lhs))?;
     let selector = normalize_index(c, a, args, lhs)?;
     let rhs_span = rhs.span;
     let rhs = c.lower(rhs)?;
     let b = c.plan.inst[rhs]
         .native_layout
-        .ok_or(err("R_NATIVE_CSC_SCOPE", rhs_span))?;
+        .ok_or(err(opaque_scope(c.plan.inst[rhs].desc), rhs_span))?;
     let (mapping, empty) = selector
         .assignment_mapping(a.layout.shape, b.layout.shape, POLICY)
         .map_err(|e| map_layout(e, lhs))?

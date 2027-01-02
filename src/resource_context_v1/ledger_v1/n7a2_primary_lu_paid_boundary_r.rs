@@ -382,14 +382,14 @@ fn n7a2_r_actual_sealed_factor_repin_and_partial_pressure() {
 fn n7a2_r_actual_wrong_source_after_first_solve_and_work_cut() {
     let d = Dir::new();
     fixture(&d);
-    std::fs::copy(d.path("A"), d.path("B")).unwrap();
+    std::fs::copy(d.path("A"), d.path("B-distinct-source.csc")).unwrap();
     before();
     let e = crate::runtime_experimental::calc_native_inputs_json(
         "F=csc_lu(A,4,1,0); x=csc_solve(A,F,b,1,0); out=csc_solve(B,F,c,1,0);",
         Some("out"),
         &[
             ("A", &d.path("A")),
-            ("B", &d.path("B")),
+            ("B", &d.path("B-distinct-source.csc")),
             ("b", &d.path("b")),
             ("c", &d.path("c")),
         ],

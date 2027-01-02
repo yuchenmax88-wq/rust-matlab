@@ -168,6 +168,7 @@ src/resource_context_v1/ledger_v1/group_native/context_analyze.rs
 src/resource_context_v1/ledger_v1/group_native/context_csc_defect.rs
 src/resource_context_v1/ledger_v1/group_native/context_csc_lu.rs
 src/resource_context_v1/ledger_v1/group_native/context_csc_rank.rs
+src/resource_context_v1/ledger_v1/group_native/context_dense_lu.rs
 src/resource_context_v1/ledger_v1/group_native/context_factor.rs
 src/resource_context_v1/ledger_v1/group_native/context_factor_resource_r.rs
 src/resource_context_v1/ledger_v1/group_native/context_gmres.rs
@@ -206,6 +207,7 @@ src/resource_context_v1/ledger_v1/group_native/gmres-case-table.rs
 src/resource_context_v1/ledger_v1/group_native/gmres_resource_r.rs
 src/resource_context_v1/ledger_v1/group_native/n5b2a_zero_g_drive_diagnostic_r.rs
 src/resource_context_v1/ledger_v1/group_native/n7a2_lu_repin_exact_role_r.rs
+src/resource_context_v1/ledger_v1/group_native/n7b1_dense_lu_exact_lower_roles_r.rs
 src/resource_context_v1/ledger_v1/group_native/symbolic_group_reference_tests.rs
 src/resource_context_v1/ledger_v1/group_resource.rs
 src/resource_context_v1/ledger_v1/n2d10_diode_wire_paid_boundary_r.rs
@@ -260,6 +262,7 @@ src/resource_context_v1/ledger_v1/n6b3_general_adaptive_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n7a1_csc_repin_exact_role_r.rs
 src/resource_context_v1/ledger_v1/n7a1_primary_csc_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n7a2_primary_lu_paid_boundary_r.rs
+src/resource_context_v1/ledger_v1/n7b1_dense_lu_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/native_physics.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_file.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_observation.rs
@@ -300,6 +303,7 @@ src/resource_context_v1/spmv-reference-table.rs
 src/resource_context_v1/spmv-reference-tests.rs
 src/resource_context_v1/u64-ingress-reference-tests.rs
 src/runtime_experimental.rs
+src/runtime_experimental/native_dense_lu_wire.rs
 src/runtime_experimental/native_lu_wire.rs
 src/runtime_experimental_cli.rs
 src/runtime_foundation.rs
@@ -380,6 +384,7 @@ src/runtime_foundation/views_runtime/host/sparse_symbolic_v1_public_table.rs
 src/runtime_foundation/views_runtime/host/sparse_symbolic_v1_public_tests.rs
 src/runtime_foundation/views_runtime/n7a1_csc_calc_exact_roles_r.rs
 src/runtime_foundation/views_runtime/n7a2_lu_calc_exact_roles_r.rs
+src/runtime_foundation/views_runtime/n7b1_dense_lu_exact_calc_roles_r.rs
 src/runtime_foundation/views_runtime/native_branch.rs
 src/runtime_foundation/views_runtime/native_calc.rs
 src/runtime_foundation/views_runtime/native_calc/c2_resource_r.rs
@@ -387,6 +392,7 @@ src/runtime_foundation/views_runtime/native_calc/carrier.rs
 src/runtime_foundation/views_runtime/native_calc/control_resource_r.rs
 src/runtime_foundation/views_runtime/native_calc/native_program.rs
 src/runtime_foundation/views_runtime/native_calc/native_program/n7a2_lu_witness_r.rs
+src/runtime_foundation/views_runtime/native_calc/native_program/n7b1_dense_lu_witness_r.rs
 src/runtime_foundation/views_runtime/native_calc/native_program/structured.rs
 src/runtime_foundation/views_runtime/native_calc/session.rs
 src/runtime_foundation/views_runtime/native_calc/session_resource_r.rs
