@@ -87,6 +87,8 @@ src/matrix/guarded.rs
 src/matrix/n7c1_chol_counter_quote_boundary_r.rs
 src/matrix/n7d1_qr_quote_r.rs
 src/matrix/n7d2_qr_ranked_quote_r.rs
+src/matrix/n7d3a_cod_quote_r.rs
+src/matrix/n7d3a_cod_quote_role_r.rs
 src/matrix/projection.rs
 src/matrix/qr_v1.rs
 src/model.rs
@@ -174,6 +176,9 @@ src/resource_context_v1/ledger_v1/group_native/context_csc_rank.rs
 src/resource_context_v1/ledger_v1/group_native/context_dense_chol.rs
 src/resource_context_v1/ledger_v1/group_native/context_dense_lu.rs
 src/resource_context_v1/ledger_v1/group_native/context_dense_qr.rs
+src/resource_context_v1/ledger_v1/group_native/context_dense_qr/cod.rs
+src/resource_context_v1/ledger_v1/group_native/context_dense_qr/n7d3a_cod_exact_roles_r.rs
+src/resource_context_v1/ledger_v1/group_native/context_dense_qr/n7d3a_cod_stamp_r.rs
 src/resource_context_v1/ledger_v1/group_native/context_factor.rs
 src/resource_context_v1/ledger_v1/group_native/context_factor_resource_r.rs
 src/resource_context_v1/ledger_v1/group_native/context_gmres.rs
@@ -274,6 +279,8 @@ src/resource_context_v1/ledger_v1/n7b1_dense_lu_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n7c1_dense_chol_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n7d1_dense_qr_resource_r.rs
 src/resource_context_v1/ledger_v1/n7d2_dense_qr_ranked_resource_r.rs
+src/resource_context_v1/ledger_v1/n7d3a_cod_auth_adoption_r.rs
+src/resource_context_v1/ledger_v1/n7d3a_cod_resource_r.rs
 src/resource_context_v1/ledger_v1/native_physics.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_file.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_observation.rs

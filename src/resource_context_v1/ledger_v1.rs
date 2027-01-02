@@ -6801,6 +6801,15 @@ pub use group_native::{
     NativeDenseQrResultDescriptorV1, NativeDenseQrResultV1, TrackedNativeDenseQrResultV1,
 };
 
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use crate::matrix::qr_v1::{CodSolveCountsV1, CodViewCountsV1};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NativeDenseQrCodDescriptorV1, NativeDenseQrCodErrorV1, NativeDenseQrCodFactorReceiptV1,
+    NativeDenseQrCodFactorV1, NativeDenseQrCodSolveReceiptV1, NativeDenseQrCodStageV1,
+    TrackedNativeDenseQrCodFactorV1,
+};
+
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[path = "ledger_v1/n7b1_dense_lu_paid_boundary_r.rs"]
 mod n7b1_dense_lu_paid_boundary_r;
@@ -6816,3 +6825,11 @@ mod n7d1_dense_qr_resource_r;
 #[cfg(test)]
 #[path = "ledger_v1/n7d2_dense_qr_ranked_resource_r.rs"]
 mod n7d2_dense_qr_ranked_resource_r;
+
+#[cfg(test)]
+#[path = "ledger_v1/n7d3a_cod_resource_r.rs"]
+mod n7d3a_cod_resource_r;
+
+#[cfg(test)]
+#[path = "ledger_v1/n7d3a_cod_auth_adoption_r.rs"]
+mod n7d3a_cod_auth_adoption_r;

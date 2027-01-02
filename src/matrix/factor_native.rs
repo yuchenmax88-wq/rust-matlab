@@ -59,9 +59,16 @@ pub(crate) enum ScanEvent {
 pub(crate) fn scan_owner<C, E>(
     a: &NativeAffine<'_>,
     c: &mut C,
+    observe: impl FnMut(&mut C, ScanEvent) -> Result<(), E>,
+) -> Result<(), E> {
+    scan_words(a.owner, c, observe)
+}
+pub(crate) fn scan_words<C, E>(
+    owner: &[f64],
+    c: &mut C,
     mut observe: impl FnMut(&mut C, ScanEvent) -> Result<(), E>,
 ) -> Result<(), E> {
-    for (chunk, words) in a.owner.chunks(256).enumerate() {
+    for (chunk, words) in owner.chunks(256).enumerate() {
         let start = chunk * 256;
         observe(c, ScanEvent::Chunk(start))?;
         for (i, &word) in words.iter().enumerate() {

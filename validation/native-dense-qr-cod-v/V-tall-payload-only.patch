@@ -1,0 +1,24 @@
+--- a/tests/native_dense_qr_cod_public_v.rs
++++ b/tests/native_dense_qr_cod_public_v.rs
+@@ -11,7 +11,10 @@
+     a.chunks_exact(4).flat_map(|col| (0..m).map(move |i| f64::from_bits(col[i%4]))).collect()
+ }
+ fn context() -> (ResourceContextV1, ResourceLimitsV1) {
+-    let l=ResourceLimitsV1{resident_bytes:64_000_000,work_credits:2_000_000_000,payload_bytes:32768,disk_bytes:0,workers:1};
++    context_with_payload(32768)
++}
++fn context_with_payload(payload_bytes: u64) -> (ResourceContextV1, ResourceLimitsV1) {
++    let l=ResourceLimitsV1{resident_bytes:64_000_000,work_credits:2_000_000_000,payload_bytes,disk_bytes:0,workers:1};
+     (create_resource_context_v1(ResourceRequestV1::ExplicitV1(l),LedgerSlotsV1{jobs:1,owners:24,pins:16,reservations:4,metadata_bytes:u64::MAX},&NO).unwrap(),l)
+ }
+ #[test]
+@@ -1059,7 +1062,8 @@
+ 
+ #[test]
+ fn n7d3a_v_tall100000() {
+-    let (ctx,limits)=context();
++    // Exact total paid ingress: A 100000*3*8 + two RHS 100000*2*8 each.
++    let (ctx,limits)=context_with_payload(5_600_000);
+     let job=ctx.open_job(limits,&NO).unwrap();
+     let a=job.import_f64(&repeat_columns(&[0x3ff0000000000000,0x3ff0000000000000,0xbff0000000000000,0xbff0000000000000,0x4000000000000000,0xc000000000000000,0x4000000000000000,0xc000000000000000,0x4010000000000000,0x4010000000000000,0xc010000000000000,0xc010000000000000],100000),&NO).unwrap().0;
+     let (f,_)=job.factor_native_dense_qr_ranked_v2(&a,100000,3,&NO).unwrap();

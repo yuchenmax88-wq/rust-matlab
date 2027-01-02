@@ -138,3 +138,6 @@ passed. N7d2 adds independent cross-platform CI; new remote results
 are separate from the completed local gate.
 
 [Actual gate report](../validation/native-dense-qr-ranked-calc-v/actual/ACTUAL-GATES.json).
+
+
+Remote GitHub verification of exact N7d2 `b1f8b351`: [standard CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53279188408) 8/8 and [opt-in CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53279188445) 30/30 succeeded across Windows/Linux (2027-01-02).

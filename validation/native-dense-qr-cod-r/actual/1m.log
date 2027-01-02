@@ -1,0 +1,18 @@
+running 14 tests
+test matrix::qr_v1::n7d3a_cod_quote_r::n7d3a_r_actual_cod_quote_exact_and_legacy_count_abi ... ok
+test matrix::qr_v1::n7d3a_cod_quote_role_r::n7d3a_r_actual_cod_nested_quote_role ... ok
+test resource_context_v1::ledger_v1::group_native::context_dense_qr::cod::n7d3a_cod_exact_roles_r::n7d3a_r_actual_cod_direct_phase_roles ... ok
+test resource_context_v1::ledger_v1::group_native::context_dense_qr::cod::n7d3a_cod_stamp_r::n7d3a_r_actual_cod_stamp_private_mutation_refuses_before_prepay_or_repin ... ok
+test resource_context_v1::ledger_v1::n7d3a_cod_auth_adoption_r::n7d3a_r_actual_auth_wrong_primary_and_cross_job_marker ... ok
+test resource_context_v1::ledger_v1::n7d3a_cod_auth_adoption_r::n7d3a_r_actual_dual_adoption_partial_and_precommit_cuts ... ok
+test resource_context_v1::ledger_v1::n7d3a_cod_auth_adoption_r::n7d3a_r_actual_partial_secondary_repin_rollback ... ok
+test resource_context_v1::ledger_v1::n7d3a_cod_auth_adoption_r::n7d3a_r_actual_shared_a_rhs_no_duplicate_owner_charge ... ok
+test resource_context_v1::ledger_v1::n7d3a_cod_resource_r::n7d3a_r_actual_reservation_pressure_no_pay_then_retry ... ok
+test resource_context_v1::ledger_v1::n7d3a_cod_resource_r::n7d3a_r_actual_secondary_hash_pack_commit_and_solve_phase_cuts ... ok
+test resource_context_v1::ledger_v1::n7d3a_cod_resource_r::n7d3a_r_actual_secondary_late_caps_and_solve_late_caps ... ok
+test resource_context_v1::ledger_v1::n7d3a_cod_resource_r::n7d3a_r_actual_virtual_view_three_factor_two_result_owners ... ok
+test resource_context_v1::ledger_v1::n7d3a_cod_resource_r::n7d3a_r_actual_zero_cancel_after_metadata_fee ... ok
+test resource_context_v1::ledger_v1::n7d3a_cod_resource_r::n7d3a_r_actual_zero_marker_and_wrong_source ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 723 filtered out; finished in 0.00s
+

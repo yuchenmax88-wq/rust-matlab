@@ -880,6 +880,10 @@ jobs:
           cargo test --release --locked --offline --test native_calc_dense_qr_ranked_resource_public_r -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-qr-ranked-public-release.log"
           cargo test --release --locked --offline --lib n7d2_r_ -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-qr-ranked-private-release.log"
           python -B validation/native-dense-qr-ranked-calc-v/score.py "$bin" "$out/dense-qr-ranked-actual" --scale 2>&1 | tee "$out/dense-qr-ranked-actual-cli-oracle.log"
+          cargo test --locked --offline --test native_dense_qr_cod_public_v -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-qr-cod-numeric-debug.log"
+          cargo test --locked --offline --lib n7d3a_r_ -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-qr-cod-private-debug.log"
+          cargo test --release --locked --offline --test native_dense_qr_cod_public_v -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-qr-cod-numeric-release.log"
+          cargo test --release --locked --offline --lib n7d3a_r_ -- --nocapture --test-threads=1 2>&1 | tee "$out/dense-qr-cod-private-release.log"
       - name: Upload actual CSC input and output evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

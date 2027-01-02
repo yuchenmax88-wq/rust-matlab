@@ -1,7 +1,7 @@
 //! Bounded reusable ordinary finite-F64 column-pivoted Householder QR.
 #![allow(clippy::result_large_err)] // fixed typed error/actual prefix, no heap
 use super::factor_native::{
-    NativeAffine, NormError, ReserveError, ScanEvent, exact_reserve, normalize, scan_owner,
+    NativeAffine, NormError, ReserveError, ScanEvent, exact_reserve, normalize, scan_words,
 };
 pub use super::factor_v1::LuLimitsV1 as QrLimitsV1;
 use super::factor_v1::{MAX_PAYLOAD, MAX_RESIDENT, MAX_RESPONSE, MAX_WORK};
@@ -56,6 +56,15 @@ pub enum QrPhaseV1 {
     AfterAdoptResidual,
     Commit,
     RankTailChunk,
+    CodZeroPublish,
+    CodGatherChunk,
+    CodForwardRow,
+    CodForwardTermChunk,
+    CodReverseDecision,
+    CodReverseDotChunk,
+    CodReverseUpdateChunk,
+    CodCopyChunk,
+    CodScatterChunk,
 }
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct QrArithmeticCountsV1<W = u32> {
@@ -1017,12 +1026,298 @@ pub(crate) fn solve_ranked_price<W: Counter>(
     q.work = sum(c, &[q.work, residual, poll])?;
     Ok(q)
 }
-fn scan<W: Counter>(
-    a: &NativeAffine<'_>,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CodViewCountsV1 {
+    pub stored_reads: u64,
+    pub implicit_zero_reads: u64,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CodSolveCountsV1 {
+    pub gather_words: u64,
+    pub gather_normalize_attempts: u64,
+    pub gather_normalized_words: u64,
+    pub forward_product_attempts: u64,
+    pub forward_add_attempts: u64,
+    pub forward_numerator_attempts: u64,
+    pub forward_divide_attempts: u64,
+    pub forward_rows_completed: u64,
+    pub secondary_decisions: u64,
+    pub secondary_applications: u64,
+    pub secondary_identity_skips: u64,
+    pub copy_words: u64,
+    pub cod_scatter_words: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CodSolveQuoteV1 {
+    pub work: u64,
+    pub poll: u64,
+    pub resident_bytes: u64,
+    pub scratch_bytes: u64,
+    pub output_bytes: u64,
+    pub residual_bytes: u64,
+    pub scan: u64,
+    pub normalization: u64,
+    pub affine: u64,
+    pub primary_decisions: u64,
+    pub primary_apply: u64,
+    pub residual_norm: u64,
+    pub residual_rescale: u64,
+    pub output_init: u64,
+    pub gather: u64,
+    pub forward_terms: u64,
+    pub forward_rows: u64,
+    pub secondary_decisions: u64,
+    pub secondary_apply: u64,
+    pub copy: u64,
+    pub scatter: u64,
+    pub adoption: u64,
+    pub metadata: u64,
+}
+pub(crate) fn factor_cod_price<W: Counter>(
+    c: &Context<W>,
+    n: u64,
+    r: u64,
+    physical: u64,
+) -> R<QrFactorQuoteV1, W> {
+    let mut q = factor_price(c, n, r, physical)?;
+    let bytes = add(c, q.source_hash_bytes, 72)?;
+    let (price, blocks) = hash_price(c, bytes)?;
+    q.work = sum(c, &[sub(c, q.work, q.source_hash)?, price, 64])?;
+    q.source_hash_bytes = bytes;
+    q.source_hash = price;
+    q.source_hash_blocks = blocks;
+    q.metadata = add(c, q.metadata, 64)?;
+    Ok(q)
+}
+pub(crate) const COD_SOLVE_QUOTE_ROLE: usize = std::mem::size_of::<CodSolveQuoteV1>()
+    + std::mem::size_of::<R<CodSolveQuoteV1, u64>>()
+    + std::mem::size_of::<[u64; 4]>()
+    + std::mem::size_of::<[u64; 2]>()
+    + std::mem::size_of::<bool>()
+    + std::mem::size_of::<&Context<u64>>()
+    + if QR_QUOTE_STATS_ROLE + std::mem::size_of::<Stats>() + 12 * std::mem::size_of::<u64>()
+        > 30 * std::mem::size_of::<u64>() + std::mem::size_of::<[u64; 21]>()
+    {
+        QR_QUOTE_STATS_ROLE + std::mem::size_of::<Stats>() + 12 * std::mem::size_of::<u64>()
+    } else {
+        30 * std::mem::size_of::<u64>() + std::mem::size_of::<[u64; 21]>()
+    };
+pub(crate) fn solve_cod_price<W: Counter>(
+    c: &Context<W>,
+    shape: [u64; 4],
+    owners: [u64; 2],
+    shared: bool,
+) -> R<CodSolveQuoteV1, W> {
+    let [m, n, r, p] = shape;
+    let [a, b] = owners;
+    if n == 0 || m < n || r > n || p == 0 {
+        return Err(overflow(c));
+    }
+    let mn = mul(c, m, n)?;
+    let nr = mul(c, n, r)?;
+    let mp = mul(c, m, p)?;
+    let np = mul(c, n, p)?;
+    let rp = mul(c, r, p)?;
+    let tail = sub(c, m, r)?;
+    let (u, tm, tn, jm, jn, cf) = if r == 0 {
+        (0, 0, 0, 0, 0, 0)
+    } else {
+        let z = stats(c, m, r)?;
+        let z2 = stats(c, n, r)?;
+        (z.u, z.t, z2.t, z.c_h, z2.c_h, z.c_s)
+    };
+    let scratch_bytes = mul(c, 8, m)?;
+    let output_bytes = mul(c, 8, np)?;
+    let residual_bytes = mul(c, 8, p)?;
+    let resident_bytes = mul(
+        c,
+        8,
+        sum(
+            c,
+            &[
+                a,
+                mn,
+                mul(c, 2, n)?,
+                nr,
+                mul(c, 2, r)?,
+                if shared { 0 } else { b },
+                m,
+                np,
+                p,
+            ],
+        )?,
+    )?;
+    let scan = b;
+    let normalization = mul(c, 5, mp)?;
+    let affine = mul(c, 8, mp)?;
+    let primary_decisions = rp;
+    let primary_apply = mul(c, p, add(c, mul(c, 6, r)?, mul(c, 9, tm)?)?)?;
+    let residual_norm = mul(c, p, add(c, mul(c, 8, tail)?, 4)?)?;
+    let residual_rescale = mul(c, 5, p)?;
+    let output_init = np;
+    let gather = mul(c, 8, rp)?;
+    let forward_terms = mul(c, 4, mul(c, u, p)?)?;
+    let forward_rows = mul(c, 5, rp)?;
+    let secondary_decisions = rp;
+    let secondary_apply = mul(c, p, add(c, mul(c, 6, r)?, mul(c, 9, tn)?)?)?;
+    let (copy, scatter) = if r == 0 {
+        (0, 0)
+    } else {
+        (mul(c, 2, np)?, mul(c, 5, np)?)
+    };
+    let adoption = add(c, np, p)?;
+    let metadata = sum(c, &[1536, mul(c, 64, n)?, 64])?;
+    let per = sum(
+        c,
+        &[
+            chunks(m),
+            r,
+            mul(c, 2, jm)?,
+            mul(c, 2, chunks(tail))?,
+            1,
+            chunks(n),
+            chunks(r),
+            r,
+            cf,
+            r,
+            mul(c, 2, jn)?,
+            if r > 0 { mul(c, 2, chunks(n))? } else { 0 },
+        ],
+    )?;
+    let poll = sum(c, &[8, chunks(b), mul(c, p, per)?])?;
+    let work = sum(
+        c,
+        &[
+            scan,
+            normalization,
+            affine,
+            primary_decisions,
+            primary_apply,
+            residual_norm,
+            residual_rescale,
+            output_init,
+            gather,
+            forward_terms,
+            forward_rows,
+            secondary_decisions,
+            secondary_apply,
+            copy,
+            scatter,
+            adoption,
+            metadata,
+            poll,
+        ],
+    )?;
+    Ok(CodSolveQuoteV1 {
+        work,
+        poll,
+        resident_bytes,
+        scratch_bytes,
+        output_bytes,
+        residual_bytes,
+        scan,
+        normalization,
+        affine,
+        primary_decisions,
+        primary_apply,
+        residual_norm,
+        residual_rescale,
+        output_init,
+        gather,
+        forward_terms,
+        forward_rows,
+        secondary_decisions,
+        secondary_apply,
+        copy,
+        scatter,
+        adoption,
+        metadata,
+    })
+}
+// Native affine and the actual borrowed masked transpose use the identical
+// physical scan, packing, normalization, CPQR and digest traversal.
+pub(crate) trait QrSource {
+    fn dims(&self) -> (usize, usize);
+    fn owner(&self) -> &[f64];
+    fn word(&self, i: usize, j: usize) -> Option<f64>;
+    fn verified<W: Counter>(&self, _counts: &QrCountsV1<W>) -> bool {
+        true
+    }
+    fn source_header<W: Counter>(&self, h: &mut StreamSha, c: &mut Context<W>) -> R<(), W> {
+        let (m, n) = self.dims();
+        source_bytes(h, b"NV-A04-QR-A-F64-v1\0", c)?;
+        source_bytes(h, &(m as u64).to_le_bytes(), c)?;
+        source_bytes(h, &(n as u64).to_le_bytes(), c)
+    }
+}
+impl QrSource for NativeAffine<'_> {
+    fn dims(&self) -> (usize, usize) {
+        (self.rows, self.cols)
+    }
+    fn owner(&self) -> &[f64] {
+        self.owner
+    }
+    fn word(&self, i: usize, j: usize) -> Option<f64> {
+        self.read(i, j)
+    }
+}
+pub(crate) struct CodUpperTranspose<'a> {
+    pub words: &'a [f64],
+    pub m: usize,
+    pub n: usize,
+    pub r: usize,
+    pub source_digest: &'a [u8; 32],
+    pub factor_digest: &'a [u8; 32],
+    pub counts: &'a std::cell::Cell<CodViewCountsV1>,
+}
+impl QrSource for CodUpperTranspose<'_> {
+    fn dims(&self) -> (usize, usize) {
+        (self.n, self.r)
+    }
+    fn owner(&self) -> &[f64] {
+        self.words
+    }
+    fn word(&self, j: usize, i: usize) -> Option<f64> {
+        if j >= self.n || i >= self.r {
+            return None;
+        }
+        let mut c = self.counts.get();
+        let w = if j < i {
+            c.implicit_zero_reads = c.implicit_zero_reads.checked_add(1)?;
+            0.
+        } else {
+            let w = *self.words.get(j.checked_mul(self.m)?.checked_add(i)?)?;
+            c.stored_reads = c.stored_reads.checked_add(1)?;
+            w
+        };
+        self.counts.set(c);
+        Some(w)
+    }
+    fn verified<W: Counter>(&self, counts: &QrCountsV1<W>) -> bool {
+        let logical = (self.n as u128) * (self.r as u128);
+        let zeros = (self.r as u128) * (self.r.saturating_sub(1) as u128);
+        let total = 2 * logical;
+        let actual = self.counts.get();
+        u128::from(counts.owner_scan_words.into()) == self.words.len() as u128
+            && u128::from(counts.affine_reads.into()) == total
+            && u128::from(actual.implicit_zero_reads) == zeros
+            && u128::from(actual.stored_reads) == total - zeros
+    }
+    fn source_header<W: Counter>(&self, h: &mut StreamSha, c: &mut Context<W>) -> R<(), W> {
+        source_bytes(h, b"NV-A04-QR-COD-T-v1\0", c)?;
+        for d in [self.m, self.n, self.r] {
+            source_bytes(h, &(d as u64).to_le_bytes(), c)?;
+        }
+        source_bytes(h, self.source_digest, c)?;
+        source_bytes(h, self.factor_digest, c)
+    }
+}
+fn scan<W: Counter, S: QrSource>(
+    a: &S,
     c: &mut Context<W>,
     poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
 ) -> R<(), W> {
-    scan_owner(a, c, |c, event| match event {
+    scan_words(a.owner(), c, |c, event| match event {
         ScanEvent::Chunk(start) => c.poll(
             QrPhaseV1::ScanChunk,
             Coords {
@@ -1081,8 +1376,8 @@ fn at_row(pos: Coords, i: usize) -> Coords {
         ..pos
     }
 }
-fn read<W: Counter>(
-    a: &NativeAffine<'_>,
+fn read<W: Counter, S: QrSource>(
+    a: &S,
     i: usize,
     j: usize,
     c: &mut Context<W>,
@@ -1090,7 +1385,7 @@ fn read<W: Counter>(
     pos: Coords,
 ) -> R<f64, W> {
     count!(c, affine_reads, 1);
-    a.read(i, j)
+    a.word(i, j)
         .ok_or_else(|| c.error("R_A04_QR_LAYOUT", phase, pos, None, None))
 }
 fn normalize_word<W: Counter>(
@@ -1284,21 +1579,18 @@ pub(crate) fn factor_scan<W: Counter>(
 ) -> R<PackedSeed, W> {
     factor_scan_policy(a, c, poll, &mut StrictRank)
 }
-pub(crate) fn factor_scan_policy<W: Counter, P: RankPolicy>(
-    a: &NativeAffine<'_>,
+pub(crate) fn factor_scan_policy<W: Counter, P: RankPolicy, S: QrSource>(
+    a: &S,
     c: &mut Context<W>,
     poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
     policy: &mut P,
 ) -> R<PackedSeed, W> {
     use QrPhaseV1::*;
     scan(a, c, poll)?;
-    let m = a.rows;
-    let n = a.cols;
+    let (m, n) = a.dims();
     c.poll(SourceHeader, Coords::default(), poll)?;
     let mut source_hash = StreamSha::new();
-    source_bytes(&mut source_hash, b"NV-A04-QR-A-F64-v1\0", c)?;
-    source_bytes(&mut source_hash, &(m as u64).to_le_bytes(), c)?;
-    source_bytes(&mut source_hash, &(n as u64).to_le_bytes(), c)?;
+    a.source_header(&mut source_hash, c)?;
     let mut scale = 0.0_f64;
     for j in 0..n {
         for start in (0..m).step_by(256) {
@@ -1374,8 +1666,8 @@ pub(crate) fn factor_into<W: Counter>(
     factor_into_policy(a, q, c, poll, seed, words, tau, perm, &mut StrictRank)
 }
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn factor_into_policy<W: Counter, P: RankPolicy>(
-    a: &NativeAffine<'_>,
+pub(crate) fn factor_into_policy<W: Counter, P: RankPolicy, S: QrSource>(
+    a: &S,
     q: &QrFactorQuoteV1,
     c: &mut Context<W>,
     poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
@@ -1386,8 +1678,7 @@ pub(crate) fn factor_into_policy<W: Counter, P: RankPolicy>(
     policy: &mut P,
 ) -> R<PackedMeta, W> {
     use QrPhaseV1::*;
-    let m = a.rows;
-    let n = a.cols;
+    let (m, n) = a.dims();
     let PackedSeed {
         scale,
         source_digest,
@@ -1729,6 +2020,94 @@ pub(crate) fn solve_into<W: Counter>(
 ) -> R<(), W> {
     solve_into_rank(f, b, q, c, poll, scratch, x, residuals, None)
 }
+fn init_result_column<W: Counter>(
+    c: &mut Context<W>,
+    poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
+    x: &mut Vec<f64>,
+    n: usize,
+    j: usize,
+) -> R<(), W> {
+    use QrPhaseV1::*;
+    for start in (0..n).step_by(256) {
+        c.poll(OutputInitChunk, spos(Some(start), j, None, None), poll)?;
+        let len = (start + 256).min(n) - start;
+        x.extend(std::iter::repeat_n(0.0, len));
+        count!(c, output_init_words, len as u64);
+    }
+    Ok(())
+}
+fn primary_rhs_column<W: Counter>(
+    f: &PackedRef<'_>,
+    b: &NativeAffine<'_>,
+    c: &mut Context<W>,
+    poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
+    scratch: &mut Vec<f64>,
+    r: usize,
+    j: usize,
+) -> R<f64, W> {
+    use QrPhaseV1::*;
+    let m = f.m;
+    scratch.clear();
+    for start in (0..m).step_by(256) {
+        c.poll(NormalizeChunk, spos(Some(start), j, None, None), poll)?;
+        for i in start..(start + 256).min(m) {
+            let pos = spos(Some(i), j, None, None);
+            count!(c, normalization_attempts, 1);
+            let w = read(b, i, j, c, NormalizeChunk, pos)?;
+            let z = normalize_word(w, f.scale, c, NormalizeChunk, pos)?;
+            scratch.push(z);
+            count!(c, normalized_words, 1);
+        }
+    }
+    for k in 0..r {
+        let pos = spos(Some(k), j, Some(k), None);
+        c.poll(ReflectorDecision, pos, poll)?;
+        let site = ApplySite {
+            k,
+            pos,
+            dot: ApplyDotChunk,
+            update: ApplyUpdateChunk,
+        };
+        apply(
+            &f.words[k * m..(k + 1) * m],
+            f.tau[k],
+            scratch,
+            site,
+            c,
+            poll,
+        )?;
+    }
+    let res_pos = spos(None, j, None, None);
+    let local = norm(
+        &scratch[r..],
+        NormSite {
+            pos: res_pos,
+            row0: r,
+            max: ResidualMaxChunk,
+            sum: ResidualSumChunk,
+        },
+        c,
+        poll,
+    )?;
+    c.poll(ResidualFinalize, res_pos, poll)?;
+    let residual = rn!(
+        c,
+        residual_rescale,
+        local * f.scale,
+        ResidualFinalize,
+        res_pos
+    )?;
+    if local != 0.0 && residual == 0.0 {
+        return Err(c.error(
+            "R_A04_QR_RESIDUAL_ERASURE",
+            ResidualFinalize,
+            res_pos,
+            Some("residual_rescale"),
+            Some(residual.to_bits()),
+        ));
+    }
+    Ok(residual)
+}
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn solve_into_rank<W: Counter>(
     f: &PackedRef<'_>,
@@ -1773,65 +2152,7 @@ pub(crate) fn solve_into_rank<W: Counter>(
         ));
     }
     for j in 0..p {
-        scratch.clear();
-        for start in (0..m).step_by(256) {
-            c.poll(NormalizeChunk, spos(Some(start), j, None, None), poll)?;
-            for i in start..(start + 256).min(m) {
-                let pos = spos(Some(i), j, None, None);
-                count!(c, normalization_attempts, 1);
-                let w = read(b, i, j, c, NormalizeChunk, pos)?;
-                let z = normalize_word(w, f.scale, c, NormalizeChunk, pos)?;
-                scratch.push(z);
-                count!(c, normalized_words, 1);
-            }
-        }
-        for k in 0..r {
-            let pos = spos(Some(k), j, Some(k), None);
-            c.poll(ReflectorDecision, pos, poll)?;
-            let site = ApplySite {
-                k,
-                pos,
-                dot: ApplyDotChunk,
-                update: ApplyUpdateChunk,
-            };
-            apply(
-                &f.words[k * m..(k + 1) * m],
-                f.tau[k],
-                scratch,
-                site,
-                c,
-                poll,
-            )?;
-        }
-        let res_pos = spos(None, j, None, None);
-        let local = norm(
-            &scratch[r..],
-            NormSite {
-                pos: res_pos,
-                row0: r,
-                max: ResidualMaxChunk,
-                sum: ResidualSumChunk,
-            },
-            c,
-            poll,
-        )?;
-        c.poll(ResidualFinalize, res_pos, poll)?;
-        let residual = rn!(
-            c,
-            residual_rescale,
-            local * f.scale,
-            ResidualFinalize,
-            res_pos
-        )?;
-        if local != 0.0 && residual == 0.0 {
-            return Err(c.error(
-                "R_A04_QR_RESIDUAL_ERASURE",
-                ResidualFinalize,
-                res_pos,
-                Some("residual_rescale"),
-                Some(residual.to_bits()),
-            ));
-        }
+        let residual = primary_rhs_column(f, b, c, poll, scratch, r, j)?;
         residuals.push(residual);
         for i in (0..r).rev() {
             let pos = spos(Some(i), j, None, None);
@@ -1857,12 +2178,7 @@ pub(crate) fn solve_into_rank<W: Counter>(
         }
         // The only X allocation; initialize this column, then scatter actual
         // original column coordinates from the immutable permutation.
-        for start in (0..n).step_by(256) {
-            c.poll(OutputInitChunk, spos(Some(start), j, None, None), poll)?;
-            let len = (start + 256).min(n) - start;
-            x.extend(std::iter::repeat_n(0.0, len));
-            count!(c, output_init_words, len as u64);
-        }
+        init_result_column(c, poll, x, n, j)?;
         for start in (0..r).step_by(256) {
             c.poll(ScatterChunk, spos(Some(start), j, None, None), poll)?;
             for i in start..(start + 256).min(r) {
@@ -1901,6 +2217,199 @@ pub(crate) fn solve_into_rank<W: Counter>(
     Ok(())
 }
 
+macro_rules! cod_count {
+    ($c:ident,$p:ident,$f:ident) => {{
+        $p.$f = $p.$f.checked_add(1).ok_or_else(|| overflow($c))?;
+    }};
+}
+macro_rules! cod_rn {
+    ($c:ident,$p:ident,$f:ident,$value:expr,$phase:expr,$pos:expr) => {{
+        cod_count!($c, $p, $f);
+        finite($value, $c, $phase, $pos, stringify!($f))
+    }};
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn solve_cod_into(
+    f: &PackedRef<'_>,
+    secondary: Option<&PackedRef<'_>>,
+    b: &NativeAffine<'_>,
+    q: &CodSolveQuoteV1,
+    c: &mut Context<u64>,
+    poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
+    scratch: &mut Vec<f64>,
+    x: &mut Vec<f64>,
+    residuals: &mut Vec<f64>,
+    rank: u64,
+    counts: &mut CodSolveCountsV1,
+) -> R<(), u64> {
+    use QrPhaseV1::*;
+    let (m, n, p) = (f.m, f.n, b.cols);
+    let r = usize::try_from(rank).map_err(|_| overflow(c))?;
+    if r > n || secondary.is_some_and(|z| z.m != n || z.n != r) || secondary.is_none() != (r == 0) {
+        return Err(c.error(
+            "R_A04_QR_FACTOR_IDENTITY",
+            Entry,
+            Coords::default(),
+            None,
+            None,
+        ));
+    }
+    if !scratch.is_empty()
+        || !x.is_empty()
+        || !residuals.is_empty()
+        || scratch.capacity() < m
+        || x.capacity() as u64 * 8 < q.output_bytes
+        || residuals.capacity() < p
+    {
+        return Err(c.error(
+            "R_A04_QR_CAPACITY",
+            BeforeAlloc,
+            Coords::default(),
+            None,
+            None,
+        ));
+    }
+    for j in 0..p {
+        let residual = primary_rhs_column(f, b, c, poll, scratch, r, j)?;
+        residuals.push(residual);
+        init_result_column(c, poll, x, n, j)?;
+        if let Some(z) = secondary {
+            let col = &mut x[j * n..(j + 1) * n];
+            for start in (0..r).step_by(256) {
+                c.poll(CodGatherChunk, spos(Some(start), j, None, None), poll)?;
+                for i in start..(start + 256).min(r) {
+                    let pos = spos(Some(i), j, None, None);
+                    let pi = usize::try_from(z.perm[i]).map_err(|_| overflow(c))?;
+                    if pi >= r {
+                        return Err(c.error(
+                            "R_A04_QR_FACTOR_IDENTITY",
+                            CodGatherChunk,
+                            pos,
+                            None,
+                            None,
+                        ));
+                    }
+                    let g = scratch[pi];
+                    cod_count!(c, counts, gather_words);
+                    cod_count!(c, counts, gather_normalize_attempts);
+                    col[i] = normalize_word(g, z.scale, c, CodGatherChunk, pos)?;
+                    cod_count!(c, counts, gather_normalized_words);
+                }
+            }
+            for i in 0..r {
+                let pos = spos(Some(i), j, None, None);
+                c.poll(CodForwardRow, pos, poll)?;
+                let mut sum = -0.0f64;
+                for start in (0..i).step_by(256) {
+                    c.poll(
+                        CodForwardTermChunk,
+                        spos(Some(i), j, None, Some(start)),
+                        poll,
+                    )?;
+                    for k in start..(start + 256).min(i) {
+                        let term = spos(Some(i), j, None, Some(k));
+                        let prod = cod_rn!(
+                            c,
+                            counts,
+                            forward_product_attempts,
+                            z.words[i * n + k] * col[k],
+                            CodForwardTermChunk,
+                            term
+                        )?;
+                        sum = cod_rn!(
+                            c,
+                            counts,
+                            forward_add_attempts,
+                            sum + prod,
+                            CodForwardTermChunk,
+                            term
+                        )?;
+                    }
+                }
+                let numerator = cod_rn!(
+                    c,
+                    counts,
+                    forward_numerator_attempts,
+                    col[i] - sum,
+                    CodForwardRow,
+                    pos
+                )?;
+                col[i] = cod_rn!(
+                    c,
+                    counts,
+                    forward_divide_attempts,
+                    numerator / z.words[i * n + i],
+                    CodForwardRow,
+                    pos
+                )?;
+                cod_count!(c, counts, forward_rows_completed);
+            }
+            for k in (0..r).rev() {
+                let pos = spos(Some(k), j, Some(k), None);
+                c.poll(CodReverseDecision, pos, poll)?;
+                cod_count!(c, counts, secondary_decisions);
+                if z.tau[k] == 0. {
+                    cod_count!(c, counts, secondary_identity_skips);
+                } else {
+                    cod_count!(c, counts, secondary_applications);
+                }
+                apply(
+                    &z.words[k * n..(k + 1) * n],
+                    z.tau[k],
+                    col,
+                    ApplySite {
+                        k,
+                        pos,
+                        dot: CodReverseDotChunk,
+                        update: CodReverseUpdateChunk,
+                    },
+                    c,
+                    poll,
+                )?;
+            }
+            for start in (0..n).step_by(256) {
+                c.poll(CodCopyChunk, spos(Some(start), j, None, None), poll)?;
+                for i in start..(start + 256).min(n) {
+                    scratch[i] = col[i];
+                    cod_count!(c, counts, copy_words);
+                }
+            }
+            for start in (0..n).step_by(256) {
+                c.poll(CodScatterChunk, spos(Some(start), j, None, None), poll)?;
+                for i in start..(start + 256).min(n) {
+                    let pi = usize::try_from(f.perm[i]).map_err(|_| overflow(c))?;
+                    if pi >= n {
+                        return Err(c.error(
+                            "R_A04_QR_FACTOR_IDENTITY",
+                            CodScatterChunk,
+                            spos(Some(i), j, None, None),
+                            None,
+                            None,
+                        ));
+                    }
+                    col[pi] = scratch[i];
+                    cod_count!(c, counts, cod_scatter_words);
+                    count!(c, scatter_words, 1);
+                }
+            }
+        }
+        count!(c, staged_columns, 1);
+    }
+    if x.len() != n * p
+        || residuals.len() != p
+        || 8 * x.capacity() as u64 != c.counts.x_capacity_bytes
+        || 8 * residuals.capacity() as u64 != c.counts.residual_capacity_bytes
+    {
+        return Err(c.error(
+            "R_A04_QR_CAPACITY",
+            BeforeAdoptX,
+            Coords::default(),
+            None,
+            None,
+        ));
+    }
+    Ok(())
+}
 #[cfg(test)]
 #[path = "n7d1_qr_quote_r.rs"]
 mod n7d1_qr_quote_r;
@@ -1908,3 +2417,11 @@ mod n7d1_qr_quote_r;
 #[cfg(test)]
 #[path = "n7d2_qr_ranked_quote_r.rs"]
 mod n7d2_qr_ranked_quote_r;
+
+#[cfg(test)]
+#[path = "n7d3a_cod_quote_r.rs"]
+mod n7d3a_cod_quote_r;
+
+#[cfg(test)]
+#[path = "n7d3a_cod_quote_role_r.rs"]
+mod n7d3a_cod_quote_role_r;

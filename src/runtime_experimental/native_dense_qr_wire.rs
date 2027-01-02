@@ -333,6 +333,15 @@ fn phase(x: QrPhaseV1) -> &'static str {
         QrPhaseV1::AfterAdoptResidual => "after_adopt_residual",
         QrPhaseV1::Commit => "commit",
         QrPhaseV1::RankTailChunk => "rank_tail_chunk",
+        QrPhaseV1::CodZeroPublish => "cod_zero_publish",
+        QrPhaseV1::CodGatherChunk => "cod_gather_chunk",
+        QrPhaseV1::CodForwardRow => "cod_forward_row",
+        QrPhaseV1::CodForwardTermChunk => "cod_forward_term_chunk",
+        QrPhaseV1::CodReverseDecision => "cod_reverse_decision",
+        QrPhaseV1::CodReverseDotChunk => "cod_reverse_dot_chunk",
+        QrPhaseV1::CodReverseUpdateChunk => "cod_reverse_update_chunk",
+        QrPhaseV1::CodCopyChunk => "cod_copy_chunk",
+        QrPhaseV1::CodScatterChunk => "cod_scatter_chunk",
     }
 }
 fn source_code(x: NativeDenseQrSourceCodeV1) -> &'static str {

@@ -904,7 +904,7 @@ impl JobBudgetV1 {
         cancel: &AtomicBool,
         policy: &mut P,
     ) -> A<(NativeDenseQrFactorV1<'j>, NativeDenseQrFactorReceiptV1)> {
-        let mut r = Report::default();
+        let r = Report::default();
         let mut c = Context::new(QrStageV1::Factor);
         let mut poll = |_, _| cancel.load(Ordering::Acquire);
         c.poll(QrPhaseV1::Entry, Coords::default(), &mut poll)
@@ -921,55 +921,79 @@ impl JobBudgetV1 {
             core::factor_price(&c, m, n, words.len() as u64)
         }
         .map_err(|e| r.lower(e))?;
-        r.requested = [q.packed_bytes, q.tau_bytes, q.permutation_bytes];
-        let mut d = FactorDraft::new(self);
-        d.res
-            .admit_stage::<3, 3>(
-                [0, 1, 2],
-                [q.packed_bytes / 8, q.tau_bytes / 8, q.permutation_bytes / 8],
-                u128::from(q.work),
-                cancel,
-            )
-            .map_err(|e| r.stage(e, &[Role::Packed, Role::Tau, Role::Permutation]))?;
-        self.debit_work(u128::from(q.work), cancel)
-            .map_err(|e| r.ledger(e))?;
-        r.paid = q.work;
-        c.poll(QrPhaseV1::Admitted, Coords::default(), &mut poll)
-            .map_err(|e| r.lower(e))?;
-        let seed =
-            core::factor_scan_policy(&aview, &mut c, &mut poll, policy).map_err(|e| r.lower(e))?;
-        r.actual[0] = Some(
-            allocate_shared(&d.res, Role::Packed.op(), &mut d.packed, cancel)
-                .map_err(|e| r.role(Role::Packed, e))?
-                .1,
-        );
-        c.counts.packed_capacity_bytes = r.actual[0].expect("actual packed capacity");
-        r.actual[1] = Some(
-            allocate_shared(&d.res, Role::Tau.op(), &mut d.tau, cancel)
-                .map_err(|e| r.role(Role::Tau, e))?
-                .1,
-        );
-        c.counts.tau_capacity_bytes = r.actual[1].expect("actual tau");
-        r.actual[2] = Some(
-            allocate_shared(&d.res, Role::Permutation.op(), &mut d.perm, cancel)
-                .map_err(|e| r.role(Role::Permutation, e))?
-                .1,
-        );
-        c.counts.perm_capacity_bytes = r.actual[2].expect("actual permutation");
-        let meta = core::factor_into_policy(
-            &aview,
-            &q,
-            &mut c,
-            &mut poll,
-            seed,
-            d.packed.as_mut().expect("admitted packed").get_mut(),
-            d.tau.as_mut().expect("admitted tau").get_mut(),
-            d.perm.as_mut().expect("admitted perm").get_mut(),
-            policy,
-        )
-        .map_err(|e| r.lower(e))?;
-        factor_commit(self, d, c, (meta, a), q.poll, r, cancel, policy)
+        factor_bound_inner(self, a, &aview, q, c, r, cancel, policy)
     }
+}
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn factor_bound_inner<'j, S: core::QrSource, P: RankPolicy>(
+    j: &'j JobBudgetV1,
+    a: &PinnedF64V1<'_>,
+    aview: &S,
+    q: core::QrFactorQuoteV1,
+    mut c: Context,
+    mut r: Report,
+    cancel: &AtomicBool,
+    policy: &mut P,
+) -> A<(NativeDenseQrFactorV1<'j>, NativeDenseQrFactorReceiptV1)> {
+    let mut poll = |_, _| cancel.load(Ordering::Acquire);
+    r.requested = [q.packed_bytes, q.tau_bytes, q.permutation_bytes];
+    let mut d = FactorDraft::new(j);
+    d.res
+        .admit_stage::<3, 3>(
+            [0, 1, 2],
+            [q.packed_bytes / 8, q.tau_bytes / 8, q.permutation_bytes / 8],
+            u128::from(q.work),
+            cancel,
+        )
+        .map_err(|e| r.stage(e, &[Role::Packed, Role::Tau, Role::Permutation]))?;
+    j.debit_work(u128::from(q.work), cancel)
+        .map_err(|e| r.ledger(e))?;
+    r.paid = q.work;
+    c.poll(QrPhaseV1::Admitted, Coords::default(), &mut poll)
+        .map_err(|e| r.lower(e))?;
+    let seed =
+        core::factor_scan_policy(aview, &mut c, &mut poll, policy).map_err(|e| r.lower(e))?;
+    r.actual[0] = Some(
+        allocate_shared(&d.res, Role::Packed.op(), &mut d.packed, cancel)
+            .map_err(|e| r.role(Role::Packed, e))?
+            .1,
+    );
+    c.counts.packed_capacity_bytes = r.actual[0].expect("actual packed capacity");
+    r.actual[1] = Some(
+        allocate_shared(&d.res, Role::Tau.op(), &mut d.tau, cancel)
+            .map_err(|e| r.role(Role::Tau, e))?
+            .1,
+    );
+    c.counts.tau_capacity_bytes = r.actual[1].expect("actual tau");
+    r.actual[2] = Some(
+        allocate_shared(&d.res, Role::Permutation.op(), &mut d.perm, cancel)
+            .map_err(|e| r.role(Role::Permutation, e))?
+            .1,
+    );
+    c.counts.perm_capacity_bytes = r.actual[2].expect("actual permutation");
+    let meta = core::factor_into_policy(
+        aview,
+        &q,
+        &mut c,
+        &mut poll,
+        seed,
+        d.packed.as_mut().expect("admitted packed").get_mut(),
+        d.tau.as_mut().expect("admitted tau").get_mut(),
+        d.perm.as_mut().expect("admitted perm").get_mut(),
+        policy,
+    )
+    .map_err(|e| r.lower(e))?;
+    if !aview.verified(&c.counts) {
+        return Err(r.lower(c.error(
+            "R_A04_QR_FACTOR_IDENTITY",
+            QrPhaseV1::Commit,
+            Coords::default(),
+            None,
+            None,
+        )));
+    }
+    factor_commit(j, d, c, (meta, a), q.poll, r, cancel, policy)
 }
 struct SolveInput<'a> {
     rhs: Affine<'a>,
@@ -1312,7 +1336,7 @@ impl JobBudgetV1 {
         cancel: &AtomicBool,
         rank: Option<&QrRankDecisionV2>,
     ) -> A<(NativeDenseQrResultV1<'j>, NativeDenseQrSolveReceiptV1)> {
-        let mut r = Report::default();
+        let r = Report::default();
         let mut c = Context::new(QrStageV1::Solve);
         let mut poll = |_, _| cancel.load(Ordering::Acquire);
         c.poll(QrPhaseV1::Entry, Coords::default(), &mut poll)
@@ -1324,68 +1348,114 @@ impl JobBudgetV1 {
             core::solve_price(&c, [i.desc.m, i.desc.n, p], [a.len(), b.len()], i.shared)
         }
         .map_err(|e| r.lower(e))?;
-        r.requested = [q.scratch_bytes, q.output_bytes, q.residual_bytes];
-        let mut d = SolveDraft::new(self);
-        d.res
-            .admit_stage::<3, 2>(
-                [0, 1, 2],
-                [
-                    q.scratch_bytes / 8,
-                    q.output_bytes / 8,
-                    q.residual_bytes / 8,
-                ],
-                u128::from(q.work),
-                cancel,
-            )
-            .map_err(|e| r.stage(e, &[Role::Scratch, Role::Output, Role::Residual]))?;
-        self.debit_work(u128::from(q.work), cancel)
-            .map_err(|e| r.ledger(e))?;
-        r.paid = q.work;
-        c.poll(QrPhaseV1::Admitted, Coords::default(), &mut poll)
-            .map_err(|e| r.lower(e))?;
-        core::solve_scan(&i.rhs, &mut c, &mut poll).map_err(|e| r.lower(e))?;
-        r.actual[0] = Some(
-            allocate_shared(&d.res, Role::Scratch.op(), &mut d.scratch, cancel)
-                .map_err(|e| r.role(Role::Scratch, e))?
-                .1,
-        );
-        c.counts.scratch_capacity_bytes = r.actual[0].expect("actual scratch");
-        r.actual[1] = Some(
-            allocate_shared(&d.res, Role::Output.op(), &mut d.out, cancel)
-                .map_err(|e| r.role(Role::Output, e))?
-                .1,
-        );
-        c.counts.x_capacity_bytes = r.actual[1].expect("actual output");
-        r.actual[2] = Some(
-            allocate_shared(&d.res, Role::Residual.op(), &mut d.residual, cancel)
-                .map_err(|e| r.role(Role::Residual, e))?
-                .1,
-        );
-        c.counts.residual_capacity_bytes = r.actual[2].expect("actual residual");
-        core::solve_into_rank(
-            &i.factor,
-            &i.rhs,
-            &q,
-            &mut c,
-            &mut poll,
-            d.scratch.as_mut().expect("admitted scratch").get_mut(),
-            d.out.as_mut().expect("admitted X").get_mut(),
-            d.residual.as_mut().expect("admitted R").get_mut(),
-            rank.map(|r| r.numerical_rank),
-        )
-        .map_err(|e| r.lower(e))?;
-        solve_commit(
+        solve_bound_inner(
             self,
-            d,
+            i,
+            b,
+            p,
+            &q,
             c,
-            (&i, b, p),
-            rank.map(|x| x.numerical_rank),
-            q.poll,
             r,
+            rank.map(|x| x.numerical_rank),
             cancel,
+            |q, i, c, d, cancel| {
+                core::solve_into_rank(
+                    &i.factor,
+                    &i.rhs,
+                    q,
+                    c,
+                    &mut |_, _| cancel.load(Ordering::Acquire),
+                    d.scratch.as_mut().expect("admitted scratch").get_mut(),
+                    d.out.as_mut().expect("admitted X").get_mut(),
+                    d.residual.as_mut().expect("admitted R").get_mut(),
+                    rank.map(|x| x.numerical_rank),
+                )
+            },
         )
     }
 }
+trait SolveQuote {
+    fn work(&self) -> u64;
+    fn poll(&self) -> u64;
+    fn requested(&self) -> [u64; 3];
+}
+macro_rules! solve_quote {
+    ($t:ty) => {
+        impl SolveQuote for $t {
+            fn work(&self) -> u64 {
+                self.work
+            }
+            fn poll(&self) -> u64 {
+                self.poll
+            }
+            fn requested(&self) -> [u64; 3] {
+                [self.scratch_bytes, self.output_bytes, self.residual_bytes]
+            }
+        }
+    };
+}
+solve_quote!(core::QrSolveQuoteV1);
+solve_quote!(core::CodSolveQuoteV1);
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn solve_bound_inner<'j, Q: SolveQuote>(
+    j: &'j JobBudgetV1,
+    i: SolveInput<'_>,
+    b: &PinnedF64V1<'_>,
+    p: u64,
+    q: &Q,
+    mut c: Context,
+    mut r: Report,
+    rank: Option<u64>,
+    cancel: &AtomicBool,
+    lower: impl FnOnce(
+        &Q,
+        &SolveInput<'_>,
+        &mut Context,
+        &mut SolveDraft<'j>,
+        &AtomicBool,
+    ) -> core::R<(), u64>,
+) -> A<(NativeDenseQrResultV1<'j>, NativeDenseQrSolveReceiptV1)> {
+    let mut poll = |_, _| cancel.load(Ordering::Acquire);
+    r.requested = q.requested();
+    let mut d = SolveDraft::new(j);
+    d.res
+        .admit_stage::<3, 2>(
+            [0, 1, 2],
+            [r.requested[0] / 8, r.requested[1] / 8, r.requested[2] / 8],
+            u128::from(q.work()),
+            cancel,
+        )
+        .map_err(|e| r.stage(e, &[Role::Scratch, Role::Output, Role::Residual]))?;
+    j.debit_work(u128::from(q.work()), cancel)
+        .map_err(|e| r.ledger(e))?;
+    r.paid = q.work();
+    c.poll(QrPhaseV1::Admitted, Coords::default(), &mut poll)
+        .map_err(|e| r.lower(e))?;
+    core::solve_scan(&i.rhs, &mut c, &mut poll).map_err(|e| r.lower(e))?;
+    r.actual[0] = Some(
+        allocate_shared(&d.res, Role::Scratch.op(), &mut d.scratch, cancel)
+            .map_err(|e| r.role(Role::Scratch, e))?
+            .1,
+    );
+    c.counts.scratch_capacity_bytes = r.actual[0].expect("actual scratch");
+    r.actual[1] = Some(
+        allocate_shared(&d.res, Role::Output.op(), &mut d.out, cancel)
+            .map_err(|e| r.role(Role::Output, e))?
+            .1,
+    );
+    c.counts.x_capacity_bytes = r.actual[1].expect("actual output");
+    r.actual[2] = Some(
+        allocate_shared(&d.res, Role::Residual.op(), &mut d.residual, cancel)
+            .map_err(|e| r.role(Role::Residual, e))?
+            .1,
+    );
+    c.counts.residual_capacity_bytes = r.actual[2].expect("actual residual");
+    lower(q, &i, &mut c, &mut d, cancel).map_err(|e| r.lower(e))?;
+    solve_commit(j, d, c, (&i, b, p), rank, q.poll(), r, cancel)
+}
+mod cod;
+pub use cod::*;
 const fn max_role(a: usize, b: usize) -> usize {
     if a > b { a } else { b }
 }
