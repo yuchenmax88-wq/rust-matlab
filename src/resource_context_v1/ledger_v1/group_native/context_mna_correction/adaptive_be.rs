@@ -170,6 +170,12 @@ pub struct NativeMnaGeneralAdaptiveBePermitV1 {
     general: NativeMnaDrivenGeneralPermitV1,
 }
 impl NativeMnaGeneralAdaptiveBePermitV1 {
+    fn driven_ref(&self) -> &NativeMnaDrivenPermitV1 {
+        self.general.driven_ref()
+    }
+    fn driven_mut(&mut self) -> &mut NativeMnaDrivenPermitV1 {
+        self.general.driven_mut()
+    }
     /// Borrow the same general lower authority for authentic history creation.
     pub fn general_mut(&mut self) -> &mut NativeMnaDrivenGeneralPermitV1 {
         &mut self.general
@@ -1324,11 +1330,24 @@ pub fn create_native_mna_general_adaptive_be_context_v1(
     slots: LedgerSlotsV1,
     cancel: &AtomicBool,
 ) -> Result<(ResourceContextV1, NativeMnaGeneralAdaptiveBePermitV1), E> {
-    let (context, general) = super::general_acceptance::create_driven_general_with_shell(
+    create_general_adaptive_be_with_shell(
         request,
         slots,
         cancel,
         NATIVE_MNA_GENERAL_ADAPTIVE_BE_METADATA_SHELL_BYTES_V1,
+    )
+}
+fn create_general_adaptive_be_with_shell(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+    shell: u64,
+) -> Result<(ResourceContextV1, NativeMnaGeneralAdaptiveBePermitV1), E> {
+    let (context, general) = super::general_acceptance::create_driven_general_with_shell(
+        request,
+        slots,
+        cancel,
+        shell.max(NATIVE_MNA_GENERAL_ADAPTIVE_BE_METADATA_SHELL_BYTES_V1),
     )?;
     Ok((context, NativeMnaGeneralAdaptiveBePermitV1 { general }))
 }

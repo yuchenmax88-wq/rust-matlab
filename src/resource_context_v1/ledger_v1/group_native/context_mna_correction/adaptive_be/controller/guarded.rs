@@ -266,13 +266,13 @@ fn read_sample(
     ))
 }
 
-pub(super) trait GuardPhase<'j> {
+pub(super) trait GuardPhase<'j, C = CCursor<'j>> {
     /// Paid localizer planning, only after the one authentic base bind.
     #[inline(always)]
     fn after_auth(
         &mut self,
         _: &JobBudgetV1,
-        _: &mut CCursor<'_>,
+        _: &mut C,
         _: &AtomicBool,
     ) -> Result<bool, PhaseFault> {
         Ok(true)
@@ -285,7 +285,7 @@ pub(super) trait GuardPhase<'j> {
     fn before_decision(
         &mut self,
         _: &JobBudgetV1,
-        _: &CCursor<'_>,
+        _: &C,
         _: &Receipt,
         _: bool,
         _: &AtomicBool,
@@ -310,7 +310,7 @@ pub(super) trait GuardPhase<'j> {
     ) -> Result<bool, PhaseFault>;
 }
 pub(super) struct NoGuard;
-impl<'j> GuardPhase<'j> for NoGuard {
+impl<'j, C> GuardPhase<'j, C> for NoGuard {
     #[inline(always)]
     fn check(
         &mut self,

@@ -1,0 +1,41 @@
+# Native general adaptive backward Euler controller (N6b2)
+
+The real general sparse MNA/LU adaptive-BE trial from N6b1 now runs inside the existing rolling step controller. This is one numerical/controller path, not a duplicate controller or solver. The general host cursor automatically chooses step size, respects the next authored drive knot and final requested time, and publishes only a real accepted midpoint/final pair. The caller pulls one actual controller operation at a time; no background or hidden retries. General file service/CLI comes next.
+
+## API and ownership
+
+`quote_native_mna_general_adaptive_be_controller_context_v1` and `create_native_mna_general_adaptive_be_controller_context_v1` admit the 13 actual new logical roles and existing lower shells. The permit borrows genuine general adaptive and drive-PWL authorities (`adaptive_mut`, `drive_pwl`), not a second context or solver. `begin_native_mna_general_adaptive_be_controller_v1` admits a bounded/finite step and attempt policy with an authentic accepted predecessor and program. On Begin failure the original token is returned, without fabricated history. `advance_native_mna_general_adaptive_be_controller_v1` uses exactly the established shared next-knot, plan/grid, trial and decision phases; it authenticates even a terminal cursor, which then performs zero additional paid work if valid. A ready cursor advances at most one actual trial per caller pull.
+
+Each actual rejection keeps original history and halves the actual step within minimum h. Accepted step growth uses the existing exact normalized error comparison (≤1/4 permits growth), and is capped by both authored knot and maximum h. If an actual grid cannot be represented, the prior state is unchanged and no trial is invented. The actual typed nested general or drive error is retained with the real phase/receipt. A Decision failure after private accepts drops private tokens; real issued/completed work and consumed lineage remain visible, with no accepted history/counter fabricated. To explicitly retry a stopped cursor the caller consumes it and begins a new authenticated controller; no automatic restart in a stopped or finished cursor. Older/current pair replacement occurs only after a real successful Decision seal. Previous strict and guarded/localizer controller APIs, exact roles/fees and historical outputs are unchanged, no added dependency or new cap on physical dimension.
+
+## Independently verified engineering cases
+
+With the existing non-WCDD coupled RL rail and actual piecewise-linear voltage drive, the initial inductor current is 1 A. Independent exact Fraction model covers all three lower-step energies/power balances and every committed value. Absolute current tolerance 0.25: proposed H=.5 rejects (difference .5), actual history remains lineage1; the caller's next pull retries H=.25 and accepts (difference .125) at t=.25, current7/older6; the following accepted H=.25 U-turn reaches t=.5, current10/older9 and Finished. Actual accepted fine current 1.625 then 2.75 A, distinct actual source currents; rejected private lineages not reused. Exact growth threshold ratio 1/4, actual authored knot cap, and equality acceptance for the subsequent falling-voltage interval checked separately. Real minimum/reject/attempt stop priorities and no-trial paid plan boundaries, Event right-program history, zero G0 open aperture, actual floating/linear policy/fill refusal, and authenticated terminal/foreign no-work cases are exercised. Resource tests compare independent direct actual next-knot and direct general trial ledger deltas with controller, and actual Start/Plan/Grid/Decision and nested lower cancellation/one-short cleanup.
+
+### Supervised complete 100,001-unknown trajectory
+
+Genuinely connected 99,999 nodes, 100,001 unknowns and 299,997 device records, not an array allocation or a single lower trial. The supervised test runs all THREE actual pulls to Finished (reject, accepted, accepted), nine actual general sparse lower solves and full coordinate comparison each pull, every real retained midpoint/fine coordinate checked. Final authenticated terminal no-op verified. Run:
+
+```sh
+cargo test --release --locked --offline --test native_mna_general_adaptive_be_controller_public_v actual_general_controller_100001_finished -- --ignored --nocapture --test-threads=1
+```
+
+Actual optimized direct 1 MiB scale test reached Finished: pull1 rejected and current lineage1/older None; pull2 accepted genuine current7/older6; pull3 accepted genuine current10/older9. Every actual pull reported checked_coordinates=100001, authorized compare 6,400,064, and all three actual lower proofs canonical nonzeros 300,000, 100,001 proven pivots, three actual fills each; worst current index99,999 diff .5, .125, .125 at threshold .25. Actual ledger work deltas 2,828,837,462 / 2,828,838,550 / 2,828,837,526 credits; actual logical peak resident 59,201,456 bytes. Full observed cloud Linux optimized fixture+Initial+nine real lower solves, comparisons and terminal authentication: wall 3.043466 s, child max RSS 84,596 KiB (about 82.6 MiB). The separate first real run also passed (3.438 s). No extrapolation to arbitrary circuits or same-hardware MATLAB speed claim. See [actual scale log](../validation/native-general-adaptive-be-controller-v/ACTUAL-SCALE-100001-FINISHED.log).
+
+### Full executed local gates
+
+Full default 1,886 and expanded 1,924 tests passed, zero failures; 88 explicitly ignored. Twelve new focused tests (10 public and 2 private exact-role/27 actual cut checks) passed standard Debug, optimized O3 and direct optimized 1 MiB. The true complete scale separately passed, earlier N6b1 true 100,001 trial and historical LU/MNA/driven/Event/roster/Text6/400k observation scales passed. Old controller/guard/localizer private Debug and O3, 49 acceptance checks, three strict Clippy settings, fresh 92 schema8 and 29 schema7 raw files exact, 173 historical raw groups and genuine long schema5/6, prior offline WASM/Node (45 actual general viewer projections) all passed. Canonical native release 8,903,056 bytes, below 9 MiB; SHA256 `cf0a57ccb34b37877a25959b6eb1ba563a3eb08973747df1285685f7f84023c1`; actual viewer/workbench unchanged. Prior N6b1 same Linux and Windows GNU dedicated real 100,001 trial jobs both succeeded; other N6b1 platform/opt-in CI still running at current publication. New complete general controller scale is added to that same cross-platform CI job; no claim of current external CI before actual result.
+
+Scope: real general adaptive rolling host API, not a complete adaptive file/CLI or guard/localizer generalization, not a MATLAB/Simulink parity claim. Runtime source remains offline Rust. Next integrate actual editable SI file and command-line outputs with this same host capability, then advance primary native calc canonical CSC and reusable solve.
+
+## 简体中文
+
+在 N6b1 的真实通用稀疏 LU/MNA 自适应三步试算之上，本阶段将已有滚动步长控制器接入同一实核，不复制求解器或控制器。在每次调用内进行一次真实驱动节点查找、计划/网格检查和最多一次真实试算，根据既有误差准则接受或拒绝，严格守住下一个驱动节点与终止时间。失败和取消保留真实嵌套原因、已付费前缀及已消耗 lineage，不虚构接受状态。旧 strict、guard/localizer 接口与资源角色不变。终止后仅认证，不增加工作量；拒绝后下一次调用再重试，不隐式循环。实际 Start/Plan/Grid/Decision、下层求解、比较与发布资源边界均独立验收。
+
+独立 RL 脉冲受控源模型验证准确的拒绝→两次接受，实际步长从 .5 降到 .25，推进至 t=.5；旧历史在拒绝时不变，中间/最终真实状态只在 Decision 封存后转移。初始、真实 Event 右程序、开路 G0、真实浮置/填充失败和严格停止规则均验证。接受增长比值恰为1/4时、驱动节点截步、终点处误差等于容差及无意义网格拒绝均独立核对。
+
+真实规模算例采用 99,999 电路节点、100,001 未知量、299,997 个器件，完整三轮（拒绝、接受、接受），九次实际通用求解和每轮全部坐标比较直至 Finished，额外验证终止后认证无收费。真实优化版1 MiB完整通过：第1轮拒绝，当前lineage1/无older；第2轮接受真实当前7/older6；第3轮接受当前10/older9并Finished。每轮比较100,001坐标、授权6,400,064 work credits，三次下层各300,000非零/100,001真实主元/3填充；最坏电流误差0.5、0.125、0.125 A、阈值0.25 A。真实三轮账本工作量分别2,828,837,462/2,828,838,550/2,828,837,526，账本峰值59,201,456字节。云 Linux 优化版实际构造、Initial、9次求解、比较至终止认证耗时约3.043秒，子进程峰值RSS 84,596 KiB（约82.6 MiB）；第一次实测也通过3.438秒。不是 MATLAB 同机测速或任意拓扑性能保证。
+
+默认1,886、扩展1,924项测试零失败，88项明确忽略。新增10公开+2精确角色及27实际付费边界专项通过Debug/O3/直接优化1 MiB；监督完整规模另实测通过。此前N6b1、通用LU/MNA、驱动/Event/名单/Text6及40万观测真实规模，旧controller/guard/localizer私有Debug/O3、49验收、三套严格Clippy、schema8 92份与schema7 29份实际输出逐字节一致、173组历史原始输出、长schema5/6与离线WASM/Node全部通过。原生构建8,903,056字节，低于9 MiB；旧查看器与工作台构建物不变。上一轮N6b1 Linux及Windows GNU实际100,001专项均成功，其他平台/扩展CI当前仍运行。本轮在同一跨平台专项加入完整控制器规模验收，尚待实际CI。
+
+本阶段完成真实自动步长 host API；下一阶段接入实际 SI 工程文件与 CLI，随后开展主计算运行时 CSC/LU。不是正式 v1.0、完整 MATLAB/Simulink 等价或任意工程的性能保证。

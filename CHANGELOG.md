@@ -8,6 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N6b2：共用真实自动步长控制器，真实100,001未知量三轮九次求解直到Finished，1,886/1,924零失败。[接口与证据](docs/NV-NATIVE-MNA-GENERAL-ADAPTIVE-CONTROLLER.md)。
 - N6b1：共用真实通用稀疏LU和自适应BE三步试算，真实100,001未知量逐坐标比较，1,874/1,912零失败。[接口与证据](docs/NV-NATIVE-MNA-GENERAL-ADAPTIVE-BE.md)。
 - N6a7d2：真实Google Chrome离线界面验收，12项完整与8项异常场景、格式切换、真实分块取消均通过。真实截图已入库。[证据](docs/NV-NATIVE-GENERAL-TIMED-PLAN-VIEWER.md)。
 - N6a7d1：schema8共享预览、真实长程49状态/24事件、45项实际WASM对照与类型化诊断，1,860/1,898零失败。真实Chromium待远端CI。[接口与证据](docs/NV-NATIVE-GENERAL-TIMED-PLAN-VIEWER.md)。

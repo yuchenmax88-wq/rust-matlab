@@ -18,6 +18,18 @@ pub struct NativeMnaAdaptiveBeControllerPolicyV1 {
     pub nonlinear: NativeMnaNonlinearPolicyV1,
     pub tolerance: NativeMnaAdaptiveBeToleranceV1,
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeMnaGeneralAdaptiveBeControllerPolicyV1 {
+    pub minimum_h: f64,
+    pub initial_h: f64,
+    pub maximum_h: f64,
+    pub end_time: f64,
+    pub max_total_attempts: u64,
+    pub max_consecutive_rejections: u64,
+    pub linear: NativeMnaGeneralLinearPolicyV1,
+    pub nonlinear: NativeMnaNonlinearPolicyV1,
+    pub tolerance: NativeMnaAdaptiveBeToleranceV1,
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeMnaAdaptiveBeControllerCountersV1 {
     pub issued: u64,
@@ -102,6 +114,23 @@ pub enum NativeMnaAdaptiveBeControllerCauseV1 {
         error: NativeMnaDrivePwlErrorV1,
     },
 }
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativeMnaGeneralAdaptiveBeControllerCauseV1 {
+    Input {
+        code: CCode,
+        raw_bits: Option<u64>,
+    },
+    Ledger {
+        error: ResourceLedgerErrorV1,
+    },
+    Trial {
+        error: NativeMnaGeneralAdaptiveBeTrialErrorV1,
+    },
+    Drive {
+        error: NativeMnaDrivePwlErrorV1,
+    },
+}
 use NativeMnaAdaptiveBeControllerCauseV1 as CCause;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeMnaAdaptiveBeControllerGridCheckV1 {
@@ -129,6 +158,26 @@ pub struct NativeMnaAdaptiveBeControllerErrorV1 {
     pub stage: CStage,
     pub cause: CCause,
     pub completed: CReceipt,
+    pub active_work: Option<WorkPrepayReceiptV1>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NativeMnaGeneralAdaptiveBeControllerAdvanceReceiptV1 {
+    pub knot: Option<NativeMnaDriveNextKnotReceiptV1>,
+    pub cap_time_bits: Option<u64>,
+    pub plan: Option<WorkPrepayReceiptV1>,
+    pub nominal_target_bits: Option<u64>,
+    pub candidates: [Option<NativeMnaAdaptiveBeControllerGridCheckV1>; 3],
+    pub trial: Option<NativeMnaGeneralAdaptiveBeTrialReceiptV1>,
+    pub decision: Option<WorkPrepayReceiptV1>,
+    pub outcome: Option<Outcome>,
+    pub counters: NativeMnaAdaptiveBeControllerCountersV1,
+    pub status: Status,
+}
+#[derive(Debug, PartialEq)]
+pub struct NativeMnaGeneralAdaptiveBeControllerErrorV1 {
+    pub stage: CStage,
+    pub cause: NativeMnaGeneralAdaptiveBeControllerCauseV1,
+    pub completed: NativeMnaGeneralAdaptiveBeControllerAdvanceReceiptV1,
     pub active_work: Option<WorkPrepayReceiptV1>,
 }
 type CError = NativeMnaAdaptiveBeControllerErrorV1;
@@ -226,6 +275,304 @@ impl<'j> NativeMnaAdaptiveBeControllerV1<'j> {
         (self.current, self.older)
     }
 }
+#[derive(Debug)]
+pub struct NativeMnaGeneralAdaptiveBeControllerPermitV1 {
+    adaptive: NativeMnaGeneralAdaptiveBePermitV1,
+}
+impl NativeMnaGeneralAdaptiveBeControllerPermitV1 {
+    pub fn adaptive_mut(&mut self) -> &mut NativeMnaGeneralAdaptiveBePermitV1 {
+        &mut self.adaptive
+    }
+    /// Borrow the same genuine PWL authority; no new context or permit.
+    pub fn drive_pwl(&self) -> &NativeMnaDrivePwlPermitV1 {
+        &self.adaptive.driven_ref().pwl
+    }
+}
+#[derive(Debug)]
+pub struct NativeMnaGeneralAdaptiveBeControllerV1<'j> {
+    current: Token<'j>,
+    older: Option<Token<'j>>,
+    policy: NativeMnaGeneralAdaptiveBeControllerPolicyV1,
+    counters: NativeMnaAdaptiveBeControllerCountersV1,
+    next_h: f64,
+    last_rejected_h: Option<f64>,
+    status: Status,
+}
+impl<'j> NativeMnaGeneralAdaptiveBeControllerV1<'j> {
+    pub fn current(&self) -> &Token<'j> {
+        &self.current
+    }
+    pub fn older(&self) -> Option<&Token<'j>> {
+        self.older.as_ref()
+    }
+    pub fn status(&self) -> Status {
+        self.status
+    }
+    pub fn counters(&self) -> NativeMnaAdaptiveBeControllerCountersV1 {
+        self.counters
+    }
+    pub fn next_h(&self) -> f64 {
+        self.next_h
+    }
+    pub fn into_states(self) -> (Token<'j>, Option<Token<'j>>) {
+        (self.current, self.older)
+    }
+}
+
+type GCReceipt = NativeMnaGeneralAdaptiveBeControllerAdvanceReceiptV1;
+type GCError = NativeMnaGeneralAdaptiveBeControllerErrorV1;
+type GCCause = NativeMnaGeneralAdaptiveBeControllerCauseV1;
+type GCCursor<'j> = NativeMnaGeneralAdaptiveBeControllerV1<'j>;
+type GCPolicy = NativeMnaGeneralAdaptiveBeControllerPolicyV1;
+
+trait ControllerPolicy: Copy {
+    type Trial: TrialLane + Copy;
+    fn minimum_h(&self) -> f64;
+    fn initial_h(&self) -> f64;
+    fn maximum_h(&self) -> f64;
+    fn end_time(&self) -> f64;
+    fn max_total_attempts(&self) -> u64;
+    fn max_consecutive_rejections(&self) -> u64;
+    fn trial_policy(&self) -> <Self::Trial as TrialLane>::Policy;
+    fn nonlinear(&self) -> NativeMnaNonlinearPolicyV1;
+    fn tolerance(&self) -> NativeMnaAdaptiveBeToleranceV1;
+}
+macro_rules! policy_fields {
+    ($policy:ty, $trial:ty, $lower:ident) => {
+        impl ControllerPolicy for $policy {
+            type Trial = $trial;
+            fn minimum_h(&self) -> f64 {
+                self.minimum_h
+            }
+            fn initial_h(&self) -> f64 {
+                self.initial_h
+            }
+            fn maximum_h(&self) -> f64 {
+                self.maximum_h
+            }
+            fn end_time(&self) -> f64 {
+                self.end_time
+            }
+            fn max_total_attempts(&self) -> u64 {
+                self.max_total_attempts
+            }
+            fn max_consecutive_rejections(&self) -> u64 {
+                self.max_consecutive_rejections
+            }
+            fn trial_policy(&self) -> <Self::Trial as TrialLane>::Policy {
+                self.$lower
+            }
+            fn nonlinear(&self) -> NativeMnaNonlinearPolicyV1 {
+                self.nonlinear
+            }
+            fn tolerance(&self) -> NativeMnaAdaptiveBeToleranceV1 {
+                self.tolerance
+            }
+        }
+    };
+}
+policy_fields!(CPolicy, Receipt, gmres);
+policy_fields!(GCPolicy, GeneralReceipt, linear);
+
+trait ControllerReceipt: Default {
+    type Trial: TrialLane + Copy;
+    type Error;
+    fn knot_mut(&mut self) -> &mut Option<NativeMnaDriveNextKnotReceiptV1>;
+    fn cap_time_mut(&mut self) -> &mut Option<u64>;
+    fn plan_mut(&mut self) -> &mut Option<WorkPrepayReceiptV1>;
+    fn nominal_target_mut(&mut self) -> &mut Option<u64>;
+    fn candidates(&self) -> &[Option<NativeMnaAdaptiveBeControllerGridCheckV1>; 3];
+    fn candidates_mut(&mut self) -> &mut [Option<NativeMnaAdaptiveBeControllerGridCheckV1>; 3];
+    fn trial(&self) -> &Option<Self::Trial>;
+    fn trial_mut(&mut self) -> &mut Option<Self::Trial>;
+    fn decision_mut(&mut self) -> &mut Option<WorkPrepayReceiptV1>;
+    fn outcome_mut(&mut self) -> &mut Option<Outcome>;
+    fn counters_mut(&mut self) -> &mut NativeMnaAdaptiveBeControllerCountersV1;
+    fn status_mut(&mut self) -> &mut Status;
+    fn trial_stage(error: &<Self::Trial as TrialLane>::Error) -> Stage;
+    fn fail_trial(&self, stage: CStage, error: <Self::Trial as TrialLane>::Error) -> Self::Error;
+    fn fail_phase(&self, fault: PhaseFault) -> Self::Error;
+    fn fail_drive(&self, error: NativeMnaDrivePwlErrorV1) -> Self::Error;
+    fn update_state(&mut self, counters: NativeMnaAdaptiveBeControllerCountersV1, status: Status) {
+        *self.counters_mut() = counters;
+        *self.status_mut() = status;
+    }
+    fn trial_common(&self) -> &Receipt {
+        // Only used after this very receipt has stored a genuine Ok trial.
+        self.trial()
+            .as_ref()
+            .expect("controller missing actual trial")
+            .common()
+    }
+}
+macro_rules! receipt_fields {
+    ($r:ty,$trial:ty,$e:ty,$cause:ident) => {
+        impl ControllerReceipt for $r {
+            type Trial = $trial;
+            type Error = $e;
+            fn knot_mut(&mut self) -> &mut Option<NativeMnaDriveNextKnotReceiptV1> {
+                &mut self.knot
+            }
+            fn cap_time_mut(&mut self) -> &mut Option<u64> {
+                &mut self.cap_time_bits
+            }
+            fn plan_mut(&mut self) -> &mut Option<WorkPrepayReceiptV1> {
+                &mut self.plan
+            }
+            fn nominal_target_mut(&mut self) -> &mut Option<u64> {
+                &mut self.nominal_target_bits
+            }
+            fn candidates(&self) -> &[Option<NativeMnaAdaptiveBeControllerGridCheckV1>; 3] {
+                &self.candidates
+            }
+            fn candidates_mut(
+                &mut self,
+            ) -> &mut [Option<NativeMnaAdaptiveBeControllerGridCheckV1>; 3] {
+                &mut self.candidates
+            }
+            fn trial(&self) -> &Option<Self::Trial> {
+                &self.trial
+            }
+            fn trial_mut(&mut self) -> &mut Option<Self::Trial> {
+                &mut self.trial
+            }
+            fn decision_mut(&mut self) -> &mut Option<WorkPrepayReceiptV1> {
+                &mut self.decision
+            }
+            fn outcome_mut(&mut self) -> &mut Option<Outcome> {
+                &mut self.outcome
+            }
+            fn counters_mut(&mut self) -> &mut NativeMnaAdaptiveBeControllerCountersV1 {
+                &mut self.counters
+            }
+            fn status_mut(&mut self) -> &mut Status {
+                &mut self.status
+            }
+            fn trial_stage(error: &<Self::Trial as TrialLane>::Error) -> Stage {
+                error.stage
+            }
+            fn fail_trial(
+                &self,
+                stage: CStage,
+                error: <Self::Trial as TrialLane>::Error,
+            ) -> Self::Error {
+                self.fail(stage, $cause::Trial { error }, None)
+            }
+            fn fail_phase(&self, fault: PhaseFault) -> Self::Error {
+                let cause = match fault.cause {
+                    SmallCause::Input { code, raw_bits } => $cause::Input { code, raw_bits },
+                    SmallCause::Ledger { error } => $cause::Ledger { error },
+                };
+                self.fail(fault.stage, cause, fault.active_work)
+            }
+            fn fail_drive(&self, error: NativeMnaDrivePwlErrorV1) -> Self::Error {
+                self.fail(CStage::Knot, $cause::Drive { error }, None)
+            }
+        }
+    };
+}
+receipt_fields!(CReceipt, Receipt, CError, CCause);
+receipt_fields!(GCReceipt, GeneralReceipt, GCError, GCCause);
+impl GCReceipt {
+    #[cold]
+    #[inline(never)]
+    fn fail(
+        &self,
+        stage: CStage,
+        cause: GCCause,
+        active_work: Option<WorkPrepayReceiptV1>,
+    ) -> GCError {
+        GCError {
+            stage,
+            cause,
+            completed: *self,
+            active_work,
+        }
+    }
+}
+trait ControllerCursor<'j>: Sized {
+    type Policy: ControllerPolicy;
+    type Receipt: ControllerReceipt<Trial = <Self::Policy as ControllerPolicy>::Trial>;
+    fn from_previous(previous: Token<'j>, policy: Self::Policy) -> Self;
+    fn policy(&self) -> &Self::Policy;
+    fn current(&self) -> &Token<'j>;
+    fn current_mut(&mut self) -> &mut Token<'j>;
+    fn older_mut(&mut self) -> &mut Option<Token<'j>>;
+    fn next_h(&self) -> f64;
+    fn next_h_mut(&mut self) -> &mut f64;
+    fn last_rejected_h(&self) -> Option<f64>;
+    fn last_rejected_h_mut(&mut self) -> &mut Option<f64>;
+    fn counters(&self) -> NativeMnaAdaptiveBeControllerCountersV1;
+    fn counters_mut(&mut self) -> &mut NativeMnaAdaptiveBeControllerCountersV1;
+    fn status(&self) -> Status;
+    fn status_mut(&mut self) -> &mut Status;
+}
+macro_rules! cursor_fields {
+    ($cursor:ident,$policy:ty,$r:ty) => {
+        impl<'j> ControllerCursor<'j> for $cursor<'j> {
+            type Policy = $policy;
+            type Receipt = $r;
+            fn from_previous(previous: Token<'j>, policy: Self::Policy) -> Self {
+                Self {
+                    current: previous,
+                    older: None,
+                    policy,
+                    counters: NativeMnaAdaptiveBeControllerCountersV1::default(),
+                    next_h: policy.initial_h(),
+                    last_rejected_h: None,
+                    status: Status::Ready,
+                }
+            }
+            fn policy(&self) -> &Self::Policy {
+                &self.policy
+            }
+            fn current(&self) -> &Token<'j> {
+                &self.current
+            }
+            fn current_mut(&mut self) -> &mut Token<'j> {
+                &mut self.current
+            }
+            fn older_mut(&mut self) -> &mut Option<Token<'j>> {
+                &mut self.older
+            }
+            fn next_h(&self) -> f64 {
+                self.next_h
+            }
+            fn next_h_mut(&mut self) -> &mut f64 {
+                &mut self.next_h
+            }
+            fn last_rejected_h(&self) -> Option<f64> {
+                self.last_rejected_h
+            }
+            fn last_rejected_h_mut(&mut self) -> &mut Option<f64> {
+                &mut self.last_rejected_h
+            }
+            fn counters(&self) -> NativeMnaAdaptiveBeControllerCountersV1 {
+                self.counters
+            }
+            fn counters_mut(&mut self) -> &mut NativeMnaAdaptiveBeControllerCountersV1 {
+                &mut self.counters
+            }
+            fn status(&self) -> Status {
+                self.status
+            }
+            fn status_mut(&mut self) -> &mut Status {
+                &mut self.status
+            }
+        }
+    };
+}
+cursor_fields!(NativeMnaAdaptiveBeControllerV1, CPolicy, CReceipt);
+cursor_fields!(NativeMnaGeneralAdaptiveBeControllerV1, GCPolicy, GCReceipt);
+type CursorReceipt<'j, C> = <C as ControllerCursor<'j>>::Receipt;
+type CursorError<'j, C> = <CursorReceipt<'j, C> as ControllerReceipt>::Error;
+type CursorTrial<'j, C> = <CursorReceipt<'j, C> as ControllerReceipt>::Trial;
+type CursorTrialError<'j, C> = <CursorTrial<'j, C> as TrialLane>::Error;
+type CursorStart<'j, C> = Result<(C, WorkPrepayReceiptV1), (Token<'j>, CursorError<'j, C>)>;
+fn update_receipt<'j, C: ControllerCursor<'j>>(receipt: &mut CursorReceipt<'j, C>, cursor: &C) {
+    receipt.update_state(cursor.counters(), cursor.status());
+}
+
 const START: u64 = 128;
 const PLAN: u64 = 64;
 const GRID: u64 = 32;
@@ -240,22 +587,44 @@ fn cauthenticate(
     cancel: &AtomicBool,
     receipt: &CReceipt,
 ) -> CR<()> {
-    super::authenticate(
+    cauthenticate_inner(
         job,
         &permit.adaptive.driven,
         structure,
         program,
         previous,
         cancel,
+        receipt,
         &Receipt::default(),
     )
+}
+#[allow(clippy::too_many_arguments)]
+fn cauthenticate_inner<R: ControllerReceipt>(
+    job: &JobBudgetV1,
+    permit: &NativeMnaDrivenPermitV1,
+    structure: &NativeMnaStructureV1<'_>,
+    program: &NativeMnaDriveProgramV1<'_, '_>,
+    previous: &Token<'_>,
+    cancel: &AtomicBool,
+    receipt: &R,
+    empty_trial: &R::Trial,
+) -> Result<(), R::Error> {
+    super::authenticate(
+        job,
+        permit,
+        structure,
+        program,
+        previous,
+        cancel,
+        empty_trial,
+    )
     .map_err(|error| {
-        let stage = if error.stage == NativeMnaAdaptiveBeStageV1::Entry {
+        let stage = if R::trial_stage(&error) == Stage::Entry {
             CStage::Entry
         } else {
             CStage::Bind
         };
-        receipt.fail(stage, CCause::Trial { error }, None)
+        receipt.fail_trial(stage, error)
     })
 }
 
@@ -324,33 +693,33 @@ fn paid<T>(
     })?;
     Ok((result, authorized))
 }
-fn validate_start(
+fn validate_start<P: ControllerPolicy>(
     previous: &Token<'_>,
     program: &NativeMnaDriveProgramV1<'_, '_>,
-    policy: NativeMnaAdaptiveBeControllerPolicyV1,
+    policy: P,
 ) -> Result<(), SmallCause> {
-    for h in [policy.minimum_h, policy.initial_h, policy.maximum_h] {
+    for h in [policy.minimum_h(), policy.initial_h(), policy.maximum_h()] {
         if !h.is_finite() || h <= 0. {
             return Err(cinput(CCode::InvalidStepBounds, Some(h.to_bits())));
         }
     }
-    if policy.initial_h < policy.minimum_h || policy.initial_h > policy.maximum_h {
+    if policy.initial_h() < policy.minimum_h() || policy.initial_h() > policy.maximum_h() {
         return Err(cinput(
             CCode::InvalidStepBounds,
-            Some(policy.initial_h.to_bits()),
+            Some(policy.initial_h().to_bits()),
         ));
     }
     let time = f64::from_bits(previous.state.descriptor.time_bits);
-    if !policy.end_time.is_finite() || policy.end_time <= time {
-        return Err(cinput(CCode::InvalidEnd, Some(policy.end_time.to_bits())));
+    if !policy.end_time().is_finite() || policy.end_time() <= time {
+        return Err(cinput(CCode::InvalidEnd, Some(policy.end_time().to_bits())));
     }
-    if policy.max_total_attempts == 0 || policy.max_consecutive_rejections == 0 {
+    if policy.max_total_attempts() == 0 || policy.max_consecutive_rejections() == 0 {
         return Err(cinput(CCode::InvalidAttemptLimits, Some(0)));
     }
     for (i, v) in [
-        policy.tolerance.absolute_v,
-        policy.tolerance.absolute_a,
-        policy.tolerance.relative,
+        policy.tolerance().absolute_v,
+        policy.tolerance().absolute_a,
+        policy.tolerance().relative,
     ]
     .into_iter()
     .enumerate()
@@ -367,10 +736,10 @@ fn validate_start(
     if time < first || time > last {
         return Err(cinput(CCode::ProgramExterior, Some(time.to_bits())));
     }
-    if policy.end_time < first || policy.end_time > last {
+    if policy.end_time() < first || policy.end_time() > last {
         return Err(cinput(
             CCode::ProgramExterior,
-            Some(policy.end_time.to_bits()),
+            Some(policy.end_time().to_bits()),
         ));
     }
     Ok(())
@@ -397,67 +766,103 @@ impl JobBudgetV1 {
         self.start_adaptive_authenticated(program, previous, policy, cancel, &receipt)
     }
 
-    // Both entry paths authenticate once before the same actual Start.
-    #[inline(never)]
+    // Existing guarded and localizer entry paths borrow this same Start.
     fn start_adaptive_authenticated<'j>(
         &'j self,
         program: &NativeMnaDriveProgramV1<'_, 'j>,
         previous: Token<'j>,
-        policy: NativeMnaAdaptiveBeControllerPolicyV1,
+        policy: CPolicy,
         cancel: &AtomicBool,
         receipt: &CReceipt,
     ) -> StartResult<'j> {
+        self.start_controller_authenticated::<CCursor<'j>>(
+            program, previous, policy, cancel, receipt,
+        )
+    }
+
+    pub fn begin_native_mna_general_adaptive_be_controller_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaGeneralAdaptiveBeControllerPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: Token<'j>,
+        policy: NativeMnaGeneralAdaptiveBeControllerPolicyV1,
+        cancel: &AtomicBool,
+    ) -> Result<
+        (
+            NativeMnaGeneralAdaptiveBeControllerV1<'j>,
+            WorkPrepayReceiptV1,
+        ),
+        (Token<'j>, NativeMnaGeneralAdaptiveBeControllerErrorV1),
+    > {
+        let receipt = GCReceipt::default();
+        if let Err(error) = cauthenticate_inner(
+            self,
+            permit.adaptive.driven_ref(),
+            structure,
+            program,
+            &previous,
+            cancel,
+            &receipt,
+            &GeneralReceipt::new(policy.linear),
+        ) {
+            return Err((previous, error));
+        }
+        self.start_controller_authenticated::<GCCursor<'j>>(
+            program, previous, policy, cancel, &receipt,
+        )
+    }
+
+    #[inline(never)]
+    fn start_controller_authenticated<'j, C: ControllerCursor<'j>>(
+        &'j self,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        previous: Token<'j>,
+        policy: C::Policy,
+        cancel: &AtomicBool,
+        receipt: &CursorReceipt<'j, C>,
+    ) -> CursorStart<'j, C> {
         match paid(self, cancel, CStage::Start, None, START, || {
             validate_start(&previous, program, policy)
         }) {
-            Ok(((), work)) => Ok((
-                NativeMnaAdaptiveBeControllerV1 {
-                    current: previous,
-                    older: None,
-                    policy,
-                    counters: NativeMnaAdaptiveBeControllerCountersV1::default(),
-                    next_h: policy.initial_h,
-                    last_rejected_h: None,
-                    status: Status::Ready,
-                },
-                work,
-            )),
-            Err(error) => Err((previous, error.public(receipt))),
+            Ok(((), work)) => Ok((C::from_previous(previous, policy), work)),
+            Err(error) => Err((previous, receipt.fail_phase(error))),
         }
     }
 }
+
 #[derive(Clone, Copy)]
 enum TargetPlan {
     Stop(CCode),
     Choose(f64),
 }
-fn plan_target(
-    cursor: &NativeMnaAdaptiveBeControllerV1<'_>,
+fn plan_target<'j, C: ControllerCursor<'j>>(
+    cursor: &C,
     next: f64,
     local_cap: Option<f64>,
 ) -> (f64, TargetPlan) {
     // Numeric equality selects the actual authored knot word, including
     // its signed zero, rather than manufacturing the policy endpoint bits.
-    let mut cap = if next <= cursor.policy.end_time {
+    let mut cap = if next <= cursor.policy().end_time() {
         next
     } else {
-        cursor.policy.end_time
+        cursor.policy().end_time()
     };
     if let Some(extra) = local_cap
         && extra < cap
     {
         cap = extra;
     }
-    if cursor.counters.issued >= cursor.policy.max_total_attempts {
+    if cursor.counters().issued >= cursor.policy().max_total_attempts() {
         return (cap, TargetPlan::Stop(CCode::AttemptLimit));
     }
-    let time = f64::from_bits(cursor.current.state.descriptor.time_bits);
+    let time = f64::from_bits(cursor.current().state.descriptor.time_bits);
     let remaining = cap - time;
-    if remaining < cursor.policy.minimum_h {
+    if remaining < cursor.policy().minimum_h() {
         return (cap, TargetPlan::Stop(CCode::MinStep));
     }
-    let proposed = time + cursor.next_h;
-    let mut nominal = if remaining <= cursor.next_h || proposed >= cap {
+    let proposed = time + cursor.next_h();
+    let mut nominal = if remaining <= cursor.next_h() || proposed >= cap {
         cap
     } else {
         proposed
@@ -467,79 +872,77 @@ fn plan_target(
     }
     (cap, TargetPlan::Choose(nominal))
 }
-fn check_grid(
-    cursor: &NativeMnaAdaptiveBeControllerV1<'_>,
+fn check_grid<'j, C: ControllerCursor<'j>>(
+    cursor: &C,
     target: f64,
 ) -> Result<NativeMnaAdaptiveBeGridV1, CCode> {
-    let d = &cursor.current.state.descriptor;
+    let d = &cursor.current().state.descriptor;
     let h = target - f64::from_bits(d.time_bits);
-    if h < cursor.policy.minimum_h {
+    if h < cursor.policy().minimum_h() {
         return Err(CCode::MinStep);
     }
     if !h.is_finite()
-        || h > cursor.policy.maximum_h
-        || cursor.last_rejected_h.is_some_and(|last| h >= last)
+        || h > cursor.policy().maximum_h()
+        || cursor.last_rejected_h().is_some_and(|last| h >= last)
     {
         return Err(CCode::UnrepresentableGrid);
     }
     super::grid_geometry(d.time_bits, target).map_err(|_| CCode::UnrepresentableGrid)
 }
-fn stop(cursor: &mut NativeMnaAdaptiveBeControllerV1<'_>, receipt: &mut CReceipt, code: CCode) {
-    cursor.status = Status::Stopped(code);
-    receipt.outcome = Some(Outcome::Stopped(code));
-    receipt.update(cursor);
+fn stop<'j, C: ControllerCursor<'j>>(
+    cursor: &mut C,
+    receipt: &mut CursorReceipt<'j, C>,
+    code: CCode,
+) {
+    *cursor.status_mut() = Status::Stopped(code);
+    *receipt.outcome_mut() = Some(Outcome::Stopped(code));
+    update_receipt(receipt, cursor);
 }
 struct ControllerStop;
 type ControllerSmall<T> = Result<T, ControllerStop>;
 #[cold]
 #[inline(never)]
-fn record_error(slot: &mut Option<CError>, error: CError) -> ControllerStop {
+fn record_error<Err>(slot: &mut Option<Err>, error: Err) -> ControllerStop {
     debug_assert!(slot.is_none());
     *slot = Some(error);
     ControllerStop
 }
 #[cold]
 #[inline(never)]
-fn record_phase(
-    slot: &mut Option<CError>,
-    receipt: &mut CReceipt,
-    cursor: &mut NativeMnaAdaptiveBeControllerV1<'_>,
+fn record_phase<'j, C: ControllerCursor<'j>>(
+    slot: &mut Option<CursorError<'j, C>>,
+    receipt: &mut CursorReceipt<'j, C>,
+    cursor: &mut C,
     fault: PhaseFault,
     code: CCode,
 ) -> ControllerStop {
-    cursor.status = Status::Stopped(code);
-    receipt.update(cursor);
-    record_error(slot, fault.public(receipt))
+    *cursor.status_mut() = Status::Stopped(code);
+    update_receipt(receipt, cursor);
+    record_error(slot, receipt.fail_phase(fault))
 }
 #[cold]
 #[inline(never)]
-fn record_trial(
-    slot: &mut Option<CError>,
-    receipt: &mut CReceipt,
-    cursor: &mut NativeMnaAdaptiveBeControllerV1<'_>,
-    error: NativeMnaAdaptiveBeTrialErrorV1,
+fn record_trial<'j, C: ControllerCursor<'j>>(
+    slot: &mut Option<CursorError<'j, C>>,
+    receipt: &mut CursorReceipt<'j, C>,
+    cursor: &mut C,
+    error: CursorTrialError<'j, C>,
 ) -> ControllerStop {
-    cursor.status = Status::Stopped(CCode::LowerFailure);
-    receipt.update(cursor);
-    record_error(
-        slot,
-        receipt.fail(CStage::Trial, CCause::Trial { error }, None),
-    )
+    *cursor.status_mut() = Status::Stopped(CCode::LowerFailure);
+    update_receipt(receipt, cursor);
+    record_error(slot, receipt.fail_trial(CStage::Trial, error))
 }
 #[cold]
 #[inline(never)]
-fn record_drive(
-    slot: &mut Option<CError>,
-    receipt: &mut CReceipt,
-    cursor: &mut NativeMnaAdaptiveBeControllerV1<'_>,
+fn record_drive<'j, C: ControllerCursor<'j>>(
+    slot: &mut Option<CursorError<'j, C>>,
+    receipt: &mut CursorReceipt<'j, C>,
+    cursor: &mut C,
     error: NativeMnaDrivePwlErrorV1,
 ) -> ControllerStop {
-    cursor.status = Status::Stopped(CCode::ControllerFailure);
-    receipt.update(cursor);
-    record_error(
-        slot,
-        receipt.fail(CStage::Knot, CCause::Drive { error }, None),
-    )
+    *cursor.status_mut() = Status::Stopped(CCode::ControllerFailure);
+    update_receipt(receipt, cursor);
+    record_error(slot, receipt.fail_drive(error))
 }
 #[derive(Clone, Copy)]
 struct Choice {
@@ -552,13 +955,17 @@ struct Choice {
 // Apply the already-sealed actual decision before the crossed private pair
 // is consumed. No admission, numerical work or fallible operation follows.
 #[inline(always)]
-fn apply_choice(cursor: &mut CCursor<'_>, receipt: &mut CReceipt, choice: Choice) {
-    cursor.next_h = choice.next_h;
-    cursor.last_rejected_h = choice.last_rejected_h;
-    cursor.status = choice.status;
-    cursor.counters = choice.counters;
-    receipt.outcome = Some(choice.outcome);
-    receipt.update(cursor);
+fn apply_choice<'j, C: ControllerCursor<'j>>(
+    cursor: &mut C,
+    receipt: &mut CursorReceipt<'j, C>,
+    choice: Choice,
+) {
+    *cursor.next_h_mut() = choice.next_h;
+    *cursor.last_rejected_h_mut() = choice.last_rejected_h;
+    *cursor.status_mut() = choice.status;
+    *cursor.counters_mut() = choice.counters;
+    *receipt.outcome_mut() = Some(choice.outcome);
+    update_receipt(receipt, cursor);
 }
 // Every persistent counter is checked even though the opaque controller's
 // issued limit and completed-prefix invariants already bound it.
@@ -567,14 +974,14 @@ fn increment_count(count: u64) -> Result<u64, SmallCause> {
         .checked_add(1)
         .ok_or_else(|| cinput(CCode::Invariant, None))
 }
-fn decide(
-    cursor: &NativeMnaAdaptiveBeControllerV1<'_>,
+fn decide<'j, C: ControllerCursor<'j>>(
+    cursor: &C,
     grid: NativeMnaAdaptiveBeGridV1,
     trial: &NativeMnaAdaptiveBeTrialReceiptV1,
     accepted: bool,
 ) -> Result<Choice, SmallCause> {
     let h = f64::from_bits(grid.full_h_bits);
-    let mut counters = cursor.counters;
+    let mut counters = cursor.counters();
     let (next_h, last_rejected_h, status, outcome) = if accepted {
         let w = trial.worst.ok_or_else(|| cinput(CCode::Invariant, None))?;
         let grow = compare_merit_ratios(
@@ -587,32 +994,32 @@ fn decide(
         .is_le();
         let next = if grow {
             if h <= f64::MAX / 2. {
-                (h * 2.).min(cursor.policy.maximum_h)
+                (h * 2.).min(cursor.policy().maximum_h())
             } else {
-                cursor.policy.maximum_h
+                cursor.policy().maximum_h()
             }
         } else {
             h
         };
         counters.accepted = increment_count(counters.accepted)?;
         counters.consecutive_rejections = 0;
-        let status = if f64::from_bits(grid.target_time_bits) == cursor.policy.end_time {
+        let status = if f64::from_bits(grid.target_time_bits) == cursor.policy().end_time() {
             Status::Finished
-        } else if counters.issued >= cursor.policy.max_total_attempts {
+        } else if counters.issued >= cursor.policy().max_total_attempts() {
             Status::Stopped(CCode::AttemptLimit)
         } else {
             Status::Ready
         };
         (next, None, status, Outcome::Accepted)
     } else {
-        let next = (h * 0.5).max(cursor.policy.minimum_h);
+        let next = (h * 0.5).max(cursor.policy().minimum_h());
         counters.rejected = increment_count(counters.rejected)?;
         counters.consecutive_rejections = increment_count(counters.consecutive_rejections)?;
         let status = if next >= h {
             Status::Stopped(CCode::MinStep)
-        } else if counters.consecutive_rejections >= cursor.policy.max_consecutive_rejections {
+        } else if counters.consecutive_rejections >= cursor.policy().max_consecutive_rejections() {
             Status::Stopped(CCode::RejectLimit)
-        } else if counters.issued >= cursor.policy.max_total_attempts {
+        } else if counters.issued >= cursor.policy().max_total_attempts() {
             Status::Stopped(CCode::AttemptLimit)
         } else {
             Status::Ready
@@ -655,46 +1062,100 @@ impl JobBudgetV1 {
                 .expect("adaptive controller missing first failure")),
         }
     }
-    #[inline(never)]
+    pub fn advance_native_mna_general_adaptive_be_controller_v1<'j>(
+        &'j self,
+        permit: &mut NativeMnaGeneralAdaptiveBeControllerPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        cursor: &mut NativeMnaGeneralAdaptiveBeControllerV1<'j>,
+        cancel: &AtomicBool,
+    ) -> Result<
+        NativeMnaGeneralAdaptiveBeControllerAdvanceReceiptV1,
+        NativeMnaGeneralAdaptiveBeControllerErrorV1,
+    > {
+        let mut receipt = GCReceipt::default();
+        update_receipt(&mut receipt, cursor);
+        let mut failure = None;
+        match self.advance_controller_inner(
+            permit.adaptive.driven_mut(),
+            structure,
+            program,
+            cursor,
+            cancel,
+            &mut receipt,
+            &mut failure,
+            &mut NoGuard,
+        ) {
+            Ok(()) => Ok(receipt),
+            Err(ControllerStop) => Err(failure
+                .take()
+                .expect("adaptive controller missing first failure")),
+        }
+    }
     #[allow(clippy::too_many_arguments)]
     fn advance_adaptive_inner<'j, G: GuardPhase<'j>>(
         &'j self,
         permit: &mut NativeMnaAdaptiveBeControllerPermitV1,
         structure: &NativeMnaStructureV1<'j>,
         program: &NativeMnaDriveProgramV1<'_, 'j>,
-        cursor: &mut NativeMnaAdaptiveBeControllerV1<'j>,
+        cursor: &mut CCursor<'j>,
         cancel: &AtomicBool,
         receipt: &mut CReceipt,
         failure: &mut Option<CError>,
         guard: &mut G,
     ) -> ControllerSmall<()> {
-        cauthenticate(
+        self.advance_controller_inner(
+            &mut permit.adaptive.driven,
+            structure,
+            program,
+            cursor,
+            cancel,
+            receipt,
+            failure,
+            guard,
+        )
+    }
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn advance_controller_inner<'j, C: ControllerCursor<'j>, G: GuardPhase<'j, C>>(
+        &'j self,
+        permit: &mut NativeMnaDrivenPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        cursor: &mut C,
+        cancel: &AtomicBool,
+        receipt: &mut CursorReceipt<'j, C>,
+        failure: &mut Option<CursorError<'j, C>>,
+        guard: &mut G,
+    ) -> ControllerSmall<()> {
+        cauthenticate_inner(
             self,
             permit,
             structure,
             program,
-            &cursor.current,
+            cursor.current(),
             cancel,
             receipt,
+            &CursorTrial::<'j, C>::new(cursor.policy().trial_policy()),
         )
         .map_err(|error| record_error(failure, error))?;
         // Only the opaque localizer can supply a paid plan or rearm a
         // retained crossing. Ordinary phases are compile-time no-ops.
         if !guard
             .after_auth(self, cursor, cancel)
-            .map_err(|fault| record_error(failure, fault.public(receipt)))?
+            .map_err(|fault| record_error(failure, receipt.fail_phase(fault)))?
         {
             return Ok(());
         }
-        receipt.update(cursor);
-        match cursor.status {
+        update_receipt(receipt, cursor);
+        match cursor.status() {
             Status::Ready => {}
             Status::Finished => {
-                receipt.outcome = Some(Outcome::Finished);
+                *receipt.outcome_mut() = Some(Outcome::Finished);
                 return Ok(());
             }
             Status::Stopped(code) => {
-                receipt.outcome = Some(Outcome::Stopped(code));
+                *receipt.outcome_mut() = Some(Outcome::Stopped(code));
                 return Ok(());
             }
         }
@@ -702,13 +1163,13 @@ impl JobBudgetV1 {
         // time lookup, not a row sample or a second numerical trial.
         let knot = self
             .next_native_mna_drive_knot_v1(
-                permit.drive_pwl(),
+                &permit.pwl,
                 program,
-                f64::from_bits(cursor.current.state.descriptor.time_bits),
+                f64::from_bits(cursor.current().state.descriptor.time_bits),
                 cancel,
             )
             .map_err(|error| record_drive(failure, receipt, cursor, error))?;
-        receipt.knot = Some(knot);
+        *receipt.knot_mut() = Some(knot);
         let Some(next) = knot.next else {
             // A genuine ready cursor has current < end <= final authored
             // knot by Start. None here is therefore a typed invariant stop.
@@ -732,8 +1193,8 @@ impl JobBudgetV1 {
             ))
         })
         .map_err(|e| record_phase(failure, receipt, cursor, e, CCode::ControllerFailure))?;
-        receipt.plan = Some(work);
-        receipt.cap_time_bits = Some(cap.to_bits());
+        *receipt.plan_mut() = Some(work);
+        *receipt.cap_time_mut() = Some(cap.to_bits());
         let nominal = match plan {
             TargetPlan::Stop(code) => {
                 stop(cursor, receipt, code);
@@ -741,8 +1202,8 @@ impl JobBudgetV1 {
             }
             TargetPlan::Choose(nominal) => nominal,
         };
-        receipt.nominal_target_bits = Some(nominal.to_bits());
-        let time = f64::from_bits(cursor.current.state.descriptor.time_bits);
+        *receipt.nominal_target_mut() = Some(nominal.to_bits());
+        let time = f64::from_bits(cursor.current().state.descriptor.time_bits);
         let mut chosen = None;
         let mut checked = 0;
         for candidate in [nominal, nominal.next_down(), nominal.next_up()] {
@@ -750,7 +1211,7 @@ impl JobBudgetV1 {
                 || candidate <= time
                 || candidate > cap
                 || receipt
-                    .candidates
+                    .candidates()
                     .iter()
                     .flatten()
                     .any(|c| f64::from_bits(c.target_bits) == candidate)
@@ -766,7 +1227,7 @@ impl JobBudgetV1 {
                 || Ok(check_grid(cursor, candidate)),
             )
             .map_err(|e| record_phase(failure, receipt, cursor, e, CCode::ControllerFailure))?;
-            receipt.candidates[checked] = Some(NativeMnaAdaptiveBeControllerGridCheckV1 {
+            receipt.candidates_mut()[checked] = Some(NativeMnaAdaptiveBeControllerGridCheckV1 {
                 target_bits: candidate.to_bits(),
                 grid: grid.ok(),
                 code: grid.err(),
@@ -784,29 +1245,30 @@ impl JobBudgetV1 {
         };
         // The only lower attempt. The issued counter is updated before the
         // real invocation; no later failure can pretend it did not occur.
-        cursor.counters.issued = increment_count(cursor.counters.issued).map_err(|cause| {
-            record_phase(
-                failure,
-                receipt,
-                cursor,
-                PhaseFault {
-                    stage: CStage::Trial,
-                    cause,
-                    active_work: None,
-                },
-                CCode::ControllerFailure,
-            )
-        })?;
-        receipt.update(cursor);
-        let (outcome, trial) = match self.trial_native_mna_adaptive_be_v1(
-            &mut permit.adaptive,
+        cursor.counters_mut().issued =
+            increment_count(cursor.counters().issued).map_err(|cause| {
+                record_phase(
+                    failure,
+                    receipt,
+                    cursor,
+                    PhaseFault {
+                        stage: CStage::Trial,
+                        cause,
+                        active_work: None,
+                    },
+                    CCode::ControllerFailure,
+                )
+            })?;
+        update_receipt(receipt, cursor);
+        let (outcome, trial) = match self.trial_adaptive_be_inner::<CursorTrial<'j, C>>(
+            permit,
             structure,
             program,
-            &cursor.current,
+            cursor.current(),
             f64::from_bits(grid.target_time_bits),
-            cursor.policy.gmres,
-            cursor.policy.nonlinear,
-            cursor.policy.tolerance,
+            cursor.policy().trial_policy(),
+            cursor.policy().nonlinear(),
+            cursor.policy().tolerance(),
             cancel,
         ) {
             Ok(v) => v,
@@ -814,9 +1276,9 @@ impl JobBudgetV1 {
                 return Err(record_trial(failure, receipt, cursor, error));
             }
         };
-        receipt.trial = Some(trial);
-        cursor.counters.completed =
-            increment_count(cursor.counters.completed).map_err(|cause| {
+        *receipt.trial_mut() = Some(trial);
+        cursor.counters_mut().completed =
+            increment_count(cursor.counters().completed).map_err(|cause| {
                 record_phase(
                     failure,
                     receipt,
@@ -829,7 +1291,7 @@ impl JobBudgetV1 {
                     CCode::DecisionFailure,
                 )
             })?;
-        receipt.update(cursor);
+        update_receipt(receipt, cursor);
         let accepted = matches!(&outcome, NativeMnaAdaptiveBeOutcomeV1::Accepted { .. });
         // Inspect the actual private accepted pair before any cursor transfer.
         // The ordinary phase is zero-sized and does not read or charge.
@@ -838,13 +1300,20 @@ impl JobBudgetV1 {
                 midpoint,
                 final_state,
             } => guard
-                .check(self, &cursor.current, midpoint, final_state, &trial, cancel)
+                .check(
+                    self,
+                    cursor.current(),
+                    midpoint,
+                    final_state,
+                    receipt.trial_common(),
+                    cancel,
+                )
                 .map_err(|e| record_phase(failure, receipt, cursor, e, CCode::GuardFailure))?,
             NativeMnaAdaptiveBeOutcomeV1::Rejected => false,
         };
         if accepted {
             guard
-                .before_decision(self, cursor, &trial, crossed, cancel)
+                .before_decision(self, cursor, receipt.trial_common(), crossed, cancel)
                 .map_err(|e| {
                     record_phase(
                         failure,
@@ -858,18 +1327,18 @@ impl JobBudgetV1 {
         let (choice, work) = paid(self, cancel, CStage::Decision, None, DECISION, || {
             if crossed {
                 Ok(Choice {
-                    next_h: cursor.next_h,
-                    last_rejected_h: cursor.last_rejected_h,
+                    next_h: cursor.next_h(),
+                    last_rejected_h: cursor.last_rejected_h(),
                     status: Status::Stopped(CCode::GuardCrossing),
-                    counters: cursor.counters,
+                    counters: cursor.counters(),
                     outcome: Outcome::Stopped(CCode::GuardCrossing),
                 })
             } else {
-                decide(cursor, grid, &trial, accepted)
+                decide(cursor, grid, receipt.trial_common(), accepted)
             }
         })
         .map_err(|e| record_phase(failure, receipt, cursor, e, CCode::DecisionFailure))?;
-        receipt.decision = Some(work);
+        *receipt.decision_mut() = Some(work);
         if crossed {
             apply_choice(cursor, receipt, choice);
             if let NativeMnaAdaptiveBeOutcomeV1::Accepted {
@@ -889,8 +1358,8 @@ impl JobBudgetV1 {
             final_state,
         } = outcome
         {
-            let old_current = std::mem::replace(&mut cursor.current, final_state);
-            let old_older = cursor.older.replace(midpoint);
+            let old_current = std::mem::replace(cursor.current_mut(), final_state);
+            let old_older = cursor.older_mut().replace(midpoint);
             drop(old_current);
             drop(old_older);
         }
@@ -1066,3 +1535,108 @@ pub(crate) fn create_native_mna_adaptive_be_controller_context_with_shell_v1(
     let adaptive = super::adaptive_permit(&context);
     Ok((context, NativeMnaAdaptiveBeControllerPermitV1 { adaptive }))
 }
+
+type GCLowerTrial<'j> = Result<(NativeMnaAdaptiveBeOutcomeV1<'j>, GeneralReceipt), GeneralError>;
+type GCStartResult<'j> = CursorStart<'j, GCCursor<'j>>;
+const GC_START_OUTER: usize = START_OUTER - size_of::<CPolicy>() - size_of::<CReceipt>()
+    + size_of::<GCPolicy>()
+    + size_of::<GCReceipt>();
+const GC_ADV_OUTER: usize =
+    ADV_OUTER - size_of::<CCursor>() - size_of::<CReceipt>() - size_of::<Option<CError>>()
+        + size_of::<GCCursor>()
+        + size_of::<GCReceipt>()
+        + size_of::<Option<GCError>>();
+const GC_MAP_ERROR: usize = MAP_ERROR - size_of::<CCause>() - size_of::<CError>()
+    + size_of::<GCCause>()
+    + size_of::<GCError>();
+const GC_AUTH_MAP: usize =
+    AUTH_MAP - size_of::<Receipt>() - size_of::<NativeMnaAdaptiveBeTrialErrorV1>() - MAP_ERROR
+        + size_of::<GeneralReceipt>()
+        + size_of::<GeneralError>()
+        + GC_MAP_ERROR;
+const GC_AUTH: usize = max_role(
+    NATIVE_MNA_GENERAL_ADAPTIVE_BE_METADATA_ROLES_V1[0],
+    GC_AUTH_MAP,
+);
+const GC_START_DATA: usize = START_DATA - size_of::<CPolicy>() + size_of::<GCPolicy>();
+// General successful trial evidence resides in the single controller receipt;
+// decision/guard borrow its common evidence. No second general receipt lives.
+const GC_TRIAL_BORROW: usize = size_of::<&GeneralReceipt>(); // common borrow is in DECISION_DATA
+pub const NATIVE_MNA_GENERAL_ADAPTIVE_BE_CONTROLLER_METADATA_ROLES_V1: [usize; 13] = [
+    GC_START_OUTER + GC_AUTH,
+    GC_START_OUTER + GC_START_DATA + METER,
+    GC_START_OUTER + size_of::<GCStartResult>() + size_of::<ContextInner>(),
+    GC_ADV_OUTER + GC_AUTH,
+    GC_ADV_OUTER
+        + size_of::<&NativeMnaDrivePwlPermitV1>()
+        + max_roles(NATIVE_MNA_DRIVE_NEXT_KNOT_METADATA_ROLES_V1),
+    GC_ADV_OUTER
+        + size_of::<ContextInner>()
+        + size_of::<Result<NativeMnaDriveNextKnotReceiptV1, NativeMnaDrivePwlErrorV1>>()
+        + GC_MAP_ERROR,
+    GC_ADV_OUTER + size_of::<ContextInner>() + size_of::<PhaseFault>() + GC_MAP_ERROR,
+    GC_ADV_OUTER + PLAN_DATA + METER,
+    GC_ADV_OUTER + GRID_DATA + METER,
+    GC_ADV_OUTER + max_roles(NATIVE_MNA_GENERAL_ADAPTIVE_BE_METADATA_ROLES_V1),
+    GC_ADV_OUTER + size_of::<ContextInner>() + size_of::<GCLowerTrial>() + GC_MAP_ERROR,
+    GC_ADV_OUTER
+        + size_of::<NativeMnaAdaptiveBeOutcomeV1>()
+        + GC_TRIAL_BORROW
+        + DECISION_DATA
+        + METER,
+    GC_ADV_OUTER
+        + size_of::<ContextInner>()
+        + size_of::<Choice>()
+        + max_role(
+            size_of::<NativeMnaAdaptiveBeOutcomeV1>(),
+            size_of::<Token>() + size_of::<Option<Token>>(),
+        )
+        + NORMAL_PIN_CLEANUP
+        + max_role(size_of::<Result<GCReceipt, GCError>>(), GC_MAP_ERROR),
+];
+pub const NATIVE_MNA_GENERAL_ADAPTIVE_BE_CONTROLLER_METADATA_SHELL_BYTES_V1: u64 = {
+    let m = max_role(
+        max_role(
+            NATIVE_MNA_ADAPTIVE_BE_CONTROLLER_METADATA_SHELL_BYTES_V1 as usize,
+            NATIVE_MNA_GENERAL_ADAPTIVE_BE_METADATA_SHELL_BYTES_V1 as usize,
+        ),
+        max_roles(NATIVE_MNA_GENERAL_ADAPTIVE_BE_CONTROLLER_METADATA_ROLES_V1),
+    );
+    assert!(m as u128 <= u64::MAX as u128);
+    m as u64
+};
+pub fn quote_native_mna_general_adaptive_be_controller_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> Result<ResourceContextQuoteV1, E> {
+    quote_context_with_shell(
+        request,
+        slots,
+        NATIVE_MNA_GENERAL_ADAPTIVE_BE_CONTROLLER_METADATA_SHELL_BYTES_V1,
+    )
+}
+pub fn create_native_mna_general_adaptive_be_controller_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<
+    (
+        ResourceContextV1,
+        NativeMnaGeneralAdaptiveBeControllerPermitV1,
+    ),
+    E,
+> {
+    let (context, adaptive) = super::create_general_adaptive_be_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_MNA_GENERAL_ADAPTIVE_BE_CONTROLLER_METADATA_SHELL_BYTES_V1,
+    )?;
+    Ok((
+        context,
+        NativeMnaGeneralAdaptiveBeControllerPermitV1 { adaptive },
+    ))
+}
+
+#[cfg(test)]
+mod n6b2_exact_role_actual;

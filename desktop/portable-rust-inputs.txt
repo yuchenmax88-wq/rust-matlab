@@ -177,6 +177,7 @@ src/resource_context_v1/ledger_v1/group_native/context_mna_correction.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_correction/adaptive_be.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_correction/adaptive_be/n6b1_exact_role_actual.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_correction/adaptive_be/controller.rs
+src/resource_context_v1/ledger_v1/group_native/context_mna_correction/adaptive_be/controller/n6b2_exact_role_actual.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_correction/adaptive_be/controller/guarded.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_correction/adaptive_be/controller/guarded/localizer.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_correction/adaptive_be/controller/guarded/localizer/roster.rs
@@ -253,6 +254,7 @@ src/resource_context_v1/ledger_v1/n6a6_mna_driven_general_timed_roster_paid_boun
 src/resource_context_v1/ledger_v1/n6a7a_general_timed_plan_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n6a7b_general_timed_plan_output_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n6b1_general_adaptive_be_paid_boundary_r.rs
+src/resource_context_v1/ledger_v1/n6b2_general_controller_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/native_physics.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_file.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_observation.rs

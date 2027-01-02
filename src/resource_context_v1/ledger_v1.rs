@@ -6159,6 +6159,17 @@ pub use group_native::{
 };
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use group_native::{
+    NATIVE_MNA_GENERAL_ADAPTIVE_BE_CONTROLLER_METADATA_ROLES_V1,
+    NATIVE_MNA_GENERAL_ADAPTIVE_BE_CONTROLLER_METADATA_SHELL_BYTES_V1,
+    NativeMnaGeneralAdaptiveBeControllerAdvanceReceiptV1,
+    NativeMnaGeneralAdaptiveBeControllerCauseV1, NativeMnaGeneralAdaptiveBeControllerErrorV1,
+    NativeMnaGeneralAdaptiveBeControllerPermitV1, NativeMnaGeneralAdaptiveBeControllerPolicyV1,
+    NativeMnaGeneralAdaptiveBeControllerV1,
+    create_native_mna_general_adaptive_be_controller_context_v1,
+    quote_native_mna_general_adaptive_be_controller_context_v1,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
     NATIVE_MNA_GENERAL_ADAPTIVE_BE_METADATA_ROLES_V1,
     NATIVE_MNA_GENERAL_ADAPTIVE_BE_METADATA_SHELL_BYTES_V1, NativeMnaGeneralAdaptiveBeCauseV1,
     NativeMnaGeneralAdaptiveBePermitV1, NativeMnaGeneralAdaptiveBeStepProofV1,
@@ -6415,3 +6426,6 @@ mod n5a3b2b_timed_plan_output_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n6b1_general_adaptive_be_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n6b2_general_controller_paid_boundary_r;

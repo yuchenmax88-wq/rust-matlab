@@ -961,6 +961,9 @@ pub struct NativeMnaDrivenGeneralPermitV1 {
     driven: NativeMnaDrivenPermitV1,
 }
 impl NativeMnaDrivenGeneralPermitV1 {
+    pub(super) fn driven_ref(&self) -> &NativeMnaDrivenPermitV1 {
+        &self.driven
+    }
     pub(super) fn driven_mut(&mut self) -> &mut NativeMnaDrivenPermitV1 {
         &mut self.driven
     }

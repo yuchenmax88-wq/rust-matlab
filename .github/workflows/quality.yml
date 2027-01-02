@@ -786,6 +786,14 @@ jobs:
           cargo test --release --locked --offline --lib n6b1_ -- --nocapture --test-threads=1 2>&1 | tee "$out/private-r.log"
           cargo test --release --locked --offline --lib n3a_ -- --nocapture --test-threads=1 2>&1 | tee "$out/legacy-adaptive-r.log"
           cargo test --release --locked --offline --test native_mna_general_adaptive_be_public_v actual_general_adaptive_100001 -- --ignored --nocapture --test-threads=1 2>&1 | tee "$out/scale-100001.log"
+          python -B validation/native-general-adaptive-be-controller-v/reference.py > "$out/controller-reference.json"
+          python -c "import json,sys; assert json.load(open(sys.argv[1],encoding='utf-8'))==json.load(open(sys.argv[2],encoding='utf-8'))" "$out/controller-reference.json" validation/native-general-adaptive-be-controller-v/reference.json
+          cargo test --release --locked --offline --test native_mna_general_adaptive_be_controller_public_v --test native_mna_general_adaptive_be_controller_resource_public_r -- --nocapture --test-threads=1 2>&1 | tee "$out/controller-public-vr.log"
+          cargo test --release --locked --offline --lib n6b2_ -- --nocapture --test-threads=1 2>&1 | tee "$out/controller-private-r.log"
+          for legacy in n3b_ n4a_ n4b_; do
+            cargo test --release --locked --offline --lib "$legacy" -- --nocapture --test-threads=1 2>&1 | tee "$out/controller-legacy-${legacy}.log"
+          done
+          cargo test --release --locked --offline --test native_mna_general_adaptive_be_controller_public_v actual_general_controller_100001_finished -- --ignored --nocapture --test-threads=1 2>&1 | tee "$out/controller-scale-finished-100001.log"
       - name: Upload actual adaptive trial evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
