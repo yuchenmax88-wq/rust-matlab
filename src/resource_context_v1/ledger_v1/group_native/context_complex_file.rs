@@ -3,25 +3,112 @@ use super::super::f64_file::FileWordsInitializer;
 use super::*;
 use std::fs::File;
 const TABLE: [RoleSpec; 2] = [RoleSpec::new(NativePrimitive::F64, true); 2];
-fn op(plane: usize) -> RoleOp {
+fn op<const FFT: bool>(plane: usize) -> RoleOp {
     RoleOp {
-        lane: Lane::ComplexFile,
+        lane: if FFT { Lane::Fft } else { Lane::ComplexFile },
         role: plane,
     }
 }
-struct Draft<'j> {
+pub(super) struct Draft<'j, const FFT: bool = false> {
     res: PhaseReservation<'j, 2>,
-    raws: [Option<NativeBuffer<f64>>; 2],
+    pub(super) raws: [Option<NativeBuffer<f64>>; 2],
     pending: [Option<Arc<OwnerInner<f64>>>; 2],
 }
-impl Drop for Draft<'_> {
+impl<const FFT: bool> Drop for Draft<'_, FFT> {
     fn drop(&mut self) {
         if self.res.active != 0 {
             for i in 0..2 {
-                drop_shared(op(i), &mut self.raws[i], &mut self.pending[i]);
+                drop_shared(op::<FFT>(i), &mut self.raws[i], &mut self.pending[i]);
             }
             let _ = self.res.release_roles(self.res.active);
         }
+    }
+}
+impl<'j, const FFT: bool> Draft<'j, FFT> {
+    #[inline(always)]
+    pub(super) fn new(job: &'j JobBudgetV1) -> Self {
+        Self {
+            res: PhaseReservation::new(job, &TABLE),
+            raws: [None, None],
+            pending: [None, None],
+        }
+    }
+    #[inline(always)]
+    pub(super) fn admit<const PAYLOAD: bool>(
+        &mut self,
+        n: u64,
+        work: u128,
+        cancel: &AtomicBool,
+    ) -> Result<(), StageFailure> {
+        self.res
+            .admit_stage_checked::<2, 2, PAYLOAD>([0, 1], [n, n], work, cancel)
+    }
+    #[inline(always)]
+    pub(super) fn allocate(
+        &mut self,
+        cancel: &AtomicBool,
+    ) -> Result<[u64; 2], (usize, RoleFailure)> {
+        let mut caps = [0; 2];
+        for (plane, cap) in caps.iter_mut().enumerate() {
+            *cap = allocate_shared(&self.res, op::<FFT>(plane), &mut self.raws[plane], cancel)
+                .map_err(|e| (plane, e))?
+                .1;
+        }
+        Ok(caps)
+    }
+    #[inline(always)]
+    pub(super) fn prepare(
+        &mut self,
+        caps: [u64; 2],
+        cancel: &AtomicBool,
+    ) -> Result<(), (usize, RoleFailure)> {
+        for (plane, cap) in caps.into_iter().enumerate() {
+            prepare_shared(
+                &self.res,
+                op::<FFT>(plane),
+                &mut self.raws[plane],
+                &mut self.pending[plane],
+                Some(cap),
+                cancel,
+            )
+            .map_err(|e| (plane, e))?;
+        }
+        Ok(())
+    }
+    #[inline(always)]
+    pub(super) fn commit(
+        &mut self,
+        cancel: &AtomicBool,
+        mut observe: impl FnMut(bool),
+    ) -> R<[PinnedF64V1<'j>; 2]> {
+        let [a, b] = &mut self.pending;
+        let a = a.as_mut().and_then(Arc::get_mut).ok_or_else(invariant)?;
+        let b = b.as_mut().and_then(Arc::get_mut).ok_or_else(invariant)?;
+        observe(false);
+        let [ka, kb] = self.res.commit_set(
+            [
+                PendingCommitMember::from_unique(0, a),
+                PendingCommitMember::from_unique(1, b),
+            ],
+            cancel,
+        )?;
+        observe(true);
+        let [a, b] = self
+            .pending
+            .each_mut()
+            .map(|a| a.take().expect("committed plane"));
+        Ok([
+            PinnedF64V1 {
+                job: self.res.job,
+                key: ka,
+                owner: TrackedF64V1 { inner: a },
+            },
+            PinnedF64V1 {
+                job: self.res.job,
+                key: kb,
+                owner: TrackedF64V1 { inner: b },
+            },
+        ])
     }
 }
 impl JobBudgetV1 {
@@ -44,20 +131,12 @@ impl JobBudgetV1 {
             .checked_mul(2)
             .filter(|b| b.checked_add(header_len).is_some())
             .ok_or(Fault::Format(16))?;
-        let mut d = Draft {
-            res: PhaseReservation::new(self, &TABLE),
-            raws: [None, None],
-            pending: [None, None],
-        };
-        d.res
-            .admit_stage_checked::<2, 2, true>([0, 1], [n, n], u128::from(n) * 6, cancel)
+        let mut d = Draft::<false>::new(self);
+        d.admit::<true>(n, u128::from(n) * 6, cancel)
             .map_err(|e| Fault::Ledger(e.error))?;
-        let mut caps = [0; 2];
-        for (plane, cap) in caps.iter_mut().enumerate() {
-            *cap = allocate_shared(&d.res, op(plane), &mut d.raws[plane], cancel)
-                .map_err(|e| Fault::Ledger(e.error))?
-                .1;
-        }
+        let caps = d
+            .allocate(cancel)
+            .map_err(|(_, e)| Fault::Ledger(e.error))?;
         FileWordsInitializer::<f64, false, true> {
             file,
             offset: header_len,
@@ -89,56 +168,19 @@ impl JobBudgetV1 {
             },
             other => other,
         })?;
-        for (plane, cap) in caps.into_iter().enumerate() {
-            prepare_shared(
-                &d.res,
-                op(plane),
-                &mut d.raws[plane],
-                &mut d.pending[plane],
-                Some(cap),
-                cancel,
-            )
-            .map_err(|e| Fault::Ledger(e.error))?;
-        }
-        let [a, b] = &mut d.pending;
-        let a = a
-            .as_mut()
-            .and_then(Arc::get_mut)
-            .ok_or_else(|| Fault::Ledger(invariant()))?;
-        let b = b
-            .as_mut()
-            .and_then(Arc::get_mut)
-            .ok_or_else(|| Fault::Ledger(invariant()))?;
-        #[cfg(test)]
-        checkpoint(TestPoint::NativeComplexFileBeforeCommit {});
-        let [ka, kb] = d
-            .res
-            .commit_set(
-                [
-                    PendingCommitMember::from_unique(0, a),
-                    PendingCommitMember::from_unique(1, b),
-                ],
-                cancel,
-            )
-            .map_err(Fault::Ledger)?;
-        #[cfg(test)]
-        checkpoint(TestPoint::NativeComplexFileAfterCommit {});
-        let [a, b] = d
-            .pending
-            .each_mut()
-            .map(|a| a.take().expect("committed plane"));
-        Ok([
-            PinnedF64V1 {
-                job: self,
-                key: ka,
-                owner: TrackedF64V1 { inner: a },
-            },
-            PinnedF64V1 {
-                job: self,
-                key: kb,
-                owner: TrackedF64V1 { inner: b },
-            },
-        ])
+        d.prepare(caps, cancel)
+            .map_err(|(_, e)| Fault::Ledger(e.error))?;
+        d.commit(cancel, |committed| {
+            #[cfg(test)]
+            if committed {
+                checkpoint(TestPoint::NativeComplexFileAfterCommit {});
+            } else {
+                checkpoint(TestPoint::NativeComplexFileBeforeCommit {});
+            }
+            #[cfg(not(test))]
+            let _ = committed;
+        })
+        .map_err(Fault::Ledger)
     }
 }
 // Actual disjoint ingress/commit/rollback local images, one shared decoder buffer.
@@ -176,6 +218,23 @@ const GROUP: usize = size_of::<RoleOp>()
     + size_of::<u128>()
     + size_of::<&LedgerState>();
 
+// The shared pair helper's actual return alternatives replace old inline
+// stage/role return locals. The former group role already priced both
+// disjoint stage and role error records and a native allocation Result.
+const PAIR_HELPER_ROLE: usize = size_of::<Result<[u64; 2], (usize, RoleFailure)>>()
+    + size_of::<&mut Draft<'static>>()
+    + size_of::<&AtomicBool>();
+const PAIR_HELPER_PREPAID_ROLE: usize = size_of::<StageFailure>()
+    + size_of::<RoleFailure>()
+    + size_of::<Result<(u64, u64), RoleFailure>>();
+const _: () = assert!(PAIR_HELPER_ROLE <= PAIR_HELPER_PREPAID_ROLE);
+const _: () = assert!(
+    size_of::<Result<(), (usize, RoleFailure)>>()
+        <= size_of::<Result<[u64; 2], (usize, RoleFailure)>>()
+);
+const _: () = assert!(
+    size_of::<R<[PinnedF64V1; 2]>>() <= size_of::<Result<[PinnedF64V1; 2], FileF64Error>>()
+);
 pub(crate) const COMPLEX_FILE_METADATA_ROLE: usize =
     BASE + F64_NATIVE_ROLE_BYTES_V1 + if DECODE > GROUP { DECODE } else { GROUP };
 const _: () = assert!(COMPLEX_FILE_METADATA_ROLE <= SHELL_BYTES as usize);

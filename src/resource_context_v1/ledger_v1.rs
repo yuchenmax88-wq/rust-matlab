@@ -2827,6 +2827,75 @@ enum CscScanPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeFftBeforeNative {
+        plane: usize,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeFftAfterNative {
+        plane: usize,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeFftAfterMaterialized {
+        plane: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeFftBeforePrepare {
+        plane: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeFftAfterPrepare {
+        plane: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeFftAfterVecDrop {
+        plane: usize,
+        prepared: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeFftBeforePay {
+        phase: NativeFftPhaseV1,
+        site: NativeFftSiteV1,
+        count: u64,
+        work: u128,
+        counts: NativeFftCountsV1,
+        paid_work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeFftAfterPay {
+        phase: NativeFftPhaseV1,
+        site: NativeFftSiteV1,
+        count: u64,
+        work: u128,
+        counts: NativeFftCountsV1,
+        paid_work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeFftAfterChunk {
+        phase: NativeFftPhaseV1,
+        site: NativeFftSiteV1,
+        count: u64,
+        work: u128,
+        counts: NativeFftCountsV1,
+        paid_work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeFftBeforeCommit {
+        counts: NativeFftCountsV1,
+        paid_work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeFftAfterCommit {
+        counts: NativeFftCountsV1,
+        paid_work: u128,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     NativeComplexFileBeforeNative {
         plane: usize,
         requested_elements: u64,
@@ -6030,6 +6099,13 @@ mod group_native;
 pub(crate) use group_native::COMPLEX_FILE_METADATA_ROLE;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 use group_native::GroupRoleV1;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) use group_native::NATIVE_FFT_METADATA_ROLE;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NativeFftCauseV1, NativeFftCountsV1, NativeFftErrorV1, NativeFftPhaseV1, NativeFftQuoteV1,
+    NativeFftReceiptV1, NativeFftSiteV1, native_fft_quote_v1,
+};
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 mod plan_native;
@@ -6910,3 +6986,19 @@ mod n7e1_complex_atomic_resource_r;
 #[cfg(test)]
 #[path = "ledger_v1/n7e1_complex_primary_ingress_cleanup_r.rs"]
 mod n7e1_complex_primary_ingress_cleanup_r;
+
+#[cfg(test)]
+#[path = "ledger_v1/n7e2_fft_direct_resource_r.rs"]
+mod n7e2_fft_direct_resource_r;
+
+#[cfg(test)]
+#[path = "ledger_v1/n7e2_fft_paid_prefix_r.rs"]
+mod n7e2_fft_paid_prefix_r;
+
+#[cfg(test)]
+#[path = "ledger_v1/n7e2_fft_small_and_atomic_r.rs"]
+mod n7e2_fft_small_and_atomic_r;
+
+#[cfg(test)]
+#[path = "ledger_v1/n7e2_fft_primary_cleanup_r.rs"]
+mod n7e2_fft_primary_cleanup_r;

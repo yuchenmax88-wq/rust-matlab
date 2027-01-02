@@ -12,8 +12,9 @@ use crate::resource_context_v1::ledger_v1::{
 };
 use crate::resource_context_v1::ledger_v1::{
     CSC_VALIDATION_METADATA_BYTES_V1, CscErrorV1, CscOperandV1, CscShapeV1, NATIVE_CSC_REPIN_ROLE,
-    NATIVE_SPMV_BIND_ROLE, NATIVE_SPMV_COMPUTE_ROLE, NativeCscDescriptorV1,
-    create_native_program_context_with_shell_v1, quote_native_program_context_with_shell_v1,
+    NATIVE_SPMV_BIND_ROLE, NATIVE_SPMV_COMPUTE_ROLE, NativeCscDescriptorV1, NativeFftCauseV1,
+    NativeFftErrorV1, NativeFftReceiptV1, create_native_program_context_with_shell_v1,
+    native_fft_quote_v1, quote_native_program_context_with_shell_v1,
 };
 use crate::resource_context_v1::{ResourceLimitsV1, ResourceRequestV1};
 use crate::runtime_experimental::{
@@ -47,6 +48,18 @@ fn cancel_check(cancel: &AtomicBool, k: usize) -> O<()> {
         Err(diag("R_CANCELLED", "cancel", k))
     } else {
         Ok(())
+    }
+}
+fn fft_source_pin_error(e: ResourceLedgerErrorV1, k: usize) -> CalcDiagnostic {
+    if matches!(
+        e.code,
+        ResourceLedgerCodeV1::ForeignOwner
+            | ResourceLedgerCodeV1::StaleToken
+            | ResourceLedgerCodeV1::Closed
+    ) {
+        diag("R_NATIVE_FFT_SOURCE", "execute", k)
+    } else {
+        ledger(e, "execute", k)
     }
 }
 fn file_diag(code: &'static str, offset: Option<u64>) -> CalcDiagnostic {
@@ -194,6 +207,7 @@ enum DenseAudit {
     QrRanked(Vec<DenseQrRankedOperation>),
     QrCod(Vec<DenseQrCodOperation>),
     Complex,
+    ComplexFft(Vec<NativeFftReceiptV1>),
 }
 #[derive(Debug, Default)]
 struct DenseCompleted {
@@ -336,7 +350,7 @@ impl GemmAudit {
         }
     }
     fn complex_completed(&self) -> [usize; 3] {
-        if matches!(self.dense, DenseAudit::Complex) {
+        if matches!(self.dense, DenseAudit::Complex | DenseAudit::ComplexFft(_)) {
             [
                 self.dense_completed.factor as usize,
                 self.dense_completed.solution as usize,
@@ -347,7 +361,7 @@ impl GemmAudit {
         }
     }
     fn record_complex(&mut self, plane: Option<bool>, s: Span) -> R<()> {
-        if !matches!(self.dense, DenseAudit::Complex) {
+        if !matches!(self.dense, DenseAudit::Complex | DenseAudit::ComplexFft(_)) {
             return Err(err("R_NATIVE_RESOURCE", s));
         }
         let count = match plane {
@@ -357,6 +371,23 @@ impl GemmAudit {
         };
         *count = count.checked_add(1).ok_or(err("R_NATIVE_RESOURCE", s))?;
         Ok(())
+    }
+    fn fft_operations(&self) -> &[NativeFftReceiptV1] {
+        if let DenseAudit::ComplexFft(v) = &self.dense {
+            v
+        } else {
+            &[]
+        }
+    }
+    fn fft_counts(&self) -> O<[usize; 2]> {
+        let mut counts = [0usize; 2];
+        for op in self.fft_operations() {
+            let i = usize::from(op.inverse);
+            counts[i] = counts[i]
+                .checked_add(1)
+                .ok_or_else(|| diag("R_NATIVE_RESOURCE", "execute", 0))?;
+        }
+        Ok(counts)
     }
     fn cod_available(&self) -> bool {
         matches!(&self.dense,DenseAudit::QrCod(v) if v.len()<v.capacity())
@@ -1022,7 +1053,10 @@ impl NativeExecution<'_> {
         k: usize,
     ) -> R<Value> {
         let result = (|| {
-            if !matches!(self.audit.dense, DenseAudit::Complex) {
+            if !matches!(
+                self.audit.dense,
+                DenseAudit::Complex | DenseAudit::ComplexFft(_)
+            ) {
                 return Err(diag("R_NATIVE_COMPLEX_SCOPE", "execute", k));
             }
             if real.shape() != shape || imag.shape() != shape {
@@ -1087,7 +1121,10 @@ impl NativeExecution<'_> {
         k: usize,
     ) -> R<Value> {
         let result = (|| {
-            if !matches!(self.audit.dense, DenseAudit::Complex) {
+            if !matches!(
+                self.audit.dense,
+                DenseAudit::Complex | DenseAudit::ComplexFft(_)
+            ) {
                 return Err(diag("R_NATIVE_COMPLEX_SCOPE", "execute", k));
             }
             if value.shape() != shape {
@@ -1119,6 +1156,134 @@ impl NativeExecution<'_> {
             f
         })?;
         self.audit.record_complex(Some(imag), s)?;
+        Ok(v)
+    }
+    #[inline(never)]
+    pub(in crate::runtime_foundation) fn fft(
+        &mut self,
+        value: &Value,
+        inverse: bool,
+        shape: Shape,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        let result = (|| {
+            let DenseAudit::ComplexFft(rows) = &self.audit.dense else {
+                return Err(diag("R_NATIVE_COMPLEX_SCOPE", "execute", k));
+            };
+            if rows.len() == rows.capacity() {
+                return Err(diag("R_NATIVE_RESOURCE", "execute", k));
+            }
+            if value.shape() != shape || !matches!(shape.axes(), [_] | [1, _] | [_, 1]) {
+                return Err(diag("R_NATIVE_FFT_SOURCE", "execute", k));
+            }
+            let (first, second) = if let Some(owners) = value.native_complex_owners() {
+                (&owners[0], Some(&owners[1]))
+            } else {
+                let (d, l) = value
+                    .native_parts()
+                    .ok_or_else(|| diag("R_NATIVE_FFT_SOURCE", "execute", k))?;
+                let owner = d
+                    .tracked_f64_owner()
+                    .ok_or_else(|| diag("R_NATIVE_FFT_SOURCE", "execute", k))?;
+                if !native_layout::canonical(native_layout::NativeLayout {
+                    layout: l,
+                    backing_len: owner.len(),
+                }) {
+                    return Err(diag("R_NATIVE_FFT_SOURCE", "execute", k));
+                }
+                (owner, None)
+            };
+            let q = native_fft_quote_v1(shape.logical(), second.is_some(), inverse)
+                .ok_or_else(|| diag("R_NATIVE_FFT_SOURCE", "execute", k))?;
+            let real = self
+                .job
+                .pin_f64(first, self.cancel)
+                .map_err(|e| fft_source_pin_error(e, k))?;
+            let (output, receipt) = if let Some(second) = second {
+                let imag = self
+                    .job
+                    .pin_f64(second, self.cancel)
+                    .map_err(|e| fft_source_pin_error(e, k))?;
+                self.job
+                    .fft_native_c64_v1(&[real, imag], inverse, self.cancel)
+            } else {
+                self.job.fft_native_f64_v1(&real, inverse, self.cancel)
+            }
+            .map_err(|e| {
+                let mut d = match e.cause {
+                    NativeFftCauseV1::Ledger(e) => ledger(e, "execute", k),
+                    NativeFftCauseV1::ForeignContext
+                    | NativeFftCauseV1::WrongJob
+                    | NativeFftCauseV1::Shape
+                    | NativeFftCauseV1::Length => diag("R_NATIVE_FFT_SOURCE", "execute", k),
+                    NativeFftCauseV1::Nonfinite { .. } => {
+                        diag("R_NATIVE_FFT_NONFINITE", "execute", k)
+                    }
+                    NativeFftCauseV1::Invariant => diag("R_NATIVE_RESOURCE", "execute", k),
+                };
+                d.sparse = Some(NativeCscCalcDiagnostic::Fft(Arc::new(e)));
+                d
+            })?;
+            if receipt.n != q.n
+                || receipt.complex != q.complex
+                || receipt.inverse != q.inverse
+                || receipt.source_owner_ids
+                    != [Some(first.owner_id()), second.map(TrackedF64V1::owner_id)]
+                || receipt.source_capacity_bytes
+                    != [
+                        Some(first.capacity_bytes()),
+                        second.map(TrackedF64V1::capacity_bytes),
+                    ]
+                || receipt.output_owner_ids != output.each_ref().map(|x| x.owner_id())
+                || receipt.output_capacity_bytes != output.each_ref().map(|x| x.capacity_bytes())
+                || output.iter().any(|x| x.len() != q.n)
+                || output[0].owner_id() == output[1].owner_id()
+                || receipt
+                    .source_owner_ids
+                    .iter()
+                    .flatten()
+                    .any(|id| receipt.output_owner_ids.contains(id))
+                || receipt
+                    .output_capacity_bytes
+                    .iter()
+                    .zip(q.output_bytes)
+                    .any(|(actual, requested)| *actual < requested)
+                || receipt.reserved_work != q.work
+                || receipt.paid_work != q.work
+                || receipt.counts.copied_pairs != q.copied_pairs
+                || receipt.counts.twiddles != q.twiddles
+                || receipt.counts.butterflies != q.butterflies
+                || receipt.counts.normalized_pairs != q.normalized_pairs
+                || receipt.counts.adoption_words != q.adoption_words
+            {
+                return Err(diag("R_NATIVE_RESOURCE", "execute", k));
+            }
+            let v = Value::dense(
+                Dense::from_proven_tracked_c64(shape, output.each_ref().map(|p| p.share()))
+                    .map_err(|_| diag("R_NATIVE_RESOURCE", "execute", k))?,
+            );
+            cancel_check(self.cancel, k)?;
+            Ok((v, receipt))
+        })();
+        let (v, receipt) = result.map_err(|mut d| {
+            d.start = s.start;
+            d.end = s.end;
+            let f = Failure {
+                kind: d.code,
+                span: s,
+                kernels_started: k,
+            };
+            self.failure = Some(d);
+            f
+        })?;
+        let DenseAudit::ComplexFft(rows) = &mut self.audit.dense else {
+            return Err(err("R_NATIVE_RESOURCE", s));
+        };
+        if rows.len() == rows.capacity() {
+            return Err(err("R_NATIVE_RESOURCE", s));
+        }
+        rows.push(receipt);
         Ok(v)
     }
     #[inline(never)]
@@ -2627,20 +2792,47 @@ fn write_dense_qr_receipt(
     };
     // Reuse the existing exclusive typed presentation slot, without
     // adding another optional argument to every old stream/inline caller.
-    if matches!(d.operations, DenseAudit::Complex) {
+    if matches!(
+        d.operations,
+        DenseAudit::Complex | DenseAudit::ComplexFft(_)
+    ) {
         let completed = d
             .factor_calls
             .checked_add(d.solution_calls)
             .and_then(|n| n.checked_add(d.residual_calls))
             .ok_or(std::fmt::Error)?;
-        if completed != d.operation_count || d.solve_calls != 0 {
+        let rows = if let DenseAudit::ComplexFft(v) = d.operations {
+            v.as_slice()
+        } else {
+            &[]
+        };
+        if completed.checked_add(rows.len()) != Some(d.operation_count)
+            || d.solve_calls != rows.len()
+        {
             return Err(std::fmt::Error);
         }
-        return write!(
+        write!(
             out,
             r#","complex_calls":{},"real_calls":{},"imag_calls":{}"#,
             d.factor_calls, d.solution_calls, d.residual_calls
-        );
+        )?;
+        if !rows.is_empty() {
+            let forward = rows.iter().filter(|r| !r.inverse).count();
+            write!(
+                out,
+                r#","fft_calls":{},"ifft_calls":{},"fft_operations":["#,
+                forward,
+                rows.len() - forward
+            )?;
+            for (i, r) in rows.iter().enumerate() {
+                if i != 0 {
+                    out.write_char(',')?;
+                }
+                crate::runtime_experimental::native_fft_wire::write_receipt(out, r)?;
+            }
+            out.write_char(']')?;
+        }
+        return Ok(());
     }
     if let DenseAudit::QrCod(v) = d.operations {
         let f = d.factor_calls;
@@ -3124,10 +3316,38 @@ fn run_named_inner(
         .into_iter()
         .try_fold(0usize, |a, v| a.checked_add(v))
         .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
-    let has_complex = has_complex_input || complex_count != 0;
+    let fft_count = program
+        .fft_counts()?
+        .into_iter()
+        .try_fold(0usize, |a, b| a.checked_add(b))
+        .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
+    let has_complex = has_complex_input || complex_count != 0 || fft_count != 0;
+    let has_fft = fft_count != 0;
+    let complex_bound = if has_fft {
+        crate::runtime_experimental::native_fft_wire::RESPONSE_ROW
+            .checked_mul(fft_count)
+            .and_then(|v| {
+                v.checked_add(crate::runtime_experimental::native_fft_wire::RESPONSE_EXTRA)
+            })
+            .ok_or_else(|| diag("R5_RESPONSE_RESOURCE", "compile", 0))?
+    } else if has_complex {
+        COMPLEX_RESPONSE_EXTRA
+    } else {
+        0
+    };
     let complex_metadata = (complex_count as u64)
+        .checked_add(fft_count as u64)
+        .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?
         .checked_mul(std::mem::size_of::<ComplexDenseMetadataRole>() as u64)
         .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
+    let fft_metadata = if has_fft {
+        (fft_count as u64)
+            .checked_mul(std::mem::size_of::<NativeFftReceiptV1>() as u64)
+            .and_then(|v| v.checked_add(std::mem::size_of::<FftDiagnosticAllocationRole>() as u64))
+            .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?
+    } else {
+        0
+    };
     let dense_count = usize::from(program.quote.dense_factors)
         .checked_add(usize::from(program.quote.dense_solves))
         .ok_or_else(|| diag("R_NATIVE_RESOURCE", "admission", 0))?;
@@ -3278,7 +3498,14 @@ fn run_named_inner(
             )
         })
         .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
-    let shell = if has_complex_input {
+    let shell = if has_fft {
+        if has_complex_input {
+            NATIVE_FFT_CALC_METADATA_SHELL_BYTES_V1
+                .max(NATIVE_COMPLEX_FILE_CALC_METADATA_SHELL_BYTES_V1)
+        } else {
+            NATIVE_FFT_CALC_METADATA_SHELL_BYTES_V1
+        }
+    } else if has_complex_input {
         NATIVE_COMPLEX_FILE_CALC_METADATA_SHELL_BYTES_V1
     } else if has_complex {
         NATIVE_COMPLEX_CALC_METADATA_SHELL_BYTES_V1
@@ -3316,6 +3543,7 @@ fn run_named_inner(
         .and_then(|v| v.checked_add(chol_metadata))
         .and_then(|v| v.checked_add(qr_metadata))
         .and_then(|v| v.checked_add(complex_metadata))
+        .and_then(|v| v.checked_add(fft_metadata))
         .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
     if (has_lu || has_dense_lu || has_dense_chol || has_dense_qr || has_complex)
         && program_metadata
@@ -3401,7 +3629,17 @@ fn run_named_inner(
         {
             return Err(diag("R_NATIVE_COMPLEX_SCOPE", "compile", 0));
         }
-        audit.dense = DenseAudit::Complex;
+        if has_fft {
+            let mut rows = Vec::<NativeFftReceiptV1>::new();
+            rows.try_reserve_exact(fft_count)
+                .map_err(|_| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
+            if rows.capacity() != fft_count {
+                return Err(diag("R_NATIVE_METADATA_LIMIT", "admission", 0));
+            }
+            audit.dense = DenseAudit::ComplexFft(rows);
+        } else {
+            audit.dense = DenseAudit::Complex;
+        }
     }
     let mut names = program.final_specs().clone();
     if let Some(name) = result {
@@ -3469,7 +3707,9 @@ fn run_named_inner(
         f.format == carrier::NativeInputFormat::Dense(NativeOutputFormatV1::NvArray1)
     }) || program.array
         || output.is_some() && format == NativeOutputFormatV1::NvArray1;
-    let plan_name = if matches!(audit.dense, DenseAudit::Complex) {
+    let plan_name = if has_fft {
+        "native-complex-fft-radix2-v1"
+    } else if matches!(audit.dense, DenseAudit::Complex | DenseAudit::ComplexFft(_)) {
         "native-complex-f64-v1"
     } else if has_cod {
         "native-dense-qr-cod-v1"
@@ -3504,11 +3744,7 @@ fn run_named_inner(
         + dense_bound as u128
         + chol_bound as u128
         + qr_bound as u128
-        + if matches!(audit.dense, DenseAudit::Complex) {
-            COMPLEX_RESPONSE_EXTRA as u128
-        } else {
-            0
-        };
+        + complex_bound as u128;
     let mut presented = 0u128;
     let mut presentation_credits = 0u128;
     if file_bytes.is_none() {
@@ -3540,20 +3776,14 @@ fn run_named_inner(
         || has_dense_lu
         || has_dense_chol
         || has_dense_qr
-        || matches!(audit.dense, DenseAudit::Complex))
+        || matches!(audit.dense, DenseAudit::Complex | DenseAudit::ComplexFft(_)))
         && file_bytes.is_some()
         && stream_output::RESPONSE_BOUND
             .checked_add(csc_bound)
             .and_then(|v| v.checked_add(dense_bound))
             .and_then(|v| v.checked_add(chol_bound))
             .and_then(|v| v.checked_add(qr_bound))
-            .and_then(|v| {
-                v.checked_add(if matches!(audit.dense, DenseAudit::Complex) {
-                    COMPLEX_RESPONSE_EXTRA
-                } else {
-                    0
-                })
-            })
+            .and_then(|v| v.checked_add(complex_bound))
             .is_none_or(|v| v > presentation.response_bytes)
     {
         return Err(diag("R5_RESPONSE_RESOURCE", "compile", 0));
@@ -3629,12 +3859,14 @@ fn run_named_inner(
         owners: u32::try_from(program.quote.owners).map_err(|_| overflow())?,
         reservations: program.quote.lu_reservations.max(if has_dense_qr {
             3
-        } else if program.quote.dense_factors != 0 || has_complex_input {
+        } else if program.quote.dense_factors != 0 || has_complex_input || has_fft {
             2
         } else {
             1
         }),
-        pins: if has_cod {
+        pins: if has_fft {
+            u32::from(program.quote.fft_pins).max(if program.quote.two_sources { 3 } else { 2 })
+        } else if has_cod {
             cod_pins
         } else if program.quote.qr_solves != 0 {
             7
@@ -3707,7 +3939,7 @@ fn run_named_inner(
         });
     }
     #[cfg(test)]
-    if matches!(audit.dense, DenseAudit::Complex) {
+    if matches!(audit.dense, DenseAudit::Complex | DenseAudit::ComplexFft(_)) {
         crate::resource_context_v1::ledger_v1::TEST_NATIVE_COMPLEX_CALC_CONTEXT_PROBE.with(|p| {
             if let Some(probe) = *p.borrow() {
                 probe(&context);
@@ -3788,21 +4020,25 @@ fn run_named_inner(
     {
         return Err(diag("R_NATIVE_RESOURCE", "execute", k));
     }
-    let qr = if matches!(audit.dense, DenseAudit::Complex) {
+    let qr = if matches!(audit.dense, DenseAudit::Complex | DenseAudit::ComplexFft(_)) {
         let completed = audit.complex_completed();
         if completed != program.complex_counts()? {
             return Err(diag("R_NATIVE_RESOURCE", "execute", k));
         }
+        if audit.fft_counts()? != program.fft_counts()? {
+            return Err(diag("R_NATIVE_RESOURCE", "execute", k));
+        }
+        let actual_fft = audit.fft_operations().len();
         let operation_count = completed
             .into_iter()
-            .try_fold(0usize, |a, v| a.checked_add(v))
+            .try_fold(actual_fft, |a, v| a.checked_add(v))
             .ok_or_else(|| diag("R_NATIVE_RESOURCE", "execute", k))?;
         Some(DenseQrPresentation {
             operations: &audit.dense,
             operation_count,
             factor_calls: completed[0],
-            solve_calls: 0,
-            extra_bound: COMPLEX_RESPONSE_EXTRA,
+            solve_calls: actual_fft,
+            extra_bound: complex_bound,
             solution_calls: completed[1],
             residual_calls: completed[2],
         })
@@ -4106,6 +4342,16 @@ pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<Nat
                     u128::from(f.output_bytes / 8) + u128::from(f.residual_bytes / 8),
                     u128::from(f.work),
                 )
+            }
+            Op::NativeFft { source, inverse } => {
+                let f = native_fft_quote_v1(
+                    ins.desc.shape.logical(),
+                    plan.inst[source].desc.kind == Kind::DenseC64,
+                    inverse,
+                )
+                .ok_or_else(overflow)?;
+                q.new_owners = q.new_owners.checked_add(1).ok_or_else(overflow)?;
+                (2 * n, f.work)
             }
             Op::NativeComplex { .. } | Op::NativeComplexProject { .. } => {
                 q.view_calls = q.view_calls.checked_add(1).ok_or_else(overflow)?;
@@ -5615,6 +5861,120 @@ pub(crate) const NATIVE_COMPLEX_FILE_CALC_METADATA_SHELL_BYTES_V1: u64 = max_rol
     NATIVE_COMPLEX_CALC_METADATA_SHELL_BYTES_V1 as usize,
     NATIVE_CALC_CALLER_ROLE + COMPLEX_FILE_IMPORT_ROLE,
 ) as u64;
+#[repr(C)]
+struct FftDiagnosticAllocationRole {
+    strong: std::sync::atomic::AtomicUsize,
+    weak: std::sync::atomic::AtomicUsize,
+    error: NativeFftErrorV1,
+}
+const FFT_EXEC_LOCAL: usize = std::mem::size_of::<&mut NativeExecution>()
+    + std::mem::size_of::<&Value>()
+    + std::mem::size_of::<Shape>()
+    + std::mem::size_of::<Span>()
+    + std::mem::size_of::<usize>()
+    + std::mem::size_of::<bool>()
+    + std::mem::size_of::<&Vec<NativeFftReceiptV1>>()
+    + std::mem::size_of::<&TrackedF64V1>()
+    + std::mem::size_of::<Option<&TrackedF64V1>>()
+    + std::mem::size_of::<crate::resource_context_v1::ledger_v1::NativeFftQuoteV1>()
+    + std::mem::size_of::<Result<([PinnedF64V1; 2], NativeFftReceiptV1), NativeFftErrorV1>>()
+    + std::mem::size_of::<O<(Value, NativeFftReceiptV1)>>();
+const FFT_BIND_LOCAL: usize = std::mem::size_of::<
+    Option<(&Arc<Dense>, crate::value_foundation::views::StridedLayout)>,
+>() + std::mem::size_of::<native_layout::NativeLayout>()
+    + std::mem::size_of::<&[TrackedF64V1; 2]>()
+    + std::mem::size_of::<&Arc<Dense>>();
+const FFT_PIN_LOCAL: usize = std::mem::size_of::<PinnedF64V1>()
+    + crate::resource_context_v1::ledger_v1::F64_EXPORT_PIN_LEDGER_ROLE_BYTES_V1
+    + std::mem::size_of::<Result<PinnedF64V1, ResourceLedgerErrorV1>>()
+    + std::mem::size_of::<ResourceLedgerErrorV1>()
+    + std::mem::size_of::<CalcDiagnostic>();
+const FFT_LOWER_LOCAL: usize = std::mem::size_of::<[PinnedF64V1; 2]>()
+    + std::mem::size_of::<&[PinnedF64V1; 2]>()
+    + crate::resource_context_v1::ledger_v1::NATIVE_FFT_METADATA_ROLE;
+const FFT_PUBLISH_LOCAL: usize = std::mem::size_of::<[PinnedF64V1; 2]>()
+    + std::mem::size_of::<NativeFftReceiptV1>()
+    + std::mem::size_of::<[TrackedF64V1; 2]>()
+    + std::mem::size_of::<Result<Dense, crate::value_foundation::Reject>>()
+    + std::mem::size_of::<Dense>()
+    + std::mem::size_of::<Value>()
+    + std::mem::size_of::<Arc<Dense>>()
+    + std::mem::size_of::<[Option<crate::resource_context_v1::ledger_v1::ResourceOwnerIdV1>; 2]>()
+    + std::mem::size_of::<[crate::resource_context_v1::ledger_v1::ResourceOwnerIdV1; 2]>()
+    + std::mem::size_of::<[Option<u64>; 2]>()
+    + std::mem::size_of::<[u64; 2]>()
+    + std::mem::size_of::<
+        std::slice::Iter<'static, Option<crate::resource_context_v1::ledger_v1::ResourceOwnerIdV1>>,
+    >()
+    + std::mem::size_of::<
+        std::iter::Flatten<
+            std::slice::Iter<
+                'static,
+                Option<crate::resource_context_v1::ledger_v1::ResourceOwnerIdV1>,
+            >,
+        >,
+    >()
+    + std::mem::size_of::<
+        std::iter::Zip<std::slice::Iter<'static, u64>, std::array::IntoIter<u64, 2>>,
+    >();
+const FFT_ERROR_LOCAL: usize = std::mem::size_of::<NativeFftErrorV1>()
+    + std::mem::size_of::<NativeFftCauseV1>()
+    + std::mem::size_of::<ResourceLedgerErrorV1>()
+    + std::mem::size_of::<CalcDiagnostic>()
+    + std::mem::size_of::<Arc<NativeFftErrorV1>>()
+    + std::mem::size_of::<Failure>()
+    + std::mem::size_of::<R<Value>>();
+const FFT_EXEC_ROLE: usize = FFT_EXEC_LOCAL
+    + max_role(
+        FFT_BIND_LOCAL,
+        max_role(
+            FFT_PIN_LOCAL,
+            max_role(
+                FFT_LOWER_LOCAL,
+                max_role(FFT_PUBLISH_LOCAL, FFT_ERROR_LOCAL),
+            ),
+        ),
+    );
+const FFT_PRESENT_ROLE: usize = COMPLEX_PRESENT_ROLE
+    + std::mem::size_of::<&[NativeFftReceiptV1]>()
+    + std::mem::size_of::<&NativeFftReceiptV1>()
+    + std::mem::size_of::<std::slice::Iter<'static, NativeFftReceiptV1>>()
+    + std::mem::size_of::<&crate::resource_context_v1::ledger_v1::NativeFftCountsV1>()
+    + std::mem::size_of::<Option<crate::resource_context_v1::ledger_v1::ResourceOwnerIdV1>>()
+    + std::mem::size_of::<Option<u64>>()
+    + std::mem::size_of::<&mut public_api::BoundedJson>()
+    + std::mem::size_of::<std::fmt::Arguments>()
+    + 3 * std::mem::size_of::<usize>();
+// Error formatting occurs after the native job unwinds, not concurrently
+// with the lower/output stages. This is a bounded logical response role.
+const FFT_ERROR_WIRE_ROLE: usize = crate::runtime_experimental::native_fft_wire::ERROR_BOUND
+    + std::mem::size_of::<String>()
+    + std::mem::size_of::<&mut String>()
+    + std::mem::size_of::<CalcDiagnostic>()
+    + std::mem::size_of::<&Arc<NativeFftErrorV1>>()
+    + std::mem::size_of::<&NativeFftErrorV1>()
+    + std::mem::size_of::<&crate::resource_context_v1::ledger_v1::NativeFftCountsV1>()
+    + std::mem::size_of::<NativeFftCauseV1>()
+    + std::mem::size_of::<&ResourceLedgerErrorV1>()
+    + std::mem::size_of::<Option<u64>>()
+    + std::mem::size_of::<Option<u128>>()
+    + std::mem::size_of::<Option<&str>>()
+    + std::mem::size_of::<std::fmt::Arguments>();
+pub(crate) const NATIVE_FFT_CALC_METADATA_SHELL_BYTES_V1: u64 = max_role(
+    NATIVE_COMPLEX_CALC_METADATA_SHELL_BYTES_V1 as usize,
+    max_role(
+        FFT_ERROR_WIRE_ROLE,
+        max_role(
+            native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE + FFT_EXEC_ROLE,
+            native_program::NATIVE_PROGRAM_PRESENT_CALLER_ROLE
+                + FFT_PRESENT_ROLE
+                + max_role(
+                    COMPLEX_INLINE_ROLE,
+                    stream_output::COMPLEX_EXPORT_ROLE_BYTES,
+                ),
+        ),
+    ),
+) as u64;
 #[cfg(test)]
 #[path = "n7b1_dense_lu_exact_calc_roles_r.rs"]
 mod n7b1_dense_lu_exact_calc_roles_r;
@@ -5650,3 +6010,15 @@ mod n7e0_complex_exact_roles_r;
 #[cfg(test)]
 #[path = "native_calc/n7e1_complex_exact_import_roles_r.rs"]
 mod n7e1_complex_exact_import_roles_r;
+
+#[cfg(test)]
+#[path = "native_calc/n7e2_fft_actual_execution_auth_r.rs"]
+mod n7e2_fft_actual_execution_auth_r;
+
+#[cfg(test)]
+#[path = "native_calc/n7e2_fft_exact_primary_roles_r.rs"]
+mod n7e2_fft_exact_primary_roles_r;
+
+#[cfg(test)]
+#[path = "native_calc/n7e2_fft_exact_dynamic_metadata_r.rs"]
+mod n7e2_fft_exact_dynamic_metadata_r;

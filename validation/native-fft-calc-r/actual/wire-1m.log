@@ -1,0 +1,6 @@
+running 2 tests
+test n7e2_r_actual_fft_error_wire_no_fake_compile_detail ... ok
+test n7e2_r_actual_two_fft_receipts_distinct_owners_no_fake_reuse ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

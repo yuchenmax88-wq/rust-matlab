@@ -199,6 +199,10 @@ fn compare_op(
             operands!(Op::NativeComplexProject{source:s,imag:i}=>source==s&&imag==i)
         }
         #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::NativeFft { source, inverse } => {
+            operands!(Op::NativeFft{source:s,inverse:i}=>source==s&&inverse==i)
+        }
+        #[cfg(feature = "runtime-scalable-value-experimental")]
         Op::NativeQrCodFactor {
             matrix,
             factor,

@@ -1,0 +1,1 @@
+C=complex(A,B);X=fft(C);

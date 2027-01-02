@@ -621,13 +621,48 @@ pub(super) fn infer(
                 None,
             ));
         }
+        Op::NativeFft { source, inverse } => {
+            if sig.binding != NativeBindingPolicy::FreshInputsFrozen
+                || sig.gemm_profile != GemmProfile::OrdinaryF64V1
+                || sig.specs.iter().any(|s| s.desc.kind == Kind::CscF64)
+            {
+                return Err(err("R_NATIVE_COMPLEX_SCOPE", s));
+            }
+            let a = reg(prior, *source, s)?;
+            let complex = a.desc.kind == Kind::DenseC64;
+            if !(complex || a.desc.kind == Kind::DenseF64 && a.native_layout.is_some_and(canonical))
+            {
+                return Err(err("R_NATIVE_COMPLEX_SCOPE", s));
+            }
+            let shape = a.desc.shape;
+            if !matches!(shape.axes(), [_] | [1, _] | [_, 1]) {
+                return Err(err("R_NATIVE_FFT_SHAPE", s));
+            }
+            let n = shape.logical();
+            if n != 0 && !n.is_power_of_two() {
+                return Err(err("R_NATIVE_FFT_LENGTH", s));
+            }
+            crate::resource_context_v1::ledger_v1::native_fft_quote_v1(n, complex, *inverse)
+                .ok_or(err("R_NATIVE_FFT_SHAPE", s))?;
+            return Ok((
+                Desc {
+                    kind: Kind::DenseC64,
+                    shape,
+                    nnz: 0,
+                },
+                None,
+            ));
+        }
         Op::NativeComplexProject { source, .. } => {
             let code = "R_NATIVE_COMPLEX_SCOPE";
             let a = reg(prior, *source, s)?;
             if sig.binding != NativeBindingPolicy::FreshInputsFrozen
                 || sig.gemm_profile != GemmProfile::OrdinaryF64V1
                 || a.desc.kind != Kind::DenseC64
-                || !matches!(a.op, Op::NativeComplex { .. } | Op::Input(_))
+                || !matches!(
+                    a.op,
+                    Op::NativeComplex { .. } | Op::Input(_) | Op::NativeFft { .. }
+                )
             {
                 return Err(err(code, s));
             }
@@ -1066,6 +1101,22 @@ pub(super) fn lower(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<
             s,
         );
     }
+    if matches!(name, "fft" | "ifft") {
+        if args.len() != 1 {
+            return Err(err("R_NATIVE_COMPLEX_SCOPE", s));
+        }
+        let source = c.lower(expr(
+            args.into_iter().next().unwrap(),
+            "R_NATIVE_COMPLEX_SCOPE",
+        )?)?;
+        return c.emit(
+            Op::NativeFft {
+                source,
+                inverse: name == "ifft",
+            },
+            s,
+        );
+    }
     if matches!(name, "complex" | "real" | "imag") {
         let code = "R_NATIVE_COMPLEX_SCOPE";
         if args.len() != if name == "complex" { 2 } else { 1 } {
@@ -1264,12 +1315,12 @@ pub(super) fn lower(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<
     if matches!(name, "fill_f64" | "zeros_f64" | "ones_f64") {
         return construct(c, name, args, s);
     }
-    if matches!(name, "conj" | "fft" | "ifft") && args.len() == 1 {
+    if name == "conj" && args.len() == 1 {
         // Detect the actual typed argument, including a nested constructor,
         // without waking the old real-only unsupported call path.
         fn direct_complex(e: &Expr) -> bool {
             match &e.kind {
-                ExprKind::Apply(n, _) => n == "complex",
+                ExprKind::Apply(n, _) => matches!(n.as_str(), "complex" | "fft" | "ifft"),
                 ExprKind::Group(x) => direct_complex(x),
                 _ => false,
             }

@@ -25,6 +25,17 @@ it explicitly refuses the dense product route, rather than redirecting it to
 the historical bounded parser. The primary profile is ordinary finite F64,
 not certified arithmetic or complete MATLAB syntax.
 
+## Ordinary native FFT/IFFT
+
+The fresh native typed `calc` accepts `fft(A)` and `ifft(A)` for canonical
+finite F64 or complex128 vectors. The vector shape is preserved, and
+zero and singleton lengths are supported. Other supported lengths are
+powers of two, admitted using actual resource budgets rather than the
+old fixed 1024-point certified path. For large vectors use native binary
+input and output; the current typed FFT lane does not provide general
+axis/batch transforms or arbitrary lengths. No old evaluator fallback.
+[Quickstart, actual 131,072-point and independent SciPy evidence](NV-NATIVE-CALC-FFT.md).
+
 ## Source-only native dense calculation
 
 The same source compiler accepts finite scalar and rectangular matrix

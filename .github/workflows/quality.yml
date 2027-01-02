@@ -910,6 +910,13 @@ jobs:
           cargo test --release --locked --offline --lib n7e1_r_ -- --nocapture --test-threads=1 2>&1 | tee "$out/complex-ingress-private-release.log"
           python -B validation/native-complex-ingress-v/score.py "$bin" "$out/complex-ingress-actual" 2>&1 | tee "$out/complex-ingress-actual-cli-oracle.log"
           python -B validation/native-complex-ingress-v/session_score.py "$bin" "$out/complex-ingress-session" 2>&1 | tee "$out/complex-ingress-session-oracle.log"
+          cargo test --locked --offline --lib n7e2_r_ -- --nocapture --test-threads=1 2>&1 | tee "$out/fft-private-debug.log"
+          cargo test --locked --offline --test native_calc_fft_resource_public_r -- --nocapture --test-threads=1 2>&1 | tee "$out/fft-public-debug.log"
+          cargo test --locked --offline --test native_calc_fft_receipt_wire_r -- --nocapture --test-threads=1 2>&1 | tee "$out/fft-wire-debug.log"
+          cargo test --release --locked --offline --lib n7e2_r_ -- --nocapture --test-threads=1 2>&1 | tee "$out/fft-private-release.log"
+          cargo test --release --locked --offline --test native_calc_fft_resource_public_r -- --nocapture --test-threads=1 2>&1 | tee "$out/fft-public-release.log"
+          cargo test --release --locked --offline --test native_calc_fft_receipt_wire_r -- --nocapture --test-threads=1 2>&1 | tee "$out/fft-wire-release.log"
+          python -B validation/native-fft-calc-v/score.py "$bin" "$out/fft-actual" 2>&1 | tee "$out/fft-actual-cli-oracle.log"
       - name: Upload actual CSC input and output evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

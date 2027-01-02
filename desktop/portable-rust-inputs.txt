@@ -185,6 +185,7 @@ src/resource_context_v1/ledger_v1/group_native/context_dense_qr/n7d3a_cod_stamp_
 src/resource_context_v1/ledger_v1/group_native/context_dense_qr/n7d3b_cod_capped_role_r.rs
 src/resource_context_v1/ledger_v1/group_native/context_factor.rs
 src/resource_context_v1/ledger_v1/group_native/context_factor_resource_r.rs
+src/resource_context_v1/ledger_v1/group_native/context_fft.rs
 src/resource_context_v1/ledger_v1/group_native/context_gmres.rs
 src/resource_context_v1/ledger_v1/group_native/context_gmres_defect.rs
 src/resource_context_v1/ledger_v1/group_native/context_mna_compile.rs
@@ -227,6 +228,7 @@ src/resource_context_v1/ledger_v1/group_native/n7d1_dense_qr_exact_lower_roles_r
 src/resource_context_v1/ledger_v1/group_native/n7d2_rank_stamp_and_roles_r.rs
 src/resource_context_v1/ledger_v1/group_native/n7d4a_rect_rank_stamp_r.rs
 src/resource_context_v1/ledger_v1/group_native/n7e1_complex_exact_lower_roles_r.rs
+src/resource_context_v1/ledger_v1/group_native/n7e2_fft_exact_lower_roles_r.rs
 src/resource_context_v1/ledger_v1/group_native/symbolic_group_reference_tests.rs
 src/resource_context_v1/ledger_v1/group_resource.rs
 src/resource_context_v1/ledger_v1/n2d10_diode_wire_paid_boundary_r.rs
@@ -296,6 +298,10 @@ src/resource_context_v1/ledger_v1/n7e1_complex_atomic_resource_r.rs
 src/resource_context_v1/ledger_v1/n7e1_complex_empty_resource_r.rs
 src/resource_context_v1/ledger_v1/n7e1_complex_group_resource_r.rs
 src/resource_context_v1/ledger_v1/n7e1_complex_primary_ingress_cleanup_r.rs
+src/resource_context_v1/ledger_v1/n7e2_fft_direct_resource_r.rs
+src/resource_context_v1/ledger_v1/n7e2_fft_paid_prefix_r.rs
+src/resource_context_v1/ledger_v1/n7e2_fft_primary_cleanup_r.rs
+src/resource_context_v1/ledger_v1/n7e2_fft_small_and_atomic_r.rs
 src/resource_context_v1/ledger_v1/native_physics.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_file.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_observation.rs
@@ -339,6 +345,7 @@ src/runtime_experimental.rs
 src/runtime_experimental/native_dense_chol_wire.rs
 src/runtime_experimental/native_dense_lu_wire.rs
 src/runtime_experimental/native_dense_qr_wire.rs
+src/runtime_experimental/native_fft_wire.rs
 src/runtime_experimental/native_lu_wire.rs
 src/runtime_experimental_cli.rs
 src/runtime_foundation.rs
@@ -436,6 +443,9 @@ src/runtime_foundation/views_runtime/native_calc/n7e0_complex_primary_cleanup_r.
 src/runtime_foundation/views_runtime/native_calc/n7e0_complex_stream_r.rs
 src/runtime_foundation/views_runtime/native_calc/n7e1_complex_exact_import_roles_r.rs
 src/runtime_foundation/views_runtime/native_calc/n7e1_complex_roundtrip_cleanup_r.rs
+src/runtime_foundation/views_runtime/native_calc/n7e2_fft_actual_execution_auth_r.rs
+src/runtime_foundation/views_runtime/native_calc/n7e2_fft_exact_dynamic_metadata_r.rs
+src/runtime_foundation/views_runtime/native_calc/n7e2_fft_exact_primary_roles_r.rs
 src/runtime_foundation/views_runtime/native_calc/native_program.rs
 src/runtime_foundation/views_runtime/native_calc/native_program/n7a2_lu_witness_r.rs
 src/runtime_foundation/views_runtime/native_calc/native_program/n7b1_dense_lu_witness_r.rs
@@ -450,6 +460,8 @@ src/runtime_foundation/views_runtime/native_calc/native_program/n7e0_complex_wit
 src/runtime_foundation/views_runtime/native_calc/native_program/n7e1_complex_exact_root_roles_r.rs
 src/runtime_foundation/views_runtime/native_calc/native_program/n7e1_complex_root_auth_r.rs
 src/runtime_foundation/views_runtime/native_calc/native_program/n7e1_complex_root_witness_r.rs
+src/runtime_foundation/views_runtime/native_calc/native_program/n7e2_fft_old_quote_layout_r.rs
+src/runtime_foundation/views_runtime/native_calc/native_program/n7e2_fft_owner_witness_r.rs
 src/runtime_foundation/views_runtime/native_calc/native_program/structured.rs
 src/runtime_foundation/views_runtime/native_calc/session.rs
 src/runtime_foundation/views_runtime/native_calc/session_resource_r.rs

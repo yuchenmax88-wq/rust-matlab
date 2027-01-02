@@ -122,6 +122,7 @@ cargo build --locked --offline --release --bin ruat
 | **主计算引擎矩形欠定最小范数（N7d4b）** | 同一原生脚本入口，真实3×10万秩2、两组多列右端，400,004个输出值逐位核验，74/74实际CLI、2,060/2,096项零失败。[命令与证据](docs/NV-NATIVE-CALC-DENSE-QR-RECT-COD.md#简体中文) |
 | **统一原生复数值（N7e0）** | 两真实数值平面，构造与投影不复制数值，六份大规模实际流808,036字逐位核验；95/95真实CLI、2,072/2,108项零失败。[命令与证据](docs/NV-NATIVE-CALC-COMPLEX.md#简体中文) |
 | **原生复数文件原子往返（N7e1）** | 真实双平面原子导入输出，八份大规模流1,212,054字逐位核验；114/114实际CLI、2,090/2,126项零失败。[命令与证据](docs/NV-NATIVE-CALC-COMPLEX-INGRESS.md#简体中文) |
+| **可扩展普通FFT/IFFT（N7e2）** | 直接原生实数/复数向量、资源预算准入、131,072点完整变换；独立182/182真实CLI、12/12 SciPy全频对照，2,111/2,147项回归零失败。[命令与证据](docs/NV-NATIVE-CALC-FFT.md#简体中文) |
 | **通用自适应Text7工程文件与CLI（N6b3）** | 真实可编辑SI模型、100,001未知量、500,005观测、15,667帧、28/28实际CLI；1,898/1,936项零失败。[命令与证据](docs/NV-NATIVE-PHYSICS-GENERAL-ADAPTIVE-FILE.md#简体中文) |
 | **通用自动步长控制器（N6b2）** | 真实100,001未知量完整轨迹：一次拒绝、两次接受、九次求解至Finished；1,886/1,924项零失败。[接口及证据](docs/NV-NATIVE-MNA-GENERAL-ADAPTIVE-CONTROLLER.md#简体中文) |
 | **通用自适应BE试算（N6b1）** | 共用真实通用稀疏LU/BE，100,001未知量、299,997器件、三次真实求解，1,874/1,912项零失败。Host API，控制器/CLI下一步。[接口及证据](docs/NV-NATIVE-MNA-GENERAL-ADAPTIVE-BE.md#简体中文) |

@@ -144,6 +144,7 @@ pub(crate) enum NativeCscCalcDiagnostic {
     DenseQr(std::sync::Arc<native_dense_qr_wire::DenseQrDiagnostic>),
     DenseQrRanked(std::sync::Arc<native_dense_qr_wire::DenseQrRankedDiagnostic>),
     DenseQrCod(std::sync::Arc<native_dense_qr_wire::DenseQrCodDiagnostic>),
+    Fft(std::sync::Arc<crate::resource_context_v1::ledger_v1::NativeFftErrorV1>),
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub(crate) mod native_dense_chol_wire;
@@ -151,6 +152,8 @@ pub(crate) mod native_dense_chol_wire;
 pub(crate) mod native_dense_lu_wire;
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub(crate) mod native_dense_qr_wire;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) mod native_fft_wire;
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub(crate) mod native_lu_wire;
 #[cfg(feature = "runtime-scalable-value-experimental")]
@@ -169,6 +172,12 @@ impl NativeCscCalcDiagnostic {
         }
         json.pop();
         match self {
+            Self::Fft(e) => {
+                json.write_str(r#","fft_detail":"#).expect("String write");
+                native_fft_wire::write_error(json, e).expect("String write");
+                json.write_char('}').expect("String write");
+                debug_assert!(json.len() <= native_fft_wire::ERROR_BOUND);
+            }
             Self::DenseLu(e) => {
                 json.write_str(r#","dense_lu_detail":"#)
                     .expect("String write");

@@ -1200,6 +1200,7 @@ pub(in crate::runtime_foundation) struct ControlQuote {
     pub resident: u128,
     pub owners: u128,
     pub two_sources: bool,
+    pub fft_pins: u8,
     pub lu_factors: usize,
     pub lu_solves: usize,
     pub lu_reservations: u32,
@@ -1249,6 +1250,7 @@ struct OwnerAnalysis {
     peak: u128,
     slots: u128,
     exclude_roots: bool,
+    fft_pins: u8,
     envelope: BTreeMap<u64, u128>,
 }
 // OwnerAnalysis is a transient frontend role, not retained in the plan.
@@ -1351,6 +1353,7 @@ impl OwnerAnalysis {
             peak: 0,
             slots: 0,
             exclude_roots: false,
+            fft_pins: 0,
             envelope: BTreeMap::new(),
         };
         for c in a
@@ -1387,6 +1390,7 @@ impl OwnerAnalysis {
             peak: 0,
             slots: 0,
             exclude_roots: true,
+            fft_pins: 0,
             envelope: envelope.clone(),
         }
     }
@@ -1530,7 +1534,9 @@ impl OwnerAnalysis {
                                 .filter(|i| {
                                     matches!(
                                         i.op,
-                                        Op::NativeQrCodSolve { .. } | Op::NativeComplex { .. }
+                                        Op::NativeQrCodSolve { .. }
+                                            | Op::NativeComplex { .. }
+                                            | Op::NativeFft { .. }
                                     )
                                 })
                                 .count(),
@@ -1642,6 +1648,46 @@ impl OwnerAnalysis {
                                         })
                                     })
                                 {
+                                    return Err(metadata_refusal());
+                                }
+                                pairs.push(PairClasses {
+                                    bundle: bundle.id,
+                                    components,
+                                });
+                                bundle
+                            }
+                            Op::NativeFft { source, .. } => {
+                                let n = ins.desc.shape.logical();
+                                let pins = if plan.inst[source].desc.kind == Kind::DenseC64 {
+                                    let p = self
+                                        .root_pairs
+                                        .iter()
+                                        .chain(&pairs)
+                                        .find(|p| p.bundle == regs[source].id)
+                                        .ok_or_else(|| resource(ins.span))?;
+                                    if p.components[0].id == p.components[1].id {
+                                        3
+                                    } else {
+                                        4
+                                    }
+                                } else {
+                                    3
+                                };
+                                self.fft_pins = self.fft_pins.max(pins);
+                                self.observe_pairs(
+                                    env.values(),
+                                    regs.iter(),
+                                    u128::from(n) * 16,
+                                    2,
+                                    &pairs,
+                                )?;
+                                let mut bundle = self.fresh(0, 0)?;
+                                bundle.physical_slots = 0;
+                                let components = [
+                                    self.fresh(u128::from(n) * 8, n)?,
+                                    self.fresh(u128::from(n) * 8, n)?,
+                                ];
+                                if pairs.len() == pairs.capacity() {
                                     return Err(metadata_refusal());
                                 }
                                 pairs.push(PairClasses {
@@ -1796,7 +1842,9 @@ impl StructuredProgram {
         };
         let has_cod = calls("qr_cod_factor") || calls("qr_cod_solve");
         let has_complex = inputs.iter().any(|(_, s)| s.desc.kind == Kind::DenseC64)
-            || ["complex", "real", "imag"].iter().any(|n| calls(n));
+            || ["complex", "real", "imag", "fft", "ifft"]
+                .iter()
+                .any(|n| calls(n));
         if has_complex
             && (structured
                 || binding != NativeBindingPolicy::FreshInputsFrozen
@@ -2005,7 +2053,9 @@ impl StructuredProgram {
                             .filter(|i| {
                                 matches!(
                                     i.op,
-                                    Op::NativeQrCodSolve { .. } | Op::NativeComplex { .. }
+                                    Op::NativeQrCodSolve { .. }
+                                        | Op::NativeComplex { .. }
+                                        | Op::NativeFft { .. }
                                 )
                             })
                             .count() as u64,
@@ -2136,6 +2186,7 @@ impl StructuredProgram {
             resident: a.peak,
             owners: a.slots.checked_add(retired).ok_or_else(|| resource(ROOT))?,
             two_sources: tree.two_sources,
+            fft_pins: a.fft_pins,
             lu_factors,
             lu_solves,
             lu_reservations,
@@ -2226,6 +2277,20 @@ impl StructuredProgram {
             }
         }
         Ok((f, s, pins))
+    }
+    pub(in crate::runtime_foundation::views_runtime) fn fft_counts(&self) -> O<[usize; 2]> {
+        let mut counts = [0usize; 2];
+        for node in &self.tree.nodes {
+            if let Node::Region { region, .. } = node {
+                for ins in &region.plan.inst {
+                    if let Op::NativeFft { inverse, .. } = ins.op {
+                        let i = usize::from(inverse);
+                        counts[i] = counts[i].checked_add(1).ok_or_else(|| resource(ROOT))?;
+                    }
+                }
+            }
+        }
+        Ok(counts)
     }
     pub(in crate::runtime_foundation::views_runtime) fn complex_counts(&self) -> O<[usize; 3]> {
         let mut counts = [0usize; 3];
@@ -3150,6 +3215,10 @@ impl StructuredProgram {
         seal_u(&mut h, self.quote.resident);
         seal_u(&mut h, self.quote.owners);
         seal_u(&mut h, self.quote.two_sources as u128);
+        if self.quote.fft_pins != 0 {
+            seal_bytes(&mut h, b"fft-pins-v1");
+            seal_u(&mut h, u128::from(self.quote.fft_pins));
+        }
         if self.quote.lu_factors != 0
             || self.quote.lu_solves != 0
             || self.quote.lu_reservations != 0
@@ -3577,3 +3646,11 @@ mod n7e1_complex_root_auth_r;
 #[cfg(test)]
 #[path = "n7e1_complex_exact_root_roles_r.rs"]
 mod n7e1_complex_exact_root_roles_r;
+
+#[cfg(test)]
+#[path = "n7e2_fft_owner_witness_r.rs"]
+mod n7e2_fft_owner_witness_r;
+
+#[cfg(test)]
+#[path = "n7e2_fft_old_quote_layout_r.rs"]
+mod n7e2_fft_old_quote_layout_r;

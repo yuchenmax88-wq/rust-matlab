@@ -1,0 +1,21 @@
+running 17 tests
+test resource_context_v1::ledger_v1::group_native::context_fft::n7e2_fft_exact_lower_roles_r::n7e2_r_exact_native_fft_metadata_roles ... ok
+test resource_context_v1::ledger_v1::n7e2_fft_direct_resource_r::n7e2_r_actual_fft_closed_quote_and_distinct_owners ... ok
+test resource_context_v1::ledger_v1::n7e2_fft_direct_resource_r::n7e2_r_actual_fft_foreign_context_wrong_job_and_bad_length_prepaid_zero ... ok
+test resource_context_v1::ledger_v1::n7e2_fft_direct_resource_r::n7e2_r_actual_fft_group_one_short_before_any_output_pay_or_alloc ... ok
+test resource_context_v1::ledger_v1::n7e2_fft_paid_prefix_r::n7e2_r_actual_before_after_commit_pair_atomic_and_cancel_irrevocable ... ok
+test resource_context_v1::ledger_v1::n7e2_fft_paid_prefix_r::n7e2_r_actual_copy_twiddle_butterfly_normalize_second_plane_paid_prefix ... ok
+test resource_context_v1::ledger_v1::n7e2_fft_primary_cleanup_r::n7e2_r_actual_primary_fft_paid_adopt_precommit_postcommit_and_typed_failure ... ok
+test resource_context_v1::ledger_v1::n7e2_fft_small_and_atomic_r::n7e2_r_actual_empty_singleton_fresh_owners_and_exact_bits ... ok
+test resource_context_v1::ledger_v1::n7e2_fft_small_and_atomic_r::n7e2_r_actual_forward_and_inverse_represented_overflow_paid_prefix ... ok
+test resource_context_v1::ledger_v1::n7e2_fft_small_and_atomic_r::n7e2_r_actual_group_all_allocate_prepare_cuts_and_destructors ... ok
+test resource_context_v1::ledger_v1::n7e2_fft_small_and_atomic_r::n7e2_r_actual_second_native_capacity_failure_no_partial_publication ... ok
+test runtime_foundation::views_runtime::native_calc::n7e2_fft_actual_execution_auth_r::n7e2_r_actual_execution_foreign_shape_canonical_and_fresh_pair ... ok
+test runtime_foundation::views_runtime::native_calc::n7e2_fft_exact_dynamic_metadata_r::n7e2_r_actual_primary_metadata_two_fft_rows_and_arc_wrapper_exact ... ok
+test runtime_foundation::views_runtime::native_calc::n7e2_fft_exact_primary_roles_r::n7e2_r_exact_fft_primary_metadata_and_old_audit_layout ... ok
+test runtime_foundation::views_runtime::native_calc::native_program::structured::n7e2_fft_old_quote_layout_r::n7e2_r_old_control_quote_layout_unchanged ... ok
+test runtime_foundation::views_runtime::native_calc::native_program::structured::n7e2_fft_owner_witness_r::n7e2_r_actual_resealed_fft_leaf_mismatch_refuses ... ok
+test runtime_foundation::views_runtime::native_calc::native_program::structured::n7e2_fft_owner_witness_r::n7e2_r_actual_sealed_fft_owner_class_no_extra_scratch ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 789 filtered out; finished in 0.04s
+
