@@ -119,6 +119,7 @@ cargo build --locked --offline --release --bin ruat
 | **可复用最小范数COD底层（N7d3a）** | 真实直接接口、虚拟上梯形转置和共享第二次QR；真实10万×3秩2验证。2,015/2,051项零失败；直接底层。[接口与证据](docs/NV-NATIVE-DENSE-QR-COD.md#简体中文) |
 | **主计算引擎可复用最小范数COD（N7d3b）** | 真实脚本、10万×3秩2与两组多列右端，79/79实际CLI，2,027/2,063项零失败。[命令与证据](docs/NV-NATIVE-CALC-DENSE-QR-COD.md#简体中文) |
 | **矩形欠定最小范数底层（N7d4a）** | 真实直接API，3×10万全存储秩2、两组右端，40万输出逐位核验，2,050/2,086项零失败。[接口与证据](docs/NV-NATIVE-DENSE-QR-RECT.md#简体中文) |
+| **主计算引擎矩形欠定最小范数（N7d4b）** | 同一原生脚本入口，真实3×10万秩2、两组多列右端，400,004个输出值逐位核验，74/74实际CLI、2,060/2,096项零失败。[命令与证据](docs/NV-NATIVE-CALC-DENSE-QR-RECT-COD.md#简体中文) |
 | **通用自适应Text7工程文件与CLI（N6b3）** | 真实可编辑SI模型、100,001未知量、500,005观测、15,667帧、28/28实际CLI；1,898/1,936项零失败。[命令与证据](docs/NV-NATIVE-PHYSICS-GENERAL-ADAPTIVE-FILE.md#简体中文) |
 | **通用自动步长控制器（N6b2）** | 真实100,001未知量完整轨迹：一次拒绝、两次接受、九次求解至Finished；1,886/1,924项零失败。[接口及证据](docs/NV-NATIVE-MNA-GENERAL-ADAPTIVE-CONTROLLER.md#简体中文) |
 | **通用自适应BE试算（N6b1）** | 共用真实通用稀疏LU/BE，100,001未知量、299,997器件、三次真实求解，1,874/1,912项零失败。Host API，控制器/CLI下一步。[接口及证据](docs/NV-NATIVE-MNA-GENERAL-ADAPTIVE-BE.md#简体中文) |

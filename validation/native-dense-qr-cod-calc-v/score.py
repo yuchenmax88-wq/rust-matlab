@@ -59,6 +59,19 @@ def preliminary_cases(scale):
    for v in ('Y','S','sumX'):yield fixture(ref,v,cap=r,pair=True,stream=v=='sumX')
   yield dict(fixture(ref,'repeat_out',cap=r,aliases=True),label=ref['label']+'_repeat_explicit_rank_cap')
   if r<n:yield dict(fixture(ref,'X',cap=n,stream=True),label=ref['label']+'_explicit_n_cap')
+def migrated_wide_factor_check(o,op):
+ g=op['expected'];m,n=op['shape'];l=m*n;desc=o['descriptor'];r=g['numerical_rank']
+ assert desc['algorithm']=='dense-qr-cp-householder-v1' and desc['profile']=='ordinary-f64-v1' and desc['shape']==[m,n],desc
+ for k in ('source_digest','factor_digest','rank_policy','numerical_rank','rank_reason','original_scale_bits','stopping_pivot_norm_bits'):assert desc[k]==g[k],(k,desc,g)
+ for k,v in [('scale_bits','scale'),('initial_max_norm_bits','initial_max_norm'),('rank_threshold_bits','rank_threshold')]:assert desc[k]==g[v],desc
+ assert o['rank_tail_words']==n-r,o
+ ac=S.caps(o,[8*l,8*n,8*n]);assert desc['factor_capacity_bytes']==ac and len(desc['factor_owner_ids'])==3,desc
+ orig=S.oid(desc['source_owner_id']);ids=list(map(S.oid,desc['factor_owner_ids']));assert len({orig,*ids})==4 and desc['source_capacity_bytes']==8*l,desc
+ assert o['reserved_work']==g['work'],o
+ e=S.counts(g['counts'],dict(polls=g['polls'],affine_reads=2*l,tail_zero_words=sum(m-k-1 for k in range(r)),source_hash_bytes=g['source_hash_bytes'],factor_hash_bytes=g['factor_hash_bytes'],packed_capacity_bytes=ac[0],tau_capacity_bytes=ac[1],perm_capacity_bytes=ac[2]))
+ assert o['counts']==e,(o['counts'],e)
+ return desc,orig,ids
+
 def check_secondary(o,primary,ref,cap):
     pf=ref['primary'];sf=ref['secondary'];ex=ref['secondary_exact'];m,n=pf['shape'];r=pf['numerical_rank']
     assert o['rank_capacity']==(n if cap is None else int(cap)),o
@@ -80,10 +93,11 @@ def check_secondary(o,primary,ref,cap):
     exp=S.counts(sf['counts'],dict(owner_scan_words=m*n,polls=ex['polls'],affine_reads=2*n*r,tail_zero_words=sum(n-k-1 for k in range(r)),source_hash_bytes=ex['source_bytes'],factor_hash_bytes=ex['factor_bytes'],packed_capacity_bytes=ac[0],tau_capacity_bytes=ac[1],perm_capacity_bytes=ac[2]))
     assert sec['counts']==exp,(sec['counts'],exp)
     return cd,ids
-def check_solve(o,cd,op,source_name):
+def check_solve(o,cd,op,source_name,*,migrated=False):
     g=op['expected'];m,p=op['shape'];d=cd['primary'];n=d['shape'][1];r=d['numerical_rank'];np=n*p
     assert o['descriptor']==cd and o['factor']=={k:v for k,v in d.items()if k not in ('rank_policy','numerical_rank','rank_reason','original_scale_bits','stopping_pivot_norm_bits')} and o['rhs_shape']==[m,p] and o['output_shape']==[n,p] and o['residual_shape']==[1,p],o
-    ac=S.caps(o,[8*m,8*np,8*p]);assert ac==[o['scratch_capacity_bytes'],o['output_capacity_bytes'],o['residual_capacity_bytes']],o
+    scratch=max(m,n) if migrated and r else m
+    ac=S.caps(o,[8*scratch,8*np,8*p]);assert ac==[o['scratch_capacity_bytes'],o['output_capacity_bytes'],o['residual_capacity_bytes']],o
     rhs=S.oid(o['rhs_owner_id']);x=S.oid(o['output_owner_id']);res=S.oid(o['residual_owner_id']);orig=S.oid(d['source_owner_id'])
     fi=set(map(S.oid,d['factor_owner_ids']));sid=set(map(S.oid,cd['secondary']['factor_owner_ids']))if r else set()
     assert x!=res and not {x,res}&({rhs,orig}|fi|sid) and o['rhs_owner_shared_with_retained_a']==(rhs==orig)==(op['rhs_name']==source_name),o
@@ -107,7 +121,8 @@ def success(g,c,data,raw):
         assert o['kind']==op['kind'],o
         paid+=o['reserved_work']
         if op['kind']=='factor':
-            fc+=1;desc,orig,ids=Q.factor_check(o,op);assert not set(ids)&(fids|cids|rids|set(soids.values())),o
+            fc+=1;factor_check=migrated_wide_factor_check if c['label']=='underdetermined' else Q.factor_check
+            desc,orig,ids=factor_check(o,op);assert not set(ids)&(fids|cids|rids|set(soids.values())),o
             if op['source']in soids:assert orig==soids[op['source']],o
             else:soids[op['source']]=orig
             fids.update(ids);ds[i]=(desc,op['source'])
@@ -118,7 +133,7 @@ def success(g,c,data,raw):
             cids.update(ids);cs[i]=(cd,op['factor_index'])
         else:
             assert op['kind']=='cod_solve';sc+=1;cd,fi=cs[op['cod_index']];assert fi==op['factor_index']
-            desc,source=ds[fi];rhs,x,res=check_solve(o,cd,op,source)
+            desc,source=ds[fi];rhs,x,res=check_solve(o,cd,op,source,migrated=c['label']=='underdetermined')
             if op['rhs_name']in soids:assert soids[op['rhs_name']]==rhs,o
             else:soids[op['rhs_name']]=rhs
             assert not {x,res}&(fids|cids|rids|set(soids.values())),o
@@ -180,6 +195,25 @@ def fail(g,c):
     pref=d['counts_prefix']
     for key,v in w['count_prefix'].items():
         got=pref['arithmetic'][key.split('.')[1]]if key.startswith('arithmetic.')else pref[key];assert got==v,(key,pref,w)
+def migrated_underdetermined(src,ins):
+    # N7d4b intentional migration of exactly the old A2x3/B2x2 case.
+    # Keep original label, source, inputs and stream mode; new independent
+    # successful reference is frozen in migration-reference.json.
+    ref_path=P/'migration-reference.json'
+    assert H(ref_path.read_bytes())=='e2c355eeaa5081a5cd738cae4bfc593977f96d011e8517591a806b68db4882e0'
+    ref=json.loads(ref_path.read_text())
+    c=fixture(ref,'X',stream=True,aliases=False)
+    c['label']='underdetermined'
+    c['source']=c['source'].replace('X=qr_solution(P);','out=qr_solution(P);')
+    c['selected']='out'
+    # Legacy checker takes explicit expected authorized cap for the one
+    # new wide default. Actual unchanged source omits the cap argument.
+    assert c['ops'][1]['cap'] is None
+    c['ops'][1]['cap']=2
+    assert c['source']==src and c['inputs']==ins
+    assert H(src.encode())=='ed110196259c86ede570e97f6843b0b8e2a445227131b7ada333c5cb1715bf94'
+    assert {p:H(x)for _,p,x in ins}=={'A.dense':'a6259b109362d93e71041e4b0155ebc4660407f7c12179c54c2ad6d419e7cb2b','B.dense':'3431e4b4539e95ce2f0cfb04f883a64710d48ac36e80d3c4c47a9b88ebf9fddf'}
+    return c
 def cases(scale):
     from extras import extra_numeric_cases,pre_errors
     from cod_fixture_ref import solve_price
@@ -206,7 +240,10 @@ def cases(scale):
         yield S.bad('cap_'+label,ftext('F')+ctext(cap=cap)+stext()+proj('out','R','P'),S.inp(a,b),dict(kind='cap_syntax'),stream=True)
     src=ftext('F')+ctext()+stext()+proj('out','R','P')
     for label,ins in [('underdetermined',S.inp(AType.owned('A',[[1,2,3],[3,2,1]]),b)),('rhs_wrong_rows',S.inp(a,Bcols('B',[[1,2,3]]))),('rhs_zero_cols',S.inp(a)+[('B','B.array',S.arr((2,0),[]))]),('zero_axes',[('A','A.array',S.arr((0,0),[])),('B','B.array',S.arr((0,1),[]))])]:
-        yield S.bad(label,src,ins,dict(kind='shape'),stream=True)
+        if label=='underdetermined':
+            yield migrated_underdetermined(src,ins)
+        else:
+            yield S.bad(label,src,ins,dict(kind='shape'),stream=True)
     csc=b'NVCSC001'+U(2)+U(2)+U(2)+b''.join(map(U,[0,1,2,0,1]))+raww([ONE,ONE])
     yield S.bad('mixed_sparse',src+'Z=spmv(S,v);',S.inp(a,b,Bcols('v',[[1,2]]))+[('S','S.csc',csc)],dict(kind='scope'))
     a=AType.owned('A',[[bits(MAX),0],[0,bits(MIN)],[0,0]]);b=Bcols('B',[[1,2,3]]);e,st=R.factor(a);er=S.lower(e,'factor');er.update(kind='primary_lower',cc=0)

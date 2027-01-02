@@ -289,6 +289,7 @@ src/resource_context_v1/ledger_v1/n7d3b_cod_cap_context_r.rs
 src/resource_context_v1/ledger_v1/n7d3b_cod_cap_zero_r.rs
 src/resource_context_v1/ledger_v1/n7d4a_rect_resource_r.rs
 src/resource_context_v1/ledger_v1/n7d4a_rect_shape_direct_r.rs
+src/resource_context_v1/ledger_v1/n7d4b_rect_cod_context_r.rs
 src/resource_context_v1/ledger_v1/native_physics.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_file.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_observation.rs
@@ -429,6 +430,8 @@ src/runtime_foundation/views_runtime/native_calc/native_program/n7c1_dense_chol_
 src/runtime_foundation/views_runtime/native_calc/native_program/n7d1_qr_pair_witness_r.rs
 src/runtime_foundation/views_runtime/native_calc/native_program/n7d2_qr_ranked_witness_r.rs
 src/runtime_foundation/views_runtime/native_calc/native_program/n7d3b_cod_witness_r.rs
+src/runtime_foundation/views_runtime/native_calc/native_program/n7d4b_rect_cod_exact_roles_r.rs
+src/runtime_foundation/views_runtime/native_calc/native_program/n7d4b_rect_cod_witness_r.rs
 src/runtime_foundation/views_runtime/native_calc/native_program/structured.rs
 src/runtime_foundation/views_runtime/native_calc/session.rs
 src/runtime_foundation/views_runtime/native_calc/session_resource_r.rs

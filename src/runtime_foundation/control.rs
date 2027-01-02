@@ -141,6 +141,8 @@ fn region(
     let mut c = Compiler {
         p: l.value,
         env: BTreeMap::new(),
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        allow_wide_cod: false,
         plan: Plan {
             version,
             source: Arc::clone(source),

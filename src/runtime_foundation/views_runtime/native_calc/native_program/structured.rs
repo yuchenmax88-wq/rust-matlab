@@ -822,6 +822,7 @@ impl CompileTree {
                         self.l,
                         NativeBindingPolicy::SessionMutable,
                         self.gemm_profile,
+                        false,
                     )
                     .map_err(|f| from_failure(f, "compile"))?;
                     verify_compiler_witness(&plan).map_err(|f| from_failure(f, "compile"))?;
@@ -1436,7 +1437,13 @@ impl OwnerAnalysis {
                                 let (m, n) = plan.inst[matrix].desc.dims();
                                 let p = plan.inst[rhs].desc.dims().1;
                                 let x = n.checked_mul(p).ok_or_else(|| resource(ins.span))?;
-                                let sum = u128::from(m) + u128::from(x) + u128::from(p);
+                                let sum = u128::from(match ins.op {
+                                    Op::NativeQrCodSolve { cod, .. } if matches!(plan.inst[cod].op,Op::NativeQrCodFactor{capacity,..} if capacity>0) => {
+                                        m.max(n)
+                                    }
+                                    _ => m,
+                                }) + u128::from(x)
+                                    + u128::from(p);
                                 self.observe_pairs(env.values(), regs.iter(), sum * 8, 2, &pairs)?;
                                 let mut bundle = self.fresh(0, 0)?;
                                 bundle.physical_slots = 0;
@@ -1679,14 +1686,23 @@ impl StructuredProgram {
                 return Err(ctl_error("R_EMPTY_SOURCE", ROOT));
             }
             let origins: Vec<_> = ast.iter().map(|s| s.expr.span).collect();
-            let plan = compile_native_region(owned, digest, ast, inputs, l, binding, gemm_profile)
-                .map_err(|f| {
-                    let mut d = from_failure(f, "compile");
-                    if has_cod && d.code == "R_NATIVE_DENSE_QR_SCOPE" {
-                        d.code = "R_NATIVE_DENSE_QR_COD_SCOPE";
-                    }
-                    d
-                })?;
+            let plan = compile_native_region(
+                owned,
+                digest,
+                ast,
+                inputs,
+                l,
+                binding,
+                gemm_profile,
+                has_cod,
+            )
+            .map_err(|f| {
+                let mut d = from_failure(f, "compile");
+                if has_cod && d.code == "R_NATIVE_DENSE_QR_SCOPE" {
+                    d.code = "R_NATIVE_DENSE_QR_COD_SCOPE";
+                }
+                d
+            })?;
             verify_compiler_witness(&plan).map_err(|f| from_failure(f, "compile"))?;
             let estimate = verify_signature_version(&plan, &plan.inputs, l, 10)
                 .map_err(|f| from_failure(f, "compile"))?;
@@ -2958,6 +2974,24 @@ fn lexical_metadata(source: &str, cap: u64) -> O<u128> {
     }
     Ok(bytes)
 }
+// The source compiler and the later sealed-wide verification are
+// alternative fixed frontend phases, not retained numeric metadata. The
+// outer lexical hint and forwarded parameter coexist with Compiler's own
+// single boolean, but there is no extra Plan field. The real verified
+// descriptor scan holds only borrowed instructions/axes. Existing per-node,
+// token and name terms cover their already admitted variable bodies.
+const QR_RECT_COMPILER_LOCAL_ROLE: usize = std::mem::size_of::<Compiler>()
+    + 2 * std::mem::size_of::<bool>()
+    + std::mem::size_of::<&native_layout::NativeSignature>()
+    + std::mem::size_of::<&[u64]>();
+const QR_RECT_VERIFY_LOCAL_ROLE: usize = std::mem::size_of::<Option<&Inst>>()
+    + std::mem::size_of::<&native_layout::NativeSignature>()
+    + std::mem::size_of::<std::slice::Iter<'static, Inst>>()
+    + std::mem::size_of::<&[u64]>();
+const _: () = {
+    assert!(QR_RECT_COMPILER_LOCAL_ROLE <= 512);
+    assert!(QR_RECT_VERIFY_LOCAL_ROLE <= 512);
+};
 // Conservative source-derived logical metadata lease before parsing or
 // compiling the typed tree. All dimensions are bounded by frontend limits.
 // No numerical body access, no per-trip multiplication, no RSS claim.
@@ -3226,3 +3260,11 @@ mod n7d2_qr_ranked_witness_r;
 #[cfg(test)]
 #[path = "n7d3b_cod_witness_r.rs"]
 mod n7d3b_cod_witness_r;
+
+#[cfg(test)]
+#[path = "n7d4b_rect_cod_witness_r.rs"]
+mod n7d4b_rect_cod_witness_r;
+
+#[cfg(test)]
+#[path = "n7d4b_rect_cod_exact_roles_r.rs"]
+mod n7d4b_rect_cod_exact_roles_r;

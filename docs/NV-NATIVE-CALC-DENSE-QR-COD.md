@@ -1,5 +1,7 @@
 # Primary reusable minimum-norm least squares (N7d3b)
 
+> This is the historical tall-only N7d3b checkpoint. For the current rectangular primary interface and capacity min(m,n), see [N7d4b](NV-NATIVE-CALC-DENSE-QR-RECT-COD.md). The historical evidence below remains unchanged.
+
 The ordinary native typed calculation route exposes a reusable complete
 orthogonal decomposition (COD) of the genuine explicitly accepted
 column-pivoted Householder QR rank model. It uses the same native

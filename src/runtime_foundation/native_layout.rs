@@ -67,6 +67,21 @@ pub(super) fn require_canonical(layout: NativeLayout, s: Span) -> R<()> {
     }
     Ok(())
 }
+fn canonical_rank_shape(
+    d: &crate::resource_context_v1::ledger_v1::NativeDenseQrRankedDescriptorV2,
+) -> bool {
+    use crate::resource_context_v1::ledger_v1::QrRankReasonV2::*;
+    let (m, n) = (d.common.m, d.common.n);
+    let rank = d.rank.numerical_rank;
+    m > 0
+        && n > 0
+        && match d.rank.rank_reason {
+            FullColumnRank => m >= n && rank == n,
+            FullRowRank => m < n && rank == m,
+            Threshold => rank < m.min(n),
+            ZeroScale => rank == 0,
+        }
+}
 pub(super) fn actual(value: &Value, s: Span) -> R<NativeInputSpec> {
     if let Value::TrackedCsc(shape, owner) = value {
         let d = owner.descriptor();
@@ -140,7 +155,7 @@ pub(super) fn actual(value: &Value, s: Span) -> R<NativeInputSpec> {
     }
     if let Value::TrackedDenseQrRanked(shape, owner) = value {
         let d = owner.descriptor();
-        if shape.axes() != [d.common.m, d.common.n] || d.rank.numerical_rank > d.common.n {
+        if shape.axes() != [d.common.m, d.common.n] || !canonical_rank_shape(&d) {
             return Err(err("R_IR_TYPE", s));
         }
         return Ok(NativeInputSpec {
@@ -155,7 +170,7 @@ pub(super) fn actual(value: &Value, s: Span) -> R<NativeInputSpec> {
     if let Value::TrackedDenseQrCod(shape, owner) = value {
         let d = owner.descriptor();
         if shape.axes() != [d.primary.common.m, d.primary.common.n]
-            || d.primary.rank.numerical_rank > d.primary.common.n
+            || !canonical_rank_shape(&d.primary)
             || match d.secondary {
                 Some(s) => {
                     d.primary.rank.numerical_rank == 0
@@ -454,8 +469,14 @@ pub(super) fn infer(
             }
             let d = reg(prior, *matrix, s)?;
             let l = d.native_layout.ok_or(err(code, s))?;
-            let (m, n) = d.desc.dims();
-            if !canonical(l) || d.desc.shape.axes().len() != 2 || n == 0 || m < n {
+            let &[m, n] = d.desc.shape.axes() else {
+                return Err(err("R_NATIVE_DENSE_QR_SHAPE", s));
+            };
+            if !canonical(l)
+                || m == 0
+                || n == 0
+                || (m < n && !matches!(op, Op::NativeDenseQrRanked(..)))
+            {
                 return Err(err("R_NATIVE_DENSE_QR_SHAPE", s));
             }
             let c =
@@ -496,13 +517,18 @@ pub(super) fn infer(
             }
             let a = d.native_layout.ok_or(err(code, s))?;
             let bl = b.native_layout.ok_or(err(code, s))?;
-            let (m, n) = d.desc.dims();
-            let (br, p) = b.desc.dims();
+            let &[m, n] = d.desc.shape.axes() else {
+                return Err(err("R_NATIVE_DENSE_QR_SHAPE", s));
+            };
+            let &[br, p] = b.desc.shape.axes() else {
+                return Err(err("R_NATIVE_DENSE_QR_SHAPE", s));
+            };
             if !canonical(a)
                 || !canonical(bl)
                 || d.desc.shape != f.desc.shape
                 || d.desc.shape.axes().len() != 2
                 || b.desc.shape.axes().len() != 2
+                || m < n
                 || br != m
                 || p == 0
             {
@@ -549,7 +575,12 @@ pub(super) fn infer(
             let &[m, n] = a.desc.shape.axes() else {
                 return Err(err("R_NATIVE_DENSE_QR_SHAPE", s));
             };
-            if !canonical(l) || a.desc.shape != f.desc.shape || m < n || n == 0 || *capacity > n {
+            if !canonical(l)
+                || a.desc.shape != f.desc.shape
+                || m == 0
+                || n == 0
+                || *capacity > m.min(n)
+            {
                 return Err(err("R_NATIVE_DENSE_QR_SHAPE", s));
             }
             if *capacity != 0 {
@@ -982,10 +1013,10 @@ pub(super) fn lower(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<
                 }
                 raw.parse::<u64>().map_err(|_| err(code, e.span))?
             } else {
-                let &[_, n] = c.plan.inst[matrix].desc.shape.axes() else {
+                let &[m, n] = c.plan.inst[matrix].desc.shape.axes() else {
                     return Err(err("R_NATIVE_DENSE_QR_SHAPE", s));
                 };
-                n
+                m.min(n)
             };
             return c.emit(
                 Op::NativeQrCodFactor {
@@ -1021,6 +1052,19 @@ pub(super) fn lower(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<
         let mut a = args.into_iter();
         let first = c.lower(expr(a.next().unwrap(), code)?)?;
         if name == "dense_qr" || name == "dense_qr_ranked" {
+            // Keep the original profile/source precedence: the early shape
+            // refusal only applies to an otherwise eligible ranked lane.
+            if name == "dense_qr_ranked"
+                && !c.allow_wide_cod
+                && c.plan.native_signature.as_ref().is_some_and(|sig| {
+                    sig.binding == NativeBindingPolicy::FreshInputsFrozen
+                        && sig.gemm_profile == GemmProfile::OrdinaryF64V1
+                        && !sig.specs.iter().any(|sp| sp.desc.kind == Kind::CscF64)
+                })
+                && matches!(c.plan.inst[first].desc.shape.axes(),[m,n] if m<n)
+            {
+                return Err(err("R_NATIVE_DENSE_QR_SHAPE", s));
+            }
             return c.emit(
                 if name == "dense_qr_ranked" {
                     Op::NativeDenseQrRanked(first)

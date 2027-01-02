@@ -1,0 +1,8 @@
+running 4 tests
+test n7d4b_r_actual_wide_file_carrier_and_one_shorts ... ok
+test n7d4b_r_actual_wide_non_cod_refusals_and_cap_prefix ... ok
+test n7d4b_r_actual_wide_rank1_and_zero_upper_vs_real_spent ... ok
+test n7d4b_r_actual_wide_static_scratch_upper_exact_and_lower_peak ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

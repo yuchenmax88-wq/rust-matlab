@@ -1,0 +1,10 @@
+running 6 tests
+test resource_context_v1::ledger_v1::n7d4b_rect_cod_context_r::n7d4b_r_actual_primary_wide_cap_failure_no_secondary_pay ... ok
+test resource_context_v1::ledger_v1::n7d4b_rect_cod_context_r::n7d4b_r_actual_primary_wide_copy_scatter_and_atomic_cancel_cleanup ... ok
+test runtime_foundation::views_runtime::native_calc::native_program::structured::n7d4b_rect_cod_exact_roles_r::n7d4b_r_actual_rect_compiler_and_sealed_scan_role ... ok
+test runtime_foundation::views_runtime::native_calc::native_program::structured::n7d4b_rect_cod_exact_roles_r::n7d4b_r_actual_rect_owner_scratch_branch_role ... ok
+test runtime_foundation::views_runtime::native_calc::native_program::structured::n7d4b_rect_cod_witness_r::n7d4b_r_actual_resealed_wide_without_cod_op_refuses ... ok
+test runtime_foundation::views_runtime::native_calc::native_program::structured::n7d4b_rect_cod_witness_r::n7d4b_r_actual_wide_cap_sealed_class_scratch_and_alias ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 758 filtered out; finished in 0.02s
+

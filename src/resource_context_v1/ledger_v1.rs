@@ -6851,3 +6851,7 @@ mod n7d4a_rect_resource_r;
 #[cfg(test)]
 #[path = "ledger_v1/n7d4a_rect_shape_direct_r.rs"]
 mod n7d4a_rect_shape_direct_r;
+
+#[cfg(test)]
+#[path = "ledger_v1/n7d4b_rect_cod_context_r.rs"]
+mod n7d4b_rect_cod_context_r;

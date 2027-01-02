@@ -1,5 +1,7 @@
 # Native rectangular ranked CPQR and reusable COD (N7d4a)
 
+> The direct host API is now also used by the [N7d4b primary typed calculation route](NV-NATIVE-CALC-DENSE-QR-RECT-COD.md). The checkpoint narrative below records the N7d4a boundary at publication.
+
 The existing native resource-owned ranked QR factor API and reusable
 COD now accept finite canonical real F64 rectangular A with both positive
 row and column dimensions. For a wide system (`m<n`), the same CPQR

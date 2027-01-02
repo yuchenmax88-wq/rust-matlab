@@ -1462,6 +1462,10 @@ struct Compiler {
     p: Policy,
     plan: Plan,
     env: BTreeMap<String, usize>,
+    // Only controls early diagnostic placement in the real source compiler.
+    // Verified plan authorization is based on actual sealed instructions.
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    allow_wide_cod: bool,
 }
 impl Compiler {
     fn finish(mut self) -> Plan {
@@ -1752,6 +1756,7 @@ fn compile_signature(source: &str, inputs: Vec<(String, Desc)>, l: Limits) -> R<
     compile_ast_version(source, ast, inputs, l, version)
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
+#[allow(clippy::too_many_arguments)] // The source-only hint is not retained in Plan.
 fn compile_native_region(
     source: Arc<str>,
     digest: [u8; 32],
@@ -1760,6 +1765,7 @@ fn compile_native_region(
     l: Limits,
     binding: native_layout::NativeBindingPolicy,
     gemm_profile: GemmProfile,
+    allow_wide_cod: bool,
 ) -> R<Plan> {
     if inputs.len() > 128 {
         return Err(err("R_BINDINGS", ROOT));
@@ -1780,6 +1786,7 @@ fn compile_native_region(
             binding,
             gemm_profile,
         }),
+        allow_wide_cod,
     )
 }
 #[cfg(feature = "runtime-scalable-value-experimental")]
@@ -1845,8 +1852,11 @@ fn compile_ast_signature(
         version,
         #[cfg(feature = "runtime-scalable-value-experimental")]
         native_signature,
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        false,
     )
 }
+#[allow(clippy::too_many_arguments)] // Explicit source-only scope, not part of the sealed signature.
 fn compile_owned_ast_signature(
     source: Arc<str>,
     source_digest: [u8; 32],
@@ -1857,6 +1867,7 @@ fn compile_owned_ast_signature(
     #[cfg(feature = "runtime-scalable-value-experimental")] native_signature: Option<
         native_layout::NativeSignature,
     >,
+    #[cfg(feature = "runtime-scalable-value-experimental")] allow_wide_cod: bool,
 ) -> R<Plan> {
     let plan = Plan {
         version,
@@ -1874,6 +1885,8 @@ fn compile_owned_ast_signature(
         p: l.value,
         plan,
         env: BTreeMap::new(),
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        allow_wide_cod,
     };
     for i in 0..c.plan.inputs.len() {
         let name = c.plan.inputs[i].0.clone();
@@ -1952,6 +1965,17 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
         for (i,ins) in plan.inst.iter().enumerate(){
             let (d,layout)=native_layout::infer(&ins.op,&plan.inst[..i],sig,ins.span)?;
             if d!=ins.desc || ins.native_layout!=layout{return Err(err("R_IR_TYPE",ins.span));}
+        }
+        // A resealed plan may not obtain rectangular factor authorization
+        // from source spelling or an early compiler hint. Infer has verified
+        // every descriptor; inspect the actual same-plan COD instructions.
+        if let Some(wide)=plan.inst.iter().find(|i|matches!(i.op,Op::NativeDenseQrRanked(..)) && matches!(i.desc.shape.axes(),[m,n] if m<n)){
+            if !plan.inst.iter().any(|i|matches!(i.op,Op::NativeQrCodFactor{..}|Op::NativeQrCodSolve{..})){
+                return Err(err("R_NATIVE_DENSE_QR_SHAPE",wide.span));
+            }
+            if sig.binding!=native_layout::NativeBindingPolicy::FreshInputsFrozen || sig.gemm_profile!=GemmProfile::OrdinaryF64V1 || plan.inst.iter().any(|i|matches!(i.op,Op::NativeDenseQr(..)|Op::NativeDenseQrSolve{..}|Op::NativeDenseLu(..)|Op::NativeDenseSolve{..}|Op::NativeDenseChol(..)|Op::NativeDenseCholSolve{..}|Op::NativeCscLu{..}|Op::NativeCscSolve{..}|Op::NativeSpmv(..))) {
+                return Err(err("R_NATIVE_DENSE_QR_COD_SCOPE",wide.span));
+            }
         }
         if plan.binds.iter().any(|(_,r)|*r>=plan.inst.len()) || plan.inputs.iter().map(|(n,_)|n).chain(plan.binds.iter().map(|(n,_)|n)).collect::<std::collections::BTreeSet<_>>().len()>128{return Err(err("R_PLAN_SHAPE",ROOT));}
         return Ok(Estimate{work:0,payload:0});

@@ -1167,7 +1167,7 @@ impl NativeExecution<'_> {
             Err(e) => return Err(self.fail_cod(e, capacity, s, k)),
         };
         let d = c.descriptor();
-        if capacity > d.primary.common.n
+        if capacity > d.primary.common.m.min(d.primary.common.n)
             || d.primary.rank.numerical_rank > capacity
             || d.primary.common.n != shape.axes()[0]
         {
