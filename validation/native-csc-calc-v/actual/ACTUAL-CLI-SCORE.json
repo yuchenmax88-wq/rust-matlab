@@ -1,0 +1,2410 @@
+{
+  "cases": [
+    {
+      "exit": 0,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318",
+        "c.dense": "4990822b5e63eab8ce27769f79519a6948ed3a29e5c62c8de74d431f54ef7b0e"
+      },
+      "label": "rect_x",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "layout": "column-major",
+        "plan": "native-csc-v1",
+        "profile": "ordinary-f64-v1",
+        "receipt": {
+          "accepted_allocations": 8,
+          "csc_sources": [
+            {
+              "capacity_bytes": [
+                40,
+                40,
+                40
+              ],
+              "names": [
+                "A"
+              ],
+              "nnz": 5,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 0
+                },
+                {
+                  "generation": 1,
+                  "slot": 1
+                },
+                {
+                  "generation": 1,
+                  "slot": 2
+                }
+              ],
+              "shape": [
+                3,
+                4
+              ],
+              "validation_calls": 1,
+              "validation_work": 34
+            }
+          ],
+          "dynamic_index_calls": 0,
+          "dynamic_selector_reads": 0,
+          "effective_metadata_bytes": 209720,
+          "gemm_calls": 0,
+          "input_owners": 5,
+          "kernels_started": 3,
+          "materialize_calls": 0,
+          "metadata_bytes": 19304,
+          "payload_spent": 184,
+          "program_metadata_bytes": 190416,
+          "resident_peak_bytes": 256,
+          "response_bound_bytes": 1599,
+          "scale_calls": 0,
+          "spmv_calls": 2,
+          "spmv_work": 102,
+          "view_calls": 0,
+          "work_spent": 225
+        },
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "source_sha256": "ff64056d48907fe09e8305ba139e6a182253f108c7b58f5f7c6e14bd703e5b6d",
+        "status": "computed",
+        "variables": {
+          "x": {
+            "bits": [
+              "4032000000000000",
+              "c008000000000000",
+              "3ff0000000000000"
+            ],
+            "dtype": "f64",
+            "encoding": "ieee754-binary64-hex-word",
+            "kind": "dense",
+            "shape": [
+              3,
+              1
+            ]
+          }
+        }
+      },
+      "seconds": 0.0015984130004653707,
+      "source_sha256": "ff64056d48907fe09e8305ba139e6a182253f108c7b58f5f7c6e14bd703e5b6d",
+      "stdout_sha256": "e69c0e9cd475c4515f7da5cda6b015ef0f1a0508a752dc1f5944438c97d021d1"
+    },
+    {
+      "exit": 0,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318",
+        "c.dense": "4990822b5e63eab8ce27769f79519a6948ed3a29e5c62c8de74d431f54ef7b0e"
+      },
+      "label": "rect_y",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "layout": "column-major",
+        "plan": "native-csc-v1",
+        "profile": "ordinary-f64-v1",
+        "receipt": {
+          "accepted_allocations": 8,
+          "csc_sources": [
+            {
+              "capacity_bytes": [
+                40,
+                40,
+                40
+              ],
+              "names": [
+                "A"
+              ],
+              "nnz": 5,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 0
+                },
+                {
+                  "generation": 1,
+                  "slot": 1
+                },
+                {
+                  "generation": 1,
+                  "slot": 2
+                }
+              ],
+              "shape": [
+                3,
+                4
+              ],
+              "validation_calls": 1,
+              "validation_work": 34
+            }
+          ],
+          "dynamic_index_calls": 0,
+          "dynamic_selector_reads": 0,
+          "effective_metadata_bytes": 209720,
+          "gemm_calls": 0,
+          "input_owners": 5,
+          "kernels_started": 3,
+          "materialize_calls": 0,
+          "metadata_bytes": 19304,
+          "payload_spent": 184,
+          "program_metadata_bytes": 190416,
+          "resident_peak_bytes": 256,
+          "response_bound_bytes": 1599,
+          "scale_calls": 0,
+          "spmv_calls": 2,
+          "spmv_work": 102,
+          "view_calls": 0,
+          "work_spent": 225
+        },
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "source_sha256": "ff64056d48907fe09e8305ba139e6a182253f108c7b58f5f7c6e14bd703e5b6d",
+        "status": "computed",
+        "variables": {
+          "y": {
+            "bits": [
+              "4034000000000000",
+              "4018000000000000",
+              "4014000000000000"
+            ],
+            "dtype": "f64",
+            "encoding": "ieee754-binary64-hex-word",
+            "kind": "dense",
+            "shape": [
+              3,
+              1
+            ]
+          }
+        }
+      },
+      "seconds": 0.0011816039987024851,
+      "source_sha256": "ff64056d48907fe09e8305ba139e6a182253f108c7b58f5f7c6e14bd703e5b6d",
+      "stdout_sha256": "1ddb9dc9353e4e3bbe8b5e2f8c34a2ac176534687c4037320a7e351c0a5f2631"
+    },
+    {
+      "exit": 0,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318",
+        "c.dense": "4990822b5e63eab8ce27769f79519a6948ed3a29e5c62c8de74d431f54ef7b0e"
+      },
+      "label": "rect_out",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "layout": "column-major",
+        "plan": "native-csc-v1",
+        "profile": "ordinary-f64-v1",
+        "receipt": {
+          "accepted_allocations": 8,
+          "csc_sources": [
+            {
+              "capacity_bytes": [
+                40,
+                40,
+                40
+              ],
+              "names": [
+                "A"
+              ],
+              "nnz": 5,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 0
+                },
+                {
+                  "generation": 1,
+                  "slot": 1
+                },
+                {
+                  "generation": 1,
+                  "slot": 2
+                }
+              ],
+              "shape": [
+                3,
+                4
+              ],
+              "validation_calls": 1,
+              "validation_work": 34
+            }
+          ],
+          "dynamic_index_calls": 0,
+          "dynamic_selector_reads": 0,
+          "effective_metadata_bytes": 209720,
+          "gemm_calls": 0,
+          "input_owners": 5,
+          "kernels_started": 3,
+          "materialize_calls": 0,
+          "metadata_bytes": 19304,
+          "payload_spent": 184,
+          "program_metadata_bytes": 190416,
+          "resident_peak_bytes": 256,
+          "response_bound_bytes": 1601,
+          "scale_calls": 0,
+          "spmv_calls": 2,
+          "spmv_work": 102,
+          "view_calls": 0,
+          "work_spent": 225
+        },
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "source_sha256": "ff64056d48907fe09e8305ba139e6a182253f108c7b58f5f7c6e14bd703e5b6d",
+        "status": "computed",
+        "variables": {
+          "out": {
+            "bits": [
+              "4043000000000000",
+              "4008000000000000",
+              "4018000000000000"
+            ],
+            "dtype": "f64",
+            "encoding": "ieee754-binary64-hex-word",
+            "kind": "dense",
+            "shape": [
+              3,
+              1
+            ]
+          }
+        }
+      },
+      "seconds": 0.0012691859992628451,
+      "source_sha256": "ff64056d48907fe09e8305ba139e6a182253f108c7b58f5f7c6e14bd703e5b6d",
+      "stdout_sha256": "a57a993fc46c3816a701d57f733ea4662d74033347f5b5de1d73c47ea64e184b"
+    },
+    {
+      "exit": 0,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318",
+        "c.dense": "4990822b5e63eab8ce27769f79519a6948ed3a29e5c62c8de74d431f54ef7b0e"
+      },
+      "label": "rect_stream",
+      "output_sha256": "18844a0853ed23a79956142cb1a0a782512bd93e4514f3e37f0711ac40314d21",
+      "passed": true,
+      "response": {
+        "layout": "column-major",
+        "plan": "native-csc-v1",
+        "profile": "ordinary-f64-v1",
+        "receipt": {
+          "accepted_allocations": 8,
+          "csc_sources": [
+            {
+              "capacity_bytes": [
+                40,
+                40,
+                40
+              ],
+              "names": [
+                "A"
+              ],
+              "nnz": 5,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 0
+                },
+                {
+                  "generation": 1,
+                  "slot": 1
+                },
+                {
+                  "generation": 1,
+                  "slot": 2
+                }
+              ],
+              "shape": [
+                3,
+                4
+              ],
+              "validation_calls": 1,
+              "validation_work": 34
+            }
+          ],
+          "disk_reserved_bytes": 48,
+          "dynamic_index_calls": 0,
+          "dynamic_selector_reads": 0,
+          "effective_metadata_bytes": 209720,
+          "gemm_calls": 0,
+          "input_owners": 5,
+          "kernels_started": 3,
+          "materialize_calls": 0,
+          "metadata_bytes": 19304,
+          "output_bytes": 48,
+          "payload_spent": 232,
+          "program_metadata_bytes": 190416,
+          "resident_peak_bytes": 256,
+          "response_bound_bytes": 2693,
+          "scale_calls": 0,
+          "spmv_calls": 2,
+          "spmv_work": 102,
+          "temporary_cleanup_pending": false,
+          "view_calls": 0,
+          "work_spent": 234
+        },
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "source_sha256": "ff64056d48907fe09e8305ba139e6a182253f108c7b58f5f7c6e14bd703e5b6d",
+        "status": "computed",
+        "variables": {
+          "out": {
+            "bytes": 48,
+            "dtype": "f64",
+            "encoding": "nvdense1-le-f64",
+            "kind": "dense",
+            "sha256": "18844a0853ed23a79956142cb1a0a782512bd93e4514f3e37f0711ac40314d21",
+            "shape": [
+              3,
+              1
+            ]
+          }
+        }
+      },
+      "seconds": 0.0013352659989323001,
+      "source_sha256": "ff64056d48907fe09e8305ba139e6a182253f108c7b58f5f7c6e14bd703e5b6d",
+      "stdout_sha256": "6e0ad740e26e4bdd1c0b078958811d4c7bbc5a524ccc3b21aea8509c893ad276"
+    },
+    {
+      "exit": 0,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318",
+        "c.dense": "4990822b5e63eab8ce27769f79519a6948ed3a29e5c62c8de74d431f54ef7b0e"
+      },
+      "label": "alias_same",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "layout": "column-major",
+        "plan": "native-csc-v1",
+        "profile": "ordinary-f64-v1",
+        "receipt": {
+          "accepted_allocations": 8,
+          "csc_sources": [
+            {
+              "capacity_bytes": [
+                40,
+                40,
+                40
+              ],
+              "names": [
+                "A",
+                "A2"
+              ],
+              "nnz": 5,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 0
+                },
+                {
+                  "generation": 1,
+                  "slot": 1
+                },
+                {
+                  "generation": 1,
+                  "slot": 2
+                }
+              ],
+              "shape": [
+                3,
+                4
+              ],
+              "validation_calls": 1,
+              "validation_work": 34
+            }
+          ],
+          "dynamic_index_calls": 0,
+          "dynamic_selector_reads": 0,
+          "effective_metadata_bytes": 181802,
+          "gemm_calls": 0,
+          "input_owners": 5,
+          "kernels_started": 3,
+          "materialize_calls": 0,
+          "metadata_bytes": 19304,
+          "payload_spent": 184,
+          "program_metadata_bytes": 162498,
+          "resident_peak_bytes": 256,
+          "response_bound_bytes": 1607,
+          "scale_calls": 0,
+          "spmv_calls": 2,
+          "spmv_work": 102,
+          "view_calls": 0,
+          "work_spent": 225
+        },
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "source_sha256": "f672ee5c5911ae3a31b65114e1b3444b40d94fdfe7ede47db57f0b8d1703c754",
+        "status": "computed",
+        "variables": {
+          "out": {
+            "bits": [
+              "4043000000000000",
+              "4008000000000000",
+              "4018000000000000"
+            ],
+            "dtype": "f64",
+            "encoding": "ieee754-binary64-hex-word",
+            "kind": "dense",
+            "shape": [
+              3,
+              1
+            ]
+          }
+        }
+      },
+      "seconds": 0.001303277000261005,
+      "source_sha256": "f672ee5c5911ae3a31b65114e1b3444b40d94fdfe7ede47db57f0b8d1703c754",
+      "stdout_sha256": "5ecdd64ccb2314808bd033684f1558cf96c35ad36459d161a8a1737a7f12985f"
+    },
+    {
+      "exit": 0,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "A2.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318",
+        "c.dense": "4990822b5e63eab8ce27769f79519a6948ed3a29e5c62c8de74d431f54ef7b0e"
+      },
+      "label": "alias_distinct",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "layout": "column-major",
+        "plan": "native-csc-v1",
+        "profile": "ordinary-f64-v1",
+        "receipt": {
+          "accepted_allocations": 11,
+          "csc_sources": [
+            {
+              "capacity_bytes": [
+                40,
+                40,
+                40
+              ],
+              "names": [
+                "A"
+              ],
+              "nnz": 5,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 0
+                },
+                {
+                  "generation": 1,
+                  "slot": 1
+                },
+                {
+                  "generation": 1,
+                  "slot": 2
+                }
+              ],
+              "shape": [
+                3,
+                4
+              ],
+              "validation_calls": 1,
+              "validation_work": 34
+            },
+            {
+              "capacity_bytes": [
+                40,
+                40,
+                40
+              ],
+              "names": [
+                "A2"
+              ],
+              "nnz": 5,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 3
+                },
+                {
+                  "generation": 1,
+                  "slot": 4
+                },
+                {
+                  "generation": 1,
+                  "slot": 5
+                }
+              ],
+              "shape": [
+                3,
+                4
+              ],
+              "validation_calls": 1,
+              "validation_work": 34
+            }
+          ],
+          "dynamic_index_calls": 0,
+          "dynamic_selector_reads": 0,
+          "effective_metadata_bytes": 182826,
+          "gemm_calls": 0,
+          "input_owners": 8,
+          "kernels_started": 3,
+          "materialize_calls": 0,
+          "metadata_bytes": 20168,
+          "payload_spent": 304,
+          "program_metadata_bytes": 162658,
+          "resident_peak_bytes": 376,
+          "response_bound_bytes": 2119,
+          "scale_calls": 0,
+          "spmv_calls": 2,
+          "spmv_work": 102,
+          "view_calls": 0,
+          "work_spent": 294
+        },
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "source_sha256": "f672ee5c5911ae3a31b65114e1b3444b40d94fdfe7ede47db57f0b8d1703c754",
+        "status": "computed",
+        "variables": {
+          "out": {
+            "bits": [
+              "4043000000000000",
+              "4008000000000000",
+              "4018000000000000"
+            ],
+            "dtype": "f64",
+            "encoding": "ieee754-binary64-hex-word",
+            "kind": "dense",
+            "shape": [
+              3,
+              1
+            ]
+          }
+        }
+      },
+      "seconds": 0.0012172880014986731,
+      "source_sha256": "f672ee5c5911ae3a31b65114e1b3444b40d94fdfe7ede47db57f0b8d1703c754",
+      "stdout_sha256": "456d08aa7a793ad6c3f22245b05d71194c21393ab19973b7c4c4c5940eac991f"
+    },
+    {
+      "exit": 0,
+      "input_sha256": {
+        "A.csc": "6d9f2e1bd17b4d0fc58882f1713e7c3bab8bb34889e1464b04fb8fc2d08fb19f",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "empty_nnz",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "layout": "column-major",
+        "plan": "native-csc-v1",
+        "profile": "ordinary-f64-v1",
+        "receipt": {
+          "accepted_allocations": 5,
+          "csc_sources": [
+            {
+              "capacity_bytes": [
+                40,
+                0,
+                0
+              ],
+              "names": [
+                "A"
+              ],
+              "nnz": 0,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 0
+                },
+                {
+                  "generation": 1,
+                  "slot": 1
+                },
+                {
+                  "generation": 1,
+                  "slot": 2
+                }
+              ],
+              "shape": [
+                3,
+                4
+              ],
+              "validation_calls": 1,
+              "validation_work": 14
+            }
+          ],
+          "dynamic_index_calls": 0,
+          "dynamic_selector_reads": 0,
+          "effective_metadata_bytes": 72375,
+          "gemm_calls": 0,
+          "input_owners": 4,
+          "kernels_started": 1,
+          "materialize_calls": 0,
+          "metadata_bytes": 18440,
+          "payload_spent": 72,
+          "program_metadata_bytes": 53935,
+          "resident_peak_bytes": 96,
+          "response_bound_bytes": 1601,
+          "scale_calls": 0,
+          "spmv_calls": 1,
+          "spmv_work": 11,
+          "view_calls": 0,
+          "work_spent": 50
+        },
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+        "status": "computed",
+        "variables": {
+          "out": {
+            "bits": [
+              "0000000000000000",
+              "0000000000000000",
+              "0000000000000000"
+            ],
+            "dtype": "f64",
+            "encoding": "ieee754-binary64-hex-word",
+            "kind": "dense",
+            "shape": [
+              3,
+              1
+            ]
+          }
+        }
+      },
+      "seconds": 0.0010868710014619865,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "8d20e142e344e0d3f6e7fe7398a51590ed330ab1ee58facd991aa384c9200445"
+    },
+    {
+      "exit": 0,
+      "input_sha256": {
+        "A.csc": "c54e2fdd7e11be0352fdbe79e0c2d5f823ea8c2ec881fc87cc8e6d672d70c0f9",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "empty_first_last_columns_rows",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "layout": "column-major",
+        "plan": "native-csc-v1",
+        "profile": "ordinary-f64-v1",
+        "receipt": {
+          "accepted_allocations": 5,
+          "csc_sources": [
+            {
+              "capacity_bytes": [
+                40,
+                16,
+                16
+              ],
+              "names": [
+                "A"
+              ],
+              "nnz": 2,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 0
+                },
+                {
+                  "generation": 1,
+                  "slot": 1
+                },
+                {
+                  "generation": 1,
+                  "slot": 2
+                }
+              ],
+              "shape": [
+                5,
+                4
+              ],
+              "validation_calls": 1,
+              "validation_work": 22
+            }
+          ],
+          "dynamic_index_calls": 0,
+          "dynamic_selector_reads": 0,
+          "effective_metadata_bytes": 72375,
+          "gemm_calls": 0,
+          "input_owners": 4,
+          "kernels_started": 1,
+          "materialize_calls": 0,
+          "metadata_bytes": 18440,
+          "payload_spent": 104,
+          "program_metadata_bytes": 53935,
+          "resident_peak_bytes": 144,
+          "response_bound_bytes": 1639,
+          "scale_calls": 0,
+          "spmv_calls": 1,
+          "spmv_work": 29,
+          "view_calls": 0,
+          "work_spent": 88
+        },
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+        "status": "computed",
+        "variables": {
+          "out": {
+            "bits": [
+              "0000000000000000",
+              "4010000000000000",
+              "0000000000000000",
+              "4008000000000000",
+              "0000000000000000"
+            ],
+            "dtype": "f64",
+            "encoding": "ieee754-binary64-hex-word",
+            "kind": "dense",
+            "shape": [
+              5,
+              1
+            ]
+          }
+        }
+      },
+      "seconds": 0.0011471510006231256,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "f24f8198a71d0d3b2fc300cf5a8e43f996a13bff46ead5e351de8d736726eb59"
+    },
+    {
+      "exit": 0,
+      "input_sha256": {
+        "A.csc": "4c4817ed4d91b8fc603e3b81c179e79c79b172ce4b7ce266496d52f25d29e4ea",
+        "b.dense": "e42f3946d84573ce11b58591d467da02e845688c880d7e1477ff263d051f25f8"
+      },
+      "label": "one_by_one",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "layout": "column-major",
+        "plan": "native-csc-v1",
+        "profile": "ordinary-f64-v1",
+        "receipt": {
+          "accepted_allocations": 5,
+          "csc_sources": [
+            {
+              "capacity_bytes": [
+                16,
+                8,
+                8
+              ],
+              "names": [
+                "A"
+              ],
+              "nnz": 1,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 0
+                },
+                {
+                  "generation": 1,
+                  "slot": 1
+                },
+                {
+                  "generation": 1,
+                  "slot": 2
+                }
+              ],
+              "shape": [
+                1,
+                1
+              ],
+              "validation_calls": 1,
+              "validation_work": 9
+            }
+          ],
+          "dynamic_index_calls": 0,
+          "dynamic_selector_reads": 0,
+          "effective_metadata_bytes": 72375,
+          "gemm_calls": 0,
+          "input_owners": 4,
+          "kernels_started": 1,
+          "materialize_calls": 0,
+          "metadata_bytes": 18440,
+          "payload_spent": 40,
+          "program_metadata_bytes": 53935,
+          "resident_peak_bytes": 48,
+          "response_bound_bytes": 1563,
+          "scale_calls": 0,
+          "spmv_calls": 1,
+          "spmv_work": 11,
+          "view_calls": 0,
+          "work_spent": 33
+        },
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+        "status": "computed",
+        "variables": {
+          "out": {
+            "bits": [
+              "c018000000000000"
+            ],
+            "dtype": "f64",
+            "encoding": "ieee754-binary64-hex-word",
+            "kind": "dense",
+            "shape": [
+              1,
+              1
+            ]
+          }
+        }
+      },
+      "seconds": 0.0011856000019179191,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "e4d67f9bde0801e22f5120fee4d7f47e14f4cb320a6a10543edef45b6fb9ba34"
+    },
+    {
+      "exit": 0,
+      "input_sha256": {
+        "A.csc": "8e98a4550f098e351f0aeb70c5e90466ca6adafa286b1215bf3a5e334e560d9b",
+        "b.array": "42b445fb6027d588810bbec968aa9fb0f6c6d1974cae1eb48b1ba4af5b1c275c"
+      },
+      "label": "zero_axis_0_3",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "layout": "column-major",
+        "plan": "native-csc-v1",
+        "profile": "ordinary-f64-v1",
+        "receipt": {
+          "accepted_allocations": 5,
+          "csc_sources": [
+            {
+              "capacity_bytes": [
+                32,
+                0,
+                0
+              ],
+              "names": [
+                "A"
+              ],
+              "nnz": 0,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 0
+                },
+                {
+                  "generation": 1,
+                  "slot": 1
+                },
+                {
+                  "generation": 1,
+                  "slot": 2
+                }
+              ],
+              "shape": [
+                0,
+                3
+              ],
+              "validation_calls": 1,
+              "validation_work": 11
+            }
+          ],
+          "dynamic_index_calls": 0,
+          "dynamic_selector_reads": 0,
+          "effective_metadata_bytes": 72375,
+          "gemm_calls": 0,
+          "input_owners": 4,
+          "kernels_started": 1,
+          "materialize_calls": 0,
+          "metadata_bytes": 18440,
+          "payload_spent": 56,
+          "program_metadata_bytes": 53935,
+          "resident_peak_bytes": 56,
+          "response_bound_bytes": 1544,
+          "scale_calls": 0,
+          "spmv_calls": 1,
+          "spmv_work": 6,
+          "view_calls": 0,
+          "work_spent": 34
+        },
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+        "status": "computed",
+        "variables": {
+          "out": {
+            "bits": [],
+            "dtype": "f64",
+            "encoding": "ieee754-binary64-hex-word",
+            "kind": "dense",
+            "shape": [
+              0,
+              1
+            ]
+          }
+        }
+      },
+      "seconds": 0.0011164060015289579,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "1a7934c2e635aa25a4896b0ea43838927cd2e67927cd65e1f0fd5f3c882ab200"
+    },
+    {
+      "exit": 0,
+      "input_sha256": {
+        "A.csc": "8e98a4550f098e351f0aeb70c5e90466ca6adafa286b1215bf3a5e334e560d9b",
+        "b.array": "42b445fb6027d588810bbec968aa9fb0f6c6d1974cae1eb48b1ba4af5b1c275c"
+      },
+      "label": "zero_axis_0_3_stream",
+      "output_sha256": "e33bb898aff2b129c92748d691853f0f886c9e8e0ddc65b1d61f7db4b7499a12",
+      "passed": true,
+      "response": {
+        "layout": "column-major",
+        "plan": "native-csc-v1",
+        "profile": "ordinary-f64-v1",
+        "receipt": {
+          "accepted_allocations": 5,
+          "csc_sources": [
+            {
+              "capacity_bytes": [
+                32,
+                0,
+                0
+              ],
+              "names": [
+                "A"
+              ],
+              "nnz": 0,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 0
+                },
+                {
+                  "generation": 1,
+                  "slot": 1
+                },
+                {
+                  "generation": 1,
+                  "slot": 2
+                }
+              ],
+              "shape": [
+                0,
+                3
+              ],
+              "validation_calls": 1,
+              "validation_work": 11
+            }
+          ],
+          "disk_reserved_bytes": 32,
+          "dynamic_index_calls": 0,
+          "dynamic_selector_reads": 0,
+          "effective_metadata_bytes": 72375,
+          "gemm_calls": 0,
+          "input_owners": 4,
+          "kernels_started": 1,
+          "materialize_calls": 0,
+          "metadata_bytes": 18440,
+          "output_bytes": 32,
+          "payload_spent": 88,
+          "program_metadata_bytes": 53935,
+          "resident_peak_bytes": 56,
+          "response_bound_bytes": 2693,
+          "scale_calls": 0,
+          "spmv_calls": 1,
+          "spmv_work": 6,
+          "temporary_cleanup_pending": false,
+          "view_calls": 0,
+          "work_spent": 38
+        },
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+        "status": "computed",
+        "variables": {
+          "out": {
+            "bytes": 32,
+            "dtype": "f64",
+            "encoding": "nvarray1-le-f64",
+            "kind": "dense",
+            "sha256": "e33bb898aff2b129c92748d691853f0f886c9e8e0ddc65b1d61f7db4b7499a12",
+            "shape": [
+              0,
+              1
+            ]
+          }
+        }
+      },
+      "seconds": 0.0011753649996535387,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "5070631d3360a88fb3e6383bbdd472444992f9a3c9189220de58de6f94053039"
+    },
+    {
+      "exit": 0,
+      "input_sha256": {
+        "A.csc": "f1229d78982d4ccaaa0775d5f023b25e9a0cf35d0bcd8adf5a69f95dc5625022",
+        "b.array": "e33bb898aff2b129c92748d691853f0f886c9e8e0ddc65b1d61f7db4b7499a12"
+      },
+      "label": "zero_axis_3_0",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "layout": "column-major",
+        "plan": "native-csc-v1",
+        "profile": "ordinary-f64-v1",
+        "receipt": {
+          "accepted_allocations": 5,
+          "csc_sources": [
+            {
+              "capacity_bytes": [
+                8,
+                0,
+                0
+              ],
+              "names": [
+                "A"
+              ],
+              "nnz": 0,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 0
+                },
+                {
+                  "generation": 1,
+                  "slot": 1
+                },
+                {
+                  "generation": 1,
+                  "slot": 2
+                }
+              ],
+              "shape": [
+                3,
+                0
+              ],
+              "validation_calls": 1,
+              "validation_work": 2
+            }
+          ],
+          "dynamic_index_calls": 0,
+          "dynamic_selector_reads": 0,
+          "effective_metadata_bytes": 72375,
+          "gemm_calls": 0,
+          "input_owners": 4,
+          "kernels_started": 1,
+          "materialize_calls": 0,
+          "metadata_bytes": 18440,
+          "payload_spent": 8,
+          "program_metadata_bytes": 53935,
+          "resident_peak_bytes": 32,
+          "response_bound_bytes": 1601,
+          "scale_calls": 0,
+          "spmv_calls": 1,
+          "spmv_work": 3,
+          "view_calls": 0,
+          "work_spent": 10
+        },
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+        "status": "computed",
+        "variables": {
+          "out": {
+            "bits": [
+              "0000000000000000",
+              "0000000000000000",
+              "0000000000000000"
+            ],
+            "dtype": "f64",
+            "encoding": "ieee754-binary64-hex-word",
+            "kind": "dense",
+            "shape": [
+              3,
+              1
+            ]
+          }
+        }
+      },
+      "seconds": 0.0011684750024869572,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "26d4bb3f4a2d9b788667ae717c8309e15c0fb2dbfbcaf88ff6b3823ab6085967"
+    },
+    {
+      "exit": 0,
+      "input_sha256": {
+        "A.csc": "87c60346b4b6f9fee4a7b6348ee10c2c7c9ca16dda0285147a825424c089dab8",
+        "b.array": "e33bb898aff2b129c92748d691853f0f886c9e8e0ddc65b1d61f7db4b7499a12"
+      },
+      "label": "zero_axis_0_0",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "layout": "column-major",
+        "plan": "native-csc-v1",
+        "profile": "ordinary-f64-v1",
+        "receipt": {
+          "accepted_allocations": 5,
+          "csc_sources": [
+            {
+              "capacity_bytes": [
+                8,
+                0,
+                0
+              ],
+              "names": [
+                "A"
+              ],
+              "nnz": 0,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 0
+                },
+                {
+                  "generation": 1,
+                  "slot": 1
+                },
+                {
+                  "generation": 1,
+                  "slot": 2
+                }
+              ],
+              "shape": [
+                0,
+                0
+              ],
+              "validation_calls": 1,
+              "validation_work": 2
+            }
+          ],
+          "dynamic_index_calls": 0,
+          "dynamic_selector_reads": 0,
+          "effective_metadata_bytes": 72375,
+          "gemm_calls": 0,
+          "input_owners": 4,
+          "kernels_started": 1,
+          "materialize_calls": 0,
+          "metadata_bytes": 18440,
+          "payload_spent": 8,
+          "program_metadata_bytes": 53935,
+          "resident_peak_bytes": 8,
+          "response_bound_bytes": 1544,
+          "scale_calls": 0,
+          "spmv_calls": 1,
+          "spmv_work": 0,
+          "view_calls": 0,
+          "work_spent": 4
+        },
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+        "status": "computed",
+        "variables": {
+          "out": {
+            "bits": [],
+            "dtype": "f64",
+            "encoding": "ieee754-binary64-hex-word",
+            "kind": "dense",
+            "shape": [
+              0,
+              1
+            ]
+          }
+        }
+      },
+      "seconds": 0.0011259999992034864,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "b7b2a79711e1c6f3bb5547d234894c88bced5bb3bf1bdf21691134387368ec8c"
+    },
+    {
+      "exit": 0,
+      "input_sha256": {
+        "A.csc": "87c60346b4b6f9fee4a7b6348ee10c2c7c9ca16dda0285147a825424c089dab8",
+        "b.array": "e33bb898aff2b129c92748d691853f0f886c9e8e0ddc65b1d61f7db4b7499a12"
+      },
+      "label": "zero_axis_0_0_stream",
+      "output_sha256": "e33bb898aff2b129c92748d691853f0f886c9e8e0ddc65b1d61f7db4b7499a12",
+      "passed": true,
+      "response": {
+        "layout": "column-major",
+        "plan": "native-csc-v1",
+        "profile": "ordinary-f64-v1",
+        "receipt": {
+          "accepted_allocations": 5,
+          "csc_sources": [
+            {
+              "capacity_bytes": [
+                8,
+                0,
+                0
+              ],
+              "names": [
+                "A"
+              ],
+              "nnz": 0,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 0
+                },
+                {
+                  "generation": 1,
+                  "slot": 1
+                },
+                {
+                  "generation": 1,
+                  "slot": 2
+                }
+              ],
+              "shape": [
+                0,
+                0
+              ],
+              "validation_calls": 1,
+              "validation_work": 2
+            }
+          ],
+          "disk_reserved_bytes": 32,
+          "dynamic_index_calls": 0,
+          "dynamic_selector_reads": 0,
+          "effective_metadata_bytes": 72375,
+          "gemm_calls": 0,
+          "input_owners": 4,
+          "kernels_started": 1,
+          "materialize_calls": 0,
+          "metadata_bytes": 18440,
+          "output_bytes": 32,
+          "payload_spent": 40,
+          "program_metadata_bytes": 53935,
+          "resident_peak_bytes": 8,
+          "response_bound_bytes": 2693,
+          "scale_calls": 0,
+          "spmv_calls": 1,
+          "spmv_work": 0,
+          "temporary_cleanup_pending": false,
+          "view_calls": 0,
+          "work_spent": 8
+        },
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+        "status": "computed",
+        "variables": {
+          "out": {
+            "bytes": 32,
+            "dtype": "f64",
+            "encoding": "nvarray1-le-f64",
+            "kind": "dense",
+            "sha256": "e33bb898aff2b129c92748d691853f0f886c9e8e0ddc65b1d61f7db4b7499a12",
+            "shape": [
+              0,
+              1
+            ]
+          }
+        }
+      },
+      "seconds": 0.0014389719981409144,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "aa0f2223583a00db9874484fcbefdd5e7764184e20709066b8289f8a7400b801"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "a31e337de1e8a6b6878e6cf2d48825964188094c9fd3d307a3b2a6d68d5f0b39",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "pointer_start",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_INPUT",
+        "csc_detail": {
+          "cap": null,
+          "code": "pointer_start",
+          "column": null,
+          "index": 0,
+          "need": null,
+          "operand": "pointer",
+          "raw_bits": "0000000000000001"
+        },
+        "end": 0,
+        "input_offset": 32,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0011486740004329477,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "3c4f39c4da6e9f5d03b06ad49a15ecd672cc374382109ce026fd56356c810986"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "da34a405437c050a45a267c9fc9e9f06814d986f137eb3ac04fd2e1d1d54ba0b",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "pointer_range",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_INPUT",
+        "csc_detail": {
+          "cap": null,
+          "code": "pointer_range",
+          "column": null,
+          "index": 1,
+          "need": null,
+          "operand": "pointer",
+          "raw_bits": "0000000000000006"
+        },
+        "end": 0,
+        "input_offset": 40,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0014752570023119915,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "6b8d4fbab8ef614aab4b280366d5c399d205ef410be8b05d6318ba05c9da58b3"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "c39bd5e2bc69d99897dd8b64540ab73ac57f5333b3a0dad76fbb6d5206af6caf",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "pointer_order",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_INPUT",
+        "csc_detail": {
+          "cap": null,
+          "code": "pointer_order",
+          "column": null,
+          "index": 2,
+          "need": null,
+          "operand": "pointer",
+          "raw_bits": "0000000000000001"
+        },
+        "end": 0,
+        "input_offset": 48,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.001236666001204867,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "d48e0145dce271ed2558572ce1cd83239c118838ec7e5b5e78d543d6b31cf36d"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "239787a38b4112936b55901df392868fe01616c4480fed2e83a9fdd69171e922",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "pointer_end",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_INPUT",
+        "csc_detail": {
+          "cap": null,
+          "code": "pointer_end",
+          "column": null,
+          "index": 4,
+          "need": null,
+          "operand": "pointer",
+          "raw_bits": "0000000000000004"
+        },
+        "end": 0,
+        "input_offset": 64,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0011190199984412175,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "9bad935dcf58c041832dfd9423534db22fdebff1c12fb5d49611426f8db6cb55"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "6818dc71d2751e5a689463c5ad7fbbf03e1508a0e9ebde820251485fffac0a3e",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "row_range",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_INPUT",
+        "csc_detail": {
+          "cap": null,
+          "code": "row_range",
+          "column": 0,
+          "index": 0,
+          "need": null,
+          "operand": "row_index",
+          "raw_bits": "0000000000000003"
+        },
+        "end": 0,
+        "input_offset": 72,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.001147823000792414,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "d4c2e124a4dcecbf19e40d0b45926454cd683d7178274376690294de38bdd8b8"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "147008f5a98504beda5486140b97c00b461fd827d17aae1d0afbd6c3ac905bbf",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "row_unsorted",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_INPUT",
+        "csc_detail": {
+          "cap": null,
+          "code": "row_order",
+          "column": 0,
+          "index": 1,
+          "need": null,
+          "operand": "row_index",
+          "raw_bits": "0000000000000000"
+        },
+        "end": 0,
+        "input_offset": 80,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.001233382001373684,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "8b45ef10d769a4acf2c703795f46ca9e886918beec9f496c4555daa5743be262"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "bfafa7ee1e45bbbe9a12b57b016c6eff2347b093bd3541cf4f2cb3e91e2cc879",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "row_duplicate",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_INPUT",
+        "csc_detail": {
+          "cap": null,
+          "code": "row_order",
+          "column": 0,
+          "index": 1,
+          "need": null,
+          "operand": "row_index",
+          "raw_bits": "0000000000000000"
+        },
+        "end": 0,
+        "input_offset": 80,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0011278320016572252,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "8b45ef10d769a4acf2c703795f46ca9e886918beec9f496c4555daa5743be262"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "a652c9fd7500124f37caa5779181feaec99108c8e021844ade83597da73b507a",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "positive_zero",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_INPUT",
+        "csc_detail": {
+          "cap": null,
+          "code": "explicit_zero",
+          "column": null,
+          "index": 0,
+          "need": null,
+          "operand": "values",
+          "raw_bits": "0000000000000000"
+        },
+        "end": 0,
+        "input_offset": 112,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0010534709981584456,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "21d470fc3a4f41619428a932fcdd2da0fa10b59322c606c93e193fb338cf7863"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "6bf604ad897d6a54c23b2966bb10b2af156677e1756a623e311075b8b930c4df",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "negative_zero",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_INPUT",
+        "csc_detail": {
+          "cap": null,
+          "code": "explicit_zero",
+          "column": null,
+          "index": 0,
+          "need": null,
+          "operand": "values",
+          "raw_bits": "8000000000000000"
+        },
+        "end": 0,
+        "input_offset": 112,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0011863100007758476,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "62421505a079e162b66cfb3cc9a7e94f6a2f204aadea54a9f9a65efe9ddc9e35"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "2faa246a791eae226dfb5a7877160807843999f0ab089c23d079c12219db1fe8",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "nan",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_NONFINITE",
+        "element_index": 1,
+        "end": 0,
+        "input_offset": 120,
+        "kernels_started": 0,
+        "raw_bits": "7ff8000000000042",
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0010819530034495983,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "53c7f1028e911374c09b99bbf88466bb77d906b7e0c777feb0f5eac0eb68cdf2"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "fe8570543d2878f43850e04fe57307881fa7227106a3510d1cbeb1ec926388a2",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "inf",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_NONFINITE",
+        "element_index": 2,
+        "end": 0,
+        "input_offset": 128,
+        "kernels_started": 0,
+        "raw_bits": "7ff0000000000000",
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0010377559992775787,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "8335b5049bf97f67ddb99f3912a7b4919cc96b3ed9552c55645dba4fc32ed792"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "0f4002974003dc04cab05164eed254b9333b5447c41c6010ad2fa70a35fb667b",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "truncated_header",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_FILE_FORMAT",
+        "end": 0,
+        "input_offset": 31,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0010019319997809362,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "88fc9efacd4a91066aa39c7012c6dc963c8abb9fe80d9fe0dac36cb2f17ffb6a"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "8e2f756b7590afad82726f5e265804f27b8391df9a9fd14e6d645c8a8433e104",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "truncated_tail",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_FILE_FORMAT",
+        "end": 0,
+        "input_offset": 151,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0009322969999630004,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "408c504f922a802e9b2093c310643ae5797e2a1f19ef8c2d809140261b4a0e51"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "3e516064ad577fce7be4ba3283b996a011abfd2c7c1e41f268f499046b7fac19",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "trailing",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_FILE_FORMAT",
+        "end": 0,
+        "input_offset": 152,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0009396690002176911,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "07ce868b8a6449c8c544d57176ef58cb7cad2d8f005a4b705ebbe1e8b6b251a7"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "b293b36f537c97efc0445895248830278aecabf99bfec67c54f1854e20c1fb6a",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "bad_magic",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_FILE_FORMAT",
+        "end": 0,
+        "input_offset": 0,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.000989393000054406,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "f1ee93cce7d01c807a5053807e24f9d21331666c7cb6a5fc04c60a86fa00c3c7"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "7eaf119d61be4e8bf2e129f2c4d66b4c2cc951550432181935f8756f99f156f3",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "overflow_cols",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_FILE_FORMAT",
+        "end": 0,
+        "input_offset": 8,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0010472709982423112,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "a88cd28f1d21db2495ef46815e5382bb97b34501e7593d55e6c3118743b7f84b"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "37f8bdf39fb3842a5a93484faea586290d53aa6597f7a0e7cf0778210922c617",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "overflow_nnz",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_FILE_FORMAT",
+        "end": 0,
+        "input_offset": 24,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0009403499971085694,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "590391d78a57fa83118139107026653c6d720b0830ebf4c392d84e074e24155e"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "aed215a19544efaf85811e2d90a21cbc91ea86d2f42dfbce208fc557e1055182",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318"
+      },
+      "label": "overflow_logical",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_FILE_FORMAT",
+        "end": 0,
+        "input_offset": 8,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0009703150026325602,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "a88cd28f1d21db2495ef46815e5382bb97b34501e7593d55e6c3118743b7f84b"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "09f388fa197abca3216252c1bdccf5e939717f2aa4e09fb1e21fd6fce64d368b",
+        "b.dense": "166c8677302fcc1b71fed1ec4cdbf81d11bab8af069a7676c137c85d2ee8212f"
+      },
+      "label": "nnz_exceeds_shape",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_INPUT",
+        "csc_detail": {
+          "cap": 1,
+          "code": "stored_exceeds_logical",
+          "column": null,
+          "index": null,
+          "need": 2,
+          "operand": "shape",
+          "raw_bits": null
+        },
+        "end": 0,
+        "input_offset": null,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "input",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0010991189992637374,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "aa51772c24bcdd3ab29f5cbd373432fc19ac35ee9542c7aba0433b8dbeb8db2d"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "6cf859a3848aec86a406b8303c8ba9e7adefd25ed3424b67efbf7eeb169d0a4f"
+      },
+      "label": "rhs_wrong_length",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_SCOPE",
+        "end": 13,
+        "input_offset": null,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "compile",
+        "start": 4,
+        "status": "error"
+      },
+      "seconds": 0.0010196789990004618,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "2d1f7f3fc88a44b5cca63c4b23509c7484ae90f57c168bab97b45252b5ee30af"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "a86c759aa8fee1c4710b0886db2aa366ae3c5eb894554526abdf577a3c71b970"
+      },
+      "label": "rhs_row_shape",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_SCOPE",
+        "end": 13,
+        "input_offset": null,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "compile",
+        "start": 4,
+        "status": "error"
+      },
+      "seconds": 0.0010878719986067154,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "2d1f7f3fc88a44b5cca63c4b23509c7484ae90f57c168bab97b45252b5ee30af"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318",
+        "c.dense": "4990822b5e63eab8ce27769f79519a6948ed3a29e5c62c8de74d431f54ef7b0e"
+      },
+      "label": "noncanonical_rhs",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_ND_MATERIALIZE_REQUIRED",
+        "end": 25,
+        "input_offset": null,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "compile",
+        "start": 16,
+        "status": "error"
+      },
+      "seconds": 0.0009932899993145838,
+      "source_sha256": "2759542369130b386c898fc63726ca27bcb2d4fdc2d6fffaf4367fd6d1cbe382",
+      "stdout_sha256": "96151ce89bfc14320adf324e0c2376ac33f4244789db5acb5829ff0ffabb28cd"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318",
+        "c.dense": "4990822b5e63eab8ce27769f79519a6948ed3a29e5c62c8de74d431f54ef7b0e"
+      },
+      "label": "sparse_rhs",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_SCOPE",
+        "end": 13,
+        "input_offset": null,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "compile",
+        "start": 4,
+        "status": "error"
+      },
+      "seconds": 0.0011947140010306612,
+      "source_sha256": "230f60e3ea5e78287e926aac2b35304770141dd35f675e589e89154fa879d063",
+      "stdout_sha256": "2d1f7f3fc88a44b5cca63c4b23509c7484ae90f57c168bab97b45252b5ee30af"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318",
+        "c.dense": "4990822b5e63eab8ce27769f79519a6948ed3a29e5c62c8de74d431f54ef7b0e"
+      },
+      "label": "selected_csc",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_SCOPE",
+        "end": 0,
+        "input_offset": null,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "compile",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.001319901999522699,
+      "source_sha256": "2e78d64a31fc2e8f71d8ec61ab873b9ddd69614ad75738f7c87b8d8acbe34e79",
+      "stdout_sha256": "5aacf7a4a1d370e68ceaa576adc16cf24ba779e8be4a7c9e5799cea0fad47775"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318",
+        "c.dense": "4990822b5e63eab8ce27769f79519a6948ed3a29e5c62c8de74d431f54ef7b0e"
+      },
+      "label": "add_csc",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_SCOPE",
+        "end": 6,
+        "input_offset": null,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "compile",
+        "start": 5,
+        "status": "error"
+      },
+      "seconds": 0.000993098998151254,
+      "source_sha256": "2ee5e4f1ca282ceefc48c1f7d98aacc35ba62852652610208b9f8570c5897dbf",
+      "stdout_sha256": "6ca353d493cd5591ed7588ecdad42ff74c3e58fb0d122286456dfefa74655cf3"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318",
+        "c.dense": "4990822b5e63eab8ce27769f79519a6948ed3a29e5c62c8de74d431f54ef7b0e"
+      },
+      "label": "index_csc",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_SCOPE",
+        "end": 10,
+        "input_offset": null,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "compile",
+        "start": 4,
+        "status": "error"
+      },
+      "seconds": 0.0009697240020614117,
+      "source_sha256": "4517b8eb1c4e54c47697fb0ba5a8e0ed783c09c6c34cafc0e2c4bba9b319e6f9",
+      "stdout_sha256": "b289c7936797881fb1b33f9e588436bd43fa65bdaf41cfcc0d55b857fcca09df"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318",
+        "c.dense": "4990822b5e63eab8ce27769f79519a6948ed3a29e5c62c8de74d431f54ef7b0e"
+      },
+      "label": "reshape_csc",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_SCOPE",
+        "end": 21,
+        "input_offset": null,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "compile",
+        "start": 4,
+        "status": "error"
+      },
+      "seconds": 0.0012225049977132585,
+      "source_sha256": "4d19a0ff82fa43aaeeb04efab5eb65a6cd67f6b39c7eddad121290249f212902",
+      "stdout_sha256": "24dcbcf994af8120a98c4b2849c2c0a96eb88276907f6a6589a0f79fdd45cb85"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318",
+        "c.dense": "4990822b5e63eab8ce27769f79519a6948ed3a29e5c62c8de74d431f54ef7b0e"
+      },
+      "label": "conditional_csc",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_SCOPE",
+        "end": 0,
+        "input_offset": null,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "compile",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0009472399979131296,
+      "source_sha256": "e3761155509114e399fb830b2db30d25f5e49390547f793e044dfcdac3e7288d",
+      "stdout_sha256": "5aacf7a4a1d370e68ceaa576adc16cf24ba779e8be4a7c9e5799cea0fad47775"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318",
+        "c.dense": "4990822b5e63eab8ce27769f79519a6948ed3a29e5c62c8de74d431f54ef7b0e"
+      },
+      "label": "selected_csc_file",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_SCOPE",
+        "end": 0,
+        "input_offset": null,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "compile",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0010654789984982926,
+      "source_sha256": "2e78d64a31fc2e8f71d8ec61ab873b9ddd69614ad75738f7c87b8d8acbe34e79",
+      "stdout_sha256": "5aacf7a4a1d370e68ceaa576adc16cf24ba779e8be4a7c9e5799cea0fad47775"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d",
+        "b.dense": "cbd7d8930a0b86bcbffaaafb52571c90de37d942f6d034f3076a5b45eb0e3318",
+        "c.dense": "4990822b5e63eab8ce27769f79519a6948ed3a29e5c62c8de74d431f54ef7b0e"
+      },
+      "label": "fast_profile",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_SCOPE",
+        "end": 0,
+        "input_offset": null,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "compile",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0009930689993780106,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "5aacf7a4a1d370e68ceaa576adc16cf24ba779e8be4a7c9e5799cea0fad47775"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "af0b9be9a9722ce554019d28a8359eb83c1b01db0714de3359354845e3423a5d"
+      },
+      "label": "persistent_csc_scope",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_CSC_SCOPE",
+        "end": 0,
+        "input_offset": null,
+        "kernels_started": 0,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "stage": "compile",
+        "start": 0,
+        "status": "error"
+      },
+      "seconds": 0.0010733609997259919,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "5aacf7a4a1d370e68ceaa576adc16cf24ba779e8be4a7c9e5799cea0fad47775"
+    },
+    {
+      "exit": 2,
+      "input_sha256": {
+        "A.csc": "ba14eb4f8b9a0c4192e0dafbfd35d23850ee867ab8bd901400e12e14d09698e1",
+        "b.dense": "e42f3946d84573ce11b58591d467da02e845688c880d7e1477ff263d051f25f8"
+      },
+      "label": "real_spmv_overflow",
+      "output_sha256": null,
+      "passed": true,
+      "response": {
+        "case": 0,
+        "code": "R_NATIVE_SPMV",
+        "end": 13,
+        "input_offset": null,
+        "kernels_started": 1,
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "spmv_detail": {
+          "actual_capacity_bytes": 8,
+          "cap": null,
+          "code": "non_finite",
+          "column": 0,
+          "need": null,
+          "operand": "result",
+          "operation": "product",
+          "raw_bits": "7ff0000000000000",
+          "requested_bytes": 8,
+          "row": 0,
+          "slot": 0
+        },
+        "stage": "execute",
+        "start": 4,
+        "status": "error"
+      },
+      "seconds": 0.0012510090018622577,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "b638a5ccf02075c4b400e3e8291ea06337eb018773f310ae2f3e6b9f3e8aa1da"
+    },
+    {
+      "exit": 0,
+      "input_sha256": {
+        "A.csc": "13eb471d89ab6b0852451912d0338d968eaf3f0fbf4c4e44ec7956f452c47c55",
+        "b.dense": "5cb1b5c236b76d5e9a3e8898757df655aca77a6d1c7a3b91457316860ea28dff"
+      },
+      "label": "true_rectangular_rare_3",
+      "output_sha256": "15fa7af259d621a79c2b072a78a60b59545fa964f8ce9909478eadbe24aa0101",
+      "passed": true,
+      "response": {
+        "layout": "column-major",
+        "plan": "native-csc-v1",
+        "profile": "ordinary-f64-v1",
+        "receipt": {
+          "accepted_allocations": 5,
+          "csc_sources": [
+            {
+              "capacity_bytes": [
+                800016,
+                24,
+                24
+              ],
+              "names": [
+                "A"
+              ],
+              "nnz": 3,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 0
+                },
+                {
+                  "generation": 1,
+                  "slot": 1
+                },
+                {
+                  "generation": 1,
+                  "slot": 2
+                }
+              ],
+              "shape": [
+                100003,
+                100001
+              ],
+              "validation_calls": 1,
+              "validation_work": 300017
+            }
+          ],
+          "disk_reserved_bytes": 800048,
+          "dynamic_index_calls": 0,
+          "dynamic_selector_reads": 0,
+          "effective_metadata_bytes": 72375,
+          "gemm_calls": 0,
+          "input_owners": 4,
+          "kernels_started": 1,
+          "materialize_calls": 0,
+          "metadata_bytes": 18440,
+          "output_bytes": 800048,
+          "payload_spent": 2400120,
+          "program_metadata_bytes": 53935,
+          "resident_peak_bytes": 2400096,
+          "response_bound_bytes": 2693,
+          "scale_calls": 0,
+          "spmv_calls": 1,
+          "spmv_work": 300029,
+          "temporary_cleanup_pending": false,
+          "view_calls": 0,
+          "work_spent": 1400080
+        },
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+        "status": "computed",
+        "variables": {
+          "out": {
+            "bytes": 800048,
+            "dtype": "f64",
+            "encoding": "nvdense1-le-f64",
+            "kind": "dense",
+            "sha256": "15fa7af259d621a79c2b072a78a60b59545fa964f8ce9909478eadbe24aa0101",
+            "shape": [
+              100003,
+              1
+            ]
+          }
+        }
+      },
+      "seconds": 0.010541569998167688,
+      "source_sha256": "a0664e4ef85ed64ab3682fb4d51c57b87ce76373003760e2d841e7b8bdf47339",
+      "stdout_sha256": "21f6fe67e2e3e9bcc8e12405d868031693da7ae7a49c49cd14a4ddec23f0a0c7"
+    },
+    {
+      "exit": 0,
+      "input_sha256": {
+        "A.csc": "01e8b6d674edf64b7f3507eecb521a612b64176dbbcad773fb36b4f0bd26c85b",
+        "b.dense": "7bbef53cc1133612adfda9c2cac28d2c9d0de463166c50bfd375e3f033a7faa6",
+        "c.dense": "a160de4c6590428e37f3a7c084db05f1b777847824d0e23c4c695072d85c1a5e"
+      },
+      "label": "true_connected_100003",
+      "output_sha256": "9c57068f722c2f39604b6eac01c7632853877eea6ceee6f02fa7ee065e23d2c1",
+      "passed": true,
+      "response": {
+        "layout": "column-major",
+        "plan": "native-csc-v1",
+        "profile": "ordinary-f64-v1",
+        "receipt": {
+          "accepted_allocations": 8,
+          "csc_sources": [
+            {
+              "capacity_bytes": [
+                800032,
+                2400056,
+                2400056
+              ],
+              "names": [
+                "A"
+              ],
+              "nnz": 300007,
+              "owner_ids": [
+                {
+                  "generation": 1,
+                  "slot": 0
+                },
+                {
+                  "generation": 1,
+                  "slot": 1
+                },
+                {
+                  "generation": 1,
+                  "slot": 2
+                }
+              ],
+              "shape": [
+                100003,
+                100003
+              ],
+              "validation_calls": 1,
+              "validation_work": 1500039
+            }
+          ],
+          "disk_reserved_bytes": 800048,
+          "dynamic_index_calls": 0,
+          "dynamic_selector_reads": 0,
+          "effective_metadata_bytes": 209720,
+          "gemm_calls": 0,
+          "input_owners": 5,
+          "kernels_started": 3,
+          "materialize_calls": 0,
+          "metadata_bytes": 19304,
+          "output_bytes": 800048,
+          "payload_spent": 8000240,
+          "program_metadata_bytes": 190416,
+          "resident_peak_bytes": 9600264,
+          "response_bound_bytes": 2693,
+          "scale_calls": 0,
+          "spmv_calls": 2,
+          "spmv_work": 5400130,
+          "temporary_cleanup_pending": false,
+          "view_calls": 0,
+          "work_spent": 10400269
+        },
+        "schema": 3,
+        "scope": "typed-calc-v1",
+        "source_sha256": "ff64056d48907fe09e8305ba139e6a182253f108c7b58f5f7c6e14bd703e5b6d",
+        "status": "computed",
+        "variables": {
+          "out": {
+            "bytes": 800048,
+            "dtype": "f64",
+            "encoding": "nvdense1-le-f64",
+            "kind": "dense",
+            "sha256": "9c57068f722c2f39604b6eac01c7632853877eea6ceee6f02fa7ee065e23d2c1",
+            "shape": [
+              100003,
+              1
+            ]
+          }
+        }
+      },
+      "seconds": 0.02904427699832013,
+      "source_sha256": "ff64056d48907fe09e8305ba139e6a182253f108c7b58f5f7c6e14bd703e5b6d",
+      "stdout_sha256": "4dce6296740bbe78a6e1ebdfd9c59b27fb1ae947a10cff50bee5d17388de5408"
+    }
+  ],
+  "failed": 0,
+  "passed": 48,
+  "total": 48
+}

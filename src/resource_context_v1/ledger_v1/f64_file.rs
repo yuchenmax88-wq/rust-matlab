@@ -213,7 +213,7 @@ impl JobBudgetV1 {
 }
 // Conservative existing native operation shell plus file strategy, diagnostic,
 // fixed decoder/metadata and call records; no numeric buffer in this role.
-pub(super) const FILE_SECTION_METADATA_ROLE: usize = F64_NATIVE_ROLE_BYTES_V1
+pub(crate) const FILE_SECTION_METADATA_ROLE: usize = F64_NATIVE_ROLE_BYTES_V1
     + size_of::<File>()
     + size_of::<FileWordsInitializer<'static, f64, true, false>>() * 2
     + size_of::<FileF64Error>() * 3

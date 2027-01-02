@@ -154,6 +154,7 @@ src/resource_context_v1/ledger_v1/context_solve_resource_r.rs
 src/resource_context_v1/ledger_v1/copy_patch_resource.rs
 src/resource_context_v1/ledger_v1/copy_patch_resource_data.rs
 src/resource_context_v1/ledger_v1/csc_native.rs
+src/resource_context_v1/ledger_v1/n7a1_csc_repin_exact_role_r.rs
 src/resource_context_v1/ledger_v1/csc_resource.rs
 src/resource_context_v1/ledger_v1/f64_file.rs
 src/resource_context_v1/ledger_v1/f64_native.rs
@@ -256,6 +257,7 @@ src/resource_context_v1/ledger_v1/n6a7b_general_timed_plan_output_paid_boundary_
 src/resource_context_v1/ledger_v1/n6b1_general_adaptive_be_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n6b2_general_controller_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/n6b3_general_adaptive_paid_boundary_r.rs
+src/resource_context_v1/ledger_v1/n7a1_primary_csc_paid_boundary_r.rs
 src/resource_context_v1/ledger_v1/native_physics.rs
 src/resource_context_v1/ledger_v1/native_physics/adaptive_file.rs
 src/resource_context_v1/ledger_v1/native_physics/general_wire.rs
@@ -375,6 +377,7 @@ src/runtime_foundation/views_runtime/host/sparse_symbolic_v1_public_table.rs
 src/runtime_foundation/views_runtime/host/sparse_symbolic_v1_public_tests.rs
 src/runtime_foundation/views_runtime/native_branch.rs
 src/runtime_foundation/views_runtime/native_calc.rs
+src/runtime_foundation/views_runtime/n7a1_csc_calc_exact_roles_r.rs
 src/runtime_foundation/views_runtime/native_calc/c2_resource_r.rs
 src/runtime_foundation/views_runtime/native_calc/carrier.rs
 src/runtime_foundation/views_runtime/native_calc/control_resource_r.rs

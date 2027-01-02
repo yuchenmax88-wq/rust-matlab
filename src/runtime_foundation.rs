@@ -1413,7 +1413,7 @@ impl Compiler {
             let op=match op{Op::GemmF64{left,right,..}=>Op::GemmF64{left,right,profile:sig.gemm_profile},other=>other};
             let (desc,layout)=native_layout::infer(&op,&self.plan.inst,sig,s)?;
             let i=self.plan.inst.len();
-            self.plan.inst.push(Inst{op,desc,span:s,native_layout:Some(layout)});
+            self.plan.inst.push(Inst{op,desc,span:s,native_layout:layout});
             return Ok(i);
         }
         let (desc, _) = infer(&op, &self.plan.inst, &self.plan.inputs, self.p, s)?;
@@ -1678,7 +1678,7 @@ fn compile_signature(source: &str, inputs: Vec<(String, Desc)>, l: Limits) -> R<
     if inputs.len()>128{return Err(err("R_BINDINGS",ROOT));}
     #[cfg(feature="runtime-scalable-value-experimental")]
     if version==10{
-        let specs=inputs.iter().map(|(_,d)|Ok(native_layout::NativeInputSpec{desc:*d,layout:native_layout::from_shape(d.shape,ROOT)?})).collect::<R<Vec<_>>>()?;
+        let specs=inputs.iter().map(|(_,d)|Ok(native_layout::NativeInputSpec{desc:*d,layout:Some(native_layout::from_shape(d.shape,ROOT)?)})).collect::<R<Vec<_>>>()?;
         return compile_ast_signature(source,ast,inputs,l,version,Some(native_layout::NativeSignature{specs,binding:native_layout::NativeBindingPolicy::FreshInputsFrozen,gemm_profile:GemmProfile::OrdinaryF64V1}));
     }
     compile_ast_version(source, ast, inputs, l, version)
@@ -1879,11 +1879,11 @@ fn verify_signature(plan: &Plan, actual: &[(String, Desc)], l: Limits) -> R<Esti
     #[cfg(feature="runtime-scalable-value-experimental")]
     if version==10{
         let sig=plan.native_signature.as_ref().ok_or(err("R_PLAN_PROFILE",ROOT))?;
-        if plan.binds.is_empty() || sig.specs.len()!=plan.inputs.len() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|d.kind!=Kind::DenseF64) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || sig.binding==native_layout::NativeBindingPolicy::FreshInputsFrozen && plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n)) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..}|Op::ArrayTransform{..}|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..})}) {return Err(err("R_PLAN_PROFILE",ROOT));}
+        if plan.binds.is_empty() || sig.specs.len()!=plan.inputs.len() || plan.inst.len()<plan.inputs.len() || plan.inputs.iter().any(|(_,d)|!matches!(d.kind,Kind::DenseF64|Kind::CscF64)) || plan.inputs.windows(2).any(|w|w[0].0>=w[1].0) || sig.binding==native_layout::NativeBindingPolicy::FreshInputsFrozen && plan.binds.iter().any(|(n,_)|plan.inputs.iter().any(|(i,_)|i==n)) || plan.inst.iter().enumerate().any(|(i,r)|if i<plan.inputs.len(){!matches!(r.op,Op::Input(x) if x==i)}else{!matches!(r.op,Op::ScaleF64(..)|Op::GemmF64{..}|Op::ArrayTransform{..}|Op::NativeLiteral{..}|Op::NativeFill{..}|Op::NativeBinary{..}|Op::NativeIndex{..}|Op::NativeIndexAssign{..}|Op::NativeDynamicIndex{..}|Op::NativeSpmv(..))}) {return Err(err("R_PLAN_PROFILE",ROOT));}
         if actual!=plan.inputs || sig.specs.iter().zip(&plan.inputs).any(|(a,(_,b))|a.desc!=*b){return Err(err("R_INPUT_SIGNATURE",ROOT));}
         for (i,ins) in plan.inst.iter().enumerate(){
             let (d,layout)=native_layout::infer(&ins.op,&plan.inst[..i],sig,ins.span)?;
-            if d!=ins.desc || ins.native_layout!=Some(layout){return Err(err("R_IR_TYPE",ins.span));}
+            if d!=ins.desc || ins.native_layout!=layout{return Err(err("R_IR_TYPE",ins.span));}
         }
         if plan.binds.iter().any(|(_,r)|*r>=plan.inst.len()) || plan.inputs.iter().map(|(n,_)|n).chain(plan.binds.iter().map(|(n,_)|n)).collect::<std::collections::BTreeSet<_>>().len()>128{return Err(err("R_PLAN_SHAPE",ROOT));}
         return Ok(Estimate{work:0,payload:0});
@@ -2314,7 +2314,7 @@ struct Receipt {
                             f.kernels_started = receipt.kernels;
                             f
                         })?
-                    } #[cfg(feature = "runtime-mixed-csc-experimental")] Op::NativeSpmv(a,b) if plan.version==8 => { let v=view.as_deref_mut().ok_or(Failure {kind:"R_PLAN_PROFILE",span:s,kernels_started:receipt.kernels})?; let proof=csc.ok_or(Failure {kind:"R_PLAN_PROFILE",span:s,kernels_started:receipt.kernels})?; v.proven_spmv((at,*a,*b),(&regs[*a],&regs[*b]),plan.inst[*a].desc,proof,l,s).map_err(|mut f| { f.kernels_started=receipt.kernels;f })? }
+                     } #[cfg(feature="runtime-scalable-value-experimental")] Op::NativeSpmv(a,b) if plan.version==10 => native.as_deref_mut().ok_or(err("R_PLAN_PROFILE",s))?.spmv(&regs[*a],&regs[*b],ins.desc.shape,s,receipt.kernels)?, #[cfg(feature = "runtime-mixed-csc-experimental")] Op::NativeSpmv(a,b) if plan.version==8 => { let v=view.as_deref_mut().ok_or(Failure {kind:"R_PLAN_PROFILE",span:s,kernels_started:receipt.kernels})?; let proof=csc.ok_or(Failure {kind:"R_PLAN_PROFILE",span:s,kernels_started:receipt.kernels})?; v.proven_spmv((at,*a,*b),(&regs[*a],&regs[*b]),plan.inst[*a].desc,proof,l,s).map_err(|mut f| { f.kernels_started=receipt.kernels;f })? }
                     Op::NativeSpmv(a, b) => {
                         let v = view
                             .as_deref_mut()
@@ -2344,7 +2344,7 @@ struct Receipt {
         #[cfg(feature="runtime-scalable-value-experimental")]
         if plan.version==10{
             let actual=native_layout::actual(&value,s)?;
-            if ins.native_layout!=Some(actual.layout)||ins.desc!=actual.desc{return Err(Failure{kind:"R_IR_TYPE",span:s,kernels_started:receipt.kernels});}
+            if ins.native_layout!=actual.layout||ins.desc!=actual.desc{return Err(Failure{kind:"R_IR_TYPE",span:s,kernels_started:receipt.kernels});}
             regs.push(value);
             cancel(s,receipt.kernels)?;
             continue;

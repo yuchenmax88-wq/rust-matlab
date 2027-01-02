@@ -246,7 +246,7 @@ fn descriptor(out: &mut public_api::BoundedJson, name: &str, value: &Value, k: u
     };
     write!(out, r#""{name}":{{"kind":"{kind}","dtype":"f64","shape":"#).map_err(writer)?;
     write_shape(out, value.shape()).map_err(writer)?;
-    write!(out,r#","encoding":"native-array-descriptor-v1","logical_elements":{},"backing_elements":{},"backing_bytes":{},"offset":{},"strides":["#,d.logical_elements,a.layout.backing_len,d.backing_bytes,d.offset).map_err(writer)?;
+    write!(out,r#","encoding":"native-array-descriptor-v1","logical_elements":{},"backing_elements":{},"backing_bytes":{},"offset":{},"strides":["#,d.logical_elements,a.layout.expect("dense session").backing_len,d.backing_bytes,d.offset).map_err(writer)?;
     for (i, n) in d.strides[..usize::from(d.rank)].iter().enumerate() {
         if i > 0 {
             out.write_char(',').map_err(writer)?;
@@ -256,7 +256,7 @@ fn descriptor(out: &mut public_api::BoundedJson, name: &str, value: &Value, k: u
     write!(
         out,
         r#"],"canonical_owner":{},"owner":{{"slot":{},"generation":{}}}}}"#,
-        native_layout::canonical(a.layout),
+        native_layout::canonical(a.layout.expect("dense session")),
         d.owner.slot,
         d.owner.generation
     )
@@ -264,7 +264,8 @@ fn descriptor(out: &mut public_api::BoundedJson, name: &str, value: &Value, k: u
 }
 fn canonical(value: &Value) -> O<()> {
     let a = native_layout::actual(value, ROOT).map_err(|f| from_failure(f, "repl"))?;
-    native_layout::require_canonical(a.layout, ROOT).map_err(|f| from_failure(f, "repl"))
+    native_layout::require_canonical(a.layout.expect("dense session"), ROOT)
+        .map_err(|f| from_failure(f, "repl"))
 }
 fn source_digest(source: &str) -> [u8; 32] {
     crate::content_digest::sha256_direct(source.as_bytes())
@@ -393,6 +394,12 @@ impl NativeReplSession {
             signature,
             source_slots,
         } = open_inputs(sorted, cancel)?;
+        if files
+            .iter()
+            .any(|(f, _)| matches!(f.format, carrier::NativeInputFormat::Csc { .. }))
+        {
+            return Err(diag("R_NATIVE_CSC_SCOPE", "compile", 0));
+        }
         let words = files
             .iter()
             .try_fold(0u128, |acc, (f, _)| add(acc, f.shape.logical() as u128))?;
@@ -657,6 +664,9 @@ impl NativeReplSession {
         }
         let before = self.before()?;
         let file = carrier::open(path, cancel)?;
+        if matches!(file.format, carrier::NativeInputFormat::Csc { .. }) {
+            return Err(diag("R_NATIVE_CSC_SCOPE", "compile", 0));
+        }
         let bound = descriptor_bound(
             std::iter::once(name),
             self.response_limit_bytes,
@@ -692,7 +702,8 @@ impl NativeReplSession {
         let value = self.selected(name)?;
         let layout = native_layout::actual(value, ROOT)
             .map_err(|f| from_failure(f, "repl"))?
-            .layout;
+            .layout
+            .expect("dense session");
         let n = value.shape().logical() as u128;
         let bound =
             2048u128 + 384 + name.len() as u128 + 19 * n + fast_extra(self.gemm_profile) as u128;

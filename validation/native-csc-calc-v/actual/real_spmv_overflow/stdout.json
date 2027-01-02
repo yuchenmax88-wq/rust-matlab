@@ -1,0 +1,1 @@
+{"schema":3,"status":"error","scope":"typed-calc-v1","code":"R_NATIVE_SPMV","stage":"execute","start":4,"end":13,"kernels_started":1,"case":0,"input_offset":null,"spmv_detail":{"operand":"result","code":"non_finite","operation":"product","row":0,"column":0,"slot":0,"raw_bits":"7ff0000000000000","need":null,"cap":null,"requested_bytes":8,"actual_capacity_bytes":8}}

@@ -423,50 +423,46 @@ impl JobBudgetV1 {
 }
 // Disjoint preflight role: no output reservation/native buffer/result exists.
 // Borrowed view and input descriptors are read as metadata, no copies of data.
-const _: () = assert!(
-    size_of::<ContextInner>()
-        + size_of::<ResolvedResourcePolicyV1>() * 2
-        + size_of::<JobEntry>() * 2
-        + size_of::<PinEntry>() * 2
-        + size_of::<OwnerEntry>() * 2
-        + size_of::<JobBudgetV1>()
-        + size_of::<CanonicalCscViewV1<'static>>()
-        + size_of::<NativeCscDescriptorV1>()
-        + size_of::<PinnedF64V1<'static>>()
-        + size_of::<SpmvStrategy<'static>>()
-        + size_of::<SourceBindingError>() * 2
-        + size_of::<E>() * 3
-        + size_of::<SpmvErrorV1>() * 2
-        + size_of::<[u128; 8]>()
-        + size_of::<[usize; 24]>()
-        <= SHELL_BYTES as usize
-);
+pub(crate) const NATIVE_SPMV_BIND_ROLE: usize = size_of::<ContextInner>()
+    + size_of::<ResolvedResourcePolicyV1>() * 2
+    + size_of::<JobEntry>() * 2
+    + size_of::<PinEntry>() * 2
+    + size_of::<OwnerEntry>() * 2
+    + size_of::<JobBudgetV1>()
+    + size_of::<CanonicalCscViewV1<'static>>()
+    + size_of::<NativeCscDescriptorV1>()
+    + size_of::<PinnedF64V1<'static>>()
+    + size_of::<SpmvStrategy<'static>>()
+    + size_of::<SourceBindingError>() * 2
+    + size_of::<E>() * 3
+    + size_of::<SpmvErrorV1>() * 2
+    + size_of::<[u128; 8]>()
+    + size_of::<[usize; 24]>();
+const _: () = assert!(NATIVE_SPMV_BIND_ROLE <= SHELL_BYTES as usize);
 // Native output/compute/commit role. Inputs and validated view are borrowed,
 // the only new numeric allocation is the common native F64 output buffer.
-const _: () = assert!(
-    size_of::<ContextInner>()
-        + size_of::<ResolvedResourcePolicyV1>() * 2
-        + size_of::<JobEntry>() * 2
-        + size_of::<ReservationEntry>() * 2
-        + size_of::<PinEntry>() * 2
-        + size_of::<OwnerEntry>() * 2
-        + size_of::<OwnerInner<f64>>()
-        + size_of::<NativeBuffer<f64>>()
-        + size_of::<Vec<f64>>() * 4
-        + size_of::<Reservation<'static>>()
-        + size_of::<JobBudgetV1>()
-        + size_of::<SpmvStrategy<'static>>() * 2
-        + size_of::<EntrySite>() * 2
-        + size_of::<E>() * 3
-        + size_of::<SpmvErrorV1>() * 2
-        + size_of::<AllocationReceiptV1>()
-        + size_of::<F64AllocationReceiptV1>()
-        + size_of::<NativeAllocation<f64>>()
-        + size_of::<PinnedF64V1<'static>>()
-        + size_of::<[u128; 8]>()
-        + size_of::<[usize; 28]>()
-        <= SHELL_BYTES as usize
-);
+pub(crate) const NATIVE_SPMV_COMPUTE_ROLE: usize = size_of::<ContextInner>()
+    + size_of::<ResolvedResourcePolicyV1>() * 2
+    + size_of::<JobEntry>() * 2
+    + size_of::<ReservationEntry>() * 2
+    + size_of::<PinEntry>() * 2
+    + size_of::<OwnerEntry>() * 2
+    + size_of::<OwnerInner<f64>>()
+    + size_of::<NativeBuffer<f64>>()
+    + size_of::<Vec<f64>>() * 4
+    + size_of::<Reservation<'static>>()
+    + size_of::<JobBudgetV1>()
+    + size_of::<SpmvStrategy<'static>>() * 2
+    + size_of::<EntrySite>() * 2
+    + size_of::<E>() * 3
+    + size_of::<SpmvErrorV1>() * 2
+    + size_of::<AllocationReceiptV1>()
+    + size_of::<F64AllocationReceiptV1>()
+    + size_of::<NativeAllocation<f64>>()
+    + size_of::<PinnedF64V1<'static>>()
+    + size_of::<[u128; 8]>()
+    + size_of::<[usize; 28]>();
+const _: () = assert!(NATIVE_SPMV_COMPUTE_ROLE <= SHELL_BYTES as usize);
 
 #[cfg(test)]
 pub(super) fn actual_spmv_roles() -> (usize, usize) {

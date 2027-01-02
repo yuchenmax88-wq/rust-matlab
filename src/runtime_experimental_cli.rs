@@ -233,6 +233,21 @@ pub(super) fn gemm_options(
     ),
     ruat::runtime_experimental::CalcDiagnostic,
 > {
+    let (profile, remaining) = parse_gemm_options(args)?;
+    ruat::runtime_experimental::validate_gemm_profile(profile)?;
+    Ok((profile, remaining))
+}
+
+#[cfg(feature = "runtime-scalable-value-experimental")]
+fn parse_gemm_options(
+    args: &[OsString],
+) -> Result<
+    (
+        ruat::runtime_experimental::GemmExecutionProfileV2,
+        Vec<OsString>,
+    ),
+    ruat::runtime_experimental::CalcDiagnostic,
+> {
     use ruat::runtime_experimental::{
         CalcDiagnostic, FastGemmBackendV1 as Backend, GemmExecutionProfileV2 as Profile,
     };
@@ -287,7 +302,6 @@ pub(super) fn gemm_options(
     {
         return Err(invalid());
     }
-    ruat::runtime_experimental::validate_gemm_profile(selected)?;
     Ok((selected, remaining))
 }
 
@@ -308,8 +322,17 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
     };
     #[cfg(feature = "runtime-scalable-value-experimental")]
     let (profile, filtered) = match args.split_first() {
-        Some((path, tail)) => match gemm_options(tail) {
+        Some((path, tail)) => match parse_gemm_options(tail) {
             Ok((p, rest)) => {
+                // A named carrier is classified once by the native engine.
+                // Its CSC scope refusal takes priority over backend availability.
+                if !rest
+                    .chunks(2)
+                    .any(|pair| pair.first().is_some_and(|x| x == "--native-input"))
+                    && let Err(e) = ruat::runtime_experimental::validate_gemm_profile(p)
+                {
+                    return emit_calc(Err(e));
+                }
                 let mut filtered = vec![path.clone()];
                 filtered.extend(rest);
                 (p, filtered)
@@ -445,7 +468,18 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
         )
     };
     #[cfg(feature = "runtime-scalable-value-experimental")]
-    return emit_calc(run().map_err(|e| e.with_gemm_request(profile, 0)));
+    return emit_calc(run().map_err(|e| {
+        // Preserve the original feature/backend refusal for dense-only and
+        // malformed requests. Only actual native CSC classification may
+        // override that error, before ledger admission or payload reads.
+        if e.code == "R_NATIVE_CSC_SCOPE" {
+            return e;
+        }
+        if let Err(unavailable) = ruat::runtime_experimental::validate_gemm_profile(profile) {
+            return unavailable;
+        }
+        e.with_gemm_request(profile, 0)
+    }));
     #[cfg(not(feature = "runtime-scalable-value-experimental"))]
     emit_calc(run())
 }

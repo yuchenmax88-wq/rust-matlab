@@ -1,0 +1,28 @@
+{
+  "default": {
+    "passed": 1908,
+    "failed": 0,
+    "ignored": 88,
+    "summaries": 309
+  },
+  "expanded": {
+    "passed": 1946,
+    "failed": 0,
+    "ignored": 88,
+    "summaries": 311
+  },
+  "focused_debug": 10,
+  "focused_o3": 10,
+  "focused_direct_o3_1mib": 10,
+  "strict_clippy_configurations": 3,
+  "independent_acceptance_checks": 49,
+  "real_cli_cases": 48,
+  "preliminary_to_final_cli_identical_receipts_and_hashes": 48,
+  "old_schema9_raw_exact": 84,
+  "old_schema8_raw_exact": 92,
+  "old_schema7_raw_exact": 29,
+  "historic_raw_exact": 173,
+  "actual_wasm_general_projection_cases": 45,
+  "gate_result": "passed",
+  "scope": "Cloud Linux exact source local gates; Windows and remote CI pending."
+}

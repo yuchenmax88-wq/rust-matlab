@@ -18,7 +18,7 @@ pub(super) struct NativeLayout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct NativeInputSpec {
     pub desc: Desc,
-    pub layout: NativeLayout,
+    pub layout: Option<NativeLayout>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NativeBindingPolicy {
@@ -68,6 +68,20 @@ pub(super) fn require_canonical(layout: NativeLayout, s: Span) -> R<()> {
     Ok(())
 }
 pub(super) fn actual(value: &Value, s: Span) -> R<NativeInputSpec> {
+    if let Value::TrackedCsc(shape, owner) = value {
+        let d = owner.descriptor();
+        if shape.axes() != [d.shape.rows, d.shape.cols] {
+            return Err(err("R_IR_TYPE", s));
+        }
+        return Ok(NativeInputSpec {
+            desc: Desc {
+                kind: Kind::CscF64,
+                shape: *shape,
+                nnz: d.nnz,
+            },
+            layout: None,
+        });
+    }
     let (d, layout) = value.native_parts().ok_or(err("R_ND_LAYOUT", s))?;
     let owner = d.tracked_f64_owner().ok_or(err("R_ND_LAYOUT", s))?;
     let layout = NativeLayout {
@@ -76,7 +90,7 @@ pub(super) fn actual(value: &Value, s: Span) -> R<NativeInputSpec> {
     };
     Ok(NativeInputSpec {
         desc: descriptor(layout),
-        layout,
+        layout: Some(layout),
     })
 }
 fn map_layout(e: ViewReject, s: Span) -> Failure {
@@ -134,19 +148,51 @@ pub(super) fn infer(
     prior: &[Inst],
     sig: &NativeSignature,
     s: Span,
-) -> R<(Desc, NativeLayout)> {
-    let get = |i: usize| reg(prior, i, s)?.native_layout.ok_or(err("R_IR_TYPE", s));
+) -> R<(Desc, Option<NativeLayout>)> {
+    let get = |i: usize| {
+        reg(prior, i, s)?
+            .native_layout
+            .ok_or(err("R_NATIVE_CSC_SCOPE", s))
+    };
     let layout = match op {
         Op::Input(i) => {
             let sp = sig.specs.get(*i).ok_or(err("R_IR_INPUT", s))?;
-            if descriptor(sp.layout) != sp.desc || !addressable(sp.layout.backing_len) {
+            if sp.desc.kind == Kind::CscF64 {
+                if sp.layout.is_some()
+                    || sp.desc.shape.axes().len() != 2
+                    || Shape::new(sp.desc.shape.axes(), POLICY).ok() != Some(sp.desc.shape)
+                {
+                    return Err(err("R_IR_TYPE", s));
+                }
+                // Stored count exceeds logical extent is rejected by the actual
+                // canonical validator on input, not by an invented scan here.
+                return Ok((sp.desc, None));
+            }
+            let layout = sp.layout.ok_or(err("R_IR_TYPE", s))?;
+            if descriptor(layout) != sp.desc || !addressable(layout.backing_len) {
                 return Err(err("R_IR_TYPE", s));
             }
-            sp.layout
+            layout
                 .layout
-                .validate(sp.layout.backing_len)
+                .validate(layout.backing_len)
                 .map_err(|e| map_layout(e, s))?;
-            sp.layout
+            layout
+        }
+        Op::NativeSpmv(a, b) => {
+            let md = reg(prior, *a, s)?.desc;
+            if md.kind != Kind::CscF64 || md.shape.axes().len() != 2 {
+                return Err(err("R_NATIVE_CSC_SCOPE", s));
+            }
+            let rhs = get(*b)?;
+            require_canonical(rhs, s)?;
+            let (rows, cols) = md.dims();
+            if rhs.layout.shape.axes() != [cols, 1] {
+                return Err(err("R_NATIVE_CSC_SCOPE", s));
+            }
+            from_shape(
+                Shape::new(&[rows, 1], POLICY).map_err(|_| err("R_ND_SHAPE", s))?,
+                s,
+            )?
         }
         Op::ArrayTransform {
             source,
@@ -254,7 +300,7 @@ pub(super) fn infer(
         }
         _ => return Err(err("R_PLAN_PROFILE", s)),
     };
-    Ok((descriptor(layout), layout))
+    Ok((descriptor(layout), Some(layout)))
 }
 fn expr(a: Arg, code: &'static str) -> R<Expr> {
     match a {
@@ -331,6 +377,15 @@ fn construct(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<usize> 
     c.emit(Op::NativeFill { shape, bits }, s)
 }
 pub(super) fn lower(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<usize> {
+    if name == "spmv" {
+        if args.len() != 2 {
+            return Err(err("R_NATIVE_CSC_SCOPE", s));
+        }
+        let mut a = args.into_iter();
+        let matrix = c.lower(expr(a.next().unwrap(), "R_NATIVE_CSC_SCOPE")?)?;
+        let rhs = c.lower(expr(a.next().unwrap(), "R_NATIVE_CSC_SCOPE")?)?;
+        return c.emit(Op::NativeSpmv(matrix, rhs), s);
+    }
     if matches!(name, "fill_f64" | "zeros_f64" | "ones_f64") {
         return construct(c, name, args, s);
     }
@@ -733,7 +788,9 @@ pub(super) fn dynamic_source_logical(
 }
 pub(super) fn index(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<usize> {
     let source = c.env[name];
-    let old = c.plan.inst[source].native_layout.expect("verified");
+    let old = c.plan.inst[source]
+        .native_layout
+        .ok_or(err("R_NATIVE_CSC_SCOPE", s))?;
     if args.iter().any(dynamic_expr) {
         return dynamic_index(c, source, old, args, s);
     }
@@ -776,11 +833,15 @@ pub(super) fn index_assign(
     rhs: Expr,
 ) -> R<usize> {
     let source = *c.env.get(name).ok_or(err("R_UNKNOWN_NAME", target_span))?;
-    let a = c.plan.inst[source].native_layout.expect("verified");
+    let a = c.plan.inst[source]
+        .native_layout
+        .ok_or(err("R_NATIVE_CSC_SCOPE", lhs))?;
     let selector = normalize_index(c, a, args, lhs)?;
     let rhs_span = rhs.span;
     let rhs = c.lower(rhs)?;
-    let b = c.plan.inst[rhs].native_layout.expect("verified");
+    let b = c.plan.inst[rhs]
+        .native_layout
+        .ok_or(err("R_NATIVE_CSC_SCOPE", rhs_span))?;
     let (mapping, empty) = selector
         .assignment_mapping(a.layout.shape, b.layout.shape, POLICY)
         .map_err(|e| map_layout(e, lhs))?

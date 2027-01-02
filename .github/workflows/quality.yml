@@ -819,3 +819,47 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
           path: target/general-adaptive-ci-proof/
+
+  native-primary-csc:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            toolchain: stable-x86_64-unknown-linux-gnu
+            label: linux-gnu
+          - os: windows-latest
+            toolchain: stable-x86_64-pc-windows-gnu
+            label: windows-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare Rust
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal
+      - name: Real primary calc canonical CSC and actual scale
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+        run: |
+          set -euo pipefail
+          out="$PWD/target/native-primary-csc-ci-proof"
+          mkdir -p "$out"
+          cargo test --locked --offline --test native_calc_csc_resource_public_r -- --nocapture --test-threads=1 2>&1 | tee "$out/public-debug.log"
+          cargo test --locked --offline --lib n7a1_r_ -- --nocapture --test-threads=1 2>&1 | tee "$out/private-debug.log"
+          cargo test --release --locked --offline --test native_calc_csc_resource_public_r -- --nocapture --test-threads=1 2>&1 | tee "$out/public-release.log"
+          cargo test --release --locked --offline --lib n7a1_r_ -- --nocapture --test-threads=1 2>&1 | tee "$out/private-release.log"
+          cargo build --release --locked --offline --bin ruat
+          bin=target/release/ruat
+          if [ "$RUNNER_OS" = Windows ]; then bin="$bin.exe"; fi
+          python -B validation/native-csc-calc-v/score.py "$bin" "$out/actual" --scale 2>&1 | tee "$out/actual-cli-oracle.log"
+      - name: Upload actual CSC input and output evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-primary-csc-${{ matrix.label }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: target/native-primary-csc-ci-proof/

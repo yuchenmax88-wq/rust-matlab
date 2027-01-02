@@ -621,7 +621,9 @@ fn scalar_proof(s: &Scalar, env: &Specs) -> O<()> {
             .get(n)
             .ok_or_else(|| ctl_error("R_UNKNOWN_NAME", *at))?
             .0;
-        if !native_layout::canonical(a.layout) || !matches!(a.desc.shape.axes(), [] | [1, 1]) {
+        if !native_layout::canonical(a.layout.expect("dense control signature"))
+            || !matches!(a.desc.shape.axes(), [] | [1, 1])
+        {
             return Err(ctl_error("R_CONTROL_SCALAR", *at));
         }
     }
@@ -846,7 +848,7 @@ impl CompileTree {
                             (
                                 NativeInputSpec {
                                     desc: i.desc,
-                                    layout: i.native_layout.expect("verified"),
+                                    layout: i.native_layout,
                                 },
                                 at,
                             ),
@@ -1029,6 +1031,7 @@ struct Class {
     bytes: u128,
     backing: u64,
     root: Option<String>,
+    physical_slots: u128,
 }
 type Classes = BTreeMap<String, Class>;
 enum OwnerScope<'a> {
@@ -1075,24 +1078,27 @@ impl OwnerProof {
             d.kernels_started = k;
             d
         };
-        fn owner(v: &Arc<Value>) -> Option<&crate::resource_context_v1::ledger_v1::TrackedF64V1> {
-            v.native_parts().and_then(|(d, _)| d.tracked_f64_owner())
+        fn same_owner(a: &Value, b: &Value) -> bool {
+            match (a, b) {
+                (Value::TrackedCsc(_, a), Value::TrackedCsc(_, b)) => a.same_owner(b),
+                _ => match (
+                    a.native_parts().and_then(|(d, _)| d.tracked_f64_owner()),
+                    b.native_parts().and_then(|(d, _)| d.tracked_f64_owner()),
+                ) {
+                    (Some(a), Some(b)) => a.same_owner(b),
+                    _ => false,
+                },
+            }
         }
         for (n, rep, root) in &self.0 {
             let a = stage.bindings.get(n).ok_or_else(bad)?;
             let b = stage.bindings.get(rep).ok_or_else(bad)?;
-            if !owner(a)
-                .ok_or_else(bad)?
-                .same_owner(owner(b).ok_or_else(bad)?)
-            {
+            if !same_owner(a, b) {
                 return Err(bad());
             }
             if let Some(r) = root {
                 let r = scope.lookup(r).ok_or_else(bad)?;
-                if !owner(a)
-                    .ok_or_else(bad)?
-                    .same_owner(owner(r).ok_or_else(bad)?)
-                {
+                if !same_owner(a, r) {
                     return Err(bad());
                 }
             }
@@ -1134,8 +1140,9 @@ impl OwnerAnalysis {
                 Class {
                     id: seed.class,
                     bytes: seed.bytes as u128,
-                    backing: s.layout.backing_len,
+                    backing: s.layout.map_or(seed.bytes / 8, |l| l.backing_len),
                     root: Some(r),
+                    physical_slots: if s.desc.kind == Kind::CscF64 { 3 } else { 1 },
                 },
             );
         }
@@ -1163,7 +1170,7 @@ impl OwnerAnalysis {
     fn formal(f: &FunctionPlan, envelope: &BTreeMap<u64, u128>) -> Self {
         let mut roots = Classes::new();
         for (id, (n, _)) in f.formals.iter().enumerate() {
-            let backing = f.signature[n].0.layout.backing_len;
+            let backing = f.signature[n].0.layout.expect("dense formal").backing_len;
             let bytes = (backing as u128 * 8).max(envelope.get(&backing).copied().unwrap_or(0));
             roots.insert(
                 n.clone(),
@@ -1172,6 +1179,7 @@ impl OwnerAnalysis {
                     bytes,
                     backing,
                     root: Some(n.clone()),
+                    physical_slots: 1,
                 },
             );
         }
@@ -1192,6 +1200,7 @@ impl OwnerAnalysis {
             bytes,
             backing,
             root: None,
+            physical_slots: 1,
         })
     }
     fn observe<'a>(
@@ -1208,13 +1217,14 @@ impl OwnerAnalysis {
         extra_bytes: u128,
         extra_slots: u128,
     ) -> O<()> {
-        let mut unique = BTreeMap::<usize, u128>::new();
+        let mut unique = BTreeMap::<usize, (u128, u128)>::new();
         for c in self.roots.values() {
-            unique.insert(c.id, c.bytes);
+            unique.insert(c.id, (c.bytes, c.physical_slots));
         }
         for c in stage.chain(regs) {
-            let b = unique.entry(c.id).or_insert(c.bytes);
-            *b = (*b).max(c.bytes);
+            let v = unique.entry(c.id).or_insert((c.bytes, c.physical_slots));
+            v.0 = v.0.max(c.bytes);
+            v.1 = v.1.max(c.physical_slots);
         }
         if self.exclude_roots {
             for c in self.roots.values() {
@@ -1222,15 +1232,15 @@ impl OwnerAnalysis {
             }
         }
         let mut b = extra_bytes;
-        for v in unique.values() {
-            b = b.checked_add(*v).ok_or_else(|| resource(ROOT))?;
+        let mut slots = extra_slots;
+        for &(bytes, physical_slots) in unique.values() {
+            b = b.checked_add(bytes).ok_or_else(|| resource(ROOT))?;
+            slots = slots
+                .checked_add(physical_slots)
+                .ok_or_else(|| resource(ROOT))?;
         }
         self.peak = self.peak.max(b);
-        self.slots = self.slots.max(
-            (unique.len() as u128)
-                .checked_add(extra_slots)
-                .ok_or_else(|| resource(ROOT))?,
-        );
+        self.slots = self.slots.max(slots);
         Ok(())
     }
     fn join(&mut self, a: &Classes, b: &Classes) -> O<Classes> {
@@ -1397,6 +1407,13 @@ impl StructuredProgram {
         let tokens = lex_mode(source, true).map_err(|f| from_failure(f, "compile"))?;
         let metadata = program_metadata(&tokens, lexical, inputs.len(), metadata_cap)?;
         let structured = structured_tokens(&tokens);
+        if inputs.iter().any(|(_, s)| s.desc.kind == Kind::CscF64)
+            && (structured
+                || binding != NativeBindingPolicy::FreshInputsFrozen
+                || gemm_profile != GemmProfile::OrdinaryF64V1)
+        {
+            return Err(ctl_error("R_NATIVE_CSC_SCOPE", ROOT));
+        }
         let (owned, digest) = own_source(source);
         let initial: Specs = inputs
             .iter()
@@ -1476,7 +1493,7 @@ impl StructuredProgram {
                     (
                         NativeInputSpec {
                             desc: ins.desc,
-                            layout: ins.native_layout.expect("verified"),
+                            layout: ins.native_layout,
                         },
                         ins.span,
                     ),
@@ -1748,7 +1765,7 @@ fn check_region_specs(plan: &Plan, frame: &Session, at: Span, k: usize) -> O<()>
             let i = &plan.inst[*r];
             NativeInputSpec {
                 desc: i.desc,
-                layout: i.native_layout.expect("verified"),
+                layout: i.native_layout,
             }
         } else {
             let i = plan
@@ -2335,10 +2352,14 @@ fn seal_specs(h: &mut crate::content_digest::StreamSha, s: &Specs) {
             seal_u(h, x as u128);
         }
         seal_u(h, a.desc.nnz as u128);
-        seal_u(h, a.layout.backing_len as u128);
-        seal_u(h, a.layout.layout.offset as u128);
-        for x in a.layout.layout.strides {
-            seal_bytes(h, &x.to_le_bytes());
+        if let Some(layout) = a.layout {
+            seal_u(h, layout.backing_len as u128);
+            seal_u(h, layout.layout.offset as u128);
+            for x in layout.layout.strides {
+                seal_bytes(h, &x.to_le_bytes());
+            }
+        } else {
+            seal_bytes(h, b"canonical-csc-v1");
         }
     }
 }

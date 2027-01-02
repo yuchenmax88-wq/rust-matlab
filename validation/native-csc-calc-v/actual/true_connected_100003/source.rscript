@@ -1,0 +1,1 @@
+Alias=A; x=spmv(Alias,b); y=spmv(A,c); out=x+y;

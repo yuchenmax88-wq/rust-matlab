@@ -50,6 +50,157 @@ impl CanonicalCscViewV1<'_> {
         self.values
     }
 }
+/// An immutable canonical value sealed by actual validation. The three owners,
+/// and the origin job key, are private: a public descriptor cannot confer authority.
+#[derive(Clone)]
+pub struct TrackedCanonicalCscV1 {
+    job: Key,
+    descriptor: NativeCscDescriptorV1,
+    ptr: TrackedU64V1,
+    rows: TrackedU64V1,
+    values: TrackedF64V1,
+}
+impl std::fmt::Debug for TrackedCanonicalCscV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TrackedCanonicalCscV1")
+            .field("descriptor", &self.descriptor)
+            .finish()
+    }
+}
+impl PartialEq for TrackedCanonicalCscV1 {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_owner(other)
+    }
+}
+impl Eq for TrackedCanonicalCscV1 {}
+impl TrackedCanonicalCscV1 {
+    pub fn descriptor(&self) -> NativeCscDescriptorV1 {
+        self.descriptor
+    }
+    pub fn same_owner(&self, other: &Self) -> bool {
+        self.job == other.job
+            && self.descriptor == other.descriptor
+            && self.ptr.same_owner(&other.ptr)
+            && self.rows.same_owner(&other.rows)
+            && self.values.same_owner(&other.values)
+    }
+}
+impl CanonicalCscViewV1<'_> {
+    /// Share precisely the actual validated pins. No new numerical owner or scan.
+    pub fn share(&self) -> TrackedCanonicalCscV1 {
+        TrackedCanonicalCscV1 {
+            job: self._job.key,
+            descriptor: self.descriptor,
+            ptr: self.ptr_pin.share(),
+            rows: self.row_pin.share(),
+            values: self.value_pin.share(),
+        }
+    }
+}
+/// The three genuine same-job pins own the lifetime of a reborrowed view.
+pub struct PinnedCanonicalCscV1<'j> {
+    job: &'j JobBudgetV1,
+    descriptor: NativeCscDescriptorV1,
+    ptr: PinnedU64V1<'j>,
+    rows: PinnedU64V1<'j>,
+    values: PinnedF64V1<'j>,
+}
+impl PinnedCanonicalCscV1<'_> {
+    pub fn view(&self) -> CanonicalCscViewV1<'_> {
+        CanonicalCscViewV1 {
+            _job: self.job,
+            descriptor: self.descriptor,
+            ptr: self.ptr.as_slice(),
+            rows: self.rows.as_slice(),
+            values: self.values.as_slice(),
+            ptr_pin: &self.ptr,
+            row_pin: &self.rows,
+            value_pin: &self.values,
+        }
+    }
+}
+impl JobBudgetV1 {
+    /// Reauthenticate a previously validated immutable source in its original
+    /// live job. Same-context different jobs do not inherit this authority.
+    pub fn pin_canonical_csc<'j>(
+        &'j self,
+        source: &TrackedCanonicalCscV1,
+        cancel: &AtomicBool,
+    ) -> Result<PinnedCanonicalCscV1<'j>, CscErrorV1> {
+        {
+            let s = self.ctx.admission(cancel).map_err(CscErrorV1::Ledger)?;
+            s.job(self.key).map_err(CscErrorV1::Ledger)?;
+            if !Arc::ptr_eq(&self.ctx, &source.ptr.inner.ctx)
+                || !Arc::ptr_eq(&self.ctx, &source.rows.inner.ctx)
+                || !Arc::ptr_eq(&self.ctx, &source.values.inner.ctx)
+            {
+                return Err(CscErrorV1::Input(input(Op::Shape, IC::ForeignContext)));
+            }
+            if self.key != source.job {
+                return Err(CscErrorV1::Input(input(Op::Shape, IC::WrongJob)));
+            }
+        }
+        // Genuine pin guards unwind any partial acquisition on refusal/cancel.
+        let pins = PinnedCanonicalCscV1 {
+            job: self,
+            descriptor: source.descriptor,
+            ptr: self
+                .pin_u64(&source.ptr, cancel)
+                .map_err(CscErrorV1::Ledger)?,
+            rows: self
+                .pin_u64(&source.rows, cancel)
+                .map_err(CscErrorV1::Ledger)?,
+            values: self
+                .pin_f64(&source.values, cancel)
+                .map_err(CscErrorV1::Ledger)?,
+        };
+        {
+            let view = pins.view();
+            let mut s = self.ctx.admission(cancel).map_err(CscErrorV1::Ledger)?;
+            let job = s.job(self.key).map_err(CscErrorV1::Ledger)?;
+            let d = view.descriptor;
+            let ptr = self
+                .bind_source(&mut s, pins.ptr.job, pins.ptr.key, &pins.ptr.owner.inner)
+                .map_err(|e| binding_error(e, Op::Pointer))?;
+            let rows = self
+                .bind_source(&mut s, pins.rows.job, pins.rows.key, &pins.rows.owner.inner)
+                .map_err(|e| binding_error(e, Op::RowIndex))?;
+            let values = self
+                .bind_source(
+                    &mut s,
+                    pins.values.job,
+                    pins.values.key,
+                    &pins.values.owner.inner,
+                )
+                .map_err(|e| binding_error(e, Op::Values))?;
+            if !std::ptr::eq(ptr, view.ptr)
+                || !std::ptr::eq(rows, view.rows)
+                || !std::ptr::eq(values, view.values)
+                || [
+                    pins.ptr.owner_id(),
+                    pins.rows.owner_id(),
+                    pins.values.owner_id(),
+                ] != [d.ptr_owner, d.row_owner, d.value_owner]
+                || [
+                    pins.ptr.capacity_bytes(),
+                    pins.rows.capacity_bytes(),
+                    pins.values.capacity_bytes(),
+                ] != [
+                    d.ptr_capacity_bytes,
+                    d.row_capacity_bytes,
+                    d.value_capacity_bytes,
+                ]
+                || d.distinct_backing_bytes > job.stats.pinned_bytes
+                || !super::spmv_native::matrix_consistent(&s, &view)
+            {
+                s.health = H::InvariantUnavailable;
+                return Err(CscErrorV1::Ledger(invariant()));
+            }
+        }
+        check_cancel(cancel).map_err(CscErrorV1::Ledger)?;
+        Ok(pins)
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CscOperandV1 {
     Pointer,
@@ -221,7 +372,7 @@ impl JobBudgetV1 {
             .map(|(view, _)| view)
     }
     // One actual scan and only a successfully completed debit scalar.
-    pub(super) fn validate_csc_accounted<'a>(
+    pub(crate) fn validate_csc_accounted<'a>(
         &'a self,
         shape: CscShapeV1,
         ptr: &'a PinnedU64V1<'_>,
@@ -503,7 +654,7 @@ fn validate_values(
 // pending owner, or publication receipt. Count context, active accounting
 // and source binding records, borrowed source guards, descriptor/view/error
 // copies, scan chunk and bounded scalar metadata.
-pub(super) const CSC_VALIDATION_METADATA_BYTES_V1: usize = size_of::<ContextInner>()
+pub(crate) const CSC_VALIDATION_METADATA_BYTES_V1: usize = size_of::<ContextInner>()
     + size_of::<ResolvedResourcePolicyV1>() * 2
     + size_of::<JobEntry>() * 2
     + size_of::<PinEntry>() * 2
@@ -523,3 +674,32 @@ pub(super) const CSC_VALIDATION_METADATA_BYTES_V1: usize = size_of::<ContextInne
     + size_of::<[u128; 8]>()
     + size_of::<[usize; 24]>();
 const _: () = assert!(CSC_VALIDATION_METADATA_BYTES_V1 <= SHELL_BYTES as usize);
+
+/// Actual fixed repin/rebind shell: retained pin wrapper and borrowed view,
+/// one pin acquisition or ledger consistency/diagnostic phase at a time.
+pub(crate) const NATIVE_CSC_REPIN_ROLE: usize = size_of::<PinnedCanonicalCscV1>()
+    + size_of::<CanonicalCscViewV1>()
+    + size_of::<NativeCscDescriptorV1>()
+    + size_of::<&TrackedCanonicalCscV1>()
+    + size_of::<&JobBudgetV1>()
+    + size_of::<&AtomicBool>()
+    + size_of::<ContextInner>()
+    + size_of::<MutexGuard<'static, LedgerState>>()
+    + 2 * size_of::<JobEntry>()
+    + size_of::<PinEntry>()
+    + size_of::<OwnerEntry>()
+    + 2 * size_of::<E>()
+    + 2 * size_of::<CscErrorV1>()
+    + size_of::<SourceBindingError>()
+    + size_of::<[ResourceOwnerIdV1; 3]>()
+    + size_of::<[u64; 3]>()
+    + size_of::<&[u64]>() * 2
+    + size_of::<&[f64]>()
+    + size_of::<R<PinnedU64V1>>()
+    + size_of::<R<PinnedF64V1>>();
+
+const _: () = assert!(NATIVE_CSC_REPIN_ROLE <= SHELL_BYTES as usize);
+
+#[cfg(test)]
+#[path = "n7a1_csc_repin_exact_role_r.rs"]
+mod n7a1_csc_repin_exact_role_r;

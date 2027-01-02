@@ -231,21 +231,27 @@ fn n6b3_r_all_response_one_short_actual_frames() {
         .into_iter()
         .zip(base.split_inclusive(|&b| b == b'\n'))
     {
-        let mut o = options();
-        o.file.response_bytes = (n + line.len() - 1) as u64;
-        let mut out = Vec::new();
-        let result = run(p.path(), o, &mut out);
-        let e = host_error(&result);
-        assert_eq!(e.frame, Some(f));
-        assert!(
-            matches!(&e.cause,Cause::ResponseLimit{need,cap} if *need==(n+line.len())as u64&&*cap==o.file.response_bytes)
-        );
-        assert_eq!(out, base[..n]);
-        assert_eq!(e.progress.common.response_bytes, n as u64);
-        assert_eq!(e.progress.common.flushed_bytes, n as u64);
+        response_case(p.path(), f, &base[..n], line.len());
         n += line.len();
     }
 }
+#[inline(never)]
+fn response_case(p: &Path, f: F, prefix: &[u8], line_len: usize) {
+    let n = prefix.len();
+    let mut o = options();
+    o.file.response_bytes = (n + line_len - 1) as u64;
+    let mut out = Vec::new();
+    let result = run(p, o, &mut out);
+    let e = host_error(&result);
+    assert_eq!(e.frame, Some(f));
+    assert!(
+        matches!(&e.cause,Cause::ResponseLimit{need,cap} if *need==(n+line_len)as u64&&*cap==o.file.response_bytes)
+    );
+    assert_eq!(out, prefix);
+    assert_eq!(e.progress.common.response_bytes, n as u64);
+    assert_eq!(e.progress.common.flushed_bytes, n as u64);
+}
+
 #[test]
 fn n6b3_r_all_payload_one_short_actual_frames() {
     let p = Temp::new(TEXT);
@@ -256,21 +262,27 @@ fn n6b3_r_all_payload_one_short_actual_frames() {
         .into_iter()
         .zip(base.split_inclusive(|&b| b == b'\n'))
     {
-        let mut o = options();
-        o.file.limits.payload_bytes = ingress + (n + line.len() - 1) as u64;
-        let mut out = Vec::new();
-        let result = run(p.path(), o, &mut out);
-        let e = host_error(&result);
-        assert_eq!(e.frame, Some(f));
-        assert!(
-            matches!(&e.cause,Cause::Ledger{error} if error.code==ResourceLedgerCodeV1::PayloadLimit)
-        );
-        assert_eq!(out, base[..n]);
-        assert_eq!(e.progress.common.response_bytes, n as u64);
-        assert_eq!(e.progress.common.flushed_bytes, n as u64);
+        payload_case(p.path(), f, ingress, &base[..n], line.len());
         n += line.len();
     }
 }
+#[inline(never)]
+fn payload_case(p: &Path, f: F, ingress: u64, prefix: &[u8], line_len: usize) {
+    let n = prefix.len();
+    let mut o = options();
+    o.file.limits.payload_bytes = ingress + (n + line_len - 1) as u64;
+    let mut out = Vec::new();
+    let result = run(p, o, &mut out);
+    let e = host_error(&result);
+    assert_eq!(e.frame, Some(f));
+    assert!(
+        matches!(&e.cause,Cause::Ledger{error} if error.code==ResourceLedgerCodeV1::PayloadLimit)
+    );
+    assert_eq!(out, prefix);
+    assert_eq!(e.progress.common.response_bytes, n as u64);
+    assert_eq!(e.progress.common.flushed_bytes, n as u64);
+}
+
 struct FailSink {
     buf: Vec<u8>,
     target: usize,
@@ -315,26 +327,39 @@ fn n6b3_r_every_proof_and_footer_partial_write_or_flush() {
             F::InitialProof | F::TrialProof { .. } | F::Base { frame: B::End }
         ) {
             for flush in [false, true] {
-                let mut w = FailSink {
-                    buf: Vec::new(),
-                    target: i,
-                    frames: 0,
+                sink_case(
+                    p.path(),
+                    f,
+                    i,
                     flush,
-                    partial: false,
-                };
-                let result = run(p.path(), options(), &mut w);
-                let e = host_error(&result);
-                assert_eq!(e.frame, Some(f));
-                assert!(matches!(&e.cause, Cause::OutputIo));
-                assert_eq!(e.progress.common.flushed_bytes, n as u64);
-                assert_eq!(e.progress.common.response_bytes, (n + line.len()) as u64);
-                assert_eq!(w.buf, base[..n + if flush { line.len() } else { 7 }]);
-                assert!(!e.progress.common.footer_emitted);
+                    &base[..n + if flush { line.len() } else { 7 }],
+                    n,
+                    line.len(),
+                );
             }
         }
         n += line.len();
     }
 }
+#[inline(never)]
+fn sink_case(p: &Path, f: F, i: usize, flush: bool, expected: &[u8], n: usize, line_len: usize) {
+    let mut w = FailSink {
+        buf: Vec::new(),
+        target: i,
+        frames: 0,
+        flush,
+        partial: false,
+    };
+    let result = run(p, options(), &mut w);
+    let e = host_error(&result);
+    assert_eq!(e.frame, Some(f));
+    assert!(matches!(&e.cause, Cause::OutputIo));
+    assert_eq!(e.progress.common.flushed_bytes, n as u64);
+    assert_eq!(e.progress.common.response_bytes, (n + line_len) as u64);
+    assert_eq!(w.buf, expected);
+    assert!(!e.progress.common.footer_emitted);
+}
+
 #[test]
 fn n6b3_r_metadata_and_ingress_caps_exact() {
     let p = Temp::new(TEXT);

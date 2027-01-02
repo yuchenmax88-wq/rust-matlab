@@ -809,6 +809,18 @@ pub(crate) fn quote_native_program_context_v1(
 ) -> R<ResourceContextQuoteV1> {
     quote_context_with_shell(request, slots, NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3)
 }
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) fn quote_native_program_context_with_shell_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    shell: u64,
+) -> R<ResourceContextQuoteV1> {
+    quote_context_with_shell(
+        request,
+        slots,
+        shell.max(NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3),
+    )
+}
 fn quote_context_with_shell(
     request: ResourceRequestV1,
     slots: LedgerSlotsV1,
@@ -946,6 +958,20 @@ pub(crate) fn create_native_program_context_v1(
         slots,
         cancel,
         NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3,
+    )
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) fn create_native_program_context_with_shell_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+    shell: u64,
+) -> R<ResourceContextV1> {
+    create_context_with_shell(
+        request,
+        slots,
+        cancel,
+        shell.max(NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3),
     )
 }
 fn create_context_with_shell(
@@ -5748,6 +5774,12 @@ pub use u64_native::*;
 mod csc_native;
 #[cfg(feature = "runtime-scalable-value-experimental")]
 pub use csc_native::*;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) use f64_file::FILE_SECTION_METADATA_ROLE as NATIVE_FILE_SECTION_METADATA_ROLE;
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+std::thread_local! {
+    pub(crate) static TEST_NATIVE_CSC_CALC_CONTEXT_PROBE: std::cell::RefCell<Option<fn(&ResourceContextV1)>> = const { std::cell::RefCell::new(None) };
+}
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 mod spmv_native;
@@ -6481,3 +6513,6 @@ mod n6b2_general_controller_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n6b3_general_adaptive_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n7a1_primary_csc_paid_boundary_r;

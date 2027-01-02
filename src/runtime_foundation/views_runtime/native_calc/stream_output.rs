@@ -342,6 +342,7 @@ fn prepare<'j>(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(super) fn complete(
     value: &Value,
     name: &str,
@@ -361,6 +362,48 @@ pub(super) fn complete(
     profile: GemmExecutionProfileV2,
     committed: u128,
 ) -> O<String> {
+    complete_with_csc(
+        value,
+        name,
+        path,
+        bytes,
+        format,
+        plan_name,
+        context,
+        job,
+        source_digest,
+        ops,
+        control,
+        program_metadata,
+        input_owners,
+        k,
+        cancel,
+        profile,
+        committed,
+        None,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub(super) fn complete_with_csc(
+    value: &Value,
+    name: &str,
+    path: &Path,
+    bytes: u64,
+    format: NativeOutputFormatV1,
+    plan_name: &str,
+    context: &ResourceContextV1,
+    job: &JobBudgetV1,
+    source_digest: [u8; 32],
+    ops: NativeOperationQuote,
+    control: Option<native_program::ControlReceipt>,
+    program_metadata: u64,
+    input_owners: usize,
+    k: usize,
+    cancel: &AtomicBool,
+    profile: GemmExecutionProfileV2,
+    committed: u128,
+    csc: Option<CscPresentation<'_>>,
+) -> O<String> {
     complete_with_records(
         value,
         path,
@@ -374,8 +417,10 @@ pub(super) fn complete(
             let shape = value.shape();
             let refusal = || diag("R5_RESPONSE_RESOURCE", "serialize", k);
             let writer = |_: std::fmt::Error| refusal();
-            let response_bound =
-                RESPONSE_BOUND + (if control.is_some() { 1024 } else { 0 }) + fast_extra(profile);
+            let response_bound = RESPONSE_BOUND
+                + (if control.is_some() { 1024 } else { 0 })
+                + fast_extra(profile)
+                + csc.map_or(0, |x| x.extra_bound);
             let mut out = public_api::BoundedJson::new(response_bound, k).map_err(|_| refusal())?;
             write_header(&mut out, profile, committed, plan_name).map_err(writer)?;
             for b in source_digest {
@@ -415,6 +460,7 @@ pub(super) fn complete(
             )
             .map_err(writer)?;
             native_program::write_control(&mut out, control).map_err(writer)?;
+            write_csc_receipt(&mut out, csc).map_err(writer)?;
             out.write_str(r#","temporary_cleanup_pending":"#)
                 .map_err(writer)?;
             // Both bounded records allocated/formatted before commit; only choose

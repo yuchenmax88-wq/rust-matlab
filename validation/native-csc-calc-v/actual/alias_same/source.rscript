@@ -1,0 +1,1 @@
+x=spmv(A,b);y=spmv(A2,c);out=x+y;

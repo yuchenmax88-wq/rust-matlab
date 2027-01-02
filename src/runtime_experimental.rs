@@ -133,6 +133,74 @@ pub fn validate_gemm_profile(profile: GemmExecutionProfileV2) -> Result<(), Calc
             d
         })
 }
+#[cfg(feature = "runtime-scalable-value-experimental")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NativeCscCalcDiagnostic {
+    Csc(crate::resource_context_v1::ledger_v1::CscInputErrorV1),
+    Spmv(crate::resource_context_v1::ledger_v1::SpmvInputErrorV1),
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+impl NativeCscCalcDiagnostic {
+    fn append(self, json: &mut String) {
+        use crate::resource_context_v1::ledger_v1::{
+            CscInputCodeV1 as CC, CscOperandV1 as CO, SpmvArithmeticOpV1 as SA,
+            SpmvInputCodeV1 as SC, SpmvOperandV1 as SO,
+        };
+        use std::fmt::Write;
+        fn optional<T: std::fmt::Display>(x: Option<T>) -> String {
+            x.map_or_else(|| "null".into(), |x| x.to_string())
+        }
+        fn bits(x: Option<u64>) -> String {
+            x.map_or_else(|| "null".into(), |x| format!("\"{x:016x}\""))
+        }
+        json.pop();
+        match self {
+            Self::Csc(e) => {
+                let operand = match e.operand {
+                    CO::Pointer => "pointer",
+                    CO::RowIndex => "row_index",
+                    CO::Values => "values",
+                    CO::Shape => "shape",
+                };
+                let code = match e.code {
+                    CC::ForeignContext => "foreign_context",
+                    CC::WrongJob => "wrong_job",
+                    CC::CountOverflow => "count_overflow",
+                    CC::Length => "length",
+                    CC::StoredExceedsLogical => "stored_exceeds_logical",
+                    CC::PointerStart => "pointer_start",
+                    CC::PointerEnd => "pointer_end",
+                    CC::PointerOrder => "pointer_order",
+                    CC::PointerRange => "pointer_range",
+                    CC::RowRange => "row_range",
+                    CC::RowOrder => "row_order",
+                    CC::NonFinite => "non_finite",
+                    CC::ExplicitZero => "explicit_zero",
+                };
+                write!(json,",\"csc_detail\":{{\"operand\":\"{operand}\",\"code\":\"{code}\",\"index\":{},\"column\":{},\"raw_bits\":{},\"need\":{},\"cap\":{}}}}}",optional(e.index),optional(e.column),bits(e.raw_word),optional(e.need),optional(e.cap)).expect("String write");
+            }
+            Self::Spmv(e) => {
+                let operand = match e.operand {
+                    SO::Matrix => "matrix",
+                    SO::Vector => "vector",
+                    SO::Result => "result",
+                };
+                let code = match e.code {
+                    SC::ForeignContext => "foreign_context",
+                    SC::WrongJob => "wrong_job",
+                    SC::Length => "length",
+                    SC::NonFinite => "non_finite",
+                };
+                let op = match e.operation {
+                    Some(SA::Product) => "\"product\"",
+                    Some(SA::Add) => "\"add\"",
+                    None => "null",
+                };
+                write!(json,",\"spmv_detail\":{{\"operand\":\"{operand}\",\"code\":\"{code}\",\"operation\":{op},\"row\":{},\"column\":{},\"slot\":{},\"raw_bits\":{},\"need\":{},\"cap\":{},\"requested_bytes\":{},\"actual_capacity_bytes\":{}}}}}",optional(e.row),optional(e.column),optional(e.slot),bits(e.raw_word),optional(e.need),optional(e.cap),e.requested_bytes,optional(e.actual_capacity_bytes)).expect("String write");
+            }
+        }
+    }
+}
 /// Product calculation protocol: real typed VM diagnostics with byte spans.
 /// No paths, source text, old-parser fallbacks or partial result records.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,6 +219,8 @@ pub struct CalcDiagnostic {
     pub(crate) output_detail: u64,
     #[cfg(feature = "runtime-scalable-value-experimental")]
     pub(crate) fast: Option<FastDiagnostic>,
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    pub(crate) sparse: Option<NativeCscCalcDiagnostic>,
 }
 impl CalcDiagnostic {
     pub fn new(code: &'static str, stage: &'static str) -> Self {
@@ -167,6 +237,8 @@ impl CalcDiagnostic {
             output_detail: 0,
             #[cfg(feature = "runtime-scalable-value-experimental")]
             fast: None,
+            #[cfg(feature = "runtime-scalable-value-experimental")]
+            sparse: None,
         }
     }
     #[cfg(feature = "runtime-scalable-value-experimental")]
@@ -264,6 +336,10 @@ impl CalcDiagnostic {
                     .expect("String write");
             }
             json.push('}');
+        }
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        if let Some(detail) = self.sparse {
+            detail.append(&mut json);
         }
         json
     }

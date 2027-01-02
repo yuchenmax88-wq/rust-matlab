@@ -10,9 +10,14 @@ use crate::resource_context_v1::ledger_v1::{
     ResourceLedgerDimensionV1, ResourceLedgerErrorV1, create_native_program_context_v1,
     quote_native_program_context_v1,
 };
+use crate::resource_context_v1::ledger_v1::{
+    CSC_VALIDATION_METADATA_BYTES_V1, CscErrorV1, CscOperandV1, CscShapeV1, NATIVE_CSC_REPIN_ROLE,
+    NATIVE_SPMV_BIND_ROLE, NATIVE_SPMV_COMPUTE_ROLE, NativeCscDescriptorV1,
+    create_native_program_context_with_shell_v1, quote_native_program_context_with_shell_v1,
+};
 use crate::resource_context_v1::{ResourceLimitsV1, ResourceRequestV1};
 use crate::runtime_experimental::{
-    CalcDiagnostic, NativeOutputFormatV1, NativePresentationLimitsV1,
+    CalcDiagnostic, NativeCscCalcDiagnostic, NativeOutputFormatV1, NativePresentationLimitsV1,
 };
 use crate::runtime_foundation::{
     array_static::ArrayTransform,
@@ -135,6 +140,8 @@ pub(super) struct GemmAudit {
     pub(super) attempted: Option<ActualGemmBackendV1>,
     pub(super) completed: u128,
     pub(super) paid_work: u128,
+    pub(super) spmv_calls: u128,
+    pub(super) spmv_work: u128,
 }
 impl GemmAudit {
     pub(super) fn new(requested: GemmExecutionProfileV2) -> Self {
@@ -143,6 +150,8 @@ impl GemmAudit {
             attempted: None,
             completed: 0,
             paid_work: 0,
+            spmv_calls: 0,
+            spmv_work: 0,
         }
     }
     fn succeeded(&mut self, actual: ActualGemmBackendV1) {
@@ -163,6 +172,78 @@ pub(in crate::runtime_foundation) struct NativeExecution<'a> {
     audit: &'a mut GemmAudit,
 }
 impl NativeExecution<'_> {
+    pub(in crate::runtime_foundation) fn spmv(
+        &mut self,
+        matrix: &Value,
+        rhs: &Value,
+        shape: Shape,
+        s: Span,
+        k: usize,
+    ) -> R<Value> {
+        use crate::resource_context_v1::ledger_v1::SpmvErrorV1;
+        let fail = |code| err(code, s);
+        let Value::TrackedCsc(_, owner) = matrix else {
+            return Err(fail("R_NATIVE_CSC_SCOPE"));
+        };
+        let (dense, layout) = rhs
+            .native_parts()
+            .ok_or_else(|| fail("R_NATIVE_CSC_SCOPE"))?;
+        let rhs_owner = dense
+            .tracked_f64_owner()
+            .ok_or_else(|| fail("R_NATIVE_CSC_SCOPE"))?;
+        let spec = native_layout::NativeLayout {
+            layout,
+            backing_len: rhs_owner.len(),
+        };
+        if !native_layout::canonical(spec) {
+            return Err(fail("R_NATIVE_CSC_SCOPE"));
+        }
+        let result = (|| {
+            let a = self
+                .job
+                .pin_canonical_csc(owner, self.cancel)
+                .map_err(|e| match e {
+                    CscErrorV1::Ledger(e) => ledger(e, "execute", k),
+                    CscErrorV1::Input(e) => CalcDiagnostic {
+                        sparse: Some(NativeCscCalcDiagnostic::Csc(e)),
+                        ..diag("R_NATIVE_CSC_SCOPE", "execute", k)
+                    },
+                })?;
+            let x = self
+                .job
+                .pin_f64(rhs_owner, self.cancel)
+                .map_err(|e| ledger(e, "execute", k))?;
+            self.job
+                .spmv_csc(&a.view(), &x, self.cancel)
+                .map_err(|e| match e {
+                    SpmvErrorV1::Ledger(e) => ledger(e, "execute", k),
+                    SpmvErrorV1::Input(e) => CalcDiagnostic {
+                        sparse: Some(NativeCscCalcDiagnostic::Spmv(e)),
+                        ..diag("R_NATIVE_SPMV", "execute", k)
+                    },
+                })
+        })();
+        match result {
+            Ok((out, receipt)) => {
+                self.audit.spmv_calls += 1;
+                self.audit.spmv_work += receipt.work_credits;
+                Ok(Value::dense(Dense::from_proven_tracked_f64(
+                    shape,
+                    out.share(),
+                )))
+            }
+            Err(mut d) => {
+                d.start = s.start;
+                d.end = s.end;
+                self.failure = Some(d.clone());
+                Err(Failure {
+                    kind: d.code,
+                    span: s,
+                    kernels_started: k,
+                })
+            }
+        }
+    }
     pub(in crate::runtime_foundation) fn literal(
         &mut self,
         shape: Shape,
@@ -288,8 +369,15 @@ impl NativeExecution<'_> {
         let result = (|| {
             let a = native_layout::actual(value, s).map_err(|f| from_failure(f, "execute"))?;
             let b = native_layout::actual(rhs, s).map_err(|f| from_failure(f, "execute"))?;
-            let derived = native_layout::assignment_layout(a.layout, b.layout, plan, s)
-                .map_err(|f| from_failure(f, "execute"))?;
+            let derived = native_layout::assignment_layout(
+                a.layout
+                    .ok_or_else(|| diag("R_NATIVE_CSC_SCOPE", "execute", k))?,
+                b.layout
+                    .ok_or_else(|| diag("R_NATIVE_CSC_SCOPE", "execute", k))?,
+                plan,
+                s,
+            )
+            .map_err(|f| from_failure(f, "execute"))?;
             if derived != expected {
                 return Err(diag("R_NATIVE_RESOURCE", "execute", k));
             }
@@ -341,7 +429,10 @@ impl NativeExecution<'_> {
         let result = (|| {
             let a =
                 native_layout::actual(&regs[source], s).map_err(|f| from_failure(f, "execute"))?;
-            let shape = native_layout::dynamic_index_shape(a.layout.layout.shape, plan, s)
+            let source_layout = a
+                .layout
+                .ok_or_else(|| diag("R_NATIVE_CSC_SCOPE", "execute", k))?;
+            let shape = native_layout::dynamic_index_shape(source_layout.layout.shape, plan, s)
                 .map_err(|f| from_failure(f, "execute"))?;
             if native_layout::from_shape(shape, s).map_err(|f| from_failure(f, "execute"))?
                 != expected
@@ -374,9 +465,9 @@ impl NativeExecution<'_> {
                             })?;
                         drop(h);
                         let extent = if plan.linear {
-                            a.layout.layout.shape.logical()
+                            source_layout.layout.shape.logical()
                         } else {
-                            a.layout.layout.shape.axes()[slot]
+                            source_layout.layout.shape.axes()[slot]
                         };
                         native_layout::dynamic_index_word(raw, extent).map_err(|code| {
                             at(CalcDiagnostic {
@@ -390,7 +481,7 @@ impl NativeExecution<'_> {
                 };
             }
             let logical =
-                native_layout::dynamic_source_logical(a.layout.layout.shape, plan, &coords, s)
+                native_layout::dynamic_source_logical(source_layout.layout.shape, plan, &coords, s)
                     .map_err(|f| from_failure(f, "execute"))?;
             let h = NativeArrayHandleV1::from_value(&regs[source])
                 .map_err(|_| diag("R_NATIVE_RESOURCE", "execute", k))?;
@@ -432,8 +523,13 @@ impl NativeExecution<'_> {
     ) -> R<Value> {
         let result = (|| {
             let a = native_layout::actual(value, s).map_err(|f| from_failure(f, "execute"))?;
-            let (derived, is_view) = native_layout::index_layout(a.layout, plan, s)
-                .map_err(|f| from_failure(f, "execute"))?;
+            let (derived, is_view) = native_layout::index_layout(
+                a.layout
+                    .ok_or_else(|| diag("R_NATIVE_CSC_SCOPE", "execute", k))?,
+                plan,
+                s,
+            )
+            .map_err(|f| from_failure(f, "execute"))?;
             if derived != expected || is_view != view {
                 return Err(diag("R_NATIVE_RESOURCE", "execute", k));
             }
@@ -542,8 +638,14 @@ impl NativeExecution<'_> {
             } else {
                 let input =
                     native_layout::actual(value, s).map_err(|f| from_failure(f, "execute"))?;
-                let layout = native_layout::transform(input.layout, t, s)
-                    .map_err(|f| from_failure(f, "execute"))?;
+                let layout = native_layout::transform(
+                    input
+                        .layout
+                        .ok_or_else(|| diag("R_NATIVE_CSC_SCOPE", "execute", k))?,
+                    t,
+                    s,
+                )
+                .map_err(|f| from_failure(f, "execute"))?;
                 let next = value
                     .native_view(layout.layout)
                     .map_err(|_| diag("R_ND_LAYOUT", "execute", k))?;
@@ -804,19 +906,28 @@ fn open_inputs(sorted: Vec<(&str, &Path)>, cancel: &AtomicBool) -> O<OpenedInput
             slot
         };
         let shape = files[slot].0.shape;
-        let layout =
-            native_layout::from_shape(shape, ROOT).map_err(|f| from_failure(f, "compile"))?;
-        signature.push((
-            name.to_string(),
-            NativeInputSpec {
+        let spec = match files[slot].0.format {
+            carrier::NativeInputFormat::Dense(_) => NativeInputSpec {
                 desc: Desc {
                     kind: Kind::DenseF64,
                     shape,
                     nnz: 0,
                 },
-                layout,
+                layout: Some(
+                    native_layout::from_shape(shape, ROOT)
+                        .map_err(|f| from_failure(f, "compile"))?,
+                ),
             },
-        ));
+            carrier::NativeInputFormat::Csc { nnz } => NativeInputSpec {
+                desc: Desc {
+                    kind: Kind::CscF64,
+                    shape,
+                    nnz,
+                },
+                layout: None,
+            },
+        };
+        signature.push((name.to_string(), spec));
         source_slots.push(slot);
     }
     Ok(OpenedInputs {
@@ -831,6 +942,9 @@ fn import_opened(
     job: &JobBudgetV1,
     cancel: &AtomicBool,
 ) -> O<Arc<Value>> {
+    if matches!(src.format, carrier::NativeInputFormat::Csc { .. }) {
+        return Err(diag("R_NATIVE_CSC_SCOPE", "input", 0));
+    }
     let n = src.shape.logical();
     let h = src.header_len;
     let input = job
@@ -852,6 +966,187 @@ fn import_opened(
     let value = Value::dense(Dense::from_proven_tracked_f64(src.shape, input.share()));
     drop(input);
     Ok(Arc::new(value))
+}
+#[derive(Clone, Copy)]
+struct CscSourceReceipt {
+    descriptor: NativeCscDescriptorV1,
+    validation_work: u128,
+}
+fn csc_file_fault(f: FileF64Error, case: usize, offset: u64) -> CalcDiagnostic {
+    let mut d = match f {
+        FileF64Error::Ledger(e) => ledger(e, "input", 0),
+        FileF64Error::Format(off) => format_at(off),
+        FileF64Error::Io(off) => file_diag("R_NATIVE_FILE_IO", Some(off)),
+        FileF64Error::Nonfinite { index, bits } => CalcDiagnostic {
+            element_index: Some(index),
+            raw_bits: Some(bits),
+            ..file_diag("R_NATIVE_NONFINITE", Some(offset + index * 8))
+        },
+    };
+    d.case = case;
+    d
+}
+fn import_csc(
+    mut src: carrier::NativeFile,
+    nnz: u64,
+    case: usize,
+    job: &JobBudgetV1,
+    cancel: &AtomicBool,
+) -> O<(Arc<Value>, CscSourceReceipt)> {
+    let cols = src.shape.axes()[1];
+    let rows = src.shape.axes()[0];
+    let ptr_len = cols + 1;
+    let ptr_at = src.header_len;
+    let rows_at = ptr_at + 8 * ptr_len;
+    let values_at = rows_at + 8 * nnz;
+    let ptr = job
+        .import_u64_file_section(&mut src.file, ptr_len, ptr_at, false, cancel)
+        .map_err(|f| csc_file_fault(f, case, ptr_at))?;
+    let row = job
+        .import_u64_file_section(&mut src.file, nnz, rows_at, false, cancel)
+        .map_err(|f| csc_file_fault(f, case, rows_at))?;
+    let values = job
+        .import_f64_file_section(&mut src.file, nnz, values_at, true, cancel)
+        .map_err(|f| csc_file_fault(f, case, values_at))?;
+    let (view, validation_work) = job
+        .validate_csc_accounted(CscShapeV1 { rows, cols }, &ptr, &row, &values, cancel)
+        .map_err(|e| {
+            let mut d = match e {
+                CscErrorV1::Ledger(e) => ledger(e, "input", 0),
+                CscErrorV1::Input(e) => {
+                    let section = match e.operand {
+                        CscOperandV1::Pointer => Some(ptr_at),
+                        CscOperandV1::RowIndex => Some(rows_at),
+                        CscOperandV1::Values => Some(values_at),
+                        CscOperandV1::Shape => None,
+                    };
+                    let off = section
+                        .zip(e.index)
+                        .and_then(|(o, i)| i.checked_mul(8).and_then(|v| o.checked_add(v)));
+                    CalcDiagnostic {
+                        sparse: Some(NativeCscCalcDiagnostic::Csc(e)),
+                        ..file_diag("R_NATIVE_CSC_INPUT", off)
+                    }
+                }
+            };
+            d.case = case;
+            d
+        })?;
+    let descriptor = view.descriptor();
+    let tracked = view.share();
+    Ok((
+        Arc::new(Value::TrackedCsc(src.shape, tracked)),
+        CscSourceReceipt {
+            descriptor,
+            validation_work,
+        },
+    ))
+}
+fn build_sparse_inputs(
+    files: Vec<(carrier::NativeFile, usize)>,
+    names: impl Iterator<Item = String>,
+    source_slots: Vec<usize>,
+    job: &JobBudgetV1,
+    cancel: &AtomicBool,
+) -> O<(Session, Vec<CscSourceReceipt>)> {
+    let mut values = Vec::with_capacity(files.len());
+    let mut sources = Vec::new();
+    let authored_sources = files
+        .iter()
+        .filter(|(f, _)| matches!(f.format, carrier::NativeInputFormat::Csc { .. }))
+        .count();
+    sources
+        .try_reserve_exact(authored_sources)
+        .map_err(|_| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
+    // The caller admitted precisely one fixed receipt per unique source.
+    // Check actual allocator capacity before the first paid input read.
+    if sources.capacity() != authored_sources {
+        return Err(diag("R_NATIVE_METADATA_LIMIT", "admission", 0));
+    }
+    for (src, case) in files {
+        if let carrier::NativeInputFormat::Csc { nnz } = src.format {
+            let (value, receipt) = import_csc(src, nnz, case, job, cancel)?;
+            values.push(value);
+            sources.push(receipt);
+        } else {
+            values.push(import_opened(src, case, job, cancel)?);
+        }
+    }
+    Ok((
+        Session {
+            bindings: names
+                .zip(source_slots)
+                .map(|(n, i)| (n, Arc::clone(&values[i])))
+                .collect(),
+        },
+        sources,
+    ))
+}
+// Stored descriptors and sorted input aliases only; never read numerical data to write receipt.
+#[derive(Clone, Copy)]
+struct CscPresentation<'a> {
+    sources: &'a [CscSourceReceipt],
+    base: &'a Session,
+    calls: u128,
+    work: u128,
+    extra_bound: usize,
+}
+fn write_csc_receipt(out: &mut impl Write, csc: Option<CscPresentation<'_>>) -> std::fmt::Result {
+    let Some(csc) = csc else {
+        return Ok(());
+    };
+    write!(
+        out,
+        ",\"spmv_calls\":{},\"spmv_work\":{},\"csc_sources\":[",
+        csc.calls, csc.work
+    )?;
+    for (i, source) in csc.sources.iter().enumerate() {
+        if i != 0 {
+            out.write_char(',')?;
+        }
+        let d = source.descriptor;
+        out.write_str("{\"names\":[")?;
+        let mut first = true;
+        for (name, value) in &csc.base.bindings {
+            if matches!(value.as_ref(),Value::TrackedCsc(_,owner) if owner.descriptor()==d) {
+                if !first {
+                    out.write_char(',')?;
+                }
+                first = false;
+                write!(out, "\"{name}\"")?;
+            }
+        }
+        if first {
+            return Err(std::fmt::Error);
+        }
+        write!(
+            out,
+            "],\"shape\":[{},{}],\"nnz\":{},\"owner_ids\":[",
+            d.shape.rows, d.shape.cols, d.nnz
+        )?;
+        for (j, id) in [d.ptr_owner, d.row_owner, d.value_owner]
+            .into_iter()
+            .enumerate()
+        {
+            if j != 0 {
+                out.write_char(',')?;
+            }
+            write!(
+                out,
+                "{{\"slot\":{},\"generation\":{}}}",
+                id.slot, id.generation
+            )?;
+        }
+        write!(
+            out,
+            "],\"capacity_bytes\":[{},{},{}],\"validation_calls\":1,\"validation_work\":{}}}",
+            d.ptr_capacity_bytes,
+            d.row_capacity_bytes,
+            d.value_capacity_bytes,
+            source.validation_work
+        )?;
+    }
+    out.write_char(']')
 }
 fn build_inputs(
     files: Vec<(carrier::NativeFile, usize)>,
@@ -893,7 +1188,8 @@ fn write_selected_logical(
         .map_err(|_| diag("R_NATIVE_RESOURCE", "serialize", k))?;
     let layout = native_layout::actual(value, ROOT)
         .map_err(|_| diag("R_NATIVE_RESOURCE", "serialize", k))?
-        .layout;
+        .layout
+        .expect("dense presentation");
     let canonical = native_layout::canonical(layout);
     let cost = if canonical {
         1
@@ -991,7 +1287,9 @@ pub(crate) fn run_named_profiled(
     profile: GemmExecutionProfileV2,
     cancel: &AtomicBool,
 ) -> O<String> {
-    crate::runtime_experimental::validate_gemm_profile(profile)?;
+    if inputs.is_empty() {
+        crate::runtime_experimental::validate_gemm_profile(profile)?;
+    }
     let mut audit = GemmAudit::new(profile);
     run_named_inner(
         source,
@@ -1005,7 +1303,17 @@ pub(crate) fn run_named_profiled(
         cancel,
         &mut audit,
     )
-    .map_err(|d| audit.diagnostic(d, 0))
+    .map_err(|d| {
+        // A refused CSC profile never entered a fast numerical backend.
+        // Keep the typed CSC scope diagnostic in its ordinary schema.
+        if d.code == "R_NATIVE_CSC_SCOPE" {
+            return d;
+        }
+        if let Err(unavailable) = crate::runtime_experimental::validate_gemm_profile(profile) {
+            return unavailable;
+        }
+        audit.diagnostic(d, 0)
+    })
 }
 #[allow(clippy::too_many_arguments)]
 fn run_named_inner(
@@ -1036,6 +1344,36 @@ fn run_named_inner(
         signature,
         source_slots,
     } = open_inputs(checked_input_names(inputs)?, cancel)?;
+    let csc_count = files
+        .iter()
+        .filter(|(f, _)| matches!(f.format, carrier::NativeInputFormat::Csc { .. }))
+        .count();
+    let has_csc = csc_count != 0;
+    if has_csc && audit.requested != GemmExecutionProfileV2::OrdinaryF64V1 {
+        return Err(diag("R_NATIVE_CSC_SCOPE", "compile", 0));
+    }
+    // Classification above is bounded header-only IO. No canonical payload
+    // has been imported or admitted. Dense requests keep their actual
+    // backend validation before planning/admission.
+    crate::runtime_experimental::validate_gemm_profile(audit.requested)?;
+    let csc_bound = if has_csc {
+        128usize
+            + 512 * csc_count
+            + signature
+                .iter()
+                .filter(|(_, s)| s.desc.kind == Kind::CscF64)
+                .map(|(n, _)| n.len() + 4)
+                .sum::<usize>()
+    } else {
+        0
+    };
+    let shell = if has_csc {
+        NATIVE_CSC_CALC_METADATA_SHELL_BYTES_V1
+    } else {
+        NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3
+    };
+    // The actual unique-source receipt list is retained until response formatting.
+    let csc_metadata = (csc_count as u64) * std::mem::size_of::<CscSourceReceipt>() as u64;
     let seeds: BTreeMap<_, _> = signature
         .iter()
         .zip(&source_slots)
@@ -1044,7 +1382,10 @@ fn run_named_inner(
                 n.clone(),
                 native_program::OwnerSeed {
                     class: *slot,
-                    bytes: spec.layout.backing_len * 8,
+                    bytes: spec.layout.map_or_else(
+                        || 8 * (spec.desc.shape.axes()[1] + 1 + 2 * spec.desc.nnz),
+                        |l| l.backing_len * 8,
+                    ),
                 },
             )
         })
@@ -1057,7 +1398,8 @@ fn run_named_inner(
         &seeds,
         0,
         metadata_limit
-            .checked_sub(NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3)
+            .checked_sub(shell)
+            .and_then(|v| v.checked_sub(csc_metadata))
             .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?,
         audit.requested,
     )?;
@@ -1070,10 +1412,19 @@ fn run_named_inner(
         }
         names.retain(|key, _| key == name);
     }
+    for (spec, span) in names.values() {
+        if spec.desc.kind == Kind::CscF64 {
+            return Err(from_failure(err("R_NATIVE_CSC_SCOPE", *span), "compile"));
+        }
+    }
     if output.is_some() {
         for (spec, span) in names.values() {
-            native_layout::require_canonical(spec.layout, *span)
-                .map_err(|f| from_failure(f, "compile"))?;
+            native_layout::require_canonical(
+                spec.layout
+                    .ok_or_else(|| from_failure(err("R_NATIVE_CSC_SCOPE", *span), "compile"))?,
+                *span,
+            )
+            .map_err(|f| from_failure(f, "compile"))?;
         }
     }
     let selected_shape = names
@@ -1082,12 +1433,13 @@ fn run_named_inner(
         .map(|(s, _)| s.desc.shape)
         .ok_or(diag("R5_RESULT_NAME", "compile", 0))?;
     let selected_n = selected_shape.logical();
-    let array_plan = files
-        .iter()
-        .any(|(f, _)| f.format == NativeOutputFormatV1::NvArray1)
-        || program.array
+    let array_plan = files.iter().any(|(f, _)| {
+        f.format == carrier::NativeInputFormat::Dense(NativeOutputFormatV1::NvArray1)
+    }) || program.array
         || output.is_some() && format == NativeOutputFormatV1::NvArray1;
-    let plan_name = if program.structured {
+    let plan_name = if has_csc {
+        "native-csc-v1"
+    } else if program.structured {
         "native-control-v1"
     } else if array_plan {
         "native-array-v1"
@@ -1099,15 +1451,23 @@ fn run_named_inner(
         .transpose()?;
     let overflow = || diag("R_NATIVE_RESOURCE", "admission", 0);
     let add = |a: u128, b: u128| a.checked_add(b).ok_or_else(overflow);
-    let mut bound =
-        512u128 + (if program.structured { 1024 } else { 0 }) + fast_extra(audit.requested) as u128;
+    let mut bound = 512u128
+        + (if program.structured { 1024 } else { 0 })
+        + fast_extra(audit.requested) as u128
+        + csc_bound as u128;
     let mut presented = 0u128;
     let mut presentation_credits = 0u128;
     if file_bytes.is_none() {
         for (name, (spec, _)) in &names {
             let n = u128::from(spec.desc.shape.logical());
             presented = add(presented, n)?;
-            presentation_credits = add(presentation_credits, presentation_work(spec.layout))?;
+            presentation_credits = add(
+                presentation_credits,
+                presentation_work(
+                    spec.layout
+                        .ok_or_else(|| diag("R_NATIVE_CSC_SCOPE", "compile", 0))?,
+                ),
+            )?;
             bound = add(bound, 384 + name.len() as u128 + 19 * n)?;
         }
         if bound > presentation.response_bytes as u128
@@ -1116,16 +1476,32 @@ fn run_named_inner(
             return Err(diag("R5_RESPONSE_RESOURCE", "compile", 0));
         }
     }
-    let mut source_words = 0u128;
-    for (f, _) in &files {
-        source_words = add(source_words, u128::from(f.shape.logical()))?;
+    if has_csc
+        && file_bytes.is_some()
+        && stream_output::RESPONSE_BOUND + csc_bound > presentation.response_bytes
+    {
+        return Err(diag("R5_RESPONSE_RESOURCE", "compile", 0));
     }
-    let input_owners = files.len();
+    let mut source_words = 0u128;
+    let mut source_work = 0u128;
+    for (f, _) in &files {
+        match f.format {
+            carrier::NativeInputFormat::Dense(_) => {
+                let n = u128::from(f.shape.logical());
+                source_words = add(source_words, n)?;
+                source_work = add(source_work, 3 * n)?;
+            }
+            carrier::NativeInputFormat::Csc { nnz } => {
+                let c = u128::from(f.shape.axes()[1]);
+                let z = u128::from(nnz);
+                source_words = add(source_words, c + 1 + 2 * z)?;
+                source_work = add(source_work, 4 * (c + 1) + c + 9 * z)?;
+            }
+        }
+    }
+    let input_owners = files.len() + 2 * csc_count;
     let resident = program.quote.resident;
-    let mut work = add(
-        source_words.checked_mul(3).ok_or_else(overflow)?,
-        program.quote.work,
-    )?;
+    let mut work = add(source_work, program.quote.work)?;
     let export_work = if file_bytes.is_some() {
         3 * u128::from(selected_n)
             + u128::from(format.header(selected_shape).expect("preflight").words())
@@ -1163,33 +1539,62 @@ fn run_named_inner(
         jobs: 1,
         owners: u32::try_from(program.quote.owners).map_err(|_| overflow())?,
         reservations: 1,
-        pins: if program.quote.two_sources { 3 } else { 2 },
+        pins: if has_csc {
+            5
+        } else if program.quote.two_sources {
+            3
+        } else {
+            2
+        },
         metadata_bytes: metadata_limit
             .checked_sub(program.metadata)
+            .and_then(|v| v.checked_sub(csc_metadata))
             .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?,
     };
     let request = ResourceRequestV1::ExplicitV1(limits);
-    let quote =
-        quote_native_program_context_v1(request, slots).map_err(|e| ledger(e, "admission", 0))?;
-    let context = create_native_program_context_v1(
+    let quote = quote_native_program_context_with_shell_v1(request, slots, shell)
+        .map_err(|e| ledger(e, "admission", 0))?;
+    let context = create_native_program_context_with_shell_v1(
         request,
         LedgerSlotsV1 {
             metadata_bytes: quote.metadata.metadata_bytes,
             ..slots
         },
         cancel,
+        shell,
     )
     .map_err(|e| ledger(e, "admission", 0))?;
+    #[cfg(test)]
+    if has_csc {
+        crate::resource_context_v1::ledger_v1::TEST_NATIVE_CSC_CALC_CONTEXT_PROBE.with(|p| {
+            if let Some(probe) = *p.borrow() {
+                probe(&context);
+            }
+        });
+    }
     let job = context
         .open_job(limits, cancel)
         .map_err(|e| ledger(e, "admission", 0))?;
-    let base = build_inputs(
-        files,
-        program.input_names().cloned(),
-        source_slots,
-        &job,
-        cancel,
-    )?;
+    let (base, csc_sources) = if has_csc {
+        build_sparse_inputs(
+            files,
+            program.input_names().cloned(),
+            source_slots,
+            &job,
+            cancel,
+        )?
+    } else {
+        (
+            build_inputs(
+                files,
+                program.input_names().cloned(),
+                source_slots,
+                &job,
+                cancel,
+            )?,
+            Vec::new(),
+        )
+    };
     let executed = program.execute_profiled(&base, l, &context, &job, cancel, work, audit)?;
     let (stage, k, ops, control) = (
         executed.stage,
@@ -1197,9 +1602,17 @@ fn run_named_inner(
         executed.ops,
         executed.control,
     );
+    let csc = has_csc.then_some(CscPresentation {
+        sources: &csc_sources,
+        base: &base,
+        calls: audit.spmv_calls,
+        work: audit.spmv_work,
+        extra_bound: csc_bound,
+    });
+    let program_metadata = program.metadata + csc_metadata;
     if let (Some(path), Some(bytes)) = (output, file_bytes) {
         let (name, _) = names.iter().next().expect("selected binding proved");
-        return stream_output::complete(
+        return stream_output::complete_with_csc(
             &stage.bindings[name],
             name,
             path,
@@ -1211,12 +1624,13 @@ fn run_named_inner(
             program.digest,
             ops,
             control,
-            program.metadata,
+            program_metadata,
             input_owners,
             k,
             cancel,
             audit.requested,
             audit.completed,
+            csc,
         );
     }
     let refusal = || diag("R5_RESPONSE_RESOURCE", "serialize", k);
@@ -1249,10 +1663,10 @@ fn run_named_inner(
     write!(
         out,
         r#","program_metadata_bytes":{},"effective_metadata_bytes":{}"#,
-        program.metadata,
+        program_metadata,
         actual
             .metadata_bytes
-            .checked_add(program.metadata)
+            .checked_add(program_metadata)
             .ok_or_else(refusal)?
     )
     .map_err(writer)?;
@@ -1263,6 +1677,7 @@ fn run_named_inner(
     )
     .map_err(writer)?;
     native_program::write_control(&mut out, control).map_err(writer)?;
+    write_csc_receipt(&mut out, csc).map_err(writer)?;
     out.write_str("}}").map_err(writer)?;
     cancel_check(cancel, k)?;
     Ok(out.text)
@@ -1288,6 +1703,11 @@ pub(in crate::runtime_foundation) fn quote_native_plan_ops(plan: &Plan) -> O<Nat
         let n = u128::from(ins.desc.shape.logical());
         let (words, work) = match ins.op {
             Op::Input(_) => continue,
+            Op::NativeSpmv(a, _) => {
+                let d = plan.inst[a].desc;
+                let (r, c) = d.dims();
+                (n, u128::from(r) + 2 * u128::from(c) + 8 * u128::from(d.nnz))
+            }
             Op::NativeLiteral { .. } => (n, 3 * n),
             Op::NativeFill { .. } => (n, n),
             Op::NativeIndexAssign {
@@ -1596,3 +2016,120 @@ fn fast_gemm_audit_reports_failing_operation_not_transaction_sum() {
         .unwrap();
     assert_eq!((f.committed, f.paid, f.actual), (4, 0, None));
 }
+
+const fn max_role(a: usize, b: usize) -> usize {
+    if a > b { a } else { b }
+}
+// The retained receipt vector is metadata only; the actual list capacity is
+// separately admitted before import. No second numerical owner or value Arc.
+const CSC_RECEIPT_VEC: usize = std::mem::size_of::<Vec<CscSourceReceipt>>();
+type SpmvLowerResult<'j> = Result<
+    (
+        crate::resource_context_v1::ledger_v1::PinnedF64V1<'j>,
+        crate::resource_context_v1::ledger_v1::F64AllocationReceiptV1,
+    ),
+    crate::resource_context_v1::ledger_v1::SpmvErrorV1,
+>;
+type SpmvMappedResult<'j> = Result<
+    (
+        crate::resource_context_v1::ledger_v1::PinnedF64V1<'j>,
+        crate::resource_context_v1::ledger_v1::F64AllocationReceiptV1,
+    ),
+    CalcDiagnostic,
+>;
+const CSC_EXEC_LOCAL: usize =
+    std::mem::size_of::<crate::resource_context_v1::ledger_v1::PinnedCanonicalCscV1>()
+        + std::mem::size_of::<crate::resource_context_v1::ledger_v1::CanonicalCscViewV1>()
+        + std::mem::size_of::<crate::resource_context_v1::ledger_v1::PinnedF64V1>()
+        + std::mem::size_of::<&crate::resource_context_v1::ledger_v1::TrackedCanonicalCscV1>()
+        + std::mem::size_of::<&crate::resource_context_v1::ledger_v1::TrackedF64V1>()
+        + std::mem::size_of::<&Arc<Dense>>()
+        + std::mem::size_of::<crate::value_foundation::views::StridedLayout>()
+        + std::mem::size_of::<native_layout::NativeLayout>()
+        + std::mem::size_of::<Shape>()
+        + std::mem::size_of::<&Value>() * 2
+        + std::mem::size_of::<Span>()
+        + std::mem::size_of::<usize>()
+        + CSC_RECEIPT_VEC
+        + max_role(
+            std::mem::size_of::<SpmvLowerResult>()
+                + std::mem::size_of::<crate::resource_context_v1::ledger_v1::SpmvErrorV1>()
+                + std::mem::size_of::<CalcDiagnostic>(),
+            std::mem::size_of::<SpmvMappedResult>() + std::mem::size_of::<CalcDiagnostic>(),
+        );
+type CscValidateResult<'a> = Result<
+    (
+        crate::resource_context_v1::ledger_v1::CanonicalCscViewV1<'a>,
+        u128,
+    ),
+    CscErrorV1,
+>;
+const CSC_IMPORT_LOCAL: usize = std::mem::size_of::<carrier::NativeFile>()
+    + 2 * std::mem::size_of::<crate::resource_context_v1::ledger_v1::PinnedU64V1>()
+    + std::mem::size_of::<crate::resource_context_v1::ledger_v1::PinnedF64V1>()
+    + std::mem::size_of::<CscSourceReceipt>()
+    + std::mem::size_of::<crate::resource_context_v1::ledger_v1::CanonicalCscViewV1>()
+    + std::mem::size_of::<CalcDiagnostic>()
+    + std::mem::size_of::<[u64; 6]>()
+    + std::mem::size_of::<usize>()
+    + std::mem::size_of::<&JobBudgetV1>()
+    + std::mem::size_of::<&AtomicBool>()
+    + std::mem::size_of::<CscShapeV1>()
+    + CSC_RECEIPT_VEC
+    + max_role(
+        std::mem::size_of::<CscValidateResult>(),
+        std::mem::size_of::<crate::resource_context_v1::ledger_v1::TrackedCanonicalCscV1>()
+            + std::mem::size_of::<Result<(Arc<Value>, CscSourceReceipt), CalcDiagnostic>>(),
+    );
+// Both output modes retain the actual descriptors/alias map, not the matrix
+// coordinates; only the real existing dense output transfer runs numerically.
+const CSC_PRESENT_LOCAL: usize = CSC_RECEIPT_VEC
+    + 2 * std::mem::size_of::<Option<CscPresentation>>()
+    + std::mem::size_of::<CscPresentation>()
+    + std::mem::size_of::<NativeCscDescriptorV1>()
+    + std::mem::size_of::<[crate::resource_context_v1::ledger_v1::ResourceOwnerIdV1; 3]>()
+    + std::mem::size_of::<crate::resource_context_v1::ledger_v1::ResourceOwnerIdV1>()
+    + std::mem::size_of::<&CscSourceReceipt>()
+    + std::mem::size_of::<&String>()
+    + std::mem::size_of::<&Arc<Value>>()
+    + std::mem::size_of::<&crate::resource_context_v1::ledger_v1::TrackedCanonicalCscV1>()
+    + std::mem::size_of::<&mut public_api::BoundedJson>()
+    + std::mem::size_of::<std::iter::Enumerate<std::slice::Iter<'static, CscSourceReceipt>>>()
+    + std::mem::size_of::<std::collections::btree_map::Iter<'static, String, Arc<Value>>>()
+    + std::mem::size_of::<
+        std::iter::Enumerate<
+            std::array::IntoIter<crate::resource_context_v1::ledger_v1::ResourceOwnerIdV1, 3>,
+        >,
+    >()
+    + 2 * std::mem::size_of::<usize>()
+    + std::mem::size_of::<bool>();
+pub(crate) const NATIVE_CSC_CALC_METADATA_SHELL_BYTES_V1: u64 = max_role(
+    NATIVE_PROGRAM_METADATA_SHELL_BYTES_V3 as usize,
+    max_role(
+        NATIVE_CALC_CALLER_ROLE
+            + CSC_IMPORT_LOCAL
+            + max_role(
+                CSC_VALIDATION_METADATA_BYTES_V1,
+                crate::resource_context_v1::ledger_v1::NATIVE_FILE_SECTION_METADATA_ROLE,
+            ),
+        max_role(
+            native_program::NATIVE_PROGRAM_RUN_CALLER_ROLE
+                + CSC_EXEC_LOCAL
+                + max_role(
+                    NATIVE_CSC_REPIN_ROLE,
+                    max_role(NATIVE_SPMV_BIND_ROLE, NATIVE_SPMV_COMPUTE_ROLE),
+                ),
+            native_program::NATIVE_PROGRAM_PRESENT_CALLER_ROLE
+                + CSC_PRESENT_LOCAL
+                + max_role(
+                    NATIVE_LOGICAL_PRESENT_EXTRA_ROLE
+                        + std::mem::size_of::<public_api::BoundedJson>(),
+                    stream_output::EXPORT_ROLE_BYTES,
+                ),
+        ),
+    ),
+) as u64;
+
+#[cfg(test)]
+#[path = "n7a1_csc_calc_exact_roles_r.rs"]
+mod n7a1_csc_calc_exact_roles_r;

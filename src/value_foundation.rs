@@ -1140,6 +1140,11 @@ pub(super) enum Value {
     Dense(Arc<Dense>),
     DenseView(views::View),
     SparseCsc(Csc),
+    #[cfg(feature = "runtime-scalable-value-experimental")]
+    TrackedCsc(
+        Shape,
+        crate::resource_context_v1::ledger_v1::TrackedCanonicalCscV1,
+    ),
     SparseCoo(Coo),
 }
 impl Value {
@@ -1197,6 +1202,8 @@ impl Value {
                     resident: capacity_bound,
                 })?
             }
+            #[cfg(feature = "runtime-scalable-value-experimental")]
+            Self::TrackedCsc(..) => return Err(Reject::LegacyType.into()),
             Self::SparseCsc(_) | Self::SparseCoo(_) => return Err(Reject::LegacyType.into()),
         };
         if values.len() != expected {
@@ -1211,6 +1218,8 @@ impl Value {
         match self {
             Self::Dense(d) => d.f64_at(coords),
             Self::DenseView(v) => v.f64_at(coords).map_err(ViewReject::into_value),
+            #[cfg(feature = "runtime-scalable-value-experimental")]
+            Self::TrackedCsc(..) => Err(Reject::LegacyType),
             Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType),
         }
     }
@@ -1222,6 +1231,8 @@ impl Value {
             Self::Dense(v) => v.shape(),
             Self::DenseView(v) => v.shape(),
             Self::SparseCsc(v) => v.shape(),
+            #[cfg(feature = "runtime-scalable-value-experimental")]
+            Self::TrackedCsc(shape, _) => *shape,
             Self::SparseCoo(v) => v.shape,
         }
     }
@@ -1230,6 +1241,15 @@ impl Value {
             Self::Dense(v) => v.quote(),
             Self::DenseView(v) => v.quote(),
             Self::SparseCsc(v) => v.quote(),
+            #[cfg(feature = "runtime-scalable-value-experimental")]
+            Self::TrackedCsc(_, v) => {
+                let bytes = u64::try_from(v.descriptor().logical_storage_bytes)
+                    .expect("actual stored bytes");
+                Quote {
+                    payload_bytes: bytes,
+                    validation_words: bytes / 8,
+                }
+            }
             Self::SparseCoo(v) => v.quote,
         }
     }
@@ -1237,6 +1257,8 @@ impl Value {
         match self {
             Self::Dense(v) => views::View::from_shared(Arc::clone(v), b),
             Self::DenseView(v) => v.checked_clone(b),
+            #[cfg(feature = "runtime-scalable-value-experimental")]
+            Self::TrackedCsc(..) => Err(Reject::LegacyType.into()),
             Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType.into()),
         }
     }
@@ -1245,6 +1267,8 @@ impl Value {
         match self {
             Self::Dense(v) => v.word(coords, plane),
             Self::DenseView(v) => v.word(coords, plane).map_err(ViewReject::into_value),
+            #[cfg(feature = "runtime-scalable-value-experimental")]
+            Self::TrackedCsc(..) => Err(Reject::LegacyType),
             Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType),
         }
     }
@@ -1259,6 +1283,8 @@ impl Value {
             )?
             .backing_info(p),
             Self::DenseView(v) => v.backing_info(p),
+            #[cfg(feature = "runtime-scalable-value-experimental")]
+            Self::TrackedCsc(..) => Err(Reject::LegacyType.into()),
             Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType.into()),
         }
     }
@@ -1267,6 +1293,8 @@ impl Value {
             match v {
                 Self::Dense(d) => Some(Arc::as_ptr(d)),
                 Self::DenseView(v) => Some(v.backing_ptr()),
+                #[cfg(feature = "runtime-scalable-value-experimental")]
+                Self::TrackedCsc(..) => None,
                 Self::SparseCsc(_) | Self::SparseCoo(_) => None,
             }
         };
@@ -1303,6 +1331,8 @@ impl Value {
                 .to_numeric_checked(p, u64::MAX)
                 .map(|(n, _)| n)
                 .map_err(ViewReject::into_value),
+            #[cfg(feature = "runtime-scalable-value-experimental")]
+            Self::TrackedCsc(..) => Err(Reject::LegacyType),
             Self::SparseCsc(_) | Self::SparseCoo(_) => Err(Reject::LegacyType),
         }
     }

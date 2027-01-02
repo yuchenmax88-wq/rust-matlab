@@ -100,6 +100,8 @@ fn capacity(v: &Value) -> H<u64> {
             .capacity),
         Value::SparseCoo(t) => mul(t.triples.capacity() as u64, 24),
         Value::SparseCsc(c) => c.native_capacities().into_iter().try_fold(0, add),
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        Value::TrackedCsc(..) => Err(bad("R_A03B_TYPE")),
     }
 }
 impl Handle {
