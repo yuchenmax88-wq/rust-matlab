@@ -2348,6 +2348,14 @@ fn open_inputs(sorted: Vec<(&str, &Path)>, cancel: &AtomicBool) -> O<OpenedInput
         };
         let shape = files[slot].0.shape;
         let spec = match files[slot].0.format {
+            carrier::NativeInputFormat::Dense(NativeOutputFormatV1::NvCompl1) => NativeInputSpec {
+                desc: Desc {
+                    kind: Kind::DenseC64,
+                    shape,
+                    nnz: 0,
+                },
+                layout: None,
+            },
             carrier::NativeInputFormat::Dense(_) => NativeInputSpec {
                 desc: Desc {
                     kind: Kind::DenseF64,
@@ -2388,6 +2396,16 @@ fn import_opened(
     }
     let n = src.shape.logical();
     let h = src.header_len;
+    if src.format == carrier::NativeInputFormat::Dense(NativeOutputFormatV1::NvCompl1) {
+        let input = job
+            .import_c64_file_with_header(&mut src.file, n, h, cancel)
+            .map_err(|f| csc_file_fault(f, case, h))?;
+        let owners = input.each_ref().map(|p| p.share());
+        let dense = Dense::from_proven_tracked_c64(src.shape, owners)
+            .map_err(|_| diag("R_NATIVE_RESOURCE", "input", 0))?;
+        drop(input);
+        return Ok(Arc::new(Value::dense(dense)));
+    }
     let input = job
         .import_f64_file_with_header(&mut src.file, n, h, cancel)
         .map_err(|f| {
@@ -3026,6 +3044,16 @@ fn run_named_inner(
         .filter(|(f, _)| matches!(f.format, carrier::NativeInputFormat::Csc { .. }))
         .count();
     let has_csc = csc_count != 0;
+    let complex_input_count = files
+        .iter()
+        .filter(|(f, _)| {
+            f.format == carrier::NativeInputFormat::Dense(NativeOutputFormatV1::NvCompl1)
+        })
+        .count();
+    let has_complex_input = complex_input_count != 0;
+    if has_complex_input && (has_csc || audit.requested != GemmExecutionProfileV2::OrdinaryF64V1) {
+        return Err(diag("R_NATIVE_COMPLEX_SCOPE", "compile", 0));
+    }
     if has_csc && audit.requested != GemmExecutionProfileV2::OrdinaryF64V1 {
         return Err(diag("R_NATIVE_CSC_SCOPE", "compile", 0));
     }
@@ -3058,10 +3086,19 @@ fn run_named_inner(
                 n.clone(),
                 native_program::OwnerSeed {
                     class: *slot,
-                    bytes: spec.layout.map_or_else(
-                        || 8 * (spec.desc.shape.axes()[1] + 1 + 2 * spec.desc.nnz),
-                        |l| l.backing_len * 8,
-                    ),
+                    bytes: if spec.desc.kind == Kind::DenseC64 {
+                        // Exact canonical carrier extent already checked by open().
+                        spec.desc
+                            .shape
+                            .logical()
+                            .checked_mul(16)
+                            .expect("checked complex extent")
+                    } else {
+                        spec.layout.map_or_else(
+                            || 8 * (spec.desc.shape.axes()[1] + 1 + 2 * spec.desc.nnz),
+                            |l| l.backing_len * 8,
+                        )
+                    },
                 },
             )
         })
@@ -3087,7 +3124,7 @@ fn run_named_inner(
         .into_iter()
         .try_fold(0usize, |a, v| a.checked_add(v))
         .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
-    let has_complex = complex_count != 0;
+    let has_complex = has_complex_input || complex_count != 0;
     let complex_metadata = (complex_count as u64)
         .checked_mul(std::mem::size_of::<ComplexDenseMetadataRole>() as u64)
         .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
@@ -3241,7 +3278,9 @@ fn run_named_inner(
             )
         })
         .ok_or_else(|| diag("R_NATIVE_METADATA_LIMIT", "admission", 0))?;
-    let shell = if has_complex {
+    let shell = if has_complex_input {
+        NATIVE_COMPLEX_FILE_CALC_METADATA_SHELL_BYTES_V1
+    } else if has_complex {
         NATIVE_COMPLEX_CALC_METADATA_SHELL_BYTES_V1
     } else if has_cod {
         NATIVE_DENSE_QR_COD_CALC_METADATA_SHELL_BYTES_V1
@@ -3523,6 +3562,11 @@ fn run_named_inner(
     let mut source_work = 0u128;
     for (f, _) in &files {
         match f.format {
+            carrier::NativeInputFormat::Dense(NativeOutputFormatV1::NvCompl1) => {
+                let n = u128::from(f.shape.logical());
+                source_words = add(source_words, 2 * n)?;
+                source_work = add(source_work, 6 * n)?;
+            }
             carrier::NativeInputFormat::Dense(_) => {
                 let n = u128::from(f.shape.logical());
                 source_words = add(source_words, n)?;
@@ -3536,7 +3580,11 @@ fn run_named_inner(
             }
         }
     }
-    let input_owners = files.len() + 2 * csc_count;
+    let input_owners = files
+        .len()
+        .checked_add(complex_input_count)
+        .and_then(|n| n.checked_add(2 * csc_count))
+        .ok_or_else(overflow)?;
     let resident = program.quote.resident;
     let mut work = add(source_work, program.quote.work)?;
     let export_work = if file_bytes.is_some() {
@@ -3581,7 +3629,7 @@ fn run_named_inner(
         owners: u32::try_from(program.quote.owners).map_err(|_| overflow())?,
         reservations: program.quote.lu_reservations.max(if has_dense_qr {
             3
-        } else if program.quote.dense_factors != 0 {
+        } else if program.quote.dense_factors != 0 || has_complex_input {
             2
         } else {
             1
@@ -5542,6 +5590,31 @@ pub(crate) const NATIVE_COMPLEX_CALC_METADATA_SHELL_BYTES_V1: u64 = max_role(
             ),
     ),
 ) as u64;
+const COMPLEX_FILE_IMPORT_LOCAL: usize = std::mem::size_of::<carrier::NativeFile>()
+    + std::mem::size_of::<usize>()
+    + 2 * std::mem::size_of::<u64>()
+    + std::mem::size_of::<&JobBudgetV1>()
+    + std::mem::size_of::<&AtomicBool>()
+    + std::mem::size_of::<Result<[PinnedF64V1; 2], FileF64Error>>()
+    + std::mem::size_of::<O<Arc<Value>>>()
+    + std::mem::size_of::<std::vec::IntoIter<(carrier::NativeFile, usize)>>()
+    + std::mem::size_of::<Vec<usize>>();
+const COMPLEX_FILE_IMPORT_ROLE: usize = COMPLEX_FILE_IMPORT_LOCAL
+    + max_role(
+        crate::resource_context_v1::ledger_v1::COMPLEX_FILE_METADATA_ROLE,
+        std::mem::size_of::<[PinnedF64V1; 2]>()
+            + std::mem::size_of::<[TrackedF64V1; 2]>()
+            + std::mem::size_of::<Result<Dense, crate::value_foundation::Reject>>()
+            + std::mem::size_of::<Dense>()
+            + std::mem::size_of::<Arc<Dense>>()
+            + std::mem::size_of::<Value>()
+            + std::mem::size_of::<FileF64Error>()
+            + std::mem::size_of::<CalcDiagnostic>(),
+    );
+pub(crate) const NATIVE_COMPLEX_FILE_CALC_METADATA_SHELL_BYTES_V1: u64 = max_role(
+    NATIVE_COMPLEX_CALC_METADATA_SHELL_BYTES_V1 as usize,
+    NATIVE_CALC_CALLER_ROLE + COMPLEX_FILE_IMPORT_ROLE,
+) as u64;
 #[cfg(test)]
 #[path = "n7b1_dense_lu_exact_calc_roles_r.rs"]
 mod n7b1_dense_lu_exact_calc_roles_r;
@@ -5573,3 +5646,7 @@ mod n7e0_complex_pin_pressure_r;
 #[cfg(test)]
 #[path = "native_calc/n7e0_complex_exact_roles_r.rs"]
 mod n7e0_complex_exact_roles_r;
+
+#[cfg(test)]
+#[path = "native_calc/n7e1_complex_exact_import_roles_r.rs"]
+mod n7e1_complex_exact_import_roles_r;

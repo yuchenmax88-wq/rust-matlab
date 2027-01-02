@@ -400,6 +400,11 @@ impl NativeReplSession {
         {
             return Err(diag("R_NATIVE_CSC_SCOPE", "compile", 0));
         }
+        if files.iter().any(|(f, _)| {
+            f.format == carrier::NativeInputFormat::Dense(NativeOutputFormatV1::NvCompl1)
+        }) {
+            return Err(diag("R_NATIVE_COMPLEX_SCOPE", "compile", 0));
+        }
         let words = files
             .iter()
             .try_fold(0u128, |acc, (f, _)| add(acc, f.shape.logical() as u128))?;
@@ -666,6 +671,9 @@ impl NativeReplSession {
         let file = carrier::open(path, cancel)?;
         if matches!(file.format, carrier::NativeInputFormat::Csc { .. }) {
             return Err(diag("R_NATIVE_CSC_SCOPE", "compile", 0));
+        }
+        if file.format == carrier::NativeInputFormat::Dense(NativeOutputFormatV1::NvCompl1) {
+            return Err(diag("R_NATIVE_COMPLEX_SCOPE", "compile", 0));
         }
         let bound = descriptor_bound(
             std::iter::once(name),

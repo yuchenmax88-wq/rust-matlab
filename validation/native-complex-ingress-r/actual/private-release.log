@@ -1,0 +1,19 @@
+running 15 tests
+test resource_context_v1::ledger_v1::group_native::context_complex_file::n7e1_complex_exact_lower_roles_r::n7e1_r_exact_complex_file_group_role ... ok
+test resource_context_v1::ledger_v1::n7e1_complex_atomic_resource_r::n7e1_r_actual_before_after_atomic_commit_irrevocable_pair ... ok
+test resource_context_v1::ledger_v1::n7e1_complex_atomic_resource_r::n7e1_r_actual_every_pair_allocate_prepare_cancellation_and_destructor_order ... ok
+test resource_context_v1::ledger_v1::n7e1_complex_atomic_resource_r::n7e1_r_actual_second_allocation_failure_and_capacity_overrun_cleanup ... ok
+test resource_context_v1::ledger_v1::n7e1_complex_empty_resource_r::n7e1_r_actual_empty_pair_slots_and_eof ... ok
+test resource_context_v1::ledger_v1::n7e1_complex_group_resource_r::n7e1_r_actual_direct_complex_admission_whole_group_one_short ... ok
+test resource_context_v1::ledger_v1::n7e1_complex_group_resource_r::n7e1_r_actual_direct_complex_finite_pair_and_late_failure_prefix ... ok
+test resource_context_v1::ledger_v1::n7e1_complex_group_resource_r::n7e1_r_actual_direct_paid_shared_decoder_cancel_prefix ... ok
+test resource_context_v1::ledger_v1::n7e1_complex_primary_ingress_cleanup_r::n7e1_r_actual_primary_c64_ingress_failure_and_ready_cleanup ... ok
+test runtime_foundation::views_runtime::native_calc::n7e1_complex_exact_import_roles_r::n7e1_r_exact_primary_complex_import_role ... ok
+test runtime_foundation::views_runtime::native_calc::native_program::structured::n7e1_complex_exact_root_roles_r::n7e1_r_actual_malformed_root_seeds_same_class_kind_shape_bytes_refuse ... ok
+test runtime_foundation::views_runtime::native_calc::native_program::structured::n7e1_complex_exact_root_roles_r::n7e1_r_exact_root_pair_metadata_actual_unique_physical_classes ... ok
+test runtime_foundation::views_runtime::native_calc::native_program::structured::n7e1_complex_root_auth_r::n7e1_r_actual_root_plane_resealed_counterfeit_and_equal_bytes ... ok
+test runtime_foundation::views_runtime::native_calc::native_program::structured::n7e1_complex_root_witness_r::n7e1_r_actual_root_pair_classes_alias_unused_and_projection ... ok
+test runtime_foundation::views_runtime::native_calc::stream_output::n7e1_complex_roundtrip_cleanup_r::n7e1_r_actual_c64_roundtrip_output_second_plane_cleanup ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 774 filtered out; finished in 0.01s
+

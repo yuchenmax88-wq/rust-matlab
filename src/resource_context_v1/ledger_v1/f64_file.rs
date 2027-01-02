@@ -34,10 +34,10 @@ impl FileWord for u64 {
         Ok(bits)
     }
 }
-struct FileWordsInitializer<'a, T, const FINAL: bool, const OBSERVED: bool> {
-    file: &'a mut File,
-    offset: u64,
-    word: std::marker::PhantomData<T>,
+pub(super) struct FileWordsInitializer<'a, T, const FINAL: bool, const OBSERVED: bool> {
+    pub(super) file: &'a mut File,
+    pub(super) offset: u64,
+    pub(super) word: std::marker::PhantomData<T>,
 }
 impl<T: FileWord, const FINAL: bool, const OBSERVED: bool> NativeInitializer
     for FileWordsInitializer<'_, T, FINAL, OBSERVED>

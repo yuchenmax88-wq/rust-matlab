@@ -791,3 +791,7 @@ mod n7e0_complex_stream_r;
 #[cfg(test)]
 #[path = "n7e0_complex_primary_cleanup_r.rs"]
 mod n7e0_complex_primary_cleanup_r;
+
+#[cfg(test)]
+#[path = "n7e1_complex_roundtrip_cleanup_r.rs"]
+mod n7e1_complex_roundtrip_cleanup_r;

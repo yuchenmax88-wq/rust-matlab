@@ -211,7 +211,17 @@ impl<'j, const N: usize> PhaseReservation<'j, N> {
             used: 0,
         }
     }
+    #[inline(always)]
     fn admit_stage<const R: usize, const F: usize>(
+        &mut self,
+        roles: [usize; R],
+        lengths: [u64; R],
+        work_floor: u128,
+        cancel: &AtomicBool,
+    ) -> Result<(), StageFailure> {
+        self.admit_stage_checked::<{ R }, F, false>(roles, lengths, work_floor, cancel)
+    }
+    fn admit_stage_checked<const R: usize, const F: usize, const PAYLOAD: bool>(
         &mut self,
         roles: [usize; R],
         lengths: [u64; R],
@@ -287,6 +297,11 @@ impl<'j, const N: usize> PhaseReservation<'j, N> {
         let observed = wide + F as u128 * OWNER_SHELL_BYTES as u128;
         s.host(observed, &policy).map_err(stage_error)?;
         s.work(job, work_floor, &policy).map_err(stage_error)?;
+        // In the two-final-plane file lane the complete group byte extent
+        // is exactly the ingress payload. The old lane is zero-state.
+        if PAYLOAD {
+            s.payload(job, total, &policy).map_err(stage_error)?;
+        }
         let live = job
             .stats
             .live_reservations
@@ -986,6 +1001,7 @@ enum Lane {
     DenseLu(NativeDenseLuRoleV1),
     DenseChol(NativeDenseCholRoleV1),
     DenseQr(NativeDenseQrRoleV1),
+    ComplexFile,
     MnaVoltageGauge(NativeMnaVoltageGaugeRoleV1),
     MnaPhysical(NativeMnaPhysicalAuditRoleV1),
     DrivePwl,
@@ -1123,6 +1139,11 @@ impl RoleOp {
                 requested_elements,
                 requested_bytes,
             }),
+            Lane::ComplexFile => checkpoint(TestPoint::NativeComplexFileBeforeNative {
+                plane: self.role,
+                requested_elements,
+                requested_bytes,
+            }),
             Lane::DenseQr(role) => checkpoint(TestPoint::NativeDenseQrBeforeNative {
                 role,
                 requested_elements,
@@ -1230,6 +1251,14 @@ impl RoleOp {
             }),
             Lane::DenseChol(role) => checkpoint(TestPoint::NativeDenseCholAfterNative {
                 role,
+                requested_elements,
+                requested_bytes,
+                actual_capacity_elements,
+                actual_capacity_bytes,
+                ptr,
+            }),
+            Lane::ComplexFile => checkpoint(TestPoint::NativeComplexFileAfterNative {
+                plane: self.role,
                 requested_elements,
                 requested_bytes,
                 actual_capacity_elements,
@@ -1373,6 +1402,9 @@ impl RoleOp {
             Lane::DenseChol(role) => {
                 checkpoint(TestPoint::NativeDenseCholAfterMaterialization { role })
             }
+            Lane::ComplexFile => {
+                checkpoint(TestPoint::NativeComplexFileAfterMaterialized { plane: self.role })
+            }
             Lane::DenseQr(role) => {
                 checkpoint(TestPoint::NativeDenseQrAfterMaterialization { role })
             }
@@ -1412,7 +1444,9 @@ impl RoleOp {
             Lane::CscLu => {}
             Lane::DenseLu(_) => unreachable!("dense LU uses shared prepaid core"),
             Lane::DenseChol(_) => unreachable!("dense Cholesky uses shared prepaid core"),
-            Lane::DenseQr(_) => unreachable!("dense QR uses shared prepaid core"),
+            Lane::ComplexFile | Lane::DenseQr(_) => {
+                unreachable!("dense QR uses shared prepaid core")
+            }
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupBeforeChunk {
@@ -1454,7 +1488,9 @@ impl RoleOp {
             Lane::CscLu => {}
             Lane::DenseLu(_) => unreachable!("dense LU uses shared prepaid core"),
             Lane::DenseChol(_) => unreachable!("dense Cholesky uses shared prepaid core"),
-            Lane::DenseQr(_) => unreachable!("dense QR uses shared prepaid core"),
+            Lane::ComplexFile | Lane::DenseQr(_) => {
+                unreachable!("dense QR uses shared prepaid core")
+            }
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupBeforeData {
@@ -1496,7 +1532,9 @@ impl RoleOp {
             Lane::CscLu => {}
             Lane::DenseLu(_) => unreachable!("dense LU uses shared prepaid core"),
             Lane::DenseChol(_) => unreachable!("dense Cholesky uses shared prepaid core"),
-            Lane::DenseQr(_) => unreachable!("dense QR uses shared prepaid core"),
+            Lane::ComplexFile | Lane::DenseQr(_) => {
+                unreachable!("dense QR uses shared prepaid core")
+            }
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupAfterChunk {
@@ -1538,6 +1576,7 @@ impl RoleOp {
             Lane::CscLu => {}
             Lane::DenseLu(_) => unreachable!("dense LU has no scratch role"),
             Lane::DenseChol(_) => unreachable!("dense Cholesky has no scratch role"),
+            Lane::ComplexFile => unreachable!("complex ingress has no scratch"),
             Lane::DenseQr(role) => checkpoint(TestPoint::NativeDenseQrBeforeScratchDrop { role }),
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
@@ -1571,6 +1610,7 @@ impl RoleOp {
             Lane::CscLu => {}
             Lane::DenseLu(_) => unreachable!("dense LU has no scratch role"),
             Lane::DenseChol(_) => unreachable!("dense Cholesky has no scratch role"),
+            Lane::ComplexFile => unreachable!("complex ingress has no scratch"),
             Lane::DenseQr(role) => checkpoint(TestPoint::NativeDenseQrAfterScratchDrop { role }),
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
@@ -1604,6 +1644,7 @@ impl RoleOp {
             Lane::CscLu => {}
             Lane::DenseLu(_) => unreachable!("dense LU has no scratch role"),
             Lane::DenseChol(_) => unreachable!("dense Cholesky has no scratch role"),
+            Lane::ComplexFile => unreachable!("complex ingress has no scratch"),
             Lane::DenseQr(role) => checkpoint(TestPoint::NativeDenseQrAfterScratchRelease { role }),
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
@@ -1643,6 +1684,9 @@ impl RoleOp {
             Lane::CscLu => {}
             Lane::DenseLu(role) => checkpoint(TestPoint::NativeDenseLuBeforePrepare { role }),
             Lane::DenseChol(role) => checkpoint(TestPoint::NativeDenseCholBeforePrepare { role }),
+            Lane::ComplexFile => {
+                checkpoint(TestPoint::NativeComplexFileBeforePrepare { plane: self.role })
+            }
             Lane::DenseQr(role) => checkpoint(TestPoint::NativeDenseQrBeforePrepare { role }),
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlBeforeOwnerShell),
             Lane::MnaPhysical(_) => {}
@@ -1679,6 +1723,9 @@ impl RoleOp {
             Lane::CscLu => {}
             Lane::DenseLu(role) => checkpoint(TestPoint::NativeDenseLuAfterPrepare { role }),
             Lane::DenseChol(role) => checkpoint(TestPoint::NativeDenseCholAfterPrepare { role }),
+            Lane::ComplexFile => {
+                checkpoint(TestPoint::NativeComplexFileAfterPrepare { plane: self.role })
+            }
             Lane::DenseQr(role) => checkpoint(TestPoint::NativeDenseQrAfterPrepare { role }),
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterOwnerShell),
             Lane::MnaPhysical(_) => {}
@@ -1719,6 +1766,10 @@ impl RoleOp {
             Lane::DenseChol(role) => {
                 checkpoint(TestPoint::NativeDenseCholAfterVecDrop { role, prepared })
             }
+            Lane::ComplexFile => checkpoint(TestPoint::NativeComplexFileAfterVecDrop {
+                plane: self.role,
+                prepared,
+            }),
             Lane::DenseQr(role) => {
                 checkpoint(TestPoint::NativeDenseQrAfterVecDrop { role, prepared })
             }
@@ -1868,6 +1919,7 @@ fn fill_shared<T: NativeElement, const N: usize>(
             | Lane::DenseLu(_)
             | Lane::DenseChol(_)
             | Lane::DenseQr(_)
+            | Lane::ComplexFile
             | Lane::MnaVoltageGauge(..)
             | Lane::MnaPhysical(..)
             | Lane::DrivePwl
@@ -2684,3 +2736,6 @@ mod context_dense_qr;
 pub use context_dense_qr::*;
 mod context_mna_voltage_gauge;
 pub use context_mna_voltage_gauge::*;
+
+mod context_complex_file;
+pub(crate) use context_complex_file::COMPLEX_FILE_METADATA_ROLE;

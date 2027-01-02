@@ -1052,6 +1052,30 @@ const QR_PAIR_ANALYSIS_ROLE: usize = std::mem::size_of::<Vec<PairClasses>>()
     + std::mem::size_of::<(u128, u128)>()
     + 2 * std::mem::size_of::<u128>()
     + std::mem::size_of::<usize>();
+// Additional actual root table/header, local component selector and admission iteration.
+const COMPLEX_ROOT_PAIR_ROLE: usize = QR_PAIR_ANALYSIS_ROLE
+    + std::mem::size_of::<Vec<PairClasses>>()
+    + 2 * std::mem::size_of::<
+        std::collections::btree_map::Iter<'static, String, (NativeInputSpec, Span)>,
+    >()
+    + std::mem::size_of::<String>()
+    + std::mem::size_of::<[Class; 2]>()
+    + 3 * std::mem::size_of::<usize>()
+    + std::mem::size_of::<u64>()
+    + std::mem::size_of::<&mut BTreeMap<usize, (u128, u128)>>()
+    + std::mem::size_of::<&Vec<PairClasses>>()
+    + std::mem::size_of::<&[PairClasses]>()
+    + std::mem::size_of::<
+        std::iter::Chain<
+            std::slice::Iter<'static, PairClasses>,
+            std::slice::Iter<'static, PairClasses>,
+        >,
+    >()
+    + std::mem::size_of::<std::collections::btree_map::Values<'static, String, Class>>();
+// One additional distinct physical row per imported pair beyond the
+// existing root-map row estimate. Use the existing 1024-byte conservative
+// per-name map-entry convention, plus the actual PairClasses and root names.
+const COMPLEX_ROOT_PAIR_ROW_BYTES: u64 = std::mem::size_of::<PairClasses>() as u64 + 100 + 1024;
 enum OwnerScope<'a> {
     Root(&'a Session),
     Formal {
@@ -1130,9 +1154,33 @@ impl OwnerProof {
                 return Err(bad());
             }
             if let Some(r) = root {
-                let r = scope.lookup(r).ok_or_else(bad)?;
-                if !same_owner(a, r) {
-                    return Err(bad());
+                if let Some(marker) = r.strip_prefix('\0') {
+                    let (plane, name) = if let Some(name) = marker.strip_prefix('R') {
+                        (0, name)
+                    } else if let Some(name) = marker.strip_prefix('I') {
+                        (1, name)
+                    } else {
+                        return Err(bad());
+                    };
+                    if !crate::identifier(name) {
+                        return Err(bad());
+                    }
+                    let root = scope
+                        .lookup(name)
+                        .and_then(|v| v.native_complex_owners())
+                        .ok_or_else(bad)?;
+                    let actual = a
+                        .native_parts()
+                        .and_then(|(d, _)| d.tracked_f64_owner())
+                        .ok_or_else(bad)?;
+                    if !actual.same_owner(&root[plane]) {
+                        return Err(bad());
+                    }
+                } else {
+                    let r = scope.lookup(r).ok_or_else(bad)?;
+                    if !same_owner(a, r) {
+                        return Err(bad());
+                    }
                 }
             }
         }
@@ -1164,47 +1212,152 @@ pub(in crate::runtime_foundation) struct ControlQuote {
     pub qr_solution_calls: DenseOpCount,
     pub qr_residual_calls: DenseOpCount,
 }
+// Count unique exact-path classes without another temporary set or table.
+fn root_pair_count(specs: &Specs, seeds: &BTreeMap<String, OwnerSeed>) -> O<usize> {
+    let mut count = 0usize;
+    for (name, (spec, _)) in specs {
+        if spec.desc.kind != Kind::DenseC64 {
+            continue;
+        }
+        let seed = seeds.get(name).ok_or_else(|| resource(ROOT))?;
+        let mut first = true;
+        for (prior, (other, _)) in specs {
+            if prior == name {
+                break;
+            }
+            let old = seeds.get(prior).ok_or_else(|| resource(ROOT))?;
+            if old.class == seed.class {
+                if other.desc.kind != Kind::DenseC64
+                    || old.bytes != seed.bytes
+                    || other.desc.shape != spec.desc.shape
+                {
+                    return Err(resource(ROOT));
+                }
+                first = false;
+            }
+        }
+        if first {
+            count = count.checked_add(1).ok_or_else(|| resource(ROOT))?;
+        }
+    }
+    Ok(count)
+}
 struct OwnerAnalysis {
     roots: Classes,
+    root_pairs: Vec<PairClasses>,
     next: usize,
     peak: u128,
     slots: u128,
     exclude_roots: bool,
     envelope: BTreeMap<u64, u128>,
 }
+// OwnerAnalysis is a transient frontend role, not retained in the plan.
+// The additional empty Vec header in old lanes fits the existing fixed
+// compiler metadata phase; actual dynamic pair storage is priced separately.
+const _: () = assert!(std::mem::size_of::<OwnerAnalysis>() <= 512);
 impl OwnerAnalysis {
     fn new(specs: &Specs, seeds: &BTreeMap<String, OwnerSeed>) -> O<Self> {
         let mut first = BTreeMap::<usize, String>::new();
         let mut roots = Classes::new();
-        for (n, (s, _)) in specs {
-            let seed = seeds.get(n).ok_or_else(|| resource(ROOT))?;
-            let r = first.entry(seed.class).or_insert_with(|| n.clone()).clone();
-            roots.insert(
-                n.clone(),
-                Class {
-                    id: seed.class,
-                    bytes: seed.bytes as u128,
-                    backing: s.layout.map_or(seed.bytes / 8, |l| l.backing_len),
-                    root: Some(r),
-                    physical_slots: if s.desc.kind == Kind::CscF64 { 3 } else { 1 },
-                },
-            );
+        let mut root_pairs = Vec::<PairClasses>::new();
+        let pair_count = root_pair_count(specs, seeds)?;
+        root_pairs
+            .try_reserve_exact(pair_count)
+            .map_err(|_| metadata_refusal())?;
+        if root_pairs.capacity() != pair_count {
+            return Err(metadata_refusal());
         }
-        let next = seeds
+        let mut next = seeds
             .values()
             .map(|s| s.class)
             .max()
             .map_or(Some(0), |x| x.checked_add(1))
             .ok_or_else(|| resource(ROOT))?;
+        for (n, (s, _)) in specs {
+            let seed = seeds.get(n).ok_or_else(|| resource(ROOT))?;
+            let r = first.entry(seed.class).or_insert_with(|| n.clone()).clone();
+            if s.desc.kind == Kind::DenseC64 {
+                let logical = s.desc.shape.logical();
+                let bytes = logical.checked_mul(8).ok_or_else(|| resource(ROOT))?;
+                if seed.bytes != bytes.checked_mul(2).ok_or_else(|| resource(ROOT))? || r.len() > 48
+                {
+                    return Err(resource(ROOT));
+                }
+                if let Some(p) = root_pairs.iter().find(|p| p.bundle == seed.class) {
+                    if p.components
+                        .iter()
+                        .any(|c| c.bytes != u128::from(bytes) || c.backing != logical)
+                    {
+                        return Err(resource(ROOT));
+                    }
+                } else {
+                    let mut component = |plane: char| -> O<Class> {
+                        let id = next;
+                        next = next.checked_add(1).ok_or_else(|| resource(ROOT))?;
+                        let mut root = String::with_capacity(r.len() + 2);
+                        root.push('\0');
+                        root.push(plane);
+                        root.push_str(&r);
+                        if root.capacity() > 50 {
+                            return Err(metadata_refusal());
+                        }
+                        Ok(Class {
+                            id,
+                            bytes: u128::from(bytes),
+                            backing: logical,
+                            root: Some(root),
+                            physical_slots: 1,
+                        })
+                    };
+                    let components = [component('R')?, component('I')?];
+                    if root_pairs.len() == root_pairs.capacity() {
+                        return Err(metadata_refusal());
+                    }
+                    root_pairs.push(PairClasses {
+                        bundle: seed.class,
+                        components,
+                    });
+                }
+                roots.insert(
+                    n.clone(),
+                    Class {
+                        id: seed.class,
+                        bytes: 0,
+                        backing: 0,
+                        root: Some(r),
+                        physical_slots: 0,
+                    },
+                );
+            } else {
+                if root_pairs.iter().any(|p| p.bundle == seed.class) {
+                    return Err(resource(ROOT));
+                }
+                roots.insert(
+                    n.clone(),
+                    Class {
+                        id: seed.class,
+                        bytes: seed.bytes as u128,
+                        backing: s.layout.map_or(seed.bytes / 8, |l| l.backing_len),
+                        root: Some(r),
+                        physical_slots: if s.desc.kind == Kind::CscF64 { 3 } else { 1 },
+                    },
+                );
+            }
+        }
         let mut a = Self {
             roots,
+            root_pairs,
             next,
             peak: 0,
             slots: 0,
             exclude_roots: false,
             envelope: BTreeMap::new(),
         };
-        for c in a.roots.values() {
+        for c in a
+            .roots
+            .values()
+            .chain(a.root_pairs.iter().flat_map(|p| p.components.iter()))
+        {
             let b = a.envelope.entry(c.backing).or_default();
             *b = (*b).max(c.bytes);
         }
@@ -1229,6 +1382,7 @@ impl OwnerAnalysis {
         }
         Self {
             roots,
+            root_pairs: Vec::new(),
             next: f.formals.len(),
             peak: 0,
             slots: 0,
@@ -1272,11 +1426,13 @@ impl OwnerAnalysis {
         pairs: &[PairClasses],
     ) -> O<()> {
         let mut unique = BTreeMap::<usize, (u128, u128)>::new();
-        for c in self.roots.values() {
-            unique.insert(c.id, (c.bytes, c.physical_slots));
-        }
-        for c in stage.chain(regs) {
-            let actual = if let Some(p) = pairs.iter().find(|p| p.bundle == c.id) {
+        let mut observe = |c: &Class| {
+            let actual = if let Some(p) = self
+                .root_pairs
+                .iter()
+                .chain(pairs)
+                .find(|p| p.bundle == c.id)
+            {
                 &p.components[..]
             } else {
                 std::slice::from_ref(c)
@@ -1286,6 +1442,12 @@ impl OwnerAnalysis {
                 v.0 = v.0.max(c.bytes);
                 v.1 = v.1.max(c.physical_slots);
             }
+        };
+        for c in self.roots.values() {
+            observe(c);
+        }
+        for c in stage.chain(regs) {
+            observe(c);
         }
         if self.exclude_roots {
             for c in self.roots.values() {
@@ -1474,9 +1636,11 @@ impl OwnerAnalysis {
                                 bundle.physical_slots = 0;
                                 let components = [regs[real].clone(), regs[imag].clone()];
                                 if pairs.len() == pairs.capacity()
-                                    || components
-                                        .iter()
-                                        .any(|c| c.root.as_ref().is_some_and(|n| n.capacity() > 48))
+                                    || components.iter().any(|c| {
+                                        c.root.as_ref().is_some_and(|n| {
+                                            n.capacity() > if n.starts_with('\0') { 50 } else { 48 }
+                                        })
+                                    })
                                 {
                                     return Err(metadata_refusal());
                                 }
@@ -1487,8 +1651,10 @@ impl OwnerAnalysis {
                                 bundle
                             }
                             Op::NativeComplexProject { source, imag } => {
-                                let p = pairs
+                                let p = self
+                                    .root_pairs
                                     .iter()
+                                    .chain(&pairs)
                                     .find(|p| p.bundle == regs[source].id)
                                     .ok_or_else(|| resource(ins.span))?;
                                 p.components[usize::from(imag)].clone()
@@ -1629,7 +1795,8 @@ impl StructuredProgram {
             })
         };
         let has_cod = calls("qr_cod_factor") || calls("qr_cod_solve");
-        let has_complex = ["complex", "real", "imag"].iter().any(|n| calls(n));
+        let has_complex = inputs.iter().any(|(_, s)| s.desc.kind == Kind::DenseC64)
+            || ["complex", "real", "imag"].iter().any(|n| calls(n));
         if has_complex
             && (structured
                 || binding != NativeBindingPolicy::FreshInputsFrozen
@@ -1862,7 +2029,25 @@ impl StructuredProgram {
         } else {
             0
         };
-        let metadata = if qr_count != 0 {
+        let root_pair_count = root_pair_count(&initial, owners)? as u64;
+        let metadata = if root_pair_count != 0 {
+            // The same root and region tables coexist, but their shared
+            // expansion/observation locals are a single phase. Root markers
+            // can be two bytes longer than ordinary identifier roots.
+            metadata
+                .checked_add(
+                    qr_count
+                        .checked_mul(std::mem::size_of::<PairClasses>() as u64)
+                        .ok_or_else(metadata_refusal)?,
+                )
+                .and_then(|v| v.checked_add(complex_pair_count.checked_mul(100)?))
+                .and_then(|v| {
+                    v.checked_add(root_pair_count.checked_mul(COMPLEX_ROOT_PAIR_ROW_BYTES)?)
+                })
+                .and_then(|v| v.checked_add(COMPLEX_ROOT_PAIR_ROLE as u64))
+                .filter(|v| *v <= metadata_cap)
+                .ok_or_else(metadata_refusal)?
+        } else if qr_count != 0 {
             metadata
                 .checked_add(
                     qr_count
@@ -2808,6 +2993,8 @@ fn seal_specs(h: &mut crate::content_digest::StreamSha, s: &Specs) {
             for x in layout.layout.strides {
                 seal_bytes(h, &x.to_le_bytes());
             }
+        } else if a.desc.kind == Kind::DenseC64 {
+            seal_bytes(h, b"canonical-c64-planar-v1");
         } else {
             seal_bytes(h, b"canonical-csc-v1");
         }
@@ -3378,3 +3565,15 @@ mod n7e0_complex_witness_r;
 #[cfg(test)]
 #[path = "n7e0_complex_pair_roles_r.rs"]
 mod n7e0_complex_pair_roles_r;
+
+#[cfg(test)]
+#[path = "n7e1_complex_root_witness_r.rs"]
+mod n7e1_complex_root_witness_r;
+
+#[cfg(test)]
+#[path = "n7e1_complex_root_auth_r.rs"]
+mod n7e1_complex_root_auth_r;
+
+#[cfg(test)]
+#[path = "n7e1_complex_exact_root_roles_r.rs"]
+mod n7e1_complex_exact_root_roles_r;

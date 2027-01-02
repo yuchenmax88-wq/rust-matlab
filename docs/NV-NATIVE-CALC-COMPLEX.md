@@ -1,5 +1,7 @@
 # Unified native ordinary complex values (N7e0)
 
+> For the current atomic dual-plane NVCOMPL1 input and genuine roundtrip, see [N7e1](NV-NATIVE-CALC-COMPLEX-INGRESS.md). This historical checkpoint records output-only scope at N7e0 publication.
+
 The primary native typed calculation engine now has genuine complex128
 values, not a separate interpreter or the old limited FFT pathway. The
 existing C64 logical dtype is represented by two finite immutable

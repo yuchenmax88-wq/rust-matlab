@@ -2827,6 +2827,42 @@ enum CscScanPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestPoint {
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeComplexFileBeforeNative {
+        plane: usize,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeComplexFileAfterNative {
+        plane: usize,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeComplexFileAfterMaterialized {
+        plane: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeComplexFileBeforePrepare {
+        plane: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeComplexFileAfterPrepare {
+        plane: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeComplexFileAfterVecDrop {
+        plane: usize,
+        prepared: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeComplexFileBeforeCommit {},
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeComplexFileAfterCommit {},
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     NativeDenseLuPoll {
         stage: crate::matrix::factor_v1::LuStageV1,
         phase: crate::matrix::factor_v1::LuPhaseV1,
@@ -5990,6 +6026,8 @@ mod index_csc_reference_model;
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
 mod group_native;
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub(crate) use group_native::COMPLEX_FILE_METADATA_ROLE;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 use group_native::GroupRoleV1;
 
@@ -6856,3 +6894,19 @@ mod n7d4a_rect_shape_direct_r;
 #[cfg(test)]
 #[path = "ledger_v1/n7d4b_rect_cod_context_r.rs"]
 mod n7d4b_rect_cod_context_r;
+
+#[cfg(test)]
+#[path = "ledger_v1/n7e1_complex_group_resource_r.rs"]
+mod n7e1_complex_group_resource_r;
+
+#[cfg(test)]
+#[path = "ledger_v1/n7e1_complex_empty_resource_r.rs"]
+mod n7e1_complex_empty_resource_r;
+
+#[cfg(test)]
+#[path = "ledger_v1/n7e1_complex_atomic_resource_r.rs"]
+mod n7e1_complex_atomic_resource_r;
+
+#[cfg(test)]
+#[path = "ledger_v1/n7e1_complex_primary_ingress_cleanup_r.rs"]
+mod n7e1_complex_primary_ingress_cleanup_r;

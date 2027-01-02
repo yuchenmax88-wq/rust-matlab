@@ -116,7 +116,7 @@ pub(super) fn open(path: &Path, cancel: &AtomicBool) -> O<NativeFile> {
                 8,
             )
         }
-        b"NVARRAY1" => {
+        b"NVARRAY1" | b"NVCOMPL1" => {
             read_until(&mut file, &mut bytes, &mut at, 9, cancel)?;
             let r = usize::from(bytes[8]);
             if r > 8 {
@@ -132,7 +132,11 @@ pub(super) fn open(path: &Path, cancel: &AtomicBool) -> O<NativeFile> {
                 *x = u64::from_le_bytes(bytes[16 + i * 8..24 + i * 8].try_into().expect("header"));
             }
             (
-                NativeInputFormat::Dense(Format::NvArray1),
+                NativeInputFormat::Dense(if &bytes[..8] == b"NVCOMPL1" {
+                    Format::NvCompl1
+                } else {
+                    Format::NvArray1
+                }),
                 Shape::new(&axes[..r], native_layout::POLICY).map_err(|_| format_at(16))?,
                 16,
             )
@@ -161,6 +165,14 @@ pub(super) fn open(path: &Path, cancel: &AtomicBool) -> O<NativeFile> {
     };
     let header_len = at as u64;
     let expected = match format {
+        NativeInputFormat::Dense(Format::NvCompl1) => {
+            native_layout::from_shape(shape, ROOT).map_err(|_| format_at(base))?;
+            shape
+                .logical()
+                .checked_mul(16)
+                .and_then(|b| b.checked_add(header_len))
+                .ok_or_else(|| format_at(base))?
+        }
         NativeInputFormat::Dense(_) => {
             native_layout::from_shape(shape, ROOT).map_err(|_| format_at(base))?;
             shape

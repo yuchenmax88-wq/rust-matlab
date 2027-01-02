@@ -314,6 +314,22 @@ pub(super) fn infer(
     let layout = match op {
         Op::Input(i) => {
             let sp = sig.specs.get(*i).ok_or(err("R_IR_INPUT", s))?;
+            if sp.desc.kind == Kind::DenseC64 {
+                if sig.binding != NativeBindingPolicy::FreshInputsFrozen
+                    || sig.gemm_profile != GemmProfile::OrdinaryF64V1
+                {
+                    return Err(err("R_NATIVE_COMPLEX_SCOPE", s));
+                }
+                if sp.layout.is_some()
+                    || sp.desc.nnz != 0
+                    || Shape::new(sp.desc.shape.axes(), POLICY).ok() != Some(sp.desc.shape)
+                    || !addressable(sp.desc.shape.logical())
+                    || sp.desc.shape.logical().checked_mul(16).is_none()
+                {
+                    return Err(err("R_IR_TYPE", s));
+                }
+                return Ok((sp.desc, None));
+            }
             if sp.desc.kind == Kind::CscF64 {
                 if sp.layout.is_some()
                     || sp.desc.shape.axes().len() != 2
@@ -611,7 +627,7 @@ pub(super) fn infer(
             if sig.binding != NativeBindingPolicy::FreshInputsFrozen
                 || sig.gemm_profile != GemmProfile::OrdinaryF64V1
                 || a.desc.kind != Kind::DenseC64
-                || !matches!(a.op, Op::NativeComplex { .. })
+                || !matches!(a.op, Op::NativeComplex { .. } | Op::Input(_))
             {
                 return Err(err(code, s));
             }

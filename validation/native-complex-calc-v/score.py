@@ -85,7 +85,7 @@ def cases(scale=True):
  for j,k in enumerate(('RESIDENT','WORK','PAYLOAD','DISK')):
   caps=fbase['cap'][:];caps[j]-=1;yield bad(clone(fbase,'one_short',cap=caps),'one_short_'+k.lower(),'R_NATIVE_'+k+'_LIMIT','admission')
  yield bad(clone(fbase,'exists',preexisting=b'keep unchanged'),'existing_output','R_NATIVE_OUTPUT_EXISTS','output')
- yield bad(clone(base,'unknown',input_override={'b':pair(a,b).full('nvcompl1')}),'unknown_complex_input','R_NATIVE_FILE_FORMAT','input',input_offset=0)
+ yield bad(clone(base,'unknown',input_override={'b':pair(a,b).full('nvcompl1')}),'unknown_complex_input','R_NATIVE_COMPLEX_SCOPE','compile')
  for label,raw,offset in [('truncated',b.full('nvarray1')[:-1],79),('reserved',b'NVARRAY1'+bytes([2,1])+bytes(6)+words(b.shape)+words(b.re),9),('rank9',b'NVARRAY1'+bytes([9])+bytes(7),8)]:
   kw={}if offset is None else dict(input_offset=offset);yield bad(clone(base,label,input_override={'b':raw}),label,'R_NATIVE_FILE_FORMAT','input',**kw)
  if scale:
