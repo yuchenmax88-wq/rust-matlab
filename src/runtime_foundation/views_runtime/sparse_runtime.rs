@@ -282,7 +282,9 @@ pub(super) fn retained_prior_capacity(base: &Session, l: Limits) -> R<u64> {
             Value::TrackedCsc(..)
             | Value::TrackedLu(..)
             | Value::TrackedDenseLu(..)
-            | Value::TrackedDenseChol(..) => {
+            | Value::TrackedDenseChol(..)
+            | Value::TrackedDenseQr(..)
+            | Value::TrackedQrResult(..) => {
                 return Err(err("R_A02_INPUT_TYPE", ROOT));
             }
             Value::SparseCoo(v) => checked_mul(v.triples.capacity() as u64, 24, ROOT)?,

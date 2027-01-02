@@ -186,6 +186,20 @@ fn compare_op(
         } => {
             operands!(Op::NativeDenseCholSolve{matrix:m,factor:f,rhs:r}=>matrix==m&&factor==f&&rhs==r)
         }
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::NativeDenseQr(m) => operands!(Op::NativeDenseQr(n)=>m==n),
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::NativeDenseQrSolve {
+            matrix,
+            factor,
+            rhs,
+        } => {
+            operands!(Op::NativeDenseQrSolve{matrix:m,factor:f,rhs:r}=>matrix==m&&factor==f&&rhs==r)
+        }
+        #[cfg(feature = "runtime-scalable-value-experimental")]
+        Op::NativeQrProject { pair, residual } => {
+            operands!(Op::NativeQrProject{pair:p,residual:r}=>pair==p&&residual==r)
+        }
         Op::NativeCoo(i) => operands!(Op::NativeCoo(j)=>i==j),
         Op::NativeSpmv(i, j) => operands!(Op::NativeSpmv(k,m)=>i==k&&j==m),
         Op::Input(i) => operands!(Op::Input(j)=>i==j),

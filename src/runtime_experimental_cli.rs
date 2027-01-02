@@ -474,7 +474,10 @@ pub(super) fn calc_execute(args: &[OsString]) -> u8 {
         // override that error, before ledger admission or payload reads.
         if matches!(
             e.code,
-            "R_NATIVE_CSC_SCOPE" | "R_NATIVE_DENSE_LU_SCOPE" | "R_NATIVE_DENSE_CHOL_SCOPE"
+            "R_NATIVE_CSC_SCOPE"
+                | "R_NATIVE_DENSE_LU_SCOPE"
+                | "R_NATIVE_DENSE_CHOL_SCOPE"
+                | "R_NATIVE_DENSE_QR_SCOPE"
         ) {
             return e;
         }

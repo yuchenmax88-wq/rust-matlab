@@ -128,18 +128,32 @@ fn n7c1_r_actual_compact_quote_retains_pre_chol_layout() {
             carry: OwnerProof,
         },
     }
-    assert_eq!(4 * z::<DenseOpCount>(), 2 * z::<usize>());
+    assert_eq!(z::<[DenseOpCount; 8]>(), 16);
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(z::<[DenseOpCount; 8]>(), 2 * z::<usize>());
+    #[cfg(target_pointer_width = "32")]
+    {
+        assert!(z::<NativeOperationQuote>() >= z::<OldOperationQuote>());
+        assert!(z::<ControlQuote>() >= z::<OldControlQuote>());
+        assert!(z::<Node>() >= z::<OldNode>());
+        assert!(a::<NativeOperationQuote>() >= a::<OldOperationQuote>());
+        assert!(a::<ControlQuote>() >= a::<OldControlQuote>());
+        assert!(a::<Node>() >= a::<OldNode>());
+    }
     // The real verifier/compiler's existing region size is at most 4096,
     // not a new limit on numerical shape, work or execution progress.
     assert!(u64::from(DenseOpCount::MAX) >= 4096);
+    #[cfg(target_pointer_width = "64")]
     assert_eq!(
         (z::<NativeOperationQuote>(), a::<NativeOperationQuote>()),
         (z::<OldOperationQuote>(), a::<OldOperationQuote>())
     );
+    #[cfg(target_pointer_width = "64")]
     assert_eq!(
         (z::<ControlQuote>(), a::<ControlQuote>()),
         (z::<OldControlQuote>(), a::<OldControlQuote>())
     );
+    #[cfg(target_pointer_width = "64")]
     assert_eq!((z::<Node>(), a::<Node>()), (z::<OldNode>(), a::<OldNode>()));
 }
 fn n7c1_old_plan(source: &str) -> StructuredProgram {

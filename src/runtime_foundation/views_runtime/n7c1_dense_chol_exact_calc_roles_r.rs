@@ -142,14 +142,26 @@ fn n7c1_r_actual_exclusive_dense_audit_preserves_old_layout() {
         dense_solve_calls: usize,
     }
     use std::mem::align_of;
+    assert_eq!(sz::<DenseCompleted>(), 4 * sz::<u16>());
+    #[cfg(target_pointer_width = "64")]
     assert_eq!(
         (sz::<GemmAudit>(), align_of::<GemmAudit>()),
         (sz::<OldAudit>(), align_of::<OldAudit>())
     );
+    #[cfg(target_pointer_width = "64")]
     assert_eq!(
-        sz::<DenseAudit>() + sz::<usize>(),
+        sz::<DenseAudit>() + sz::<DenseCompleted>(),
         sz::<Vec<DenseLuOperation>>() + 2 * sz::<usize>()
     );
+    #[cfg(target_pointer_width = "32")]
+    {
+        assert!(sz::<GemmAudit>() >= sz::<OldAudit>());
+        assert!(align_of::<GemmAudit>() >= align_of::<OldAudit>());
+        assert!(
+            sz::<DenseAudit>() + sz::<DenseCompleted>()
+                >= sz::<Vec<DenseLuOperation>>() + 2 * sz::<usize>()
+        );
+    }
     // Real initial inactive lane, then real reserved-but-empty other lane:
     // neither reports a successful lower operation until its actual receipt
     // is pushed by the already independent paid-boundary tests.

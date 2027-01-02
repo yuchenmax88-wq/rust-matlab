@@ -77,10 +77,14 @@ impl Codec {
         }
         match self.kind {
             7 => data
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .all(|v| endian.u32(word(v, 0)) & 0x7f800000 != 0x7f800000),
             9 => data
-                .chunks_exact(8)
+                .as_chunks::<8>()
+                .0
+                .iter()
                 .all(|v| endian.f64(word(v, 0)).is_finite()),
             _ => true,
         }

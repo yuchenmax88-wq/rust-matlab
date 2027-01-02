@@ -985,6 +985,7 @@ enum Lane {
     CscLu,
     DenseLu(NativeDenseLuRoleV1),
     DenseChol(NativeDenseCholRoleV1),
+    DenseQr(NativeDenseQrRoleV1),
     MnaVoltageGauge(NativeMnaVoltageGaugeRoleV1),
     MnaPhysical(NativeMnaPhysicalAuditRoleV1),
     DrivePwl,
@@ -1050,6 +1051,12 @@ impl RoleOp {
             role: slot,
         }
     }
+    fn dense_qr(role: NativeDenseQrRoleV1, slot: usize) -> Self {
+        Self {
+            lane: Lane::DenseQr(role),
+            role: slot,
+        }
+    }
 
     fn csc_rank(public_role: NativeCscRankRoleV1, role: usize) -> Self {
         Self {
@@ -1112,6 +1119,11 @@ impl RoleOp {
                 requested_bytes,
             }),
             Lane::DenseChol(role) => checkpoint(TestPoint::NativeDenseCholBeforeNative {
+                role,
+                requested_elements,
+                requested_bytes,
+            }),
+            Lane::DenseQr(role) => checkpoint(TestPoint::NativeDenseQrBeforeNative {
                 role,
                 requested_elements,
                 requested_bytes,
@@ -1217,6 +1229,14 @@ impl RoleOp {
                 ptr,
             }),
             Lane::DenseChol(role) => checkpoint(TestPoint::NativeDenseCholAfterNative {
+                role,
+                requested_elements,
+                requested_bytes,
+                actual_capacity_elements,
+                actual_capacity_bytes,
+                ptr,
+            }),
+            Lane::DenseQr(role) => checkpoint(TestPoint::NativeDenseQrAfterNative {
                 role,
                 requested_elements,
                 requested_bytes,
@@ -1353,6 +1373,9 @@ impl RoleOp {
             Lane::DenseChol(role) => {
                 checkpoint(TestPoint::NativeDenseCholAfterMaterialization { role })
             }
+            Lane::DenseQr(role) => {
+                checkpoint(TestPoint::NativeDenseQrAfterMaterialization { role })
+            }
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterMaterialization),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterMaterialization { role }),
@@ -1389,6 +1412,7 @@ impl RoleOp {
             Lane::CscLu => {}
             Lane::DenseLu(_) => unreachable!("dense LU uses shared prepaid core"),
             Lane::DenseChol(_) => unreachable!("dense Cholesky uses shared prepaid core"),
+            Lane::DenseQr(_) => unreachable!("dense QR uses shared prepaid core"),
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupBeforeChunk {
@@ -1430,6 +1454,7 @@ impl RoleOp {
             Lane::CscLu => {}
             Lane::DenseLu(_) => unreachable!("dense LU uses shared prepaid core"),
             Lane::DenseChol(_) => unreachable!("dense Cholesky uses shared prepaid core"),
+            Lane::DenseQr(_) => unreachable!("dense QR uses shared prepaid core"),
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupBeforeData {
@@ -1471,6 +1496,7 @@ impl RoleOp {
             Lane::CscLu => {}
             Lane::DenseLu(_) => unreachable!("dense LU uses shared prepaid core"),
             Lane::DenseChol(_) => unreachable!("dense Cholesky uses shared prepaid core"),
+            Lane::DenseQr(_) => unreachable!("dense QR uses shared prepaid core"),
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Prototype => checkpoint(TestPoint::GroupAfterChunk {
@@ -1512,6 +1538,7 @@ impl RoleOp {
             Lane::CscLu => {}
             Lane::DenseLu(_) => unreachable!("dense LU has no scratch role"),
             Lane::DenseChol(_) => unreachable!("dense Cholesky has no scratch role"),
+            Lane::DenseQr(role) => checkpoint(TestPoint::NativeDenseQrBeforeScratchDrop { role }),
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeScratchDrop { role }),
@@ -1544,6 +1571,7 @@ impl RoleOp {
             Lane::CscLu => {}
             Lane::DenseLu(_) => unreachable!("dense LU has no scratch role"),
             Lane::DenseChol(_) => unreachable!("dense Cholesky has no scratch role"),
+            Lane::DenseQr(role) => checkpoint(TestPoint::NativeDenseQrAfterScratchDrop { role }),
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterScratchDrop { role }),
@@ -1576,6 +1604,7 @@ impl RoleOp {
             Lane::CscLu => {}
             Lane::DenseLu(_) => unreachable!("dense LU has no scratch role"),
             Lane::DenseChol(_) => unreachable!("dense Cholesky has no scratch role"),
+            Lane::DenseQr(role) => checkpoint(TestPoint::NativeDenseQrAfterScratchRelease { role }),
             Lane::DrivePwl => unreachable!("PWL owns its paid row initialization"),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterScratchRelease { role }),
@@ -1614,6 +1643,7 @@ impl RoleOp {
             Lane::CscLu => {}
             Lane::DenseLu(role) => checkpoint(TestPoint::NativeDenseLuBeforePrepare { role }),
             Lane::DenseChol(role) => checkpoint(TestPoint::NativeDenseCholBeforePrepare { role }),
+            Lane::DenseQr(role) => checkpoint(TestPoint::NativeDenseQrBeforePrepare { role }),
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlBeforeOwnerShell),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectBeforeOwnerShell { role }),
@@ -1649,6 +1679,7 @@ impl RoleOp {
             Lane::CscLu => {}
             Lane::DenseLu(role) => checkpoint(TestPoint::NativeDenseLuAfterPrepare { role }),
             Lane::DenseChol(role) => checkpoint(TestPoint::NativeDenseCholAfterPrepare { role }),
+            Lane::DenseQr(role) => checkpoint(TestPoint::NativeDenseQrAfterPrepare { role }),
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterOwnerShell),
             Lane::MnaPhysical(_) => {}
             Lane::Defect(role) => checkpoint(TestPoint::CscDefectAfterOwnerShell { role }),
@@ -1687,6 +1718,9 @@ impl RoleOp {
             }
             Lane::DenseChol(role) => {
                 checkpoint(TestPoint::NativeDenseCholAfterVecDrop { role, prepared })
+            }
+            Lane::DenseQr(role) => {
+                checkpoint(TestPoint::NativeDenseQrAfterVecDrop { role, prepared })
             }
             Lane::DrivePwl => checkpoint(TestPoint::MnaDrivePwlAfterDrop { prepared }),
             Lane::MnaPhysical(_) => {}
@@ -1833,6 +1867,7 @@ fn fill_shared<T: NativeElement, const N: usize>(
             | Lane::CscLu
             | Lane::DenseLu(_)
             | Lane::DenseChol(_)
+            | Lane::DenseQr(_)
             | Lane::MnaVoltageGauge(..)
             | Lane::MnaPhysical(..)
             | Lane::DrivePwl
@@ -2645,5 +2680,7 @@ mod context_dense_lu;
 pub use context_dense_lu::*;
 mod context_dense_chol;
 pub use context_dense_chol::*;
+mod context_dense_qr;
+pub use context_dense_qr::*;
 mod context_mna_voltage_gauge;
 pub use context_mna_voltage_gauge::*;

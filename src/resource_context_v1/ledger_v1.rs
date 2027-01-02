@@ -2931,6 +2931,71 @@ enum TestPoint {
         prepared: bool,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseQrPoll {
+        stage: crate::matrix::qr_v1::QrStageV1,
+        phase: crate::matrix::qr_v1::QrPhaseV1,
+        coords: crate::matrix::qr_v1::Coords,
+        counts: crate::matrix::qr_v1::QrWideCountsV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseQrBeforeAdoptChunk {
+        role: NativeDenseQrRoleV1,
+        offset: u64,
+        elements: u64,
+        counts: crate::matrix::qr_v1::QrWideCountsV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseQrBeforeCommit {
+        stage: crate::matrix::qr_v1::QrStageV1,
+        counts: crate::matrix::qr_v1::QrWideCountsV1,
+        reserved_work: u64,
+        actual_capacity_bytes: [Option<u64>; 3],
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseQrBeforeNative {
+        role: NativeDenseQrRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseQrAfterNative {
+        role: NativeDenseQrRoleV1,
+        requested_elements: u64,
+        requested_bytes: u64,
+        actual_capacity_elements: u64,
+        actual_capacity_bytes: u64,
+        ptr: usize,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseQrAfterMaterialization {
+        role: NativeDenseQrRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseQrBeforePrepare {
+        role: NativeDenseQrRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseQrAfterPrepare {
+        role: NativeDenseQrRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseQrAfterVecDrop {
+        role: NativeDenseQrRoleV1,
+        prepared: bool,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseQrBeforeScratchDrop {
+        role: NativeDenseQrRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseQrAfterScratchDrop {
+        role: NativeDenseQrRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativeDenseQrAfterScratchRelease {
+        role: NativeDenseQrRoleV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     MnaDrivePwlBeforeAdmit {
         elements: u64,
         requested_bytes: u128,
@@ -5885,6 +5950,7 @@ std::thread_local! {
     pub(crate) static TEST_NATIVE_CSC_CALC_CONTEXT_PROBE: std::cell::RefCell<Option<fn(&ResourceContextV1)>> = const { std::cell::RefCell::new(None) };
     pub(crate) static TEST_NATIVE_DENSE_LU_CALC_CONTEXT_PROBE: std::cell::RefCell<Option<fn(&ResourceContextV1)>> = const { std::cell::RefCell::new(None) };
     pub(crate) static TEST_NATIVE_DENSE_CHOL_CALC_CONTEXT_PROBE: std::cell::RefCell<Option<fn(&ResourceContextV1)>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static TEST_NATIVE_DENSE_QR_CALC_CONTEXT_PROBE: std::cell::RefCell<Option<fn(&ResourceContextV1)>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(feature = "runtime-scalable-value-experimental")]
@@ -6677,6 +6743,33 @@ pub use group_native::{
     NativeDenseCholRoleV1, NativeDenseCholSolveReceiptV1, NativeDenseCholSourceCodeV1,
     TrackedNativeDenseCholFactorV1,
 };
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+pub(crate) fn native_dense_qr_poll_test(
+    stage: crate::matrix::qr_v1::QrStageV1,
+    phase: crate::matrix::qr_v1::QrPhaseV1,
+    coords: crate::matrix::qr_v1::Coords,
+    counts: crate::matrix::qr_v1::QrWideCountsV1,
+) {
+    checkpoint(TestPoint::NativeDenseQrPoll {
+        stage,
+        phase,
+        coords,
+        counts,
+    });
+}
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use crate::matrix::qr_v1::{QrWideCountsV1, QrWideErrorV1};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NATIVE_DENSE_QR_FACTOR_METADATA_ROLES_V1, NATIVE_DENSE_QR_REPIN_ROLE_V1,
+    NATIVE_DENSE_QR_SOLVE_METADATA_ROLES_V1, NativeDenseQrCauseV1, NativeDenseQrDescriptorV1,
+    NativeDenseQrErrorV1, NativeDenseQrFactorReceiptV1, NativeDenseQrFactorV1, NativeDenseQrRoleV1,
+    NativeDenseQrSolveReceiptV1, NativeDenseQrSourceCodeV1, TrackedNativeDenseQrFactorV1,
+};
+#[cfg(feature = "runtime-scalable-value-experimental")]
+pub use group_native::{
+    NativeDenseQrResultDescriptorV1, NativeDenseQrResultV1, TrackedNativeDenseQrResultV1,
+};
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[path = "ledger_v1/n7b1_dense_lu_paid_boundary_r.rs"]
@@ -6685,3 +6778,7 @@ mod n7b1_dense_lu_paid_boundary_r;
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 #[path = "ledger_v1/n7c1_dense_chol_paid_boundary_r.rs"]
 mod n7c1_dense_chol_paid_boundary_r;
+
+#[cfg(test)]
+#[path = "ledger_v1/n7d1_dense_qr_resource_r.rs"]
+mod n7d1_dense_qr_resource_r;

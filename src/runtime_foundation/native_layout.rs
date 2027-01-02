@@ -124,6 +124,34 @@ pub(super) fn actual(value: &Value, s: Span) -> R<NativeInputSpec> {
             layout: None,
         });
     }
+    if let Value::TrackedDenseQr(shape, owner) = value {
+        let d = owner.descriptor();
+        if shape.axes() != [d.m, d.n] {
+            return Err(err("R_IR_TYPE", s));
+        }
+        return Ok(NativeInputSpec {
+            desc: Desc {
+                kind: Kind::DenseQrFactor,
+                shape: *shape,
+                nnz: 0,
+            },
+            layout: None,
+        });
+    }
+    if let Value::TrackedQrResult(shape, owner) = value {
+        let d = owner.descriptor();
+        if shape.axes() != d.output_shape {
+            return Err(err("R_IR_TYPE", s));
+        }
+        return Ok(NativeInputSpec {
+            desc: Desc {
+                kind: Kind::DenseQrResult,
+                shape: *shape,
+                nnz: 0,
+            },
+            layout: None,
+        });
+    }
     let (d, layout) = value.native_parts().ok_or(err("R_ND_LAYOUT", s))?;
     let owner = d.tracked_f64_owner().ok_or(err("R_ND_LAYOUT", s))?;
     let layout = NativeLayout {
@@ -186,7 +214,9 @@ pub(super) fn transform(l: NativeLayout, t: ArrayTransform, s: Span) -> R<Native
     })
 }
 fn opaque_scope(d: Desc) -> &'static str {
-    if d.kind == Kind::DenseCholFactor {
+    if matches!(d.kind, Kind::DenseQrFactor | Kind::DenseQrResult) {
+        "R_NATIVE_DENSE_QR_SCOPE"
+    } else if d.kind == Kind::DenseCholFactor {
         "R_NATIVE_DENSE_CHOL_SCOPE"
     } else if d.kind == Kind::DenseLuFactor {
         "R_NATIVE_DENSE_LU_SCOPE"
@@ -373,6 +403,101 @@ pub(super) fn infer(
             )
             .map_err(|_| err("R_NATIVE_DENSE_CHOL_SHAPE", s))?;
             from_shape(b.desc.shape, s)?
+        }
+        Op::NativeDenseQr(matrix) => {
+            let code = "R_NATIVE_DENSE_QR_SCOPE";
+            if sig.binding != NativeBindingPolicy::FreshInputsFrozen
+                || sig.gemm_profile != GemmProfile::OrdinaryF64V1
+                || sig.specs.iter().any(|sp| sp.desc.kind == Kind::CscF64)
+            {
+                return Err(err(code, s));
+            }
+            let d = reg(prior, *matrix, s)?;
+            let l = d.native_layout.ok_or(err(code, s))?;
+            let (m, n) = d.desc.dims();
+            if !canonical(l) || d.desc.shape.axes().len() != 2 || n == 0 || m < n {
+                return Err(err("R_NATIVE_DENSE_QR_SHAPE", s));
+            }
+            let c =
+                crate::matrix::qr_v1::Context::<u64>::new(crate::matrix::qr_v1::QrStageV1::Factor);
+            crate::matrix::qr_v1::factor_price(&c, m, n, l.backing_len)
+                .map_err(|_| err("R_NATIVE_DENSE_QR_SHAPE", s))?;
+            return Ok((
+                Desc {
+                    kind: Kind::DenseQrFactor,
+                    ..d.desc
+                },
+                None,
+            ));
+        }
+        Op::NativeDenseQrSolve {
+            matrix,
+            factor,
+            rhs,
+        } => {
+            let code = "R_NATIVE_DENSE_QR_SCOPE";
+            if sig.binding != NativeBindingPolicy::FreshInputsFrozen
+                || sig.gemm_profile != GemmProfile::OrdinaryF64V1
+                || sig.specs.iter().any(|sp| sp.desc.kind == Kind::CscF64)
+            {
+                return Err(err(code, s));
+            }
+            let d = reg(prior, *matrix, s)?;
+            let f = reg(prior, *factor, s)?;
+            let b = reg(prior, *rhs, s)?;
+            if f.desc.kind != Kind::DenseQrFactor || !matches!(f.op, Op::NativeDenseQr(..)) {
+                return Err(err(code, s));
+            }
+            let a = d.native_layout.ok_or(err(code, s))?;
+            let bl = b.native_layout.ok_or(err(code, s))?;
+            let (m, n) = d.desc.dims();
+            let (br, p) = b.desc.dims();
+            if !canonical(a)
+                || !canonical(bl)
+                || d.desc.shape != f.desc.shape
+                || d.desc.shape.axes().len() != 2
+                || b.desc.shape.axes().len() != 2
+                || br != m
+                || p == 0
+            {
+                return Err(err("R_NATIVE_DENSE_QR_SHAPE", s));
+            }
+            let c =
+                crate::matrix::qr_v1::Context::<u64>::new(crate::matrix::qr_v1::QrStageV1::Solve);
+            crate::matrix::qr_v1::solve_price(
+                &c,
+                [m, n, p],
+                [a.backing_len, bl.backing_len],
+                false,
+            )
+            .map_err(|_| err("R_NATIVE_DENSE_QR_SHAPE", s))?;
+            let shape =
+                Shape::new(&[n, p], POLICY).map_err(|_| err("R_NATIVE_DENSE_QR_SHAPE", s))?;
+            return Ok((
+                Desc {
+                    kind: Kind::DenseQrResult,
+                    shape,
+                    nnz: 0,
+                },
+                None,
+            ));
+        }
+        Op::NativeQrProject { pair, residual } => {
+            let code = "R_NATIVE_DENSE_QR_SCOPE";
+            let d = reg(prior, *pair, s)?;
+            if sig.binding != NativeBindingPolicy::FreshInputsFrozen
+                || d.desc.kind != Kind::DenseQrResult
+                || !matches!(d.op, Op::NativeDenseQrSolve { .. })
+            {
+                return Err(err(code, s));
+            }
+            let sh = if *residual {
+                Shape::new(&[1, d.desc.dims().1], POLICY)
+                    .map_err(|_| err("R_NATIVE_DENSE_QR_SHAPE", s))?
+            } else {
+                d.desc.shape
+            };
+            from_shape(sh, s)?
         }
         Op::NativeCscLu { matrix, policy } => {
             let d = reg(prior, *matrix, s)?.desc;
@@ -672,6 +797,41 @@ pub(super) fn lower(c: &mut Compiler, name: &str, args: Vec<Arg>, s: Span) -> R<
         return c.emit(
             Op::NativeDenseCholSolve {
                 matrix,
+                factor,
+                rhs,
+            },
+            s,
+        );
+    }
+    if matches!(
+        name,
+        "dense_qr" | "dense_qr_solve" | "qr_solution" | "qr_residual"
+    ) {
+        let code = "R_NATIVE_DENSE_QR_SCOPE";
+        if (name == "dense_qr_solve" && args.len() != 3)
+            || (name != "dense_qr_solve" && args.len() != 1)
+        {
+            return Err(err(code, s));
+        }
+        let mut a = args.into_iter();
+        let first = c.lower(expr(a.next().unwrap(), code)?)?;
+        if name == "dense_qr" {
+            return c.emit(Op::NativeDenseQr(first), s);
+        }
+        if name == "qr_solution" || name == "qr_residual" {
+            return c.emit(
+                Op::NativeQrProject {
+                    pair: first,
+                    residual: name == "qr_residual",
+                },
+                s,
+            );
+        }
+        let factor = c.lower(expr(a.next().unwrap(), code)?)?;
+        let rhs = c.lower(expr(a.next().unwrap(), code)?)?;
+        return c.emit(
+            Op::NativeDenseQrSolve {
+                matrix: first,
                 factor,
                 rhs,
             },

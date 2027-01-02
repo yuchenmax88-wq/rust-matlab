@@ -161,7 +161,9 @@ fn serialize(
             Value::TrackedCsc(..)
             | Value::TrackedLu(..)
             | Value::TrackedDenseLu(..)
-            | Value::TrackedDenseChol(..) => {
+            | Value::TrackedDenseChol(..)
+            | Value::TrackedDenseQr(..)
+            | Value::TrackedQrResult(..) => {
                 return Err(encoding());
             }
             Value::SparseCoo(t) => {
@@ -212,7 +214,9 @@ fn serialize(
             Value::TrackedCsc(..)
             | Value::TrackedLu(..)
             | Value::TrackedDenseLu(..)
-            | Value::TrackedDenseChol(..) => {
+            | Value::TrackedDenseChol(..)
+            | Value::TrackedDenseQr(..)
+            | Value::TrackedQrResult(..) => {
                 return Err(encoding());
             }
             Value::SparseCoo(_) => "coo",
@@ -285,7 +289,9 @@ fn serialize(
             Value::TrackedCsc(..)
             | Value::TrackedLu(..)
             | Value::TrackedDenseLu(..)
-            | Value::TrackedDenseChol(..) => {
+            | Value::TrackedDenseChol(..)
+            | Value::TrackedDenseQr(..)
+            | Value::TrackedQrResult(..) => {
                 return Err(encoding());
             }
             Value::SparseCoo(t) => {

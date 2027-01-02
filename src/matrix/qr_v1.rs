@@ -57,69 +57,69 @@ pub enum QrPhaseV1 {
     Commit,
 }
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-pub struct QrArithmeticCountsV1 {
-    pub normalize_divide: u32,
-    pub norm_divide: u32,
-    pub norm_square: u32,
-    pub norm_add: u32,
-    pub norm_sqrt: u32,
-    pub norm_rescale: u32,
-    pub rank_threshold: u32,
-    pub reflector_v0: u32,
-    pub reflector_tail_divide: u32,
-    pub reflector_tau_ratio: u32,
-    pub reflector_tau_subtract: u32,
-    pub reflector_dot_product: u32,
-    pub reflector_dot_add: u32,
-    pub reflector_gamma: u32,
-    pub reflector_head_subtract: u32,
-    pub reflector_tail_product: u32,
-    pub reflector_tail_subtract: u32,
-    pub residual_rescale: u32,
-    pub back_product: u32,
-    pub back_add: u32,
-    pub back_numerator: u32,
-    pub back_divide: u32,
+pub struct QrArithmeticCountsV1<W = u32> {
+    pub normalize_divide: W,
+    pub norm_divide: W,
+    pub norm_square: W,
+    pub norm_add: W,
+    pub norm_sqrt: W,
+    pub norm_rescale: W,
+    pub rank_threshold: W,
+    pub reflector_v0: W,
+    pub reflector_tail_divide: W,
+    pub reflector_tau_ratio: W,
+    pub reflector_tau_subtract: W,
+    pub reflector_dot_product: W,
+    pub reflector_dot_add: W,
+    pub reflector_gamma: W,
+    pub reflector_head_subtract: W,
+    pub reflector_tail_product: W,
+    pub reflector_tail_subtract: W,
+    pub residual_rescale: W,
+    pub back_product: W,
+    pub back_add: W,
+    pub back_numerator: W,
+    pub back_divide: W,
 }
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-pub struct QrCountsV1 {
-    pub owner_scan_words: u32,
-    pub visible_scale_words: u32,
-    pub normalization_attempts: u32,
-    pub normalized_words: u32,
-    pub norm_calls: u32,
-    pub norm_max_words: u32,
-    pub norm_scaled_words: u32,
-    pub norm_zero_returns: u32,
-    pub candidate_norms: u32,
-    pub pivot_comparisons: u32,
-    pub full_column_swap_pairs: u32,
-    pub permutation_swaps: u32,
-    pub identity_reflectors: u32,
-    pub nontrivial_reflectors: u32,
-    pub pivots_completed: u32,
-    pub identity_applications_skipped: u32,
-    pub reflector_applications: u32,
-    pub back_rows_completed: u32,
-    pub scatter_words: u32,
-    pub staged_columns: u32,
-    pub arithmetic: QrArithmeticCountsV1,
-    pub polls: u32,
-    pub affine_reads: u32,
-    pub tail_zero_words: u32,
-    pub output_init_words: u32,
-    pub source_hash_bytes: u32,
-    pub factor_hash_bytes: u32,
-    pub packed_capacity_bytes: u32,
-    pub tau_capacity_bytes: u32,
-    pub perm_capacity_bytes: u32,
-    pub scratch_capacity_bytes: u32,
-    pub x_capacity_bytes: u32,
-    pub residual_capacity_bytes: u32,
-    pub output_adopt_scan_words: u32,
-    pub residual_adopt_scan_words: u32,
-    pub output_adoptions: u32,
-    pub residual_adoptions: u32,
+pub struct QrCountsV1<W = u32> {
+    pub owner_scan_words: W,
+    pub visible_scale_words: W,
+    pub normalization_attempts: W,
+    pub normalized_words: W,
+    pub norm_calls: W,
+    pub norm_max_words: W,
+    pub norm_scaled_words: W,
+    pub norm_zero_returns: W,
+    pub candidate_norms: W,
+    pub pivot_comparisons: W,
+    pub full_column_swap_pairs: W,
+    pub permutation_swaps: W,
+    pub identity_reflectors: W,
+    pub nontrivial_reflectors: W,
+    pub pivots_completed: W,
+    pub identity_applications_skipped: W,
+    pub reflector_applications: W,
+    pub back_rows_completed: W,
+    pub scatter_words: W,
+    pub staged_columns: W,
+    pub arithmetic: QrArithmeticCountsV1<W>,
+    pub polls: W,
+    pub affine_reads: W,
+    pub tail_zero_words: W,
+    pub output_init_words: W,
+    pub source_hash_bytes: W,
+    pub factor_hash_bytes: W,
+    pub packed_capacity_bytes: W,
+    pub tau_capacity_bytes: W,
+    pub perm_capacity_bytes: W,
+    pub scratch_capacity_bytes: W,
+    pub x_capacity_bytes: W,
+    pub residual_capacity_bytes: W,
+    pub output_adopt_scan_words: W,
+    pub residual_adopt_scan_words: W,
+    pub output_adoptions: W,
+    pub residual_adoptions: W,
 }
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub(crate) struct Coords {
@@ -131,7 +131,7 @@ pub(crate) struct Coords {
     pub term: Option<u64>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct QrErrorV1 {
+pub struct QrErrorV1<W = u32> {
     pub code: &'static str,
     pub stage: QrStageV1,
     pub phase: QrPhaseV1,
@@ -143,21 +143,54 @@ pub struct QrErrorV1 {
     pub term: Option<u64>,
     pub operation: Option<&'static str>,
     pub raw_word: Option<u64>,
-    pub counts_prefix: QrCountsV1,
+    pub counts_prefix: QrCountsV1<W>,
 }
-impl std::fmt::Display for QrErrorV1 {
+impl<W: std::fmt::Debug> std::fmt::Display for QrErrorV1<W> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} {:?}/{:?}", self.code, self.stage, self.phase)
     }
 }
-impl std::error::Error for QrErrorV1 {}
-pub(crate) type R<T> = Result<T, QrErrorV1>;
-#[derive(Clone, Copy)]
-pub(crate) struct Context {
-    pub stage: QrStageV1,
-    pub counts: QrCountsV1,
+impl<W: std::fmt::Debug> std::error::Error for QrErrorV1<W> {}
+pub type QrWideCountsV1 = QrCountsV1<u64>;
+pub type QrWideErrorV1 = QrErrorV1<u64>;
+pub(crate) type R<T, W = u32> = Result<T, QrErrorV1<W>>;
+pub(crate) trait Counter: Copy + Default + std::fmt::Debug + Into<u64> {
+    fn add(self, v: u64) -> Option<Self>;
+    #[cfg(test)]
+    fn native_poll(
+        _stage: QrStageV1,
+        _phase: QrPhaseV1,
+        _coords: Coords,
+        _counts: QrCountsV1<Self>,
+    ) {
+    }
 }
-impl Context {
+impl Counter for u32 {
+    fn add(self, v: u64) -> Option<Self> {
+        self.checked_add(u32::try_from(v).ok()?)
+    }
+}
+impl Counter for u64 {
+    fn add(self, v: u64) -> Option<Self> {
+        self.checked_add(v)
+    }
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    fn native_poll(stage: QrStageV1, phase: QrPhaseV1, coords: Coords, counts: QrWideCountsV1) {
+        crate::resource_context_v1::ledger_v1::native_dense_qr_poll_test(
+            stage, phase, coords, counts,
+        );
+    }
+}
+macro_rules! count {($c:ident,$($field:ident).+,$v:expr)=>{{
+ $c.counts.$($field).+ = $c.counts.$($field).+.add($v).ok_or_else(||overflow($c))?;
+}};}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Context<W = u32> {
+    pub stage: QrStageV1,
+    pub counts: QrCountsV1<W>,
+}
+impl<W: Counter> Context<W> {
     pub fn new(stage: QrStageV1) -> Self {
         Self {
             stage,
@@ -171,7 +204,7 @@ impl Context {
         pos: Coords,
         operation: Option<&'static str>,
         raw_word: Option<u64>,
-    ) -> QrErrorV1 {
+    ) -> QrErrorV1<W> {
         QrErrorV1 {
             code,
             stage: self.stage,
@@ -187,7 +220,7 @@ impl Context {
             counts_prefix: self.counts,
         }
     }
-    pub fn admission(&self, code: &'static str) -> QrErrorV1 {
+    pub fn admission(&self, code: &'static str) -> QrErrorV1<W> {
         self.error(code, QrPhaseV1::Admission, Coords::default(), None, None)
     }
     pub fn poll(
@@ -195,8 +228,10 @@ impl Context {
         phase: QrPhaseV1,
         pos: Coords,
         poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
-    ) -> R<()> {
-        self.counts.polls += 1;
+    ) -> R<(), W> {
+        count!(self, polls, 1);
+        #[cfg(test)]
+        W::native_poll(self.stage, phase, pos, self.counts);
         if poll(phase, pos) {
             Err(self.error("R_CANCELLED", phase, pos, None, None))
         } else {
@@ -305,7 +340,89 @@ pub(crate) struct Packed {
     tau: Vec<f64>,
     perm: Vec<u64>,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct PackedSeed {
+    scale: f64,
+    source_digest: [u8; 32],
+}
+#[derive(Clone, Copy)]
+pub(crate) struct PackedMeta {
+    m: usize,
+    n: usize,
+    scale: f64,
+    initial: f64,
+    threshold: f64,
+    source_digest: [u8; 32],
+    factor_digest: [u8; 32],
+}
+impl PackedMeta {
+    pub(crate) fn m(self) -> usize {
+        self.m
+    }
+    pub(crate) fn n(self) -> usize {
+        self.n
+    }
+    pub(crate) fn scale(self) -> f64 {
+        self.scale
+    }
+    pub(crate) fn initial(self) -> f64 {
+        self.initial
+    }
+    pub(crate) fn threshold(self) -> f64 {
+        self.threshold
+    }
+    pub(crate) fn source_digest(self) -> [u8; 32] {
+        self.source_digest
+    }
+    pub(crate) fn factor_digest(self) -> [u8; 32] {
+        self.factor_digest
+    }
+    pub(crate) fn borrow<'a>(
+        self,
+        words: &'a [f64],
+        tau: &'a [f64],
+        perm: &'a [u64],
+    ) -> Option<PackedRef<'a>> {
+        (self.m >= self.n
+            && self.n > 0
+            && self.m.checked_mul(self.n) == Some(words.len())
+            && tau.len() == self.n
+            && perm.len() == self.n
+            && self.scale.is_finite()
+            && self.scale > 0.
+            && self.initial.is_finite()
+            && self.initial > 0.
+            && self.threshold.is_finite()
+            && self.threshold >= 0.)
+            .then_some(PackedRef {
+                m: self.m,
+                n: self.n,
+                scale: self.scale,
+                words,
+                tau,
+                perm,
+            })
+    }
+}
+pub(crate) struct PackedRef<'a> {
+    m: usize,
+    n: usize,
+    scale: f64,
+    words: &'a [f64],
+    tau: &'a [f64],
+    perm: &'a [u64],
+}
 impl Packed {
+    fn borrow(&self) -> PackedRef<'_> {
+        PackedRef {
+            m: self.m,
+            n: self.n,
+            scale: self.scale,
+            words: &self.words,
+            tau: &self.tau,
+            perm: &self.perm,
+        }
+    }
     pub fn m(&self) -> usize {
         self.m
     }
@@ -392,25 +509,25 @@ pub(crate) fn admit(
     }
     Ok(())
 }
-fn overflow(c: &Context) -> QrErrorV1 {
+fn overflow<W: Counter>(c: &Context<W>) -> QrErrorV1<W> {
     c.admission("R_A04_QR_RESOURCE_OVERFLOW")
 }
-fn add(c: &Context, a: u64, b: u64) -> R<u64> {
+fn add<W: Counter>(c: &Context<W>, a: u64, b: u64) -> R<u64, W> {
     a.checked_add(b).ok_or_else(|| overflow(c))
 }
-fn sub(c: &Context, a: u64, b: u64) -> R<u64> {
+fn sub<W: Counter>(c: &Context<W>, a: u64, b: u64) -> R<u64, W> {
     a.checked_sub(b).ok_or_else(|| overflow(c))
 }
-fn mul(c: &Context, a: u64, b: u64) -> R<u64> {
+fn mul<W: Counter>(c: &Context<W>, a: u64, b: u64) -> R<u64, W> {
     a.checked_mul(b).ok_or_else(|| overflow(c))
 }
-fn sum(c: &Context, x: &[u64]) -> R<u64> {
+fn sum<W: Counter>(c: &Context<W>, x: &[u64]) -> R<u64, W> {
     x.iter().try_fold(0, |a, &b| add(c, a, b))
 }
 fn chunks(n: u64) -> u64 {
     n.div_ceil(256)
 }
-fn hash_price(c: &Context, n: u64) -> R<(u64, u64)> {
+fn hash_price<W: Counter>(c: &Context<W>, n: u64) -> R<(u64, u64), W> {
     let blocks = add(c, n, 9)?.div_ceil(64);
     Ok((add(c, n, mul(c, 64, blocks)?)?, blocks))
 }
@@ -427,28 +544,80 @@ struct Stats {
     sc_h: u64,
     c_s: u64,
 }
-fn stats(c: &Context, m: u64, n: u64) -> R<Stats> {
-    let mut z = Stats::default();
-    // Tall matrix m*n<=100000 implies n<=316. Charge 64n; never loop per RHS here.
-    for k in 0..n {
-        let h = sub(c, m, k)?;
-        let t = sub(c, h, 1)?;
-        let nc = sub(c, n, k)?;
-        let s = sub(c, nc, 1)?;
-        z.q = add(c, z.q, nc)?;
-        z.v = add(c, z.v, mul(c, h, nc)?)?;
-        z.t = add(c, z.t, t)?;
-        z.u = add(c, z.u, s)?;
-        z.d = add(c, z.d, mul(c, t, s)?)?;
-        z.cc_h = add(c, z.cc_h, mul(c, nc, chunks(h))?)?;
-        z.c_h = add(c, z.c_h, chunks(h))?;
-        z.c_t = add(c, z.c_t, chunks(t))?;
-        z.sc_h = add(c, z.sc_h, mul(c, s, chunks(h))?)?;
-        z.c_s = add(c, z.c_s, chunks(s))?;
-    }
-    Ok(z)
+// Constant-time exact grouped prefix, checked before any numerical scan.
+fn chunk_prefix(x: u128) -> Option<(u128, u128)> {
+    let q = x / 256;
+    let r = x % 256;
+    let tri = q.checked_mul(q + 1)? / 2;
+    let cube = if q == 0 {
+        0
+    } else {
+        q.checked_mul(q + 1)?.checked_mul(q - 1)? / 3
+    };
+    let c = 256u128
+        .checked_mul(tri)?
+        .checked_add(r.checked_mul(q + 1)?)?;
+    let j = 65536u128
+        .checked_mul(cube)?
+        .checked_add(32896u128.checked_mul(tri)?)?
+        .checked_add(
+            (q + 1).checked_mul(
+                256u128
+                    .checked_mul(q)?
+                    .checked_mul(r)?
+                    .checked_add(r.checked_mul(r + 1)? / 2)?,
+            )?,
+        )?;
+    Some((c, j))
 }
-pub(crate) fn factor_price(c: &Context, m: u64, n: u64, r_a: u64) -> R<QrFactorQuoteV1> {
+pub(crate) const QR_QUOTE_STATS_ROLE: usize = std::mem::size_of::<Stats>()
+    + std::mem::size_of::<R<Stats, u64>>()
+    + 25 * std::mem::size_of::<u128>()
+    + std::mem::size_of::<Option<(u128, u128)>>()
+    + std::mem::size_of::<&Context<u64>>();
+fn stats<W: Counter>(c: &Context<W>, m: u64, n: u64) -> R<Stats, W> {
+    let calculate = || -> Option<Stats> {
+        let m = u128::from(m);
+        let n = u128::from(n);
+        let down = n.checked_sub(1)?;
+        let a = m.checked_sub(n)?.checked_add(1)?;
+        let s1 = n.checked_mul(down)? / 2;
+        let s2 = n.checked_mul(down)?.checked_mul(2 * n - 1)? / 6;
+        let q = s1.checked_add(n)?;
+        let v = a.checked_mul(q)?.checked_add(s2)?.checked_add(s1)?;
+        let t = n.checked_mul(a - 1)?.checked_add(s1)?;
+        let d = (a - 1).checked_mul(s1)?.checked_add(s2)?;
+        let (cm, jm) = chunk_prefix(m)?;
+        let (ca, ja) = chunk_prefix(a - 1)?;
+        let c_h = cm.checked_sub(ca)?;
+        let c_t =
+            chunk_prefix(m - 1)?
+                .0
+                .checked_sub(if a == 1 { 0 } else { chunk_prefix(a - 2)?.0 })?;
+        let c_s = chunk_prefix(down)?.0;
+        let sc_h = jm.checked_sub(ja)?.checked_sub(a.checked_mul(c_h)?)?;
+        let narrow = |x| u64::try_from(x).ok();
+        Some(Stats {
+            q: narrow(q)?,
+            v: narrow(v)?,
+            t: narrow(t)?,
+            u: narrow(s1)?,
+            d: narrow(d)?,
+            cc_h: narrow(sc_h.checked_add(c_h)?)?,
+            c_h: narrow(c_h)?,
+            c_t: narrow(c_t)?,
+            sc_h: narrow(sc_h)?,
+            c_s: narrow(c_s)?,
+        })
+    };
+    calculate().ok_or_else(|| overflow(c))
+}
+pub(crate) fn factor_price<W: Counter>(
+    c: &Context<W>,
+    m: u64,
+    n: u64,
+    r_a: u64,
+) -> R<QrFactorQuoteV1, W> {
     let z = stats(c, m, n)?;
     let l = mul(c, m, n)?;
     let source_retained_full_bytes = mul(c, 8, r_a)?;
@@ -551,12 +720,12 @@ pub(crate) fn factor_price(c: &Context, m: u64, n: u64, r_a: u64) -> R<QrFactorQ
         poll,
     })
 }
-pub(crate) fn solve_price(
-    c: &Context,
+pub(crate) fn solve_price<W: Counter>(
+    c: &Context<W>,
     shape: [u64; 3],
     owners: [u64; 2],
     shared: bool,
-) -> R<QrSolveQuoteV1> {
+) -> R<QrSolveQuoteV1, W> {
     let [m, n, p] = shape;
     let [r_a, r_b] = owners;
     let z = stats(c, m, n)?;
@@ -667,7 +836,7 @@ pub(crate) fn solve_price(
         poll,
     })
 }
-fn reserve<T>(len: usize, c: &Context) -> R<Vec<T>> {
+fn reserve<T, W: Counter>(len: usize, c: &Context<W>) -> R<Vec<T>, W> {
     exact_reserve(len).map_err(|e| {
         c.error(
             match e {
@@ -681,11 +850,11 @@ fn reserve<T>(len: usize, c: &Context) -> R<Vec<T>> {
         )
     })
 }
-fn scan(
+fn scan<W: Counter>(
     a: &NativeAffine<'_>,
-    c: &mut Context,
+    c: &mut Context<W>,
     poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
-) -> R<()> {
+) -> R<(), W> {
     scan_owner(a, c, |c, event| match event {
         ScanEvent::Chunk(start) => c.poll(
             QrPhaseV1::ScanChunk,
@@ -700,7 +869,7 @@ fn scan(
             bits,
             finite,
         } => {
-            c.counts.owner_scan_words += 1;
+            count!(c, owner_scan_words, 1);
             if finite {
                 Ok(())
             } else {
@@ -745,20 +914,26 @@ fn at_row(pos: Coords, i: usize) -> Coords {
         ..pos
     }
 }
-fn read(
+fn read<W: Counter>(
     a: &NativeAffine<'_>,
     i: usize,
     j: usize,
-    c: &mut Context,
+    c: &mut Context<W>,
     phase: QrPhaseV1,
     pos: Coords,
-) -> R<f64> {
-    c.counts.affine_reads += 1;
+) -> R<f64, W> {
+    count!(c, affine_reads, 1);
     a.read(i, j)
         .ok_or_else(|| c.error("R_A04_QR_LAYOUT", phase, pos, None, None))
 }
-fn normalize_word(v: f64, scale: f64, c: &mut Context, phase: QrPhaseV1, pos: Coords) -> R<f64> {
-    c.counts.arithmetic.normalize_divide += 1;
+fn normalize_word<W: Counter>(
+    v: f64,
+    scale: f64,
+    c: &mut Context<W>,
+    phase: QrPhaseV1,
+    pos: Coords,
+) -> R<f64, W> {
+    count!(c, arithmetic.normalize_divide, 1);
     normalize(v, scale).map_err(|e| {
         let (code, bits) = match (c.stage, e) {
             (QrStageV1::Factor, NormError::NonFinite(x)) => {
@@ -773,7 +948,13 @@ fn normalize_word(v: f64, scale: f64, c: &mut Context, phase: QrPhaseV1, pos: Co
         c.error(code, phase, pos, Some("normalize_divide"), Some(bits))
     })
 }
-fn finite(v: f64, c: &Context, phase: QrPhaseV1, pos: Coords, op: &'static str) -> R<f64> {
+fn finite<W: Counter>(
+    v: f64,
+    c: &Context<W>,
+    phase: QrPhaseV1,
+    pos: Coords,
+    op: &'static str,
+) -> R<f64, W> {
     if v.is_finite() {
         return Ok(v);
     }
@@ -792,8 +973,8 @@ fn finite(v: f64, c: &Context, phase: QrPhaseV1, pos: Coords, op: &'static str) 
 }
 // Increment attempted operation immediately BEFORE the separately-rounded op.
 macro_rules! rn {
-    ($c:expr,$name:ident,$value:expr,$phase:expr,$pos:expr) => {{
-        $c.counts.arithmetic.$name += 1;
+    ($c:ident,$name:ident,$value:expr,$phase:expr,$pos:expr) => {{
+        count!($c, arithmetic.$name, 1);
         let v = $value;
         finite(v, $c, $phase, $pos, stringify!($name))
     }};
@@ -805,24 +986,24 @@ struct NormSite {
     max: QrPhaseV1,
     sum: QrPhaseV1,
 }
-fn norm(
+fn norm<W: Counter>(
     words: &[f64],
     site: NormSite,
-    c: &mut Context,
+    c: &mut Context<W>,
     poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
-) -> R<f64> {
-    c.counts.norm_calls += 1;
+) -> R<f64, W> {
+    count!(c, norm_calls, 1);
     let mut scale = 0.0_f64;
     for (block, part) in words.chunks(256).enumerate() {
         let start = site.row0 + block * 256;
         c.poll(site.max, at_row(site.pos, start), poll)?;
         for &w in part {
-            c.counts.norm_max_words += 1;
+            count!(c, norm_max_words, 1);
             scale = scale.max(w.abs());
         }
     }
     if scale == 0.0 {
-        c.counts.norm_zero_returns += 1;
+        count!(c, norm_zero_returns, 1);
         return Ok(0.0);
     }
     let mut acc = 0.0_f64;
@@ -830,7 +1011,7 @@ fn norm(
         let start = site.row0 + block * 256;
         c.poll(site.sum, at_row(site.pos, start), poll)?;
         for (i, &w) in part.iter().enumerate() {
-            c.counts.norm_scaled_words += 1;
+            count!(c, norm_scaled_words, 1);
             let pos = at_row(site.pos, start + i);
             let r = rn!(c, norm_divide, w / scale, site.sum, pos)?;
             let r2 = rn!(c, norm_square, r * r, site.sum, pos)?;
@@ -848,19 +1029,30 @@ struct ApplySite {
     dot: QrPhaseV1,
     update: QrPhaseV1,
 }
-fn apply(
+// The actual nested norm/apply routines share one typed error result
+// slot; their argument/site and scalar roles overlap the outer traversal.
+pub(crate) const QR_TRAVERSE_NESTED_ROLE: usize = std::mem::size_of::<NormSite>()
+    + std::mem::size_of::<ApplySite>()
+    + 2 * std::mem::size_of::<&[f64]>()
+    + std::mem::size_of::<&mut [f64]>()
+    + std::mem::size_of::<&mut Context<u64>>()
+    + std::mem::size_of::<&mut &std::sync::atomic::AtomicBool>()
+    + std::mem::size_of::<R<f64, u64>>()
+    + 5 * std::mem::size_of::<usize>()
+    + 5 * std::mem::size_of::<f64>();
+fn apply<W: Counter>(
     fcol: &[f64],
     tau: f64,
     x: &mut [f64],
     site: ApplySite,
-    c: &mut Context,
+    c: &mut Context<W>,
     poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
-) -> R<()> {
+) -> R<(), W> {
     if tau == 0.0 {
-        c.counts.identity_applications_skipped += 1;
+        count!(c, identity_applications_skipped, 1);
         return Ok(());
     }
-    c.counts.reflector_applications += 1;
+    count!(c, reflector_applications, 1);
     let k = site.k;
     let m = x.len();
     let mut dot = 0.0;
@@ -900,22 +1092,29 @@ fn apply(
     }
     Ok(())
 }
-fn source_bytes(h: &mut StreamSha, data: &[u8], c: &mut Context) -> R<()> {
+fn source_bytes<W: Counter>(h: &mut StreamSha, data: &[u8], c: &mut Context<W>) -> R<(), W> {
     h.update(data).ok_or_else(|| overflow(c))?;
-    c.counts.source_hash_bytes += data.len() as u32;
+    count!(
+        c,
+        source_hash_bytes,
+        u64::try_from(data.len()).map_err(|_| overflow(c))?
+    );
     Ok(())
 }
-fn factor_bytes(h: &mut StreamSha, data: &[u8], c: &mut Context) -> R<()> {
+fn factor_bytes<W: Counter>(h: &mut StreamSha, data: &[u8], c: &mut Context<W>) -> R<(), W> {
     h.update(data).ok_or_else(|| overflow(c))?;
-    c.counts.factor_hash_bytes += data.len() as u32;
+    count!(
+        c,
+        factor_hash_bytes,
+        u64::try_from(data.len()).map_err(|_| overflow(c))?
+    );
     Ok(())
 }
-pub(crate) fn factor_kernel(
+pub(crate) fn factor_scan<W: Counter>(
     a: &NativeAffine<'_>,
-    q: &QrFactorQuoteV1,
-    c: &mut Context,
+    c: &mut Context<W>,
     poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
-) -> R<Packed> {
+) -> R<PackedSeed, W> {
     use QrPhaseV1::*;
     scan(a, c, poll)?;
     let m = a.rows;
@@ -931,7 +1130,7 @@ pub(crate) fn factor_kernel(
             c.poll(SourceColumnChunk, fpos(Some(start), Some(j), None), poll)?;
             for i in start..(start + 256).min(m) {
                 let w = read(a, i, j, c, SourceColumnChunk, fpos(Some(i), Some(j), None))?;
-                c.counts.visible_scale_words += 1;
+                count!(c, visible_scale_words, 1);
                 scale = scale.max(w.abs());
                 source_bytes(&mut source_hash, &w.to_bits().to_le_bytes(), c)?;
             }
@@ -949,12 +1148,72 @@ pub(crate) fn factor_kernel(
     c.poll(SourceFinalize, Coords::default(), poll)?;
     let source_digest = source_hash.finish();
     c.poll(BeforeAlloc, Coords::default(), poll)?;
-    let mut words = reserve::<f64>((q.packed_bytes / 8) as usize, c)?;
-    c.counts.packed_capacity_bytes = (8 * words.capacity()) as u32;
-    let mut tau = reserve::<f64>(n, c)?;
-    c.counts.tau_capacity_bytes = (8 * tau.capacity()) as u32;
-    let mut perm = reserve::<u64>(n, c)?;
-    c.counts.perm_capacity_bytes = (8 * perm.capacity()) as u32;
+    Ok(PackedSeed {
+        scale,
+        source_digest,
+    })
+}
+pub(crate) fn factor_kernel(
+    a: &NativeAffine<'_>,
+    q: &QrFactorQuoteV1,
+    c: &mut Context,
+    poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
+) -> R<Packed> {
+    let seed = factor_scan(a, c, poll)?;
+    let mut words = reserve::<f64, u32>((q.packed_bytes / 8) as usize, c)?;
+    count!(c, packed_capacity_bytes, words.capacity() as u64 * 8);
+    let n = a.cols;
+    let mut tau = reserve::<f64, u32>(n, c)?;
+    count!(c, tau_capacity_bytes, tau.capacity() as u64 * 8);
+    let mut perm = reserve::<u64, u32>(n, c)?;
+    count!(c, perm_capacity_bytes, perm.capacity() as u64 * 8);
+    let meta = factor_into(a, q, c, poll, seed, &mut words, &mut tau, &mut perm)?;
+    Ok(Packed {
+        m: meta.m,
+        n: meta.n,
+        scale: meta.scale,
+        initial: meta.initial,
+        threshold: meta.threshold,
+        source_digest: meta.source_digest,
+        factor_digest: meta.factor_digest,
+        words,
+        tau,
+        perm,
+    })
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn factor_into<W: Counter>(
+    a: &NativeAffine<'_>,
+    q: &QrFactorQuoteV1,
+    c: &mut Context<W>,
+    poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
+    seed: PackedSeed,
+    words: &mut Vec<f64>,
+    tau: &mut Vec<f64>,
+    perm: &mut Vec<u64>,
+) -> R<PackedMeta, W> {
+    use QrPhaseV1::*;
+    let m = a.rows;
+    let n = a.cols;
+    let PackedSeed {
+        scale,
+        source_digest,
+    } = seed;
+    if !words.is_empty()
+        || !tau.is_empty()
+        || !perm.is_empty()
+        || words.capacity() as u64 * 8 < q.packed_bytes
+        || tau.capacity() < n
+        || perm.capacity() < n
+    {
+        return Err(c.error(
+            "R_A04_QR_CAPACITY",
+            BeforeAlloc,
+            Coords::default(),
+            None,
+            None,
+        ));
+    }
     for start in (0..n).step_by(256) {
         c.poll(PermInit, fpos(None, Some(start), None), poll)?;
         for j in start..(start + 256).min(n) {
@@ -966,11 +1225,11 @@ pub(crate) fn factor_kernel(
             c.poll(PackColumnChunk, fpos(Some(start), Some(j), None), poll)?;
             for i in start..(start + 256).min(m) {
                 let pos = fpos(Some(i), Some(j), None);
-                c.counts.normalization_attempts += 1;
+                count!(c, normalization_attempts, 1);
                 let w = read(a, i, j, c, PackColumnChunk, pos)?;
                 let z = normalize_word(w, scale, c, PackColumnChunk, pos)?;
                 words.push(z);
-                c.counts.normalized_words += 1;
+                count!(c, normalized_words, 1);
             }
         }
     }
@@ -987,11 +1246,11 @@ pub(crate) fn factor_kernel(
                 sum: CandidateSumChunk,
             };
             let x = norm(&words[j * m + k..(j + 1) * m], site, c, poll)?;
-            c.counts.candidate_norms += 1;
+            count!(c, candidate_norms, 1);
             if j == k {
                 chosen = x;
             } else {
-                c.counts.pivot_comparisons += 1;
+                count!(c, pivot_comparisons, 1);
                 if x > chosen {
                     chosen = x;
                     best = j;
@@ -1024,11 +1283,11 @@ pub(crate) fn factor_kernel(
                 c.poll(FullSwapChunk, fpos(Some(start), Some(best), Some(k)), poll)?;
                 for i in start..(start + 256).min(m) {
                     words.swap(k * m + i, best * m + i);
-                    c.counts.full_column_swap_pairs += 1;
+                    count!(c, full_column_swap_pairs, 1);
                 }
             }
             perm.swap(k, best);
-            c.counts.permutation_swaps += 1;
+            count!(c, permutation_swaps, 1);
         }
         let scalar_pos = fpos(Some(k), Some(k), Some(k));
         c.poll(ReflectorPrepare, scalar_pos, poll)?;
@@ -1037,15 +1296,15 @@ pub(crate) fn factor_kernel(
         for start in (k + 1..m).step_by(256) {
             c.poll(TailZeroChunk, fpos(Some(start), Some(k), Some(k)), poll)?;
             for i in start..(start + 256).min(m) {
-                c.counts.tail_zero_words += 1;
+                count!(c, tail_zero_words, 1);
                 zero &= words[k * m + i] == 0.0;
             }
         }
         let t = if zero {
-            c.counts.identity_reflectors += 1;
+            count!(c, identity_reflectors, 1);
             0.0
         } else {
-            c.counts.nontrivial_reflectors += 1;
+            count!(c, nontrivial_reflectors, 1);
             let beta = -chosen.copysign(alpha);
             let v0 = rn!(c, reflector_v0, alpha - beta, ReflectorPrepare, scalar_pos)?;
             if v0 == 0.0 {
@@ -1088,7 +1347,7 @@ pub(crate) fn factor_kernel(
             t
         };
         tau.push(t);
-        c.counts.pivots_completed += 1;
+        count!(c, pivots_completed, 1);
         for j in k + 1..n {
             let site = ApplySite {
                 k,
@@ -1135,8 +1394,8 @@ pub(crate) fn factor_kernel(
     }
     c.poll(FactorFinalize, Coords::default(), poll)?;
     let factor_digest = hash.finish();
-    if u64::from(c.counts.source_hash_bytes) != q.source_hash_bytes
-        || u64::from(c.counts.factor_hash_bytes) != q.factor_hash_bytes
+    if c.counts.source_hash_bytes.into() != q.source_hash_bytes
+        || c.counts.factor_hash_bytes.into() != q.factor_hash_bytes
     {
         return Err(c.error(
             "R_A04_QR_FACTOR_IDENTITY",
@@ -1146,7 +1405,7 @@ pub(crate) fn factor_kernel(
             None,
         ));
     }
-    Ok(Packed {
+    Ok(PackedMeta {
         m,
         n,
         scale,
@@ -1154,10 +1413,15 @@ pub(crate) fn factor_kernel(
         threshold,
         source_digest,
         factor_digest,
-        words,
-        tau,
-        perm,
     })
+}
+pub(crate) fn solve_scan<W: Counter>(
+    b: &NativeAffine<'_>,
+    c: &mut Context<W>,
+    poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
+) -> R<(), W> {
+    scan(b, c, poll)?;
+    c.poll(QrPhaseV1::BeforeAlloc, Coords::default(), poll)
 }
 pub(crate) fn solve_kernel(
     f: &Packed,
@@ -1166,29 +1430,77 @@ pub(crate) fn solve_kernel(
     c: &mut Context,
     poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
 ) -> R<(Vec<f64>, Vec<f64>)> {
+    solve_scan(b, c, poll)?;
+    let mut scratch = reserve::<f64, u32>(f.m, c)?;
+    count!(c, scratch_capacity_bytes, scratch.capacity() as u64 * 8);
+    let mut x = reserve::<f64, u32>((q.output_bytes / 8) as usize, c)?;
+    count!(c, x_capacity_bytes, x.capacity() as u64 * 8);
+    let mut residuals = reserve::<f64, u32>(b.cols, c)?;
+    count!(c, residual_capacity_bytes, residuals.capacity() as u64 * 8);
+    solve_into(
+        &f.borrow(),
+        b,
+        q,
+        c,
+        poll,
+        &mut scratch,
+        &mut x,
+        &mut residuals,
+    )?;
+    if x.capacity() as u64 * 8 != q.output_bytes
+        || residuals.capacity() as u64 * 8 != q.residual_bytes
+    {
+        return Err(c.error(
+            "R_A04_QR_CAPACITY",
+            QrPhaseV1::BeforeAdoptX,
+            Coords::default(),
+            None,
+            None,
+        ));
+    }
+    Ok((x, residuals))
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn solve_into<W: Counter>(
+    f: &PackedRef<'_>,
+    b: &NativeAffine<'_>,
+    q: &QrSolveQuoteV1,
+    c: &mut Context<W>,
+    poll: &mut impl FnMut(QrPhaseV1, Coords) -> bool,
+    scratch: &mut Vec<f64>,
+    x: &mut Vec<f64>,
+    residuals: &mut Vec<f64>,
+) -> R<(), W> {
     use QrPhaseV1::*;
-    scan(b, c, poll)?;
     let m = f.m;
     let n = f.n;
     let p = b.cols;
-    c.poll(BeforeAlloc, Coords::default(), poll)?;
-    let mut scratch = reserve::<f64>(m, c)?;
-    c.counts.scratch_capacity_bytes = (8 * scratch.capacity()) as u32;
-    let mut x = reserve::<f64>((q.output_bytes / 8) as usize, c)?;
-    c.counts.x_capacity_bytes = (8 * x.capacity()) as u32;
-    let mut residuals = reserve::<f64>(p, c)?;
-    c.counts.residual_capacity_bytes = (8 * residuals.capacity()) as u32;
+    if !scratch.is_empty()
+        || !x.is_empty()
+        || !residuals.is_empty()
+        || scratch.capacity() < m
+        || x.capacity() as u64 * 8 < q.output_bytes
+        || residuals.capacity() < p
+    {
+        return Err(c.error(
+            "R_A04_QR_CAPACITY",
+            BeforeAlloc,
+            Coords::default(),
+            None,
+            None,
+        ));
+    }
     for j in 0..p {
         scratch.clear();
         for start in (0..m).step_by(256) {
             c.poll(NormalizeChunk, spos(Some(start), j, None, None), poll)?;
             for i in start..(start + 256).min(m) {
                 let pos = spos(Some(i), j, None, None);
-                c.counts.normalization_attempts += 1;
+                count!(c, normalization_attempts, 1);
                 let w = read(b, i, j, c, NormalizeChunk, pos)?;
                 let z = normalize_word(w, f.scale, c, NormalizeChunk, pos)?;
                 scratch.push(z);
-                c.counts.normalized_words += 1;
+                count!(c, normalized_words, 1);
             }
         }
         for k in 0..n {
@@ -1203,7 +1515,7 @@ pub(crate) fn solve_kernel(
             apply(
                 &f.words[k * m..(k + 1) * m],
                 f.tau[k],
-                &mut scratch,
+                scratch,
                 site,
                 c,
                 poll,
@@ -1259,7 +1571,7 @@ pub(crate) fn solve_kernel(
             }
             let numerator = rn!(c, back_numerator, scratch[i] - z, BackRow, pos)?;
             scratch[i] = rn!(c, back_divide, numerator / f.words[i * m + i], BackRow, pos)?;
-            c.counts.back_rows_completed += 1;
+            count!(c, back_rows_completed, 1);
         }
         // The only X allocation; initialize this column, then scatter actual
         // original column coordinates from the immutable permutation.
@@ -1267,7 +1579,7 @@ pub(crate) fn solve_kernel(
             c.poll(OutputInitChunk, spos(Some(start), j, None, None), poll)?;
             let len = (start + 256).min(n) - start;
             x.extend(std::iter::repeat_n(0.0, len));
-            c.counts.output_init_words += len as u32;
+            count!(c, output_init_words, len as u64);
         }
         for start in (0..n).step_by(256) {
             c.poll(ScatterChunk, spos(Some(start), j, None, None), poll)?;
@@ -1286,15 +1598,15 @@ pub(crate) fn solve_kernel(
                     ));
                 }
                 x[j * n + pi as usize] = scratch[i];
-                c.counts.scatter_words += 1;
+                count!(c, scatter_words, 1);
             }
         }
-        c.counts.staged_columns += 1;
+        count!(c, staged_columns, 1);
     }
     if x.len() != n * p
         || residuals.len() != p
-        || 8 * x.capacity() as u64 != q.output_bytes
-        || 8 * residuals.capacity() as u64 != q.residual_bytes
+        || 8 * x.capacity() as u64 != c.counts.x_capacity_bytes.into()
+        || 8 * residuals.capacity() as u64 != c.counts.residual_capacity_bytes.into()
     {
         return Err(c.error(
             "R_A04_QR_CAPACITY",
@@ -1304,5 +1616,9 @@ pub(crate) fn solve_kernel(
             None,
         ));
     }
-    Ok((x, residuals))
+    Ok(())
 }
+
+#[cfg(test)]
+#[path = "n7d1_qr_quote_r.rs"]
+mod n7d1_qr_quote_r;

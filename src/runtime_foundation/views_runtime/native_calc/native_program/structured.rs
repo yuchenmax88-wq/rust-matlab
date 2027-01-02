@@ -1034,6 +1034,23 @@ struct Class {
     physical_slots: u128,
 }
 type Classes = BTreeMap<String, Class>;
+struct PairClasses {
+    bundle: usize,
+    components: [Class; 2],
+}
+// QR-only transient owner proof metadata. Pair vector capacity is
+// checked separately; this fixed role covers its actual local classes,
+// expansion borrows and owner-map iterator, without enlarging Class.
+const QR_PAIR_ANALYSIS_ROLE: usize = std::mem::size_of::<Vec<PairClasses>>()
+    + 3 * std::mem::size_of::<Class>()
+    + std::mem::size_of::<PairClasses>()
+    + std::mem::size_of::<&[PairClasses]>()
+    + std::mem::size_of::<&[Class]>()
+    + std::mem::size_of::<BTreeMap<usize, (u128, u128)>>()
+    + std::mem::size_of::<(usize, (u128, u128))>()
+    + std::mem::size_of::<(u128, u128)>()
+    + 2 * std::mem::size_of::<u128>()
+    + std::mem::size_of::<usize>();
 enum OwnerScope<'a> {
     Root(&'a Session),
     Formal {
@@ -1084,6 +1101,8 @@ impl OwnerProof {
                 (Value::TrackedLu(_, a), Value::TrackedLu(_, b)) => a.same_owner(b),
                 (Value::TrackedDenseLu(_, a), Value::TrackedDenseLu(_, b)) => a.same_owner(b),
                 (Value::TrackedDenseChol(_, a), Value::TrackedDenseChol(_, b)) => a.same_owner(b),
+                (Value::TrackedDenseQr(_, a), Value::TrackedDenseQr(_, b)) => a.same_owner(b),
+                (Value::TrackedQrResult(_, a), Value::TrackedQrResult(_, b)) => a.same_owner(b),
                 _ => match (
                     a.native_parts().and_then(|(d, _)| d.tracked_f64_owner()),
                     b.native_parts().and_then(|(d, _)| d.tracked_f64_owner()),
@@ -1129,6 +1148,10 @@ pub(in crate::runtime_foundation) struct ControlQuote {
     pub dense_solves: DenseOpCount,
     pub chol_factors: DenseOpCount,
     pub chol_solves: DenseOpCount,
+    pub qr_factors: DenseOpCount,
+    pub qr_solves: DenseOpCount,
+    pub qr_solution_calls: DenseOpCount,
+    pub qr_residual_calls: DenseOpCount,
 }
 struct OwnerAnalysis {
     roots: Classes,
@@ -1227,14 +1250,31 @@ impl OwnerAnalysis {
         extra_bytes: u128,
         extra_slots: u128,
     ) -> O<()> {
+        self.observe_pairs(stage, regs, extra_bytes, extra_slots, &[])
+    }
+    fn observe_pairs<'a>(
+        &mut self,
+        stage: impl Iterator<Item = &'a Class>,
+        regs: impl Iterator<Item = &'a Class>,
+        extra_bytes: u128,
+        extra_slots: u128,
+        pairs: &[PairClasses],
+    ) -> O<()> {
         let mut unique = BTreeMap::<usize, (u128, u128)>::new();
         for c in self.roots.values() {
             unique.insert(c.id, (c.bytes, c.physical_slots));
         }
         for c in stage.chain(regs) {
-            let v = unique.entry(c.id).or_insert((c.bytes, c.physical_slots));
-            v.0 = v.0.max(c.bytes);
-            v.1 = v.1.max(c.physical_slots);
+            let actual = if let Some(p) = pairs.iter().find(|p| p.bundle == c.id) {
+                &p.components[..]
+            } else {
+                std::slice::from_ref(c)
+            };
+            for c in actual {
+                let v = unique.entry(c.id).or_insert((c.bytes, c.physical_slots));
+                v.0 = v.0.max(c.bytes);
+                v.1 = v.1.max(c.physical_slots);
+            }
         }
         if self.exclude_roots {
             for c in self.roots.values() {
@@ -1305,8 +1345,20 @@ impl OwnerAnalysis {
                     self.observe(env.values(), std::iter::empty())?;
                     *owner = OwnerProof::new(&env);
                 }
-                Node::Region { region, owner, .. } => {
+                Node::Region {
+                    region, owner, ops, ..
+                } => {
                     let plan = &region.plan;
+                    let mut pairs = Vec::<PairClasses>::new();
+                    let pair_count = usize::from(ops.qr_solves);
+                    if pair_count != 0 {
+                        pairs
+                            .try_reserve_exact(pair_count)
+                            .map_err(|_| metadata_refusal())?;
+                        if pairs.capacity() != pair_count {
+                            return Err(metadata_refusal());
+                        }
+                    }
                     let mut regs = Vec::<Class>::with_capacity(plan.inst.len());
                     for ins in &plan.inst {
                         let c = match ins.op {
@@ -1343,14 +1395,52 @@ impl OwnerAnalysis {
                                     .ok_or_else(|| resource(ins.span))?;
                                 self.fresh(u128::from(words) * 8, words)?
                             }
+                            Op::NativeDenseQr(matrix) => {
+                                let d = plan.inst[matrix].desc;
+                                let (m, n) = d.dims();
+                                let words = m
+                                    .checked_mul(n)
+                                    .and_then(|v| n.checked_mul(2).and_then(|t| v.checked_add(t)))
+                                    .ok_or_else(|| resource(ins.span))?;
+                                let mut c = self.fresh(u128::from(words) * 8, words)?;
+                                c.physical_slots = 3;
+                                c
+                            }
+                            Op::NativeDenseQrSolve { matrix, rhs, .. } => {
+                                let (m, n) = plan.inst[matrix].desc.dims();
+                                let p = plan.inst[rhs].desc.dims().1;
+                                let x = n.checked_mul(p).ok_or_else(|| resource(ins.span))?;
+                                let sum = u128::from(m) + u128::from(x) + u128::from(p);
+                                self.observe_pairs(env.values(), regs.iter(), sum * 8, 2, &pairs)?;
+                                let mut bundle = self.fresh(0, 0)?;
+                                bundle.physical_slots = 0;
+                                let xc = self.fresh(u128::from(x) * 8, x)?;
+                                let rc = self.fresh(u128::from(p) * 8, p)?;
+                                if pairs.len() == pairs.capacity() {
+                                    return Err(metadata_refusal());
+                                }
+                                pairs.push(PairClasses {
+                                    bundle: bundle.id,
+                                    components: [xc, rc],
+                                });
+                                bundle
+                            }
+                            Op::NativeQrProject { pair, residual } => {
+                                let p = pairs
+                                    .iter()
+                                    .find(|p| p.bundle == regs[pair].id)
+                                    .ok_or_else(|| resource(ins.span))?;
+                                p.components[usize::from(residual)].clone()
+                            }
                             Op::NativeCscLu { matrix, policy } => {
                                 let d = plan.inst[matrix].desc;
                                 let ls=crate::resource_context_v1::ledger_v1::native_csc_lu_factor_lengths_v1(d.dims().0,d.nnz,policy).map_err(|_| resource(ins.span))?;
-                                self.observe_extra(
+                                self.observe_pairs(
                                     env.values(),
                                     regs.iter(),
                                     ls.iter().map(|&x| u128::from(x) * 8).sum(),
                                     2,
+                                    &pairs,
                                 )?;
                                 let n =
                                     ls[0].checked_add(ls[1]).ok_or_else(|| resource(ins.span))?;
@@ -1361,11 +1451,12 @@ impl OwnerAnalysis {
                             Op::NativeCscSolve { matrix, .. } => {
                                 let d = plan.inst[matrix].desc;
                                 let [n,l]=crate::resource_context_v1::ledger_v1::native_csc_lu_solve_lengths_v1(d.dims().0,d.nnz).ok_or_else(||resource(ins.span))?;
-                                self.observe_extra(
+                                self.observe_pairs(
                                     env.values(),
                                     regs.iter(),
                                     (u128::from(n) + u128::from(l)) * 8,
                                     1,
+                                    &pairs,
                                 )?;
                                 self.fresh(u128::from(n) * 8, n)?
                             }
@@ -1376,7 +1467,7 @@ impl OwnerAnalysis {
                         };
                         regs.push(c);
                     }
-                    self.observe(env.values(), regs.iter())?;
+                    self.observe_pairs(env.values(), regs.iter(), 0, 0, &pairs)?;
                     for (n, r) in &plan.binds {
                         env.insert(n.clone(), regs[*r].clone());
                     }
@@ -1599,6 +1690,27 @@ impl StructuredProgram {
                 Vec::new(),
             )
         };
+        let qr_count = if !structured {
+            match &tree.nodes[0] {
+                Node::Region { ops, .. } => u64::from(ops.qr_solves),
+                _ => 0,
+            }
+        } else {
+            0
+        };
+        let metadata = if qr_count != 0 {
+            metadata
+                .checked_add(
+                    qr_count
+                        .checked_mul(std::mem::size_of::<PairClasses>() as u64)
+                        .ok_or_else(metadata_refusal)?,
+                )
+                .and_then(|v| v.checked_add(QR_PAIR_ANALYSIS_ROLE as u64))
+                .filter(|v| *v <= metadata_cap)
+                .ok_or_else(metadata_refusal)?
+        } else {
+            metadata
+        };
         let mut a = OwnerAnalysis::new(&initial, owners)?;
         let root_owner = OwnerProof::new(&a.roots);
         let roots = a.roots.clone();
@@ -1656,6 +1768,19 @@ impl StructuredProgram {
         } else {
             (0, 0)
         };
+        let (qr_factors, qr_solves, qr_solution_calls, qr_residual_calls) = if !structured {
+            match &tree.nodes[0] {
+                Node::Region { ops, .. } => (
+                    ops.qr_factors,
+                    ops.qr_solves,
+                    ops.qr_solution_calls,
+                    ops.qr_residual_calls,
+                ),
+                _ => return Err(resource(ROOT)),
+            }
+        } else {
+            (0, 0, 0, 0)
+        };
         let quote = ControlQuote {
             work: tree.work,
             resident: a.peak,
@@ -1668,6 +1793,10 @@ impl StructuredProgram {
             dense_solves,
             chol_factors,
             chol_solves,
+            qr_factors,
+            qr_solves,
+            qr_solution_calls,
+            qr_residual_calls,
         };
         let mut p = Self {
             tree,
@@ -2535,6 +2664,16 @@ fn seal_block(h: &mut crate::content_digest::StreamSha, b: &TypedBlock) {
                     seal_u(h, ops.chol_factors as u128);
                     seal_u(h, ops.chol_solves as u128);
                 }
+                if ops.qr_factors != 0
+                    || ops.qr_solves != 0
+                    || ops.qr_solution_calls != 0
+                    || ops.qr_residual_calls != 0
+                {
+                    seal_u(h, ops.qr_factors as u128);
+                    seal_u(h, ops.qr_solves as u128);
+                    seal_u(h, ops.qr_solution_calls as u128);
+                    seal_u(h, ops.qr_residual_calls as u128);
+                }
                 seal_owner(h, owner);
             }
             Node::If {
@@ -2606,6 +2745,16 @@ impl StructuredProgram {
         if self.quote.chol_factors != 0 || self.quote.chol_solves != 0 {
             seal_u(&mut h, self.quote.chol_factors as u128);
             seal_u(&mut h, self.quote.chol_solves as u128);
+        }
+        if self.quote.qr_factors != 0
+            || self.quote.qr_solves != 0
+            || self.quote.qr_solution_calls != 0
+            || self.quote.qr_residual_calls != 0
+        {
+            seal_u(&mut h, self.quote.qr_factors as u128);
+            seal_u(&mut h, self.quote.qr_solves as u128);
+            seal_u(&mut h, self.quote.qr_solution_calls as u128);
+            seal_u(&mut h, self.quote.qr_residual_calls as u128);
         }
         seal_block(&mut h, &self.tree);
         seal_u(&mut h, self.functions.len() as u128);
@@ -2950,3 +3099,7 @@ mod n7b1_dense_lu_witness_r;
 #[cfg(test)]
 #[path = "n7c1_dense_chol_witness_r.rs"]
 mod n7c1_dense_chol_witness_r;
+
+#[cfg(test)]
+#[path = "n7d1_qr_pair_witness_r.rs"]
+mod n7d1_qr_pair_witness_r;
