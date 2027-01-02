@@ -140,18 +140,7 @@ fn actual_cut(cut: Cut) {
     setup!(j, st, pr, x, o, times);
     let mut policy = policy();
     policy.tolerance.absolute_a = 1.;
-    let (i, _) = j
-        .accept_native_mna_driven_general_initial_v1(
-            permit.adaptive_mut().general_mut(),
-            &st,
-            &x,
-            &pr,
-            0.,
-            policy.linear,
-            policy.nonlinear,
-            &NO,
-        )
-        .unwrap();
+    let i = initial_token(&j, &mut permit, &st, &pr, &x, policy);
     let initial_desc = i.descriptor();
     let initial_ptr = i.as_slice().as_ptr();
     let flag = Arc::new(AtomicBool::new(false));
@@ -195,46 +184,160 @@ fn actual_cut(cut: Cut) {
     };
     if let Cut::Phase(St::Start, at) = cut {
         install();
-        let probe = ResetProbe;
-        let (i, e) = j
-            .begin_native_mna_general_adaptive_be_controller_v1(
-                &mut permit,
-                &st,
-                &pr,
-                i,
-                policy,
-                &flag,
-            )
-            .unwrap_err();
-        drop(probe);
-        assert!(seen.get());
-        assert_eq!(e.stage, St::Start);
-        assert!(matches!(e.cause,C::Ledger{error}if error.code==ResourceLedgerCodeV1::Cancelled));
-        assert_eq!(e.completed, Receipt::default());
-        assert_eq!(
-            e.active_work.unwrap().authorized,
-            if at == 0 { 0 } else { 128 }
-        );
-        assert_eq!(i.descriptor(), initial_desc);
-        assert_eq!(i.as_slice().as_ptr(), initial_ptr);
-        assert_eq!(live(c.snapshot().unwrap()), live(base));
-        assert_eq!(later.get(), 0);
-        return;
-    }
-    let (mut cursor, _) = j
-        .begin_native_mna_general_adaptive_be_controller_v1(&mut permit, &st, &pr, i, policy, &NO)
-        .unwrap();
-    let before = c.snapshot().unwrap();
-    install();
-    let probe = ResetProbe;
-    let e = j
-        .advance_native_mna_general_adaptive_be_controller_v1(
+        start_cut(
+            &j,
             &mut permit,
             &st,
             &pr,
-            &mut cursor,
+            i,
+            policy,
             &flag,
+            &c,
+            base,
+            initial_desc,
+            initial_ptr,
+            at,
+            &seen,
+            &later,
+        );
+        return;
+    }
+    let mut cursor = begin_cursor(&j, &mut permit, &st, &pr, i, policy);
+    let before = c.snapshot().unwrap();
+    install();
+    advance_cut(
+        &j,
+        &mut permit,
+        &st,
+        &pr,
+        &mut cursor,
+        &flag,
+        &c,
+        before,
+        initial_desc,
+        initial_ptr,
+        cut,
+        &seen,
+        &paid,
+        &binds,
+        &later,
+    );
+    stopped_retry(&j, &mut permit, &st, &pr, &mut cursor, &c);
+    next_lineage(
+        &j,
+        &mut permit,
+        &st,
+        &pr,
+        cursor,
+        policy,
+        &c,
+        before,
+        initial_desc,
+        cut,
+        binds.get(),
+    );
+}
+
+type Token<'j> = NativeMnaDrivenAcceptedStateV1<'j>;
+type Cursor<'j> = NativeMnaGeneralAdaptiveBeControllerV1<'j>;
+type Permit = NativeMnaGeneralAdaptiveBeControllerPermitV1;
+type Desc = NativeMnaDrivenAcceptedStateDescriptorV1;
+
+#[inline(never)]
+fn initial_token<'j>(
+    j: &'j JobBudgetV1,
+    permit: &mut Permit,
+    st: &NativeMnaStructureV1<'j>,
+    pr: &NativeMnaDriveProgramV1<'_, 'j>,
+    x: &PinnedF64V1<'j>,
+    policy: CP,
+) -> Token<'j> {
+    let (i, _) = j
+        .accept_native_mna_driven_general_initial_v1(
+            permit.adaptive_mut().general_mut(),
+            st,
+            x,
+            pr,
+            0.,
+            policy.linear,
+            policy.nonlinear,
+            &NO,
         )
+        .unwrap();
+    i
+}
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn start_cut<'j>(
+    j: &'j JobBudgetV1,
+    permit: &mut Permit,
+    st: &NativeMnaStructureV1<'j>,
+    pr: &NativeMnaDriveProgramV1<'_, 'j>,
+    i: Token<'j>,
+    policy: CP,
+    flag: &AtomicBool,
+    c: &ResourceContextV1,
+    base: ResourceContextSnapshotV1,
+    initial_desc: Desc,
+    initial_ptr: *const f64,
+    at: u8,
+    seen: &Cell<bool>,
+    later: &Cell<u32>,
+) {
+    let probe = ResetProbe;
+    let (i, e) = j
+        .begin_native_mna_general_adaptive_be_controller_v1(permit, st, pr, i, policy, flag)
+        .unwrap_err();
+    drop(probe);
+    assert!(seen.get());
+    assert_eq!(e.stage, St::Start);
+    assert!(matches!(&e.cause,C::Ledger{error}if error.code==ResourceLedgerCodeV1::Cancelled));
+    assert_eq!(e.completed, Receipt::default());
+    assert_eq!(
+        e.active_work.unwrap().authorized,
+        if at == 0 { 0 } else { 128 }
+    );
+    assert_eq!(i.descriptor(), initial_desc);
+    assert_eq!(i.as_slice().as_ptr(), initial_ptr);
+    assert_eq!(live(c.snapshot().unwrap()), live(base));
+    assert_eq!(later.get(), 0);
+}
+#[inline(never)]
+fn begin_cursor<'j>(
+    j: &'j JobBudgetV1,
+    permit: &mut Permit,
+    st: &NativeMnaStructureV1<'j>,
+    pr: &NativeMnaDriveProgramV1<'_, 'j>,
+    i: Token<'j>,
+    policy: CP,
+) -> Cursor<'j> {
+    let (cursor, _) = j
+        .begin_native_mna_general_adaptive_be_controller_v1(permit, st, pr, i, policy, &NO)
+        .unwrap();
+    cursor
+}
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn advance_cut<'j>(
+    j: &'j JobBudgetV1,
+    permit: &mut Permit,
+    st: &NativeMnaStructureV1<'j>,
+    pr: &NativeMnaDriveProgramV1<'_, 'j>,
+    cursor: &mut Cursor<'j>,
+    flag: &AtomicBool,
+    c: &ResourceContextV1,
+    before: ResourceContextSnapshotV1,
+    initial_desc: Desc,
+    initial_ptr: *const f64,
+    cut: Cut,
+    seen: &Cell<bool>,
+    paid: &Cell<Option<u128>>,
+    binds: &Cell<u32>,
+    later: &Cell<u32>,
+) {
+    let probe = ResetProbe;
+    let e = j
+        .advance_native_mna_general_adaptive_be_controller_v1(permit, st, pr, cursor, flag)
         .unwrap_err();
     drop(probe);
     assert!(seen.get());
@@ -249,7 +352,7 @@ fn actual_cut(cut: Cut) {
         Cut::Phase(stage, at) => {
             assert_eq!(e.stage, stage);
             assert!(
-                matches!(e.cause,C::Ledger{error} if error.code==ResourceLedgerCodeV1::Cancelled)
+                matches!(&e.cause,C::Ledger{error} if error.code==ResourceLedgerCodeV1::Cancelled)
             );
             let cost = if stage == St::Grid { 32 } else { 64 };
             assert_eq!(
@@ -266,7 +369,15 @@ fn actual_cut(cut: Cut) {
                         ..Counters::default()
                     }
                 );
-                assert!(e.completed.trial.unwrap().common.publication.is_some());
+                assert!(
+                    e.completed
+                        .trial
+                        .as_ref()
+                        .unwrap()
+                        .common
+                        .publication
+                        .is_some()
+                );
                 assert_eq!(binds.get(), 3);
             } else {
                 assert_eq!(cursor.status(), Status::Stopped(Code::ControllerFailure));
@@ -288,13 +399,13 @@ fn actual_cut(cut: Cut) {
             assert_eq!(cursor.counters(), Counters::default());
             let C::Drive {
                 error: NativeMnaDrivePwlErrorV1::Drive(error),
-            } = e.cause
+            } = &e.cause
             else {
                 panic!("actual knot drive error")
             };
             assert_eq!(error.stage, NativeMnaDriveStageV1::NextKnot);
             assert!(
-                matches!(error.cause,NativeMnaDriveCauseV1::Ledger{error}if error.code==ResourceLedgerCodeV1::Cancelled)
+                matches!(&error.cause,NativeMnaDriveCauseV1::Ledger{error}if error.code==ResourceLedgerCodeV1::Cancelled)
             );
             assert_eq!(error.active_work.unwrap().authorized, paid.get().unwrap());
             assert_eq!(binds.get(), 0);
@@ -310,7 +421,7 @@ fn actual_cut(cut: Cut) {
                     ..Counters::default()
                 }
             );
-            let C::Trial { error } = e.cause else {
+            let C::Trial { error } = &e.cause else {
                 panic!("actual nested N6b1 lower error")
             };
             assert_eq!(
@@ -329,12 +440,12 @@ fn actual_cut(cut: Cut) {
                     k < n as usize - 1
                 );
             }
-            let NativeMnaGeneralAdaptiveBeCauseV1::Lower { error } = error.cause else {
+            let NativeMnaGeneralAdaptiveBeCauseV1::Lower { error } = &error.cause else {
                 panic!("actual nested general lower")
             };
-            let lu = match error.cause {
+            let lu = match &error.cause {
                 NativeMnaDrivenGeneralAcceptanceCauseV1::Direction { progress, .. } => {
-                    match progress.cause {
+                    match &progress.cause {
                         NativeMnaGeneralDirectionCauseV1::Factor(e) => e,
                         _ => panic!("actual factor"),
                     }
@@ -346,7 +457,7 @@ fn actual_cut(cut: Cut) {
                 _ => panic!("actual typed LU failure"),
             };
             assert!(
-                matches!(lu.cause,NativeCscLuCauseV1::Ledger{error,..}if error.code==ResourceLedgerCodeV1::Cancelled)
+                matches!(&lu.cause,NativeCscLuCauseV1::Ledger{error,..}if error.code==ResourceLedgerCodeV1::Cancelled)
             );
             assert_eq!(lu.work.authorized, paid.get().unwrap());
             assert_eq!(binds.get(), n);
@@ -362,40 +473,60 @@ fn actual_cut(cut: Cut) {
                     ..Counters::default()
                 }
             );
-            let C::Trial { error } = e.cause else {
+            let C::Trial { error } = &e.cause else {
                 panic!("actual nested N6b1 error")
             };
             assert_eq!(error.stage, stage);
             assert!(
-                matches!(error.cause,NativeMnaGeneralAdaptiveBeCauseV1::Ledger{error}if error.code==ResourceLedgerCodeV1::Cancelled)
+                matches!(&error.cause,NativeMnaGeneralAdaptiveBeCauseV1::Ledger{error}if error.code==ResourceLedgerCodeV1::Cancelled)
             );
             assert_eq!(error.active_work.unwrap().authorized, paid.get().unwrap());
             assert!(error.completed.proofs.iter().all(Option::is_some));
             assert_eq!(binds.get(), 3);
         }
     }
+}
+#[inline(never)]
+fn stopped_retry<'j>(
+    j: &'j JobBudgetV1,
+    permit: &mut Permit,
+    st: &NativeMnaStructureV1<'j>,
+    pr: &NativeMnaDriveProgramV1<'_, 'j>,
+    cursor: &mut Cursor<'j>,
+    c: &ResourceContextV1,
+) {
     // Repeating a stopped valid cursor authenticates but must spend no work.
     let w = c.snapshot().unwrap().work_spent;
     let r = j
-        .advance_native_mna_general_adaptive_be_controller_v1(
-            &mut permit,
-            &st,
-            &pr,
-            &mut cursor,
-            &NO,
-        )
+        .advance_native_mna_general_adaptive_be_controller_v1(permit, st, pr, cursor, &NO)
         .unwrap();
     assert!(r.knot.is_none() && r.trial.is_none() && r.plan.is_none() && r.decision.is_none());
     assert_eq!(c.snapshot().unwrap().work_spent, w);
+}
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn next_lineage<'j>(
+    j: &'j JobBudgetV1,
+    permit: &mut Permit,
+    st: &NativeMnaStructureV1<'j>,
+    pr: &NativeMnaDriveProgramV1<'_, 'j>,
+    cursor: Cursor<'j>,
+    policy: CP,
+    c: &ResourceContextV1,
+    before: ResourceContextSnapshotV1,
+    initial_desc: Desc,
+    cut: Cut,
+    binds: u32,
+) {
     let (old, older) = cursor.into_states();
     assert!(older.is_none());
     assert_eq!(old.descriptor(), initial_desc);
     let (next, _) = j
         .accept_native_mna_driven_general_be_v1(
             permit.adaptive_mut().general_mut(),
-            &st,
+            st,
             old.values(),
-            &pr,
+            pr,
             &old,
             0.5,
             policy.linear,
@@ -408,7 +539,7 @@ fn actual_cut(cut: Cut) {
         match cut {
             Cut::Lower(n) => 1 + u64::from(n),
             _ =>
-                if binds.get() == 3 {
+                if binds == 3 {
                     5
                 } else {
                     2

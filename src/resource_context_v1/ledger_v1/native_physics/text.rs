@@ -642,7 +642,7 @@ impl<const END: bool, const TIMED: bool> NativeInitializer for F64Initializer<'_
         Ok(())
     }
 }
-fn mark(stage: S) -> &'static [u8] {
+pub(super) fn mark(stage: S) -> &'static [u8] {
     match stage {
         S::Topology => b"[topology]",
         S::Parameters => b"[parameters]",
@@ -693,6 +693,56 @@ impl Carrier for TextCursor {
             DeckLayout::Scheduled => b"NVMNATEXT1",
             DeckLayout::Adaptive => b"NVMNATEXT2",
         };
+        self.header_profile(job, cancel, layout, marker)
+    }
+    fn u64s<'j>(
+        &mut self,
+        job: &'j JobBudgetV1,
+        sec: Section,
+        stage: S,
+        nodes: u64,
+        cancel: &AtomicBool,
+    ) -> IngressRun<PinnedU64V1<'j>> {
+        self.u64s_profile::<false>(job, sec, stage, nodes, cancel)
+    }
+    #[allow(clippy::too_many_arguments)] // Explicit authentic section context and job.
+    fn f64s<'j>(
+        &mut self,
+        job: &'j JobBudgetV1,
+        sec: Section,
+        stage: S,
+        nodes: u64,
+        records: Option<&PinnedU64V1<'j>>,
+        ordinals: Option<&PinnedU64V1<'j>>,
+        cancel: &AtomicBool,
+    ) -> IngressRun<PinnedF64V1<'j>> {
+        self.f64s_named::<true>(
+            job,
+            sec,
+            stage,
+            mark(stage),
+            nodes,
+            records,
+            ordinals,
+            cancel,
+        )
+    }
+}
+impl TextCursor {
+    pub(super) fn general_adaptive_header(
+        &mut self,
+        job: &JobBudgetV1,
+        cancel: &AtomicBool,
+    ) -> IngressRun<DeckHeader> {
+        self.header_profile(job, cancel, DeckLayout::Adaptive, b"NVMNATEXT7")
+    }
+    fn header_profile(
+        &mut self,
+        job: &JobBudgetV1,
+        cancel: &AtomicBool,
+        layout: DeckLayout,
+        marker: &[u8],
+    ) -> IngressRun<DeckHeader> {
         self.marker(job, S::Header, marker, cancel)
             .map_err(|e| failed(S::Header, e))?;
         let parsed = (|| {
@@ -744,41 +794,7 @@ impl Carrier for TextCursor {
         })();
         parsed.map_err(|e| failed(S::Extent, e))
     }
-    fn u64s<'j>(
-        &mut self,
-        job: &'j JobBudgetV1,
-        sec: Section,
-        stage: S,
-        nodes: u64,
-        cancel: &AtomicBool,
-    ) -> IngressRun<PinnedU64V1<'j>> {
-        self.u64s_profile::<false>(job, sec, stage, nodes, cancel)
-    }
-    #[allow(clippy::too_many_arguments)] // Explicit authentic section context and job.
-    fn f64s<'j>(
-        &mut self,
-        job: &'j JobBudgetV1,
-        sec: Section,
-        stage: S,
-        nodes: u64,
-        records: Option<&PinnedU64V1<'j>>,
-        ordinals: Option<&PinnedU64V1<'j>>,
-        cancel: &AtomicBool,
-    ) -> IngressRun<PinnedF64V1<'j>> {
-        self.f64s_named::<true>(
-            job,
-            sec,
-            stage,
-            mark(stage),
-            nodes,
-            records,
-            ordinals,
-            cancel,
-        )
-    }
-}
-impl TextCursor {
-    fn u64s_profile<'j, const TIMED: bool>(
+    pub(super) fn u64s_profile<'j, const TIMED: bool>(
         &mut self,
         job: &'j JobBudgetV1,
         sec: Section,
@@ -832,7 +848,7 @@ impl TextCursor {
         )
     }
     #[allow(clippy::too_many_arguments)]
-    fn f64s_named_profile<'j, const END: bool, const TIMED: bool>(
+    pub(super) fn f64s_named_profile<'j, const END: bool, const TIMED: bool>(
         &mut self,
         job: &'j JobBudgetV1,
         sec: Section,

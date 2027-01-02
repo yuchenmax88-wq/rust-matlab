@@ -108,7 +108,8 @@ cargo build --locked --offline --release --bin ruat
 | 事项 | 已核验的情况 |
 | --- | --- |
 | 历史预发行（不维护） | [v1.0.0-rc.1](https://github.com/yuchenmax88-wq/rust-matlab/releases/tag/v1.0.0-rc.1)，仅历史预发行，不维护、不作为兼容目标。 |
-| 最新完整远端CI检查点 | [9c54604](https://github.com/yuchenmax88-wq/rust-matlab/commit/9c5460426b844c1471b4d839c5bcfe874b17c094) 的[标准Linux/Windows CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53176732633)及[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53176732645)均通过，含真实动态通用MNA规模及完整LTO私有测试。 |
+| 最新完整远端CI检查点 | [98cfe6c](https://github.com/yuchenmax88-wq/rust-matlab/commit/98cfe6c785409c58b8164f4c739f4f960d8cb93c) 的[标准CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53221221344)及[扩展CI](https://github.com/yuchenmax88-wq/rust-matlab/actions/runs/53221221295)双绿。N6b2 Windows Debug栈溢出，本轮已本地修复，远端待验。 |
+| **通用自适应Text7工程文件与CLI（N6b3）** | 真实可编辑SI模型、100,001未知量、500,005观测、15,667帧、28/28实际CLI；1,898/1,936项零失败。[命令与证据](docs/NV-NATIVE-PHYSICS-GENERAL-ADAPTIVE-FILE.md#简体中文) |
 | **通用自动步长控制器（N6b2）** | 真实100,001未知量完整轨迹：一次拒绝、两次接受、九次求解至Finished；1,886/1,924项零失败。[接口及证据](docs/NV-NATIVE-MNA-GENERAL-ADAPTIVE-CONTROLLER.md#简体中文) |
 | **通用自适应BE试算（N6b1）** | 共用真实通用稀疏LU/BE，100,001未知量、299,997器件、三次真实求解，1,874/1,912项零失败。Host API，控制器/CLI下一步。[接口及证据](docs/NV-NATIVE-MNA-GENERAL-ADAPTIVE-BE.md#简体中文) |
 | **通用schema8预览与离线界面（N6a7d）** | 真实49状态/24事件、45项WASM对照、77个类型化诊断字段，1,860/1,898项零失败；真实Chromium通过。[预览及证据](docs/NV-NATIVE-GENERAL-TIMED-PLAN-VIEWER.md#简体中文) |

@@ -609,23 +609,18 @@ fn cauthenticate_inner<R: ControllerReceipt>(
     receipt: &R,
     empty_trial: &R::Trial,
 ) -> Result<(), R::Error> {
-    super::authenticate(
-        job,
-        permit,
-        structure,
-        program,
-        previous,
-        cancel,
-        empty_trial,
-    )
-    .map_err(|error| {
-        let stage = if R::trial_stage(&error) == Stage::Entry {
-            CStage::Entry
-        } else {
-            CStage::Bind
-        };
-        receipt.fail_trial(stage, error)
-    })
+    match super::authenticate::<R::Trial>(job, permit, structure, program, previous, cancel) {
+        Ok(()) => Ok(()),
+        Err(fault) => {
+            let error = fault.project(empty_trial);
+            let stage = if R::trial_stage(&error) == Stage::Entry {
+                CStage::Entry
+            } else {
+                CStage::Bind
+            };
+            Err(receipt.fail_trial(stage, error))
+        }
+    }
 }
 
 // Each phase is its own exact-cost pool. The computation occurs after
@@ -1626,11 +1621,30 @@ pub fn create_native_mna_general_adaptive_be_controller_context_v1(
     ),
     E,
 > {
-    let (context, adaptive) = super::create_general_adaptive_be_with_shell(
+    create_native_mna_general_adaptive_be_controller_context_with_shell_v1(
         request,
         slots,
         cancel,
         NATIVE_MNA_GENERAL_ADAPTIVE_BE_CONTROLLER_METADATA_SHELL_BYTES_V1,
+    )
+}
+pub(crate) fn create_native_mna_general_adaptive_be_controller_context_with_shell_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+    shell: u64,
+) -> Result<
+    (
+        ResourceContextV1,
+        NativeMnaGeneralAdaptiveBeControllerPermitV1,
+    ),
+    E,
+> {
+    let (context, adaptive) = super::create_general_adaptive_be_with_shell(
+        request,
+        slots,
+        cancel,
+        shell.max(NATIVE_MNA_GENERAL_ADAPTIVE_BE_CONTROLLER_METADATA_SHELL_BYTES_V1),
     )?;
     Ok((
         context,

@@ -3041,6 +3041,55 @@ enum TestPoint {
         progress: NativePhysicsAdaptiveObservationProgressV1,
     },
     #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsGeneralAdaptiveObservationBeforeOutputWork {
+        frame: NativePhysicsGeneralAdaptiveObservationFrameV1,
+        work: u128,
+        progress: NativePhysicsGeneralAdaptiveObservationProgressV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsGeneralAdaptiveObservationAfterOutputWork {
+        frame: NativePhysicsGeneralAdaptiveObservationFrameV1,
+        work: u128,
+        progress: NativePhysicsGeneralAdaptiveObservationProgressV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsGeneralAdaptiveObservationBeforeOutputWrite {
+        frame: NativePhysicsGeneralAdaptiveObservationFrameV1,
+        bytes: u64,
+        progress: NativePhysicsGeneralAdaptiveObservationProgressV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsGeneralAdaptiveObservationAfterOutputWrite {
+        frame: NativePhysicsGeneralAdaptiveObservationFrameV1,
+        bytes: u64,
+        progress: NativePhysicsGeneralAdaptiveObservationProgressV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsGeneralAdaptiveObservationBeforeOutputFlush {
+        frame: NativePhysicsGeneralAdaptiveObservationFrameV1,
+        bytes: u64,
+        progress: NativePhysicsGeneralAdaptiveObservationProgressV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsGeneralAdaptiveObservationAfterOutputFlush {
+        frame: NativePhysicsGeneralAdaptiveObservationFrameV1,
+        bytes: u64,
+        progress: NativePhysicsGeneralAdaptiveObservationProgressV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsGeneralAdaptiveObservationBeforeRead {
+        ordinal: u64,
+        index: u64,
+        progress: NativePhysicsGeneralAdaptiveObservationProgressV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+    NativePhysicsGeneralAdaptiveObservationRead {
+        ordinal: u64,
+        index: u64,
+        bits: u64,
+        progress: NativePhysicsGeneralAdaptiveObservationProgressV1,
+    },
+    #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
     NativePhysicsEventPlanObservationBeforeOutputWork {
         frame: NativePhysicsTextEventPlanObservationFrameV1,
         work: u128,
@@ -6429,3 +6478,6 @@ mod n6b1_general_adaptive_be_paid_boundary_r;
 
 #[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
 mod n6b2_general_controller_paid_boundary_r;
+
+#[cfg(all(test, feature = "runtime-scalable-value-experimental"))]
+mod n6b3_general_adaptive_paid_boundary_r;

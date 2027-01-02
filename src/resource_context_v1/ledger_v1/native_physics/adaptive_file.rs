@@ -3,7 +3,8 @@
 #![allow(clippy::result_large_err)]
 use super::adaptive_observation::{
     AdaptiveInputFormat, create_adaptive_observation_context_with_shell,
-    run_adaptive_observation_with_format,
+    create_general_adaptive_observation_context_with_shell, run_adaptive_observation_with_format,
+    run_general_adaptive_observation_with_format,
 };
 use super::*;
 
@@ -39,6 +40,26 @@ pub enum NativePhysicsAdaptiveFileRunErrorV1 {
         error: NativePhysicsAdaptiveObservationRunErrorV1,
     },
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativePhysicsTextGeneralAdaptiveFileOptionsV1 {
+    pub file: NativePhysicsAdaptiveFileOptionsV1,
+    pub linear: NativeMnaGeneralLinearPolicyV1,
+}
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativePhysicsTextGeneralAdaptiveFileRunErrorV1 {
+    Ingress {
+        stage: NativePhysicsStageV1,
+        cause: NativePhysicsCauseV1,
+        job: Option<ResourceJobSnapshotV1>,
+    },
+    Host {
+        error: NativePhysicsGeneralAdaptiveObservationRunErrorV1,
+    },
+}
+type GFileOptions = NativePhysicsTextGeneralAdaptiveFileOptionsV1;
+type GFileError = NativePhysicsTextGeneralAdaptiveFileRunErrorV1;
+type GFileRun = Result<NativePhysicsGeneralAdaptiveObservationRunReceiptV1, GFileError>;
 type FileOptions = NativePhysicsAdaptiveFileOptionsV1;
 type FileError = NativePhysicsAdaptiveFileRunErrorV1;
 type FileRun = Result<NativePhysicsAdaptiveObservationRunReceiptV1, FileError>;
@@ -48,8 +69,333 @@ std::thread_local! {
     pub(in crate::resource_context_v1::ledger_v1) static TEST_NATIVE_PHYSICS_ADAPTIVE_FILE_CONTEXT_PROBE:
         std::cell::RefCell<Option<fn(&ResourceContextV1)>>=const{std::cell::RefCell::new(None)};
 }
-struct FileFailureSlot(Option<FileError>);
-impl FileFailureSlot {
+
+trait FileLane {
+    type Carrier: Carrier;
+    type Options: Copy;
+    type Permit;
+    type HostError;
+    type Receipt;
+    type Error;
+    fn base(options: Self::Options) -> FileOptions;
+    fn shell() -> u64;
+    fn context(options: FileOptions, cancel: &AtomicBool) -> R<(ResourceContextV1, Self::Permit)>;
+    fn ingress(stage: S, cause: Cause, job: Option<ResourceJobSnapshotV1>) -> Self::Error;
+    fn host(error: Self::HostError) -> Self::Error;
+    fn header(
+        c: &mut Self::Carrier,
+        job: &JobBudgetV1,
+        cancel: &AtomicBool,
+    ) -> IngressRun<DeckHeader>;
+    fn u64s<'j>(
+        c: &mut Self::Carrier,
+        job: &'j JobBudgetV1,
+        sec: Section,
+        stage: S,
+        nodes: u64,
+        cancel: &AtomicBool,
+    ) -> IngressRun<PinnedU64V1<'j>>;
+    #[allow(clippy::too_many_arguments)]
+    fn f64s<'j>(
+        c: &mut Self::Carrier,
+        job: &'j JobBudgetV1,
+        sec: Section,
+        stage: S,
+        nodes: u64,
+        records: Option<&PinnedU64V1<'j>>,
+        ordinals: Option<&PinnedU64V1<'j>>,
+        cancel: &AtomicBool,
+    ) -> IngressRun<PinnedF64V1<'j>>;
+    fn source<'j>(
+        job: &'j JobBudgetV1,
+        nodes: u64,
+        records: &'j PinnedU64V1<'j>,
+        parameters: &'j PinnedF64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> Result<NativeMnaSourceV1<'j>, NativeMnaErrorV1>;
+    fn program<'a, 'j>(
+        job: &'j JobBudgetV1,
+        structure: &'a NativeMnaStructureV1<'j>,
+        ordinals: &'a PinnedU64V1<'j>,
+        knots: &'a PinnedF64V1<'j>,
+        table: &'a PinnedF64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> Result<(NativeMnaDriveProgramV1<'a, 'j>, NativeMnaDriveBindReceiptV1), NativeMnaDriveErrorV1>;
+    #[allow(clippy::too_many_arguments)]
+    fn run_host<'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut Self::Permit,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        guess: &PinnedF64V1<'j>,
+        options: Self::Options,
+        writer: &mut dyn Write,
+        cancel: &AtomicBool,
+    ) -> Result<Self::Receipt, Self::HostError>;
+}
+struct LegacyFile<T>(std::marker::PhantomData<T>);
+struct GeneralFile;
+impl<T: Carrier> FileLane for LegacyFile<T> {
+    type Carrier = T;
+    type Options = FileOptions;
+    type Permit = NativePhysicsAdaptiveObservationPermitV1;
+    type HostError = NativePhysicsAdaptiveObservationRunErrorV1;
+    type Receipt = NativePhysicsAdaptiveObservationRunReceiptV1;
+    type Error = FileError;
+    fn base(options: FileOptions) -> FileOptions {
+        options
+    }
+    fn shell() -> u64 {
+        match T::ADAPTIVE_FORMAT {
+            AdaptiveInputFormat::Binary => NATIVE_PHYSICS_ADAPTIVE_FILE_METADATA_SHELL_BYTES_V1,
+            AdaptiveInputFormat::Text => NATIVE_PHYSICS_TEXT_ADAPTIVE_FILE_METADATA_SHELL_BYTES_V1,
+            _ => unreachable!("only actual legacy adaptive carriers"),
+        }
+    }
+    fn context(options: FileOptions, cancel: &AtomicBool) -> R<(ResourceContextV1, Self::Permit)> {
+        create_adaptive_observation_context_with_shell(
+            ResourceRequestV1::ExplicitV1(options.limits),
+            options.slots,
+            cancel,
+            Self::shell(),
+        )
+    }
+    fn ingress(stage: S, cause: Cause, job: Option<ResourceJobSnapshotV1>) -> FileError {
+        FileError::Ingress { stage, cause, job }
+    }
+    fn host(error: Self::HostError) -> FileError {
+        FileError::Host { error }
+    }
+    fn header(c: &mut T, job: &JobBudgetV1, cancel: &AtomicBool) -> IngressRun<DeckHeader> {
+        c.header(job, cancel, DeckLayout::Adaptive)
+    }
+    fn u64s<'j>(
+        c: &mut T,
+        job: &'j JobBudgetV1,
+        sec: Section,
+        stage: S,
+        nodes: u64,
+        cancel: &AtomicBool,
+    ) -> IngressRun<PinnedU64V1<'j>> {
+        c.u64s(job, sec, stage, nodes, cancel)
+    }
+    fn f64s<'j>(
+        c: &mut T,
+        job: &'j JobBudgetV1,
+        sec: Section,
+        stage: S,
+        nodes: u64,
+        records: Option<&PinnedU64V1<'j>>,
+        ordinals: Option<&PinnedU64V1<'j>>,
+        cancel: &AtomicBool,
+    ) -> IngressRun<PinnedF64V1<'j>> {
+        c.f64s(job, sec, stage, nodes, records, ordinals, cancel)
+    }
+    fn source<'j>(
+        job: &'j JobBudgetV1,
+        nodes: u64,
+        records: &'j PinnedU64V1<'j>,
+        parameters: &'j PinnedF64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> Result<NativeMnaSourceV1<'j>, NativeMnaErrorV1> {
+        job.bind_native_mna_source_v1(nodes, records, parameters, cancel)
+    }
+    fn program<'a, 'j>(
+        job: &'j JobBudgetV1,
+        structure: &'a NativeMnaStructureV1<'j>,
+        ordinals: &'a PinnedU64V1<'j>,
+        knots: &'a PinnedF64V1<'j>,
+        table: &'a PinnedF64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> Result<(NativeMnaDriveProgramV1<'a, 'j>, NativeMnaDriveBindReceiptV1), NativeMnaDriveErrorV1>
+    {
+        job.bind_native_mna_drive_program_v1(structure, ordinals, knots, table, cancel)
+    }
+    fn run_host<'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut Self::Permit,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        guess: &PinnedF64V1<'j>,
+        options: FileOptions,
+        writer: &mut dyn Write,
+        cancel: &AtomicBool,
+    ) -> Result<Self::Receipt, Self::HostError> {
+        let (gmres, mut nonlinear) = policies(structure.receipt().source.unknowns);
+        nonlinear.direction_profile =
+            NativeMnaDirectionProfileV1::ExactOriginalProjectedDefectRefinement;
+        let p = options.policy;
+        let policy = NativeMnaAdaptiveBeControllerPolicyV1 {
+            minimum_h: p.minimum_h,
+            initial_h: p.initial_h,
+            maximum_h: p.maximum_h,
+            end_time: p.end_time,
+            max_total_attempts: p.max_total_attempts,
+            max_consecutive_rejections: p.max_consecutive_rejections,
+            gmres,
+            nonlinear,
+            tolerance: p.tolerance,
+        };
+        run_adaptive_observation_with_format(
+            job,
+            permit,
+            structure,
+            program,
+            guess,
+            options.initial_time,
+            policy,
+            NativePhysicsAdaptiveObservationOptionsV1 {
+                selection: options.selection,
+                response_bytes: options.response_bytes,
+            },
+            writer,
+            cancel,
+            T::ADAPTIVE_FORMAT,
+        )
+    }
+}
+impl FileLane for GeneralFile {
+    type Carrier = text::TextCursor;
+    type Options = GFileOptions;
+    type Permit = NativePhysicsGeneralAdaptiveObservationPermitV1;
+    type HostError = NativePhysicsGeneralAdaptiveObservationRunErrorV1;
+    type Receipt = NativePhysicsGeneralAdaptiveObservationRunReceiptV1;
+    type Error = GFileError;
+    fn base(options: GFileOptions) -> FileOptions {
+        options.file
+    }
+    fn shell() -> u64 {
+        NATIVE_PHYSICS_TEXT_GENERAL_ADAPTIVE_FILE_METADATA_SHELL_BYTES_V1
+    }
+    fn context(options: FileOptions, cancel: &AtomicBool) -> R<(ResourceContextV1, Self::Permit)> {
+        create_general_adaptive_observation_context_with_shell(
+            ResourceRequestV1::ExplicitV1(options.limits),
+            options.slots,
+            cancel,
+            Self::shell(),
+        )
+    }
+    fn ingress(stage: S, cause: Cause, job: Option<ResourceJobSnapshotV1>) -> GFileError {
+        GFileError::Ingress { stage, cause, job }
+    }
+    fn host(error: Self::HostError) -> GFileError {
+        GFileError::Host { error }
+    }
+    fn header(
+        c: &mut Self::Carrier,
+        job: &JobBudgetV1,
+        cancel: &AtomicBool,
+    ) -> IngressRun<DeckHeader> {
+        c.general_adaptive_header(job, cancel)
+    }
+    fn u64s<'j>(
+        c: &mut Self::Carrier,
+        job: &'j JobBudgetV1,
+        sec: Section,
+        stage: S,
+        nodes: u64,
+        cancel: &AtomicBool,
+    ) -> IngressRun<PinnedU64V1<'j>> {
+        c.u64s_profile::<true>(job, sec, stage, nodes, cancel)
+    }
+    fn f64s<'j>(
+        c: &mut Self::Carrier,
+        job: &'j JobBudgetV1,
+        sec: Section,
+        stage: S,
+        nodes: u64,
+        records: Option<&PinnedU64V1<'j>>,
+        ordinals: Option<&PinnedU64V1<'j>>,
+        cancel: &AtomicBool,
+    ) -> IngressRun<PinnedF64V1<'j>> {
+        if stage == S::Guess {
+            c.f64s_named_profile::<true, true>(
+                job,
+                sec,
+                stage,
+                text::mark(stage),
+                nodes,
+                records,
+                ordinals,
+                cancel,
+            )
+        } else {
+            c.f64s_named_profile::<false, true>(
+                job,
+                sec,
+                stage,
+                text::mark(stage),
+                nodes,
+                records,
+                ordinals,
+                cancel,
+            )
+        }
+    }
+    fn source<'j>(
+        job: &'j JobBudgetV1,
+        nodes: u64,
+        records: &'j PinnedU64V1<'j>,
+        parameters: &'j PinnedF64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> Result<NativeMnaSourceV1<'j>, NativeMnaErrorV1> {
+        job.bind_native_mna_source_v3(nodes, records, parameters, cancel)
+    }
+    fn program<'a, 'j>(
+        job: &'j JobBudgetV1,
+        structure: &'a NativeMnaStructureV1<'j>,
+        ordinals: &'a PinnedU64V1<'j>,
+        knots: &'a PinnedF64V1<'j>,
+        table: &'a PinnedF64V1<'j>,
+        cancel: &AtomicBool,
+    ) -> Result<(NativeMnaDriveProgramV1<'a, 'j>, NativeMnaDriveBindReceiptV1), NativeMnaDriveErrorV1>
+    {
+        job.bind_native_mna_drive_program_v3(structure, ordinals, knots, table, cancel)
+    }
+    fn run_host<'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut Self::Permit,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        guess: &PinnedF64V1<'j>,
+        options: GFileOptions,
+        writer: &mut dyn Write,
+        cancel: &AtomicBool,
+    ) -> Result<Self::Receipt, Self::HostError> {
+        let (_, mut nonlinear) = policies(structure.receipt().source.unknowns);
+        nonlinear.direction_profile = NativeMnaDirectionProfileV1::Unprojected;
+        let p = options.file.policy;
+        let policy = NativeMnaGeneralAdaptiveBeControllerPolicyV1 {
+            minimum_h: p.minimum_h,
+            initial_h: p.initial_h,
+            maximum_h: p.maximum_h,
+            end_time: p.end_time,
+            max_total_attempts: p.max_total_attempts,
+            max_consecutive_rejections: p.max_consecutive_rejections,
+            linear: options.linear,
+            nonlinear,
+            tolerance: p.tolerance,
+        };
+        run_general_adaptive_observation_with_format(
+            job,
+            permit,
+            structure,
+            program,
+            guess,
+            options.file.initial_time,
+            policy,
+            NativePhysicsAdaptiveObservationOptionsV1 {
+                selection: options.file.selection,
+                response_bytes: options.file.response_bytes,
+            },
+            writer,
+            cancel,
+            AdaptiveInputFormat::GeneralText,
+        )
+    }
+}
+struct FileFailureSlot<L: FileLane = LegacyFile<text::TextCursor>>(Option<L::Error>);
+impl<L: FileLane> FileFailureSlot<L> {
     #[cold]
     #[inline(never)]
     fn record(&mut self, stage: S, cause: Cause, job: Option<&JobBudgetV1>) -> Stop {
@@ -57,11 +403,11 @@ impl FileFailureSlot {
             self.0.is_none(),
             "adaptive file first failure already recorded"
         );
-        self.0 = Some(FileError::Ingress {
+        self.0 = Some(L::ingress(
             stage,
             cause,
-            job: job.and_then(|j| j.snapshot().ok()),
-        });
+            job.and_then(|j| j.snapshot().ok()),
+        ));
         Stop
     }
     #[cold]
@@ -86,12 +432,12 @@ impl FileFailureSlot {
     }
     #[cold]
     #[inline(never)]
-    fn host(&mut self, error: NativePhysicsAdaptiveObservationRunErrorV1) -> Stop {
+    fn host(&mut self, error: L::HostError) -> Stop {
         assert!(
             self.0.is_none(),
             "adaptive file first failure already recorded"
         );
-        self.0 = Some(FileError::Host { error });
+        self.0 = Some(L::host(error));
         Stop
     }
 }
@@ -134,7 +480,7 @@ pub fn run_native_physics_adaptive_file_v1(
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> FileRun {
-    run_file::<BinaryCarrier>(path, options, writer, cancel)
+    run_file::<LegacyFile<BinaryCarrier>>(path, options, writer, cancel)
 }
 pub fn run_native_physics_text_adaptive_file_v1(
     path: &Path,
@@ -142,48 +488,34 @@ pub fn run_native_physics_text_adaptive_file_v1(
     writer: &mut dyn Write,
     cancel: &AtomicBool,
 ) -> FileRun {
-    run_file::<text::TextCursor>(path, options, writer, cancel)
+    run_file::<LegacyFile<text::TextCursor>>(path, options, writer, cancel)
 }
-fn run_file<T: Carrier>(
+fn run_file<L: FileLane>(
     path: &Path,
-    options: FileOptions,
+    options: L::Options,
     writer: &mut dyn Write,
     cancel: &AtomicBool,
-) -> FileRun {
-    let mut failure = FileFailureSlot(None);
-    match run_file_inner::<T>(path, options, writer, cancel, &mut failure) {
+) -> Result<L::Receipt, L::Error> {
+    let mut failure = FileFailureSlot::<L>(None);
+    match run_file_inner::<L>(path, options, writer, cancel, &mut failure) {
         Ok(receipt) => Ok(receipt),
-        Err(Stop) => Err(failure
-            .0
-            .take()
-            .expect("adaptive file missing first failure")),
+        Err(Stop) => Err(failure.0.expect("adaptive file missing first failure")),
     }
 }
 #[inline(never)]
-fn run_file_inner<T: Carrier>(
+fn run_file_inner<L: FileLane>(
     path: &Path,
-    options: FileOptions,
+    authored: L::Options,
     writer: &mut dyn Write,
     cancel: &AtomicBool,
-    fail: &mut FileFailureSlot,
-) -> SmallRun<NativePhysicsAdaptiveObservationRunReceiptV1> {
+    fail: &mut FileFailureSlot<L>,
+) -> SmallRun<L::Receipt> {
+    let options = L::base(authored);
     if !valid(options) {
         return Err(fail.simple(S::Options, SimpleCause::InvalidOptions, None));
     }
-    let shell = match T::ADAPTIVE_FORMAT {
-        AdaptiveInputFormat::Binary => NATIVE_PHYSICS_ADAPTIVE_FILE_METADATA_SHELL_BYTES_V1,
-        AdaptiveInputFormat::Text => NATIVE_PHYSICS_TEXT_ADAPTIVE_FILE_METADATA_SHELL_BYTES_V1,
-        AdaptiveInputFormat::AuthenticatedNative => {
-            return Err(fail.simple(S::Options, SimpleCause::Invariant, None));
-        }
-    };
-    let (ctx, mut permit) = create_adaptive_observation_context_with_shell(
-        ResourceRequestV1::ExplicitV1(options.limits),
-        options.slots,
-        cancel,
-        shell,
-    )
-    .map_err(|error| fail.simple(S::Context, SimpleCause::Ledger { error }, None))?;
+    let (ctx, mut permit) = L::context(options, cancel)
+        .map_err(|error| fail.simple(S::Context, SimpleCause::Ledger { error }, None))?;
     #[cfg(test)]
     TEST_NATIVE_PHYSICS_ADAPTIVE_FILE_CONTEXT_PROBE.with(|probe| {
         if let Some(probe) = *probe.borrow() {
@@ -194,94 +526,104 @@ fn run_file_inner<T: Carrier>(
         .open_job(options.limits, cancel)
         .map_err(|error| fail.simple(S::Context, SimpleCause::Ledger { error }, None))?;
     let mut carrier =
-        open_carrier::<T>(path, options.input_bytes).map_err(|e| fail.ingress(e, &job))?;
-    let deck = carrier
-        .header(&job, cancel, DeckLayout::Adaptive)
-        .map_err(|e| fail.ingress(e, &job))?;
+        open_carrier::<L::Carrier>(path, options.input_bytes).map_err(|e| fail.ingress(e, &job))?;
+    let deck = L::header(&mut carrier, &job, cancel).map_err(|e| fail.ingress(e, &job))?;
     let sec = deck.sections;
-    let records = carrier
-        .u64s(&job, sec[0], S::Topology, deck.nodes, cancel)
+    let records = L::u64s(&mut carrier, &job, sec[0], S::Topology, deck.nodes, cancel)
         .map_err(|e| fail.ingress(e, &job))?;
-    let parameters = carrier
-        .f64s(
-            &job,
-            sec[1],
-            S::Parameters,
-            deck.nodes,
-            Some(&records),
-            None,
-            cancel,
-        )
-        .map_err(|e| fail.ingress(e, &job))?;
-    let source = job
-        .bind_native_mna_source_v1(deck.nodes, &records, &parameters, cancel)
+    let parameters = L::f64s(
+        &mut carrier,
+        &job,
+        sec[1],
+        S::Parameters,
+        deck.nodes,
+        Some(&records),
+        None,
+        cancel,
+    )
+    .map_err(|e| fail.ingress(e, &job))?;
+    let source = L::source(&job, deck.nodes, &records, &parameters, cancel)
         .map_err(|error| fail.source(S::Source, error, &job))?;
     let structure = job
         .compile_native_mna_structure_v1(&source, cancel)
         .map_err(|error| fail.source(S::Structure, error, &job))?;
-    let ordinals = carrier
-        .u64s(&job, sec[2], S::Ordinals, deck.nodes, cancel)
+    let ordinals = L::u64s(&mut carrier, &job, sec[2], S::Ordinals, deck.nodes, cancel)
         .map_err(|e| fail.ingress(e, &job))?;
-    let knots = carrier
-        .f64s(&job, sec[3], S::Knots, deck.nodes, None, None, cancel)
-        .map_err(|e| fail.ingress(e, &job))?;
-    let table = carrier
-        .f64s(
-            &job,
-            sec[4],
-            S::Table,
-            deck.nodes,
-            Some(&records),
-            Some(&ordinals),
-            cancel,
-        )
-        .map_err(|e| fail.ingress(e, &job))?;
-    let (program, _) = job
-        .bind_native_mna_drive_program_v1(&structure, &ordinals, &knots, &table, cancel)
+    let knots = L::f64s(
+        &mut carrier,
+        &job,
+        sec[3],
+        S::Knots,
+        deck.nodes,
+        None,
+        None,
+        cancel,
+    )
+    .map_err(|e| fail.ingress(e, &job))?;
+    let table = L::f64s(
+        &mut carrier,
+        &job,
+        sec[4],
+        S::Table,
+        deck.nodes,
+        Some(&records),
+        Some(&ordinals),
+        cancel,
+    )
+    .map_err(|e| fail.ingress(e, &job))?;
+    let (program, _) = L::program(&job, &structure, &ordinals, &knots, &table, cancel)
         .map_err(|e| fail.drive(e, &job))?;
     // Slots 5/6 are absent internal geometry only. No schedule is created,
     // read, bound, or charged by the adaptive path.
-    let guess = carrier
-        .f64s(&job, sec[7], S::Guess, deck.nodes, None, None, cancel)
-        .map_err(|e| fail.ingress(e, &job))?;
+    let guess = L::f64s(
+        &mut carrier,
+        &job,
+        sec[7],
+        S::Guess,
+        deck.nodes,
+        None,
+        None,
+        cancel,
+    )
+    .map_err(|e| fail.ingress(e, &job))?;
     drop(carrier);
     let src = structure.receipt().source;
     if src.devices != deck.devices {
         return Err(fail.simple(S::Structure, SimpleCause::Invariant, Some(&job)));
     }
-    let (gmres, mut nonlinear) = policies(src.unknowns);
-    nonlinear.direction_profile =
-        NativeMnaDirectionProfileV1::ExactOriginalProjectedDefectRefinement;
-    let policy = NativeMnaAdaptiveBeControllerPolicyV1 {
-        minimum_h: options.policy.minimum_h,
-        initial_h: options.policy.initial_h,
-        maximum_h: options.policy.maximum_h,
-        end_time: options.policy.end_time,
-        max_total_attempts: options.policy.max_total_attempts,
-        max_consecutive_rejections: options.policy.max_consecutive_rejections,
-        gmres,
-        nonlinear,
-        tolerance: options.policy.tolerance,
-    };
-    // The actual parsed carrier mode is the only file label authority.
-    // Keep every genuine input owner through the same direct host call.
-    run_adaptive_observation_with_format(
+    match L::run_host(
         &job,
         &mut permit,
         &structure,
         &program,
         &guess,
-        options.initial_time,
-        policy,
-        NativePhysicsAdaptiveObservationOptionsV1 {
-            selection: options.selection,
-            response_bytes: options.response_bytes,
-        },
+        authored,
         writer,
         cancel,
-        T::ADAPTIVE_FORMAT,
+    ) {
+        Ok(receipt) => Ok(receipt),
+        Err(error) => Err(fail.host(error)),
+    }
+}
+pub fn quote_native_physics_text_general_adaptive_file_context_v1(
+    options: GFileOptions,
+) -> R<ResourceContextQuoteV1> {
+    if !valid(options.file) {
+        return Err(error(C::InvalidRequest));
+    }
+    quote_context_with_shell(
+        ResourceRequestV1::ExplicitV1(options.file.limits),
+        options.file.slots,
+        NATIVE_PHYSICS_TEXT_GENERAL_ADAPTIVE_FILE_METADATA_SHELL_BYTES_V1,
     )
-    .map_err(|e| fail.host(e))
+}
+pub fn run_native_physics_text_general_adaptive_file_v1(
+    path: &Path,
+    options: GFileOptions,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+) -> GFileRun {
+    run_file::<GeneralFile>(path, options, writer, cancel)
 }
 // Actual inline file roles, separate from admitted numeric buffers and
 // the already-priced nested direct writer. No synthetic schedule handles.
@@ -412,3 +754,79 @@ pub const NATIVE_PHYSICS_TEXT_ADAPTIVE_FILE_METADATA_SHELL_BYTES_V1: u64 = {
     assert!(m as u128 <= u64::MAX as u128);
     m as u64
 };
+
+const GF_OUTER: usize = FILE_OUTER
+    - size_of::<NativePhysicsAdaptiveObservationPermitV1>()
+    - size_of::<FileFailureSlot>()
+    + size_of::<GFileOptions>()
+    + size_of::<NativePhysicsGeneralAdaptiveObservationPermitV1>()
+    + size_of::<FileFailureSlot<GeneralFile>>();
+const GF_COLD: usize = FILE_COLD - size_of::<FileError>() + size_of::<GFileError>();
+const GF_INGRESS_COLD: usize = GF_COLD + size_of::<ContextInner>() + FILE_SNAPSHOT_AUX;
+const GF_FIXED: usize = GF_OUTER
+    + FILE_PINS
+    + size_of::<NativeMnaSourceDescriptorV1>()
+    + size_of::<NativeMnaGeneralAdaptiveBeControllerPolicyV1>()
+    + size_of::<NativePhysicsAdaptiveObservationOptionsV1>();
+const GF_HEADER: usize = GF_OUTER
+    + size_of::<ContextInner>()
+    + size_of::<ResourceContextQuoteV1>()
+    + size_of::<std::fs::Metadata>()
+    + size_of::<Result<File, E>>()
+    + host_max([
+        size_of::<IngressRun<DeckHeader>>(),
+        GF_COLD + FILE_SNAPSHOT_AUX,
+    ]);
+const GF_STRUCT: usize = GF_FIXED
+    + host_max([
+        host_max(MNA_STRUCTURE_METADATA_ROLES_V1),
+        size_of::<NativeMnaErrorV1>() + GF_INGRESS_COLD,
+    ]);
+const GF_DRIVE: usize = GF_FIXED
+    + host_max([
+        host_max(NATIVE_MNA_DRIVE_METADATA_ROLES_V1),
+        size_of::<NativeMnaDriveErrorV1>() + GF_INGRESS_COLD,
+    ]);
+const GF_HOST: usize =
+    GF_FIXED + host_max(NATIVE_PHYSICS_GENERAL_ADAPTIVE_OBSERVATION_METADATA_ROLES_V1);
+const GF_CLEANUP: usize = GF_FIXED + FILE_CLEANUP - FILE_FIXED;
+const GF_RETURN: usize = GF_FIXED
+    + size_of::<ContextInner>()
+    + size_of::<
+        Result<
+            NativePhysicsGeneralAdaptiveObservationRunReceiptV1,
+            NativePhysicsGeneralAdaptiveObservationRunErrorV1,
+        >,
+    >()
+    + GF_COLD
+    + size_of::<NativePhysicsGeneralAdaptiveObservationRunErrorV1>();
+pub const NATIVE_PHYSICS_TEXT_GENERAL_ADAPTIVE_FILE_METADATA_ROLES_V1: [usize; 6] = [
+    GF_HEADER
+        + CARRIER_TEXT
+        + host_max([
+            text::TEXT_HEADER_ROLE - CARRIER_TEXT,
+            GF_COLD + FILE_SNAPSHOT_AUX,
+        ]),
+    GF_FIXED
+        + CARRIER_TEXT
+        + host_max([
+            text::TEXT_INGRESS_ROLE - CARRIER_TEXT,
+            GF_INGRESS_COLD + INGRESS_RETURN,
+        ]),
+    GF_STRUCT + CARRIER_TEXT,
+    GF_DRIVE + CARRIER_TEXT,
+    GF_HOST,
+    host_max([GF_RETURN, GF_CLEANUP]),
+];
+pub const NATIVE_PHYSICS_TEXT_GENERAL_ADAPTIVE_FILE_METADATA_SHELL_BYTES_V1: u64 = {
+    let m = host_max([
+        NATIVE_PHYSICS_GENERAL_ADAPTIVE_OBSERVATION_METADATA_SHELL_BYTES_V1 as usize,
+        host_max(NATIVE_PHYSICS_TEXT_GENERAL_ADAPTIVE_FILE_METADATA_ROLES_V1),
+    ]);
+    assert!(m as u128 <= u64::MAX as u128);
+    m as u64
+};
+
+#[cfg(test)]
+#[path = "n6b3_general_file_roles_r.rs"]
+mod n6b3_general_file_roles_r;

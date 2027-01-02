@@ -3,6 +3,7 @@
 use super::*;
 mod adaptive_file;
 mod adaptive_observation;
+mod general_wire;
 mod observation;
 mod refined_observation;
 mod text;

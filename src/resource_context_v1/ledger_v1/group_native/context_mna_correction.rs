@@ -4606,62 +4606,148 @@ fn initial_input(operand: AO, code: ACode, raw_bits: Option<u64>) -> AC {
         raw_bits,
     }
 }
-fn initial_bind_error(op: Op, error: SourceBindingError) -> AC {
+// The early shared acceptance phases cannot produce evaluation/nonlinear/physical
+// errors. Carry only the real small cause until the existing public envelope is
+// constructed; avoid repeatedly reserving a full nested error on debug stacks.
+enum SmallAcceptanceCause {
+    WrongPermitContext,
+    Input {
+        operand: AO,
+        code: ACode,
+        raw_bits: Option<u64>,
+    },
+    Ledger {
+        error: E,
+    },
+    Invariant,
+}
+impl SmallAcceptanceCause {
+    fn input(operand: AO, code: ACode, raw_bits: Option<u64>) -> Self {
+        Self::Input {
+            operand,
+            code,
+            raw_bits,
+        }
+    }
+    fn into_cause(self) -> AC {
+        match self {
+            Self::WrongPermitContext => AC::WrongPermitContext,
+            Self::Input {
+                operand,
+                code,
+                raw_bits,
+            } => initial_input(operand, code, raw_bits),
+            Self::Ledger { error } => AC::Ledger { error },
+            Self::Invariant => AC::Invariant,
+        }
+    }
+}
+struct SmallAcceptanceFault {
+    stage: AS,
+    cause: SmallAcceptanceCause,
+    active: Option<WorkPrepayReceiptV1>,
+}
+impl SmallAcceptanceFault {
+    fn new(stage: AS, cause: SmallAcceptanceCause, active: Option<WorkPrepayReceiptV1>) -> Self {
+        Self {
+            stage,
+            cause,
+            active,
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn project(
+        self,
+        completed: &NativeMnaInitialAcceptanceCompletedV1,
+    ) -> NativeMnaInitialAcceptanceErrorV1 {
+        completed.fail(self.stage, self.cause.into_cause(), self.active)
+    }
+}
+fn small_initial_bind_error(op: Op, error: SourceBindingError) -> SmallAcceptanceCause {
     let operand = match op {
         Op::Topology => AO::Topology,
         Op::Parameters => AO::Parameters,
         Op::Structure => AO::Structure,
         Op::BranchKinds => AO::BranchKinds,
         Op::Iterate => AO::Guess,
-        _ => return AC::Invariant,
+        _ => return SmallAcceptanceCause::Invariant,
     };
     match error {
-        SourceBindingError::ForeignContext => initial_input(operand, ACode::ForeignContext, None),
-        SourceBindingError::WrongJob => initial_input(operand, ACode::WrongJob, None),
-        SourceBindingError::Ledger(error) => AC::Ledger { error },
+        SourceBindingError::ForeignContext => {
+            SmallAcceptanceCause::input(operand, ACode::ForeignContext, None)
+        }
+        SourceBindingError::WrongJob => SmallAcceptanceCause::input(operand, ACode::WrongJob, None),
+        SourceBindingError::Ledger(error) => SmallAcceptanceCause::Ledger { error },
     }
 }
+fn initial_bind_error(op: Op, error: SourceBindingError) -> AC {
+    small_initial_bind_error(op, error).into_cause()
+}
 // One actual bounded pool per wrapper stage; no speculative Publish debit.
-fn acceptance_paid<'j, 'c>(
+fn acceptance_paid_small<'j, 'c>(
     job: &'j JobBudgetV1,
     cancel: &'c AtomicBool,
     stage: AS,
-    completed: &NativeMnaInitialAcceptanceCompletedV1,
-) -> IA<WorkPrepayV1<'j, 'c>> {
+) -> Result<WorkPrepayV1<'j, 'c>, SmallAcceptanceFault> {
     let mut work = WorkPrepayV1::with_ceiling(job, cancel, 64);
     #[cfg(test)]
     checkpoint(TestPoint::MnaInitialAcceptanceBeforeAction { stage, cost: 64 });
-    work.charge(64)
-        .map_err(|error| completed.fail(stage, AC::Ledger { error }, Some(work.receipt())))?;
+    work.charge(64).map_err(|error| {
+        SmallAcceptanceFault::new(
+            stage,
+            SmallAcceptanceCause::Ledger { error },
+            Some(work.receipt()),
+        )
+    })?;
     #[cfg(test)]
     checkpoint(TestPoint::MnaInitialAcceptanceAfterAction {
         stage,
         cost: 64,
         work: work.receipt(),
     });
-    check_cancel(cancel)
-        .map_err(|error| completed.fail(stage, AC::Ledger { error }, Some(work.receipt())))?;
+    check_cancel(cancel).map_err(|error| {
+        SmallAcceptanceFault::new(
+            stage,
+            SmallAcceptanceCause::Ledger { error },
+            Some(work.receipt()),
+        )
+    })?;
     #[cfg(test)]
     checkpoint(TestPoint::MnaInitialAcceptanceBeforeData { stage, cost: 64 });
     Ok(work)
 }
-fn acceptance_seal(
+fn acceptance_seal_small(
     work: WorkPrepayV1<'_, '_>,
     stage: AS,
-    completed: &NativeMnaInitialAcceptanceCompletedV1,
-) -> IA<WorkPrepayReceiptV1> {
+) -> Result<WorkPrepayReceiptV1, SmallAcceptanceFault> {
     let before = work.receipt();
     #[cfg(test)]
     checkpoint(TestPoint::MnaInitialAcceptanceBeforeSeal { stage });
-    let receipt = work
-        .seal()
-        .map_err(|error| completed.fail(stage, AC::Ledger { error }, Some(before)))?;
+    let receipt = work.seal().map_err(|error| {
+        SmallAcceptanceFault::new(stage, SmallAcceptanceCause::Ledger { error }, Some(before))
+    })?;
     #[cfg(test)]
     checkpoint(TestPoint::MnaInitialAcceptanceAfterSeal {
         stage,
         work: receipt,
     });
     Ok(receipt)
+}
+fn acceptance_paid<'j, 'c>(
+    job: &'j JobBudgetV1,
+    cancel: &'c AtomicBool,
+    stage: AS,
+    completed: &NativeMnaInitialAcceptanceCompletedV1,
+) -> IA<WorkPrepayV1<'j, 'c>> {
+    acceptance_paid_small(job, cancel, stage).map_err(|fault| fault.project(completed))
+}
+fn acceptance_seal(
+    work: WorkPrepayV1<'_, '_>,
+    stage: AS,
+    completed: &NativeMnaInitialAcceptanceCompletedV1,
+) -> IA<WorkPrepayReceiptV1> {
+    acceptance_seal_small(work, stage).map_err(|fault| fault.project(completed))
 }
 #[cfg(test)]
 pub(crate) struct MnaInitialAcceptanceTerminalObservationV1<'a> {
@@ -4843,7 +4929,18 @@ impl JobBudgetV1 {
         next_lineage: u64,
         completed: &NativeMnaInitialAcceptanceCompletedV1,
     ) -> IA<()> {
-        let bad = |code| completed.fail(AS::Bind, initial_input(operand, code, None), None);
+        self.authenticate_accepted_history_small(state, sr, token, operand, next_lineage)
+            .map_err(|cause| SmallAcceptanceFault::new(AS::Bind, cause, None).project(completed))
+    }
+    fn authenticate_accepted_history_small(
+        &self,
+        state: &mut LedgerState,
+        sr: &NativeMnaStructureReceiptV1,
+        token: &NativeMnaAcceptedStateV1<'_>,
+        operand: AO,
+        next_lineage: u64,
+    ) -> Result<(), SmallAcceptanceCause> {
+        let bad = |code| SmallAcceptanceCause::input(operand, code, None);
         if !Arc::ptr_eq(&self.ctx, &token.origin_job.ctx) {
             return Err(bad(ACode::ForeignContext));
         }
@@ -4852,16 +4949,14 @@ impl JobBudgetV1 {
         }
         let x = &token.x;
         if !std::ptr::eq(x.job, token.origin_job) {
-            return Err(completed.fail(AS::Bind, AC::Invariant, None));
+            return Err(SmallAcceptanceCause::Invariant);
         }
         let values = self
             .bind_source(state, x.job, x.key, &x.owner.inner)
             .map_err(|e| match e {
                 SourceBindingError::ForeignContext => bad(ACode::ForeignContext),
                 SourceBindingError::WrongJob => bad(ACode::WrongJob),
-                SourceBindingError::Ledger(error) => {
-                    completed.fail(AS::Bind, AC::Ledger { error }, None)
-                }
+                SourceBindingError::Ledger(error) => SmallAcceptanceCause::Ledger { error },
             })?;
         let d = &token.descriptor;
         if d.source != sr.source
@@ -4906,7 +5001,7 @@ impl JobBudgetV1 {
             || d.capacity_bytes != x.capacity_bytes()
             || values.len() as u128 != u128::from(d.source.unknowns)
         {
-            return Err(completed.fail(AS::Bind, AC::Invariant, None));
+            return Err(SmallAcceptanceCause::Invariant);
         }
         Ok(())
     }
@@ -4956,7 +5051,8 @@ impl JobBudgetV1 {
             |state, r| (state, r),
         )
     }
-    #[allow(clippy::too_many_arguments)]
+    // Avoid an additional generic Try/FromResidual temporary containing the rich error.
+    #[allow(clippy::too_many_arguments, clippy::question_mark)]
     fn bind_mna_acceptance<
         'a,
         'j,
@@ -4975,7 +5071,44 @@ impl JobBudgetV1 {
         bind_program: B,
         after_bind: H,
     ) -> Result<(AcceptanceTime<'a>, NativeMnaInitialAcceptanceCompletedV1), Err> {
-        let mut completed = NativeMnaInitialAcceptanceCompletedV1::default();
+        if let Err(error) = self.bind_mna_acceptance_identity(
+            permit,
+            structure,
+            guess,
+            request,
+            authority,
+            cancel,
+            bind_program,
+            after_bind,
+        ) {
+            return Err(error);
+        }
+        self.validate_mna_acceptance_time(permit, request, cancel)
+            .map_err(|fault| {
+                Err::from(fault.project(&NativeMnaInitialAcceptanceCompletedV1::default()))
+            })
+    }
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn bind_mna_acceptance_identity<
+        'a,
+        'j,
+        Err: From<NativeMnaInitialAcceptanceErrorV1>,
+        B: FnOnce(&mut LedgerState) -> Result<(), Err>,
+        H: FnOnce(&NativeMnaStructureReceiptV1) -> bool,
+        A: RepairBindAuthority,
+    >(
+        &'j self,
+        permit: &NativeMnaTransientPermitV1,
+        structure: &NativeMnaStructureV1<'j>,
+        guess: &PinnedF64V1<'j>,
+        request: AcceptanceRequest<'a, 'j>,
+        authority: A,
+        cancel: &AtomicBool,
+        bind_program: B,
+        after_bind: H,
+    ) -> Result<(), Err> {
+        let completed = NativeMnaInitialAcceptanceCompletedV1::default();
         let entry = |error| completed.fail(AS::Entry, AC::Ledger { error }, None);
         let mut guard = self.ctx.admission(cancel).map_err(entry)?;
         guard.job(self.key).map_err(entry)?;
@@ -5111,21 +5244,30 @@ impl JobBudgetV1 {
         }
         #[cfg(not(test))]
         let _ = after_bind;
-        let time_work = acceptance_paid(self, cancel, AS::ValidateTime, &completed)?;
+        Ok(())
+    }
+    #[inline(never)]
+    fn validate_mna_acceptance_time<'a, 'j>(
+        &'j self,
+        permit: &NativeMnaTransientPermitV1,
+        request: AcceptanceRequest<'a, 'j>,
+        cancel: &AtomicBool,
+    ) -> Result<(AcceptanceTime<'a>, NativeMnaInitialAcceptanceCompletedV1), SmallAcceptanceFault>
+    {
+        let mut completed = NativeMnaInitialAcceptanceCompletedV1::default();
+        let time_work = acceptance_paid_small(self, cancel, AS::ValidateTime)?;
         let time = match request {
             AcceptanceRequest::Initial { time } => {
                 if !time.is_finite() {
-                    return Err(completed
-                        .fail(
-                            AS::ValidateTime,
-                            initial_input(
-                                AO::InitialTime,
-                                ACode::NonFiniteTime,
-                                Some(time.to_bits()),
-                            ),
-                            Some(time_work.receipt()),
-                        )
-                        .into());
+                    return Err(SmallAcceptanceFault::new(
+                        AS::ValidateTime,
+                        SmallAcceptanceCause::input(
+                            AO::InitialTime,
+                            ACode::NonFiniteTime,
+                            Some(time.to_bits()),
+                        ),
+                        Some(time_work.receipt()),
+                    ));
                 }
                 AcceptanceTime {
                     mode: NativeMnaEvaluationModeV1::Initial,
@@ -5137,17 +5279,19 @@ impl JobBudgetV1 {
             }
             AcceptanceRequest::Event { previous } => {
                 check_cancel(cancel).map_err(|error| {
-                    completed.fail(
+                    SmallAcceptanceFault::new(
                         AS::ValidateTime,
-                        AC::Ledger { error },
+                        SmallAcceptanceCause::Ledger { error },
                         Some(time_work.receipt()),
                     )
                 })?;
                 let time_bits = previous.descriptor.time_bits;
                 if !f64::from_bits(time_bits).is_finite() {
-                    return Err(completed
-                        .fail(AS::ValidateTime, AC::Invariant, Some(time_work.receipt()))
-                        .into());
+                    return Err(SmallAcceptanceFault::new(
+                        AS::ValidateTime,
+                        SmallAcceptanceCause::Invariant,
+                        Some(time_work.receipt()),
+                    ));
                 }
                 let step_index =
                     previous
@@ -5155,9 +5299,9 @@ impl JobBudgetV1 {
                         .step_index
                         .checked_add(1)
                         .ok_or_else(|| {
-                            completed.fail(
+                            SmallAcceptanceFault::new(
                                 AS::ValidateTime,
-                                initial_input(
+                                SmallAcceptanceCause::input(
                                     AO::StepIndex,
                                     ACode::StepIndexExhausted,
                                     Some(previous.descriptor.step_index),
@@ -5185,36 +5329,39 @@ impl JobBudgetV1 {
                 ..
             } => {
                 let fail = |operand, code, bits| {
-                    completed.fail(
+                    SmallAcceptanceFault::new(
                         AS::ValidateTime,
-                        initial_input(operand, code, Some(bits)),
+                        SmallAcceptanceCause::input(operand, code, Some(bits)),
                         Some(time_work.receipt()),
                     )
                 };
                 if !target_time.is_finite() {
-                    return Err(
-                        fail(AO::TargetTime, ACode::NonFiniteTime, target_time.to_bits()).into(),
-                    );
+                    return Err(fail(
+                        AO::TargetTime,
+                        ACode::NonFiniteTime,
+                        target_time.to_bits(),
+                    ));
                 }
                 let prior_time = f64::from_bits(previous.descriptor.time_bits);
                 if !prior_time.is_finite() {
-                    return Err(completed
-                        .fail(AS::ValidateTime, AC::Invariant, Some(time_work.receipt()))
-                        .into());
+                    return Err(SmallAcceptanceFault::new(
+                        AS::ValidateTime,
+                        SmallAcceptanceCause::Invariant,
+                        Some(time_work.receipt()),
+                    ));
                 }
                 if target_time <= prior_time {
                     return Err(fail(
                         AO::TargetTime,
                         ACode::NonIncreasingTime,
                         target_time.to_bits(),
-                    )
-                    .into());
+                    ));
                 }
                 // Exactly one represented subtraction. No recomputation from
                 // decimal or inverse step, no lower reciprocal preflight.
                 let h = target_time - prior_time;
                 if !h.is_finite() || h <= 0. {
-                    return Err(fail(AO::StepSize, ACode::InvalidStepSize, h.to_bits()).into());
+                    return Err(fail(AO::StepSize, ACode::InvalidStepSize, h.to_bits()));
                 }
                 let step_index =
                     previous
@@ -5234,9 +5381,9 @@ impl JobBudgetV1 {
                         // subtraction or any caller step override.
                         let previous_h =
                             f64::from_bits(previous.descriptor.h_bits.ok_or_else(|| {
-                                completed.fail(
+                                SmallAcceptanceFault::new(
                                     AS::ValidateTime,
-                                    AC::Invariant,
+                                    SmallAcceptanceCause::Invariant,
                                     Some(time_work.receipt()),
                                 )
                             })?);
@@ -5268,22 +5415,24 @@ impl JobBudgetV1 {
             }
         };
         if permit.next_lineage.checked_add(1).is_none() {
-            return Err(completed
-                .fail(
-                    AS::ValidateTime,
-                    initial_input(
-                        AO::Lineage,
-                        ACode::LineageExhausted,
-                        Some(permit.next_lineage),
-                    ),
-                    Some(time_work.receipt()),
-                )
-                .into());
+            return Err(SmallAcceptanceFault::new(
+                AS::ValidateTime,
+                SmallAcceptanceCause::input(
+                    AO::Lineage,
+                    ACode::LineageExhausted,
+                    Some(permit.next_lineage),
+                ),
+                Some(time_work.receipt()),
+            ));
         }
-        let sealed = acceptance_seal(time_work, AS::ValidateTime, &completed)?;
+        let sealed = acceptance_seal_small(time_work, AS::ValidateTime)?;
         if time.mode.method() == NativeMnaEvaluationMethodV1::Event {
             check_cancel(cancel).map_err(|error| {
-                completed.fail(AS::ValidateTime, AC::Ledger { error }, Some(sealed))
+                SmallAcceptanceFault::new(
+                    AS::ValidateTime,
+                    SmallAcceptanceCause::Ledger { error },
+                    Some(sealed),
+                )
             })?;
         }
         completed.time_validation = Some(sealed);

@@ -79,7 +79,7 @@ jobs:
             toolchain: stable-x86_64-pc-windows-gnu
             suffix: ".exe"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
     steps:
@@ -260,7 +260,7 @@ jobs:
             toolchain: stable-x86_64-pc-windows-gnu
             suffix: ".exe"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
       CARGO_TARGET_DIR: target/qr-opt-in

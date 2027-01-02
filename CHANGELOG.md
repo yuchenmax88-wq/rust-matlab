@@ -8,6 +8,7 @@
 
 ## 1.0.0（私有源码候选，未发布）
 
+- N6b3：通用自适应Text7真实SI文件和schema9 CLI；100,001未知量、500,005观测值、15,667帧、28项独立实际CLI全部通过。紧凑共享错误传递修复本地标准栈问题，1,898/1,936项零失败，远端Windows仍待验。[命令与证据](docs/NV-NATIVE-PHYSICS-GENERAL-ADAPTIVE-FILE.md)。
 - N6b2：共用真实自动步长控制器，真实100,001未知量三轮九次求解直到Finished，1,886/1,924零失败。[接口与证据](docs/NV-NATIVE-MNA-GENERAL-ADAPTIVE-CONTROLLER.md)。
 - N6b1：共用真实通用稀疏LU和自适应BE三步试算，真实100,001未知量逐坐标比较，1,874/1,912零失败。[接口与证据](docs/NV-NATIVE-MNA-GENERAL-ADAPTIVE-BE.md)。
 - N6a7d2：真实Google Chrome离线界面验收，12项完整与8项异常场景、格式切换、真实分块取消均通过。真实截图已入库。[证据](docs/NV-NATIVE-GENERAL-TIMED-PLAN-VIEWER.md)。

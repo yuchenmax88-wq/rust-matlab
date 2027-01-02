@@ -476,18 +476,118 @@ impl TrialLane for GeneralReceipt {
     }
 }
 
-fn action<R: TrialLane>(
+// Keep ordinary paid phases compact; materialize the full public receipt only
+// when the phase returns an actual failure. No diagnostic or paid prefix is lost.
+#[derive(Debug)]
+enum PhaseCause {
+    Input {
+        code: Code,
+        index: Option<u64>,
+        raw_bits: Option<u64>,
+    },
+    Ledger {
+        error: ResourceLedgerErrorV1,
+    },
+}
+struct PhaseFault {
+    stage: Stage,
+    cause: PhaseCause,
+    active: Option<WorkPrepayReceiptV1>,
+}
+impl PhaseFault {
+    fn input(
+        stage: Stage,
+        code: Code,
+        index: Option<u64>,
+        raw_bits: Option<u64>,
+        active: Option<WorkPrepayReceiptV1>,
+    ) -> Self {
+        Self {
+            stage,
+            cause: PhaseCause::Input {
+                code,
+                index,
+                raw_bits,
+            },
+            active,
+        }
+    }
+    fn ledger(
+        stage: Stage,
+        error: ResourceLedgerErrorV1,
+        active: Option<WorkPrepayReceiptV1>,
+    ) -> Self {
+        Self {
+            stage,
+            cause: PhaseCause::Ledger { error },
+            active,
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn project<R: TrialLane>(self, receipt: &R) -> R::Error {
+        match self.cause {
+            PhaseCause::Input {
+                code,
+                index,
+                raw_bits,
+            } => receipt.fail_input(self.stage, code, index, raw_bits, self.active),
+            PhaseCause::Ledger { error } => receipt.fail_ledger(self.stage, error, self.active),
+        }
+    }
+}
+// Retain the actual drive diagnostic inline: boxing would introduce an unpriced allocation.
+#[allow(clippy::large_enum_variant)]
+enum AuthFault {
+    Ledger {
+        stage: Stage,
+        error: ResourceLedgerErrorV1,
+    },
+    Acceptance {
+        stage: Stage,
+        fault: SmallAcceptanceFault,
+    },
+    Program {
+        error: NativeMnaDriveErrorV1,
+    },
+}
+impl AuthFault {
+    fn acceptance(stage: Stage, inner: AS, cause: SmallAcceptanceCause) -> Self {
+        Self::Acceptance {
+            stage,
+            fault: SmallAcceptanceFault::new(inner, cause, None),
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn project<R: TrialLane>(self, receipt: &R) -> R::Error {
+        match self {
+            Self::Ledger { stage, error } => receipt.fail_ledger(stage, error, None),
+            Self::Acceptance { stage, fault } => receipt.fail_bind(
+                stage,
+                fault
+                    .project(&NativeMnaInitialAcceptanceCompletedV1::default())
+                    .into(),
+            ),
+            Self::Program { error } => receipt.fail_bind(
+                Stage::Bind,
+                NativeMnaDrivenAcceptanceErrorV1::Program { error },
+            ),
+        }
+    }
+}
+
+fn action(
     work: &mut WorkPrepayV1<'_, '_>,
     cancel: &AtomicBool,
-    receipt: &R,
     stage: Stage,
     index: Option<u64>,
     cost: u64,
-) -> Result<(), R::Error> {
+) -> Result<(), PhaseFault> {
     #[cfg(test)]
     checkpoint(TestPoint::MnaAdaptiveBeBeforeAction { stage, index, cost });
     work.charge(cost)
-        .map_err(|error| receipt.fail_ledger(stage, error, Some(work.receipt())))?;
+        .map_err(|error| PhaseFault::ledger(stage, error, Some(work.receipt())))?;
     #[cfg(test)]
     checkpoint(TestPoint::MnaAdaptiveBeAfterAction {
         stage,
@@ -495,30 +595,28 @@ fn action<R: TrialLane>(
         cost,
         work: work.receipt(),
     });
-    check_cancel(cancel)
-        .map_err(|error| receipt.fail_ledger(stage, error, Some(work.receipt())))?;
+    check_cancel(cancel).map_err(|error| PhaseFault::ledger(stage, error, Some(work.receipt())))?;
     #[cfg(test)]
     checkpoint(TestPoint::MnaAdaptiveBeBeforeData { stage, index, cost });
     #[cfg(not(test))]
     let _ = index;
-    check_cancel(cancel).map_err(|error| receipt.fail_ledger(stage, error, Some(work.receipt())))
+    check_cancel(cancel).map_err(|error| PhaseFault::ledger(stage, error, Some(work.receipt())))
 }
 
-fn seal<R: TrialLane>(
+fn seal(
     work: WorkPrepayV1<'_, '_>,
     cancel: &AtomicBool,
-    receipt: &R,
     stage: Stage,
-) -> Result<WorkPrepayReceiptV1, R::Error> {
+) -> Result<WorkPrepayReceiptV1, PhaseFault> {
     let before = work.receipt();
     #[cfg(test)]
     checkpoint(TestPoint::MnaAdaptiveBeBeforeSeal { stage });
     let paid = work
         .seal()
-        .map_err(|error| receipt.fail_ledger(stage, error, Some(before)))?;
+        .map_err(|error| PhaseFault::ledger(stage, error, Some(before)))?;
     #[cfg(test)]
     checkpoint(TestPoint::MnaAdaptiveBeAfterSeal { stage, work: paid });
-    check_cancel(cancel).map_err(|error| receipt.fail_ledger(stage, error, Some(paid)))?;
+    check_cancel(cancel).map_err(|error| PhaseFault::ledger(stage, error, Some(paid)))?;
     Ok(paid)
 }
 
@@ -530,35 +628,30 @@ fn authenticate<R: TrialLane>(
     program: &NativeMnaDriveProgramV1<'_, '_>,
     previous: &NativeMnaDrivenAcceptedStateV1<'_>,
     cancel: &AtomicBool,
-    receipt: &R,
-) -> Result<(), R::Error> {
-    let completed = NativeMnaInitialAcceptanceCompletedV1::default();
+) -> Result<(), AuthFault> {
     let mut guard = job
         .ctx
         .admission(cancel)
-        .map_err(|error| receipt.fail_ledger(Stage::Entry, error, None))?;
-    guard
-        .job(job.key)
-        .map_err(|error| receipt.fail_ledger(Stage::Entry, error, None))?;
-    let lower = |stage, error| receipt.fail_bind(stage, error);
+        .map_err(|error| AuthFault::Ledger {
+            stage: Stage::Entry,
+            error,
+        })?;
+    guard.job(job.key).map_err(|error| AuthFault::Ledger {
+        stage: Stage::Entry,
+        error,
+    })?;
     if !Arc::ptr_eq(&job.ctx, &permit.transient.nonlinear.context)
         || !Arc::ptr_eq(&job.ctx, &permit.pwl.context)
     {
-        return Err(lower(
+        return Err(AuthFault::acceptance(
             Stage::Entry,
-            completed
-                .fail(AS::Entry, AC::WrongPermitContext, None)
-                .into(),
+            AS::Entry,
+            SmallAcceptanceCause::WrongPermitContext,
         ));
     }
     job.authenticate_mna_structure_pins(structure, &mut guard)
         .map_err(|(op, error)| {
-            lower(
-                Stage::Bind,
-                completed
-                    .fail(AS::Bind, initial_bind_error(op, error), None)
-                    .into(),
-            )
+            AuthFault::acceptance(Stage::Bind, AS::Bind, small_initial_bind_error(op, error))
         })?;
     let sr = structure.receipt_ref();
     if sr.source.source_owner_ids
@@ -573,26 +666,20 @@ fn authenticate<R: TrialLane>(
             ]
         || sr.branch_kind_owner_id != structure.branch_kinds().map(PinnedU64V1::owner_id)
     {
-        return Err(lower(
+        return Err(AuthFault::acceptance(
             Stage::Bind,
-            completed
-                .fail(
-                    AS::Bind,
-                    initial_input(AO::Structure, ACode::WrongSource, None),
-                    None,
-                )
-                .into(),
+            AS::Bind,
+            SmallAcceptanceCause::input(AO::Structure, ACode::WrongSource, None),
         ));
     }
-    job.authenticate_accepted_history(
+    job.authenticate_accepted_history_small(
         &mut guard,
         sr,
         &previous.state,
         AO::PreviousState,
         permit.transient.next_lineage,
-        &completed,
     )
-    .map_err(|error| lower(Stage::Bind, error.into()))?;
+    .map_err(|cause| AuthFault::acceptance(Stage::Bind, AS::Bind, cause))?;
     // Select exactly the same program authentication as the actual lower
     // transaction. The strict lane must still refuse open V3 carriers.
     if <R::Authority as RepairBindAuthority>::OPEN {
@@ -600,22 +687,12 @@ fn authenticate<R: TrialLane>(
     } else {
         job.authenticate_driven_program(structure, program, &mut guard)
     }
-    .map_err(|error| {
-        lower(
-            Stage::Bind,
-            NativeMnaDrivenAcceptanceErrorV1::Program { error },
-        )
-    })?;
+    .map_err(|error| AuthFault::Program { error })?;
     if &previous.program != program.descriptor_ref() {
-        return Err(lower(
+        return Err(AuthFault::acceptance(
             Stage::Bind,
-            completed
-                .fail(
-                    AS::Bind,
-                    initial_input(AO::PreviousState, ACode::WrongSource, None),
-                    None,
-                )
-                .into(),
+            AS::Bind,
+            SmallAcceptanceCause::input(AO::PreviousState, ACode::WrongSource, None),
         ));
     }
     Ok(())
@@ -673,12 +750,12 @@ fn preflight<R: TrialLane>(
     tolerance: NativeMnaAdaptiveBeToleranceV1,
     cancel: &AtomicBool,
     receipt: &mut R,
-) -> Result<NativeMnaAdaptiveBeGridV1, R::Error> {
+) -> Result<NativeMnaAdaptiveBeGridV1, PhaseFault> {
     let stage = Stage::Preflight;
     let mut work = WorkPrepayV1::with_ceiling(job, cancel, u128::from(PREFLIGHT));
-    action(&mut work, cancel, receipt, stage, None, PREFLIGHT)?;
+    action(&mut work, cancel, stage, None, PREFLIGHT)?;
     let bad = |code, index, raw_bits| {
-        receipt.fail_input(stage, code, index, raw_bits, Some(work.receipt()))
+        PhaseFault::input(stage, code, index, raw_bits, Some(work.receipt()))
     };
     for (i, v) in [
         tolerance.absolute_v,
@@ -709,7 +786,7 @@ fn preflight<R: TrialLane>(
             Some(permit.transient.next_lineage),
         ));
     }
-    let paid = seal(work, cancel, receipt, stage)?;
+    let paid = seal(work, cancel, stage)?;
     receipt.common_mut().grid = Some(grid);
     receipt.common_mut().preflight = Some(paid);
     Ok(grid)
@@ -823,22 +900,28 @@ fn compare<R: TrialLane>(
     tolerance: NativeMnaAdaptiveBeToleranceV1,
     cancel: &AtomicBool,
     receipt: &mut R,
-) -> Result<bool, R::Error> {
+) -> Result<bool, PhaseFault> {
     let stage = Stage::Compare;
     let floor = u128::from(COORDINATE) * u128::from(count);
     let mut work = WorkPrepayV1::with_ceiling(job, cancel, floor);
     work.barrier(floor)
-        .map_err(|error| receipt.fail_ledger(stage, error, Some(work.receipt())))?;
+        .map_err(|error| PhaseFault::ledger(stage, error, Some(work.receipt())))?;
     let (a, b) = (coarse.as_slice(), fine.as_slice());
     if count == 0
         || nodes > count
         || a.len() as u128 != u128::from(count)
         || b.len() as u128 != u128::from(count)
     {
-        return Err(receipt.fail_input(stage, Code::Invariant, None, None, Some(work.receipt())));
+        return Err(PhaseFault::input(
+            stage,
+            Code::Invariant,
+            None,
+            None,
+            Some(work.receipt()),
+        ));
     }
     for i in 0..count {
-        action(&mut work, cancel, receipt, stage, Some(i), COORDINATE)?;
+        action(&mut work, cancel, stage, Some(i), COORDINATE)?;
         let (av, bv) = (a[i as usize], b[i as usize]);
         let (unit, atol) = if i < nodes {
             (NativeMnaAdaptiveBeUnitV1::Voltage, tolerance.absolute_v)
@@ -846,7 +929,7 @@ fn compare<R: TrialLane>(
             (NativeMnaAdaptiveBeUnitV1::Ampere, tolerance.absolute_a)
         };
         let (du, tl) = estimate(av, bv, atol, tolerance.relative).ok_or_else(|| {
-            receipt.fail_input(
+            PhaseFault::input(
                 stage,
                 Code::EstimateArithmetic,
                 Some(i),
@@ -871,7 +954,7 @@ fn compare<R: TrialLane>(
                 f64::from_bits(old.threshold_lower_bits),
             )
             .ok_or_else(|| {
-                receipt.fail_input(stage, Code::Invariant, Some(i), None, Some(work.receipt()))
+                PhaseFault::input(stage, Code::Invariant, Some(i), None, Some(work.receipt()))
             })?
             .is_gt(),
         };
@@ -881,9 +964,9 @@ fn compare<R: TrialLane>(
         receipt.common_mut().checked_coordinates += 1;
     }
     let worst = receipt.common().worst.ok_or_else(|| {
-        receipt.fail_input(stage, Code::Invariant, None, None, Some(work.receipt()))
+        PhaseFault::input(stage, Code::Invariant, None, None, Some(work.receipt()))
     })?;
-    let paid = seal(work, cancel, receipt, stage)?;
+    let paid = seal(work, cancel, stage)?;
     receipt.common_mut().comparison = Some(paid);
     Ok(f64::from_bits(worst.difference_upper_bits) <= f64::from_bits(worst.threshold_lower_bits))
 }
@@ -965,8 +1048,10 @@ impl JobBudgetV1 {
         cancel: &AtomicBool,
     ) -> Result<(NativeMnaAdaptiveBeOutcomeV1<'j>, R), R::Error> {
         let mut receipt = R::new(policy);
-        authenticate(self, permit, structure, program, previous, cancel, &receipt)?;
-        let grid = preflight(
+        if let Err(fault) = authenticate::<R>(self, permit, structure, program, previous, cancel) {
+            return Err(fault.project(&receipt));
+        }
+        let grid = match preflight(
             self,
             permit,
             previous,
@@ -974,7 +1059,10 @@ impl JobBudgetV1 {
             tolerance,
             cancel,
             &mut receipt,
-        )?;
+        ) {
+            Ok(grid) => grid,
+            Err(fault) => return Err(fault.project(&receipt)),
+        };
         let mid = f64::from_bits(grid.midpoint_time_bits);
         let coarse = lower_step(
             self,
@@ -1019,7 +1107,7 @@ impl JobBudgetV1 {
             2,
         )?;
         let src = &structure.receipt_ref().source;
-        let accepted = compare(
+        let accepted = match compare(
             self,
             src.nodes,
             src.unknowns,
@@ -1028,7 +1116,10 @@ impl JobBudgetV1 {
             tolerance,
             cancel,
             &mut receipt,
-        )?;
+        ) {
+            Ok(accepted) => accepted,
+            Err(fault) => return Err(fault.project(&receipt)),
+        };
         drop(coarse);
         if !accepted {
             drop((midpoint, final_state));
@@ -1036,8 +1127,13 @@ impl JobBudgetV1 {
         }
         let stage = Stage::Publish;
         let mut work = WorkPrepayV1::with_ceiling(self, cancel, u128::from(PUBLICATION));
-        action(&mut work, cancel, &receipt, stage, None, PUBLICATION)?;
-        let paid = seal(work, cancel, &receipt, stage)?;
+        if let Err(fault) = action(&mut work, cancel, stage, None, PUBLICATION) {
+            return Err(fault.project(&receipt));
+        }
+        let paid = match seal(work, cancel, stage) {
+            Ok(paid) => paid,
+            Err(fault) => return Err(fault.project(&receipt)),
+        };
         receipt.common_mut().publication = Some(paid);
         Ok((
             NativeMnaAdaptiveBeOutcomeV1::Accepted {

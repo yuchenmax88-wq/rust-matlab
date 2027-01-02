@@ -18,6 +18,15 @@ impl NativePhysicsAdaptiveObservationPermitV1 {
         &mut self.controller
     }
 }
+#[derive(Debug)]
+pub struct NativePhysicsGeneralAdaptiveObservationPermitV1 {
+    controller: NativeMnaGeneralAdaptiveBeControllerPermitV1,
+}
+impl NativePhysicsGeneralAdaptiveObservationPermitV1 {
+    pub fn controller_mut(&mut self) -> &mut NativeMnaGeneralAdaptiveBeControllerPermitV1 {
+        &mut self.controller
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativePhysicsAdaptiveObservationStageV1 {
     Options,
@@ -43,6 +52,31 @@ pub enum NativePhysicsAdaptiveObservationCauseV1 {
     },
     Controller {
         error: NativeMnaAdaptiveBeControllerErrorV1,
+    },
+    ResponseLimit {
+        need: u64,
+        cap: u64,
+    },
+    OutputIo,
+    OutputFormat,
+    Invariant,
+}
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum NativePhysicsGeneralAdaptiveObservationCauseV1 {
+    ObserveRange {
+        start: u64,
+        count: u64,
+        unknowns: u64,
+    },
+    Ledger {
+        error: ResourceLedgerErrorV1,
+    },
+    Initial {
+        error: NativeMnaDrivenGeneralAcceptanceErrorV1,
+    },
+    Controller {
+        error: NativeMnaGeneralAdaptiveBeControllerErrorV1,
     },
     ResponseLimit {
         need: u64,
@@ -80,6 +114,19 @@ pub enum NativePhysicsAdaptiveObservationFrameV1 {
     End,
 }
 use NativePhysicsAdaptiveObservationFrameV1 as Frame;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativePhysicsGeneralAdaptiveObservationFrameV1 {
+    Base {
+        frame: NativePhysicsAdaptiveObservationFrameV1,
+    },
+    InitialProof,
+    TrialProof {
+        round: u64,
+        step: u64,
+    },
+}
+type GFrame = NativePhysicsGeneralAdaptiveObservationFrameV1;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativePhysicsAdaptiveObservationProgressV1 {
     pub accepted_prefix: u64,
@@ -103,6 +150,15 @@ pub struct NativePhysicsAdaptiveObservationProgressV1 {
     pub observations_emitted: u64,
 }
 use NativePhysicsAdaptiveObservationProgressV1 as AP;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NativePhysicsGeneralAdaptiveObservationProgressV1 {
+    pub common: NativePhysicsAdaptiveObservationProgressV1,
+    pub initial_proof_emitted: bool,
+    pub trial_proofs_flushed: u64,
+    pub active_trial_proofs: u64,
+}
+type Gap = NativePhysicsGeneralAdaptiveObservationProgressV1;
+
 type RoundReceipt = NativeMnaAdaptiveBeControllerAdvanceReceiptV1;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativePhysicsAdaptiveObservationRunReceiptV1 {
@@ -119,6 +175,23 @@ pub struct NativePhysicsAdaptiveObservationRunErrorV1 {
     pub frame: Option<Frame>,
     pub progress: AP,
     pub last_round: Option<RoundReceipt>,
+    pub job: Option<ResourceJobSnapshotV1>,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativePhysicsGeneralAdaptiveObservationRunReceiptV1 {
+    pub diode_devices: u64,
+    pub progress: Gap,
+    pub last_round: Option<NativeMnaGeneralAdaptiveBeControllerAdvanceReceiptV1>,
+    /// Genuine snapshot while the last accepted pair is still retained.
+    pub job: ResourceJobSnapshotV1,
+}
+#[derive(Debug, PartialEq)]
+pub struct NativePhysicsGeneralAdaptiveObservationRunErrorV1 {
+    pub stage: Stage,
+    pub cause: NativePhysicsGeneralAdaptiveObservationCauseV1,
+    pub frame: Option<GFrame>,
+    pub progress: Gap,
+    pub last_round: Option<NativeMnaGeneralAdaptiveBeControllerAdvanceReceiptV1>,
     pub job: Option<ResourceJobSnapshotV1>,
 }
 type AError = NativePhysicsAdaptiveObservationRunErrorV1;
@@ -146,6 +219,7 @@ pub(super) enum AdaptiveInputFormat {
     AuthenticatedNative,
     Binary,
     Text,
+    GeneralText,
 }
 impl AdaptiveInputFormat {
     fn label(self) -> &'static str {
@@ -153,10 +227,996 @@ impl AdaptiveInputFormat {
             Self::AuthenticatedNative => "authenticated-native",
             Self::Binary => "NVMNA002",
             Self::Text => "NVMNATEXT2",
+            Self::GeneralText => "NVMNATEXT7",
         }
     }
 }
-struct Host<'j, 'w> {
+
+type GReceipt = NativePhysicsGeneralAdaptiveObservationRunReceiptV1;
+type GError = NativePhysicsGeneralAdaptiveObservationRunErrorV1;
+type GCause = NativePhysicsGeneralAdaptiveObservationCauseV1;
+type GRound = NativeMnaGeneralAdaptiveBeControllerAdvanceReceiptV1;
+type GPolicy = NativeMnaGeneralAdaptiveBeControllerPolicyV1;
+type GCursor<'j> = NativeMnaGeneralAdaptiveBeControllerV1<'j>;
+type GRun = Result<GReceipt, GError>;
+
+trait CursorWire<'j> {
+    fn current(&self) -> &Token<'j>;
+    fn older(&self) -> Option<&Token<'j>>;
+    fn status(&self) -> ControllerStatus;
+    fn counters(&self) -> NativeMnaAdaptiveBeControllerCountersV1;
+}
+macro_rules! cursor_wire {
+    ($c:ident) => {
+        impl<'j> CursorWire<'j> for $c<'j> {
+            fn current(&self) -> &Token<'j> {
+                self.current()
+            }
+            fn older(&self) -> Option<&Token<'j>> {
+                self.older()
+            }
+            fn status(&self) -> ControllerStatus {
+                self.status()
+            }
+            fn counters(&self) -> NativeMnaAdaptiveBeControllerCountersV1 {
+                self.counters()
+            }
+        }
+    };
+}
+cursor_wire!(NativeMnaAdaptiveBeControllerV1);
+cursor_wire!(NativeMnaGeneralAdaptiveBeControllerV1);
+trait RoundWire: Copy {
+    fn knot(&self) -> Option<&NativeMnaDriveNextKnotReceiptV1>;
+    fn cap_time_bits(&self) -> Option<u64>;
+    fn nominal_target_bits(&self) -> Option<u64>;
+    fn plan(&self) -> Option<&WorkPrepayReceiptV1>;
+    fn candidates(&self) -> &[Option<NativeMnaAdaptiveBeControllerGridCheckV1>; 3];
+    fn trial(&self) -> Option<&NativeMnaAdaptiveBeTrialReceiptV1>;
+    fn decision(&self) -> Option<&WorkPrepayReceiptV1>;
+    fn outcome(&self) -> Option<ControllerOutcome>;
+    fn counters(&self) -> NativeMnaAdaptiveBeControllerCountersV1;
+    fn status(&self) -> ControllerStatus;
+}
+macro_rules! round_wire {
+    ($r:ty,$trial:expr) => {
+        impl RoundWire for $r {
+            fn knot(&self) -> Option<&NativeMnaDriveNextKnotReceiptV1> {
+                self.knot.as_ref()
+            }
+            fn cap_time_bits(&self) -> Option<u64> {
+                self.cap_time_bits
+            }
+            fn nominal_target_bits(&self) -> Option<u64> {
+                self.nominal_target_bits
+            }
+            fn plan(&self) -> Option<&WorkPrepayReceiptV1> {
+                self.plan.as_ref()
+            }
+            fn candidates(&self) -> &[Option<NativeMnaAdaptiveBeControllerGridCheckV1>; 3] {
+                &self.candidates
+            }
+            fn trial(&self) -> Option<&NativeMnaAdaptiveBeTrialReceiptV1> {
+                ($trial)(self)
+            }
+            fn decision(&self) -> Option<&WorkPrepayReceiptV1> {
+                self.decision.as_ref()
+            }
+            fn outcome(&self) -> Option<ControllerOutcome> {
+                self.outcome
+            }
+            fn counters(&self) -> NativeMnaAdaptiveBeControllerCountersV1 {
+                self.counters
+            }
+            fn status(&self) -> ControllerStatus {
+                self.status
+            }
+        }
+    };
+}
+fn legacy_trial(r: &RoundReceipt) -> Option<&NativeMnaAdaptiveBeTrialReceiptV1> {
+    r.trial.as_ref()
+}
+fn general_trial(r: &GRound) -> Option<&NativeMnaAdaptiveBeTrialReceiptV1> {
+    r.trial.as_ref().map(|t| &t.common)
+}
+round_wire!(RoundReceipt, legacy_trial);
+round_wire!(GRound, general_trial);
+trait PolicyWire: Copy {
+    fn end_time(self) -> f64;
+    fn minimum_h(self) -> f64;
+    fn initial_h(self) -> f64;
+    fn maximum_h(self) -> f64;
+    fn tolerance(self) -> NativeMnaAdaptiveBeToleranceV1;
+    fn max_total_attempts(self) -> u64;
+    fn max_consecutive_rejections(self) -> u64;
+    fn nonlinear(self) -> NativeMnaNonlinearPolicyV1;
+    fn append_linear(self, line: &mut Line) -> fmt::Result;
+}
+macro_rules! policy_wire {
+    ($p:ty,$append:ident) => {
+        impl PolicyWire for $p {
+            fn end_time(self) -> f64 {
+                self.end_time
+            }
+            fn minimum_h(self) -> f64 {
+                self.minimum_h
+            }
+            fn initial_h(self) -> f64 {
+                self.initial_h
+            }
+            fn maximum_h(self) -> f64 {
+                self.maximum_h
+            }
+            fn tolerance(self) -> NativeMnaAdaptiveBeToleranceV1 {
+                self.tolerance
+            }
+            fn max_total_attempts(self) -> u64 {
+                self.max_total_attempts
+            }
+            fn max_consecutive_rejections(self) -> u64 {
+                self.max_consecutive_rejections
+            }
+            fn nonlinear(self) -> NativeMnaNonlinearPolicyV1 {
+                self.nonlinear
+            }
+            fn append_linear(self, line: &mut Line) -> fmt::Result {
+                $append(line, self)
+            }
+        }
+    };
+}
+policy_wire!(Policy, legacy_linear);
+policy_wire!(GPolicy, general_linear);
+fn legacy_linear(line: &mut Line, p: Policy) -> fmt::Result {
+    let g = p.gmres;
+    write!(
+        line,
+        ",\"gmres\":{{\"restart\":{},\"max_iterations\":{},\"relative_tolerance\":{:.17e},\"absolute_tolerance\":{:.17e},\"orthogonality_tolerance\":{:.17e},\"breakdown_tolerance\":{:.17e},\"pivot_tolerance\":{:.17e}}}",
+        g.restart,
+        g.max_iterations,
+        g.relative_tolerance,
+        g.absolute_tolerance,
+        g.orthogonality_tolerance,
+        g.breakdown_tolerance,
+        g.pivot_tolerance
+    )
+}
+fn general_linear(line: &mut Line, p: GPolicy) -> fmt::Result {
+    super::general_wire::policy_object(line, &p.linear)
+}
+#[derive(Clone, Copy, Default)]
+struct GeneralExtra {
+    initial_proof_emitted: bool,
+    trial_proofs_flushed: u64,
+    active_trial_proofs: u64,
+}
+impl GeneralExtra {
+    fn progress(self, common: AP) -> Gap {
+        Gap {
+            common,
+            initial_proof_emitted: self.initial_proof_emitted,
+            trial_proofs_flushed: self.trial_proofs_flushed,
+            active_trial_proofs: self.active_trial_proofs,
+        }
+    }
+}
+#[derive(Clone, Copy)]
+struct InitialProof {
+    factor_prepaid: u128,
+    solve_prepaid: u128,
+    gauge: NativeMnaVoltageGaugeOutcomeV1,
+    open_devices: u64,
+    checked_nodes: u64,
+    gauge_work: WorkPrepayReceiptV1,
+    canonical: NativeMnaOpenCanonicalReceiptV1,
+    terminal_factor: NativeCscLuDescriptorV1,
+    terminal_factor_work: WorkPrepayReceiptV1,
+}
+struct ProofWire<'a> {
+    predecessor: Option<u64>,
+    factor_prepaid: u128,
+    solve_prepaid: u128,
+    gauge: NativeMnaVoltageGaugeOutcomeV1,
+    open_devices: u64,
+    checked_nodes: u64,
+    gauge_work: &'a WorkPrepayReceiptV1,
+    canonical: &'a NativeMnaOpenCanonicalReceiptV1,
+    terminal_factor: &'a NativeCscLuDescriptorV1,
+    terminal_factor_work: &'a WorkPrepayReceiptV1,
+}
+impl InitialProof {
+    fn wire(&self) -> ProofWire<'_> {
+        ProofWire {
+            predecessor: None,
+            factor_prepaid: self.factor_prepaid,
+            solve_prepaid: self.solve_prepaid,
+            gauge: self.gauge,
+            open_devices: self.open_devices,
+            checked_nodes: self.checked_nodes,
+            gauge_work: &self.gauge_work,
+            canonical: &self.canonical,
+            terminal_factor: &self.terminal_factor,
+            terminal_factor_work: &self.terminal_factor_work,
+        }
+    }
+}
+fn step_proof_wire(p: &NativeMnaGeneralAdaptiveBeStepProofV1) -> ProofWire<'_> {
+    ProofWire {
+        predecessor: Some(p.previous_lineage_id),
+        factor_prepaid: p.factor_prepaid,
+        solve_prepaid: p.solve_prepaid,
+        gauge: p.gauge,
+        open_devices: p.open_devices,
+        checked_nodes: p.checked_nodes,
+        gauge_work: &p.gauge_work,
+        canonical: &p.canonical,
+        terminal_factor: &p.terminal_factor,
+        terminal_factor_work: &p.terminal_factor_work,
+    }
+}
+fn proof_valid(p: &ProofWire<'_>, n: u64, policy: NativeCscLuPolicyV1) -> bool {
+    let m = &p.canonical.matrix;
+    let d = p.terminal_factor;
+    matches!(p.gauge, NativeMnaVoltageGaugeOutcomeV1::Referenced { .. })
+        && m.shape.rows == n
+        && m.shape.cols == n
+        && d.source == *m
+        && d.policy == policy
+        && policy.profile == NativeCscLuProfileV1::CertifiedPivots
+        && d.rank == (NativeCscLuRankEvidenceV1::ProvenNonSingular { pivots: n })
+        && d.pivots == n
+        && m.nnz.checked_add(d.fill_insertions) == Some(d.placements)
+        && d.placements <= policy.fill_slots
+        && d.factor_owner_ids[0] != d.factor_owner_ids[1]
+        && d.factor_owner_ids
+            .iter()
+            .all(|x| ![m.ptr_owner, m.row_owner, m.value_owner].contains(x))
+}
+fn proof_fields(line: &mut Line, p: &ProofWire<'_>, lineage: u64) -> fmt::Result {
+    let NativeMnaVoltageGaugeOutcomeV1::Referenced { ground_root } = p.gauge else {
+        return Err(fmt::Error);
+    };
+    write!(line, ",\"lineage\":{lineage},\"predecessor\":")?;
+    optional(line, p.predecessor)?;
+    write!(
+        line,
+        ",\"factor_prepaid\":{},\"solve_prepaid\":{},\"gauge\":{{\"ground_root\":{},\"open_devices\":{},\"checked_nodes\":{},\"work\":",
+        p.factor_prepaid, p.solve_prepaid, ground_root, p.open_devices, p.checked_nodes
+    )?;
+    work(line, p.gauge_work)?;
+    let m = &p.canonical.matrix;
+    write!(
+        line,
+        "}},\"canonical\":{{\"source_nnz\":{},\"source_owners\":",
+        m.nnz
+    )?;
+    owners(line, &[m.ptr_owner, m.row_owner, m.value_owner])?;
+    write!(
+        line,
+        ",\"prepaid\":{}}},\"terminal_factor\":",
+        p.canonical.prepaid
+    )?;
+    super::general_wire::factor_descriptor_line(line, p.terminal_factor, p.terminal_factor_work)?;
+    line.write_str("}\n")
+}
+trait AdaptiveLane: Sized {
+    type Policy: PolicyWire;
+    type Permit;
+    type Cursor<'j>: CursorWire<'j>;
+    type Round: RoundWire;
+    type InitialError;
+    type ControllerError;
+    type InitialReceipt;
+    type InitialProof: Copy;
+    type Extra: Copy + Default;
+    type Frame: Copy;
+    type Cause;
+    type Error;
+    type RunReceipt;
+    const SCHEMA: u8;
+    const SCOPE: &'static str;
+    const GENERAL: bool;
+    fn base(f: Frame) -> Self::Frame;
+    fn simple(c: ASimple) -> Self::Cause;
+    fn initial_cause(e: Self::InitialError) -> Self::Cause;
+    fn controller_cause(e: Self::ControllerError) -> Self::Cause;
+    fn observe_cause(start: u64, count: u64, unknowns: u64) -> Self::Cause;
+    fn error(
+        stage: Stage,
+        cause: Self::Cause,
+        frame: Option<Self::Frame>,
+        p: AP,
+        x: Self::Extra,
+        last_round: Option<Self::Round>,
+        job: Option<ResourceJobSnapshotV1>,
+    ) -> Self::Error;
+    fn run_receipt(
+        diode_devices: u64,
+        progress: AP,
+        extra: Self::Extra,
+        last_round: Option<Self::Round>,
+        job: ResourceJobSnapshotV1,
+    ) -> Self::RunReceipt;
+    #[allow(clippy::too_many_arguments)]
+    fn initial<'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut Self::Permit,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        guess: &PinnedF64V1<'j>,
+        time: f64,
+        policy: Self::Policy,
+        cancel: &AtomicBool,
+    ) -> Result<(Token<'j>, Self::InitialReceipt), Self::InitialError>;
+    fn project_initial(
+        token: &Token<'_>,
+        r: &Self::InitialReceipt,
+        policy: Self::Policy,
+    ) -> Option<(StateMeta, Self::InitialProof)>;
+    fn start<'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut Self::Permit,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        initial: Token<'j>,
+        policy: Self::Policy,
+        cancel: &AtomicBool,
+    ) -> Result<(Self::Cursor<'j>, WorkPrepayReceiptV1), (Token<'j>, Self::ControllerError)>;
+    fn advance<'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut Self::Permit,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        cursor: &mut Self::Cursor<'j>,
+        cancel: &AtomicBool,
+    ) -> Result<Self::Round, Self::ControllerError>;
+    fn progress(
+        p: &mut AP,
+        x: &mut Self::Extra,
+        frame: Self::Frame,
+        resolved: Resolved,
+        r: Option<&Self::Round>,
+        bytes: u64,
+    ) -> Option<()>;
+    fn emit_initial_proof(
+        host: &mut Host<'_, '_, Self>,
+        meta: &StateMeta,
+        proof: &Self::InitialProof,
+    ) -> SmallRun<()>;
+    fn emit_trial_proof(
+        host: &mut Host<'_, '_, Self>,
+        r: &Self::Round,
+        round: u64,
+        step: u64,
+        s: &NativeMnaAdaptiveBeStepSummaryV1,
+        unknowns: u64,
+    ) -> SmallRun<()>;
+    fn round_extra(line: &mut Line, x: Self::Extra) -> fmt::Result;
+    fn footer_extra(line: &mut Line, x: Self::Extra) -> fmt::Result;
+    fn terminal_extra(x: Self::Extra) -> bool;
+    #[cfg(test)]
+    fn before_work(f: Self::Frame, w: u128, p: AP, x: Self::Extra);
+    #[cfg(test)]
+    fn after_work(f: Self::Frame, w: u128, p: AP, x: Self::Extra);
+    #[cfg(test)]
+    fn before_write(f: Self::Frame, b: u64, p: AP, x: Self::Extra);
+    #[cfg(test)]
+    fn after_write(f: Self::Frame, b: u64, p: AP, x: Self::Extra);
+    #[cfg(test)]
+    fn before_flush(f: Self::Frame, b: u64, p: AP, x: Self::Extra);
+    #[cfg(test)]
+    fn after_flush(f: Self::Frame, b: u64, p: AP, x: Self::Extra);
+    #[cfg(test)]
+    fn before_read(o: u64, i: u64, p: AP, x: Self::Extra);
+    #[cfg(test)]
+    fn after_read(o: u64, i: u64, bits: u64, p: AP, x: Self::Extra);
+}
+struct Legacy;
+struct General;
+macro_rules! simple_cause {
+    ($c:ident,$cause:expr) => {
+        match $cause {
+            ASimple::Ledger { error } => $c::Ledger { error },
+            ASimple::ResponseLimit { need, cap } => $c::ResponseLimit { need, cap },
+            ASimple::OutputIo => $c::OutputIo,
+            ASimple::OutputFormat => $c::OutputFormat,
+            ASimple::Invariant => $c::Invariant,
+        }
+    };
+}
+impl AdaptiveLane for Legacy {
+    type Policy = Policy;
+    type Permit = NativePhysicsAdaptiveObservationPermitV1;
+    type Cursor<'j> = Cursor<'j>;
+    type Round = RoundReceipt;
+    type InitialError = NativeMnaDrivenAcceptanceErrorV1;
+    type ControllerError = NativeMnaAdaptiveBeControllerErrorV1;
+    type InitialReceipt = NativeMnaDrivenAcceptanceReceiptV1;
+    type InitialProof = ();
+    type Extra = ();
+    type Frame = Frame;
+    type Cause = ACause;
+    type Error = AError;
+    type RunReceipt = NativePhysicsAdaptiveObservationRunReceiptV1;
+    const SCHEMA: u8 = 4;
+    const SCOPE: &'static str = SCOPE;
+    const GENERAL: bool = false;
+    fn base(f: Frame) -> Frame {
+        f
+    }
+    fn simple(c: ASimple) -> ACause {
+        simple_cause!(ACause, c)
+    }
+    fn initial_cause(error: Self::InitialError) -> ACause {
+        ACause::Initial { error }
+    }
+    fn controller_cause(error: Self::ControllerError) -> ACause {
+        ACause::Controller { error }
+    }
+    fn observe_cause(start: u64, count: u64, unknowns: u64) -> ACause {
+        ACause::ObserveRange {
+            start,
+            count,
+            unknowns,
+        }
+    }
+    fn error(
+        stage: Stage,
+        cause: ACause,
+        frame: Option<Frame>,
+        progress: AP,
+        _: (),
+        last_round: Option<RoundReceipt>,
+        job: Option<ResourceJobSnapshotV1>,
+    ) -> AError {
+        AError {
+            stage,
+            cause,
+            frame,
+            progress,
+            last_round,
+            job,
+        }
+    }
+    fn run_receipt(
+        diode_devices: u64,
+        progress: AP,
+        _: (),
+        last_round: Option<RoundReceipt>,
+        job: ResourceJobSnapshotV1,
+    ) -> Self::RunReceipt {
+        NativePhysicsAdaptiveObservationRunReceiptV1 {
+            diode_devices,
+            progress,
+            last_round,
+            job,
+        }
+    }
+    fn initial<'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut Self::Permit,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        guess: &PinnedF64V1<'j>,
+        time: f64,
+        policy: Policy,
+        cancel: &AtomicBool,
+    ) -> Result<(Token<'j>, Self::InitialReceipt), Self::InitialError> {
+        job.accept_native_mna_driven_initial_v1(
+            permit.controller.adaptive_mut().driven_mut(),
+            structure,
+            guess,
+            program,
+            time,
+            policy.gmres,
+            policy.nonlinear,
+            cancel,
+        )
+    }
+    fn project_initial(
+        token: &Token<'_>,
+        r: &Self::InitialReceipt,
+        _: Policy,
+    ) -> Option<(StateMeta, ())> {
+        Some((initial_meta(token, r)?, ()))
+    }
+    fn start<'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut Self::Permit,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        initial: Token<'j>,
+        policy: Policy,
+        cancel: &AtomicBool,
+    ) -> Result<(Self::Cursor<'j>, WorkPrepayReceiptV1), (Token<'j>, Self::ControllerError)> {
+        job.begin_native_mna_adaptive_be_controller_v1(
+            &mut permit.controller,
+            structure,
+            program,
+            initial,
+            policy,
+            cancel,
+        )
+    }
+    fn advance<'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut Self::Permit,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        cursor: &mut Self::Cursor<'j>,
+        cancel: &AtomicBool,
+    ) -> Result<Self::Round, Self::ControllerError> {
+        job.advance_native_mna_adaptive_be_controller_v1(
+            &mut permit.controller,
+            structure,
+            program,
+            cursor,
+            cancel,
+        )
+    }
+    fn progress(
+        p: &mut AP,
+        _: &mut (),
+        f: Frame,
+        r: Resolved,
+        last: Option<&RoundReceipt>,
+        bytes: u64,
+    ) -> Option<()> {
+        frame_progress(p, f, r, last, bytes)
+    }
+    fn emit_initial_proof(_: &mut Host<'_, '_, Self>, _: &StateMeta, _: &()) -> SmallRun<()> {
+        Ok(())
+    }
+    fn emit_trial_proof(
+        _: &mut Host<'_, '_, Self>,
+        _: &RoundReceipt,
+        _: u64,
+        _: u64,
+        _: &NativeMnaAdaptiveBeStepSummaryV1,
+        _: u64,
+    ) -> SmallRun<()> {
+        Ok(())
+    }
+    fn round_extra(_: &mut Line, _: ()) -> fmt::Result {
+        Ok(())
+    }
+    fn footer_extra(_: &mut Line, _: ()) -> fmt::Result {
+        Ok(())
+    }
+    fn terminal_extra(_: ()) -> bool {
+        true
+    }
+    #[cfg(test)]
+    fn before_work(frame: Frame, work: u128, progress: AP, _: ()) {
+        checkpoint(
+            TestPoint::NativePhysicsAdaptiveObservationBeforeOutputWork {
+                frame,
+                work,
+                progress,
+            },
+        );
+    }
+    #[cfg(test)]
+    fn after_work(frame: Frame, work: u128, progress: AP, _: ()) {
+        checkpoint(TestPoint::NativePhysicsAdaptiveObservationAfterOutputWork {
+            frame,
+            work,
+            progress,
+        });
+    }
+    #[cfg(test)]
+    fn before_write(frame: Frame, bytes: u64, progress: AP, _: ()) {
+        checkpoint(
+            TestPoint::NativePhysicsAdaptiveObservationBeforeOutputWrite {
+                frame,
+                bytes,
+                progress,
+            },
+        );
+    }
+    #[cfg(test)]
+    fn after_write(_: Frame, _: u64, _: AP, _: ()) {}
+    #[cfg(test)]
+    fn before_flush(_: Frame, _: u64, _: AP, _: ()) {}
+    #[cfg(test)]
+    fn after_flush(frame: Frame, bytes: u64, progress: AP, _: ()) {
+        checkpoint(
+            TestPoint::NativePhysicsAdaptiveObservationAfterOutputWrite {
+                frame,
+                bytes,
+                progress,
+            },
+        );
+    }
+    #[cfg(test)]
+    fn before_read(ordinal: u64, index: u64, _: AP, _: ()) {
+        checkpoint(TestPoint::NativePhysicsAdaptiveObservationBeforeRead { ordinal, index });
+    }
+    #[cfg(test)]
+    fn after_read(ordinal: u64, index: u64, bits: u64, _: AP, _: ()) {
+        checkpoint(TestPoint::NativePhysicsAdaptiveObservationRead {
+            ordinal,
+            index,
+            bits,
+        });
+    }
+}
+impl AdaptiveLane for General {
+    type Policy = GPolicy;
+    type Permit = NativePhysicsGeneralAdaptiveObservationPermitV1;
+    type Cursor<'j> = GCursor<'j>;
+    type Round = GRound;
+    type InitialError = NativeMnaDrivenGeneralAcceptanceErrorV1;
+    type ControllerError = NativeMnaGeneralAdaptiveBeControllerErrorV1;
+    type InitialReceipt = NativeMnaDrivenGeneralAcceptanceReceiptV1;
+    type InitialProof = InitialProof;
+    type Extra = GeneralExtra;
+    type Frame = GFrame;
+    type Cause = GCause;
+    type Error = GError;
+    type RunReceipt = GReceipt;
+    const SCHEMA: u8 = 9;
+    const SCOPE: &'static str = "general-adaptive-knot-aligned-discrete";
+    const GENERAL: bool = true;
+    fn base(frame: Frame) -> GFrame {
+        GFrame::Base { frame }
+    }
+    fn simple(c: ASimple) -> GCause {
+        simple_cause!(GCause, c)
+    }
+    fn initial_cause(error: Self::InitialError) -> GCause {
+        GCause::Initial { error }
+    }
+    fn controller_cause(error: Self::ControllerError) -> GCause {
+        GCause::Controller { error }
+    }
+    fn observe_cause(start: u64, count: u64, unknowns: u64) -> GCause {
+        GCause::ObserveRange {
+            start,
+            count,
+            unknowns,
+        }
+    }
+    fn error(
+        stage: Stage,
+        cause: GCause,
+        frame: Option<GFrame>,
+        p: AP,
+        x: GeneralExtra,
+        last_round: Option<GRound>,
+        job: Option<ResourceJobSnapshotV1>,
+    ) -> GError {
+        GError {
+            stage,
+            cause,
+            frame,
+            progress: x.progress(p),
+            last_round,
+            job,
+        }
+    }
+    fn run_receipt(
+        diode_devices: u64,
+        progress: AP,
+        extra: GeneralExtra,
+        last_round: Option<GRound>,
+        job: ResourceJobSnapshotV1,
+    ) -> Self::RunReceipt {
+        GReceipt {
+            diode_devices,
+            progress: extra.progress(progress),
+            last_round,
+            job,
+        }
+    }
+    fn initial<'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut Self::Permit,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        guess: &PinnedF64V1<'j>,
+        time: f64,
+        policy: GPolicy,
+        cancel: &AtomicBool,
+    ) -> Result<(Token<'j>, Self::InitialReceipt), Self::InitialError> {
+        job.accept_native_mna_driven_general_initial_v1(
+            permit.controller.adaptive_mut().general_mut(),
+            structure,
+            guess,
+            program,
+            time,
+            policy.linear,
+            policy.nonlinear,
+            cancel,
+        )
+    }
+    fn project_initial(
+        token: &Token<'_>,
+        r: &Self::InitialReceipt,
+        policy: GPolicy,
+    ) -> Option<(StateMeta, InitialProof)> {
+        let meta = initial_meta(token, &r.acceptance)?;
+        let a = &r.acceptance.acceptance;
+        if r.previous_lineage_id.is_some()
+            || r.older_lineage_id.is_some()
+            || r.linear != policy.linear
+            || r.directions
+                .factor_prepaid
+                .checked_add(r.directions.solve_prepaid)
+                != Some(a.nonlinear.work.solver)
+        {
+            return None;
+        }
+        let d = &a.nonlinear.final_eval_descriptor;
+        let m = &r.canonical.matrix;
+        if r.gauge.descriptor != *d
+            || m.nnz != d.numeric_nnz
+            || [m.ptr_owner, m.row_owner] != d.numeric_coordinate_owner_ids
+            || m.value_owner != d.output_owner_ids[2]
+        {
+            return None;
+        }
+        let proof = InitialProof {
+            factor_prepaid: r.directions.factor_prepaid,
+            solve_prepaid: r.directions.solve_prepaid,
+            gauge: r.gauge.outcome,
+            open_devices: r.gauge.open_devices,
+            checked_nodes: r.gauge.checked_nodes,
+            gauge_work: r.gauge.work,
+            canonical: r.canonical,
+            terminal_factor: r.terminal_factor.descriptor,
+            terminal_factor_work: r.terminal_factor.work,
+        };
+        if !proof_valid(
+            &proof.wire(),
+            meta.state.source.unknowns,
+            policy.linear.terminal,
+        ) {
+            return None;
+        }
+        Some((meta, proof))
+    }
+    fn start<'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut Self::Permit,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        initial: Token<'j>,
+        policy: GPolicy,
+        cancel: &AtomicBool,
+    ) -> Result<(Self::Cursor<'j>, WorkPrepayReceiptV1), (Token<'j>, Self::ControllerError)> {
+        job.begin_native_mna_general_adaptive_be_controller_v1(
+            &mut permit.controller,
+            structure,
+            program,
+            initial,
+            policy,
+            cancel,
+        )
+    }
+    fn advance<'j>(
+        job: &'j JobBudgetV1,
+        permit: &mut Self::Permit,
+        structure: &NativeMnaStructureV1<'j>,
+        program: &NativeMnaDriveProgramV1<'_, 'j>,
+        cursor: &mut Self::Cursor<'j>,
+        cancel: &AtomicBool,
+    ) -> Result<Self::Round, Self::ControllerError> {
+        job.advance_native_mna_general_adaptive_be_controller_v1(
+            &mut permit.controller,
+            structure,
+            program,
+            cursor,
+            cancel,
+        )
+    }
+    fn progress(
+        p: &mut AP,
+        x: &mut GeneralExtra,
+        f: GFrame,
+        resolved: Resolved,
+        last: Option<&GRound>,
+        bytes: u64,
+    ) -> Option<()> {
+        match f {
+            GFrame::Base { frame } => {
+                match frame {
+                    Frame::TrialStep { .. } if x.active_trial_proofs != p.trial_steps_emitted => {
+                        return None;
+                    }
+                    Frame::RoundEnd { .. } if x.active_trial_proofs != p.trial_steps_emitted => {
+                        return None;
+                    }
+                    Frame::Observations { ordinal: 0, .. } | Frame::StateEnd { ordinal: 0 }
+                        if !x.initial_proof_emitted =>
+                    {
+                        return None;
+                    }
+                    Frame::End if !x.initial_proof_emitted || x.active_trial_proofs != 0 => {
+                        return None;
+                    }
+                    _ => {}
+                }
+                frame_progress(p, frame, resolved, last, bytes)?;
+                if matches!(frame, Frame::RoundEnd { .. }) {
+                    x.active_trial_proofs = 0;
+                }
+            }
+            GFrame::InitialProof => {
+                if !p.header_emitted
+                    || p.active_ordinal != Some(0)
+                    || !p.state_begin_emitted
+                    || p.observations_emitted != 0
+                    || x.initial_proof_emitted
+                {
+                    return None;
+                }
+                p.response_bytes = p.response_bytes.checked_add(bytes)?;
+                p.flushed_bytes = p.flushed_bytes.checked_add(bytes)?;
+                x.initial_proof_emitted = true;
+            }
+            GFrame::TrialProof { round, step } => {
+                if p.active_round != Some(round)
+                    || !p.round_begin_emitted
+                    || step != x.active_trial_proofs
+                    || step.checked_add(1) != Some(p.trial_steps_emitted)
+                    || step >= 3
+                    || last?.trial.as_ref()?.proofs[step as usize].is_none()
+                {
+                    return None;
+                }
+                p.response_bytes = p.response_bytes.checked_add(bytes)?;
+                p.flushed_bytes = p.flushed_bytes.checked_add(bytes)?;
+                x.active_trial_proofs = x.active_trial_proofs.checked_add(1)?;
+                x.trial_proofs_flushed = x.trial_proofs_flushed.checked_add(1)?;
+            }
+        }
+        Some(())
+    }
+    fn emit_initial_proof(
+        host: &mut Host<'_, '_, Self>,
+        meta: &StateMeta,
+        proof: &InitialProof,
+    ) -> SmallRun<()> {
+        host.line_wire(GFrame::InitialProof, 640, |line| {
+            line.write_str("{\"schema\":9,\"kind\":\"initial_proof\",\"ordinal\":0")?;
+            proof_fields(line, &proof.wire(), meta.state.lineage_id)
+        })
+    }
+    fn emit_trial_proof(
+        host: &mut Host<'_, '_, Self>,
+        r: &GRound,
+        round: u64,
+        step: u64,
+        s: &NativeMnaAdaptiveBeStepSummaryV1,
+        unknowns: u64,
+    ) -> SmallRun<()> {
+        let frame = GFrame::TrialProof { round, step };
+        host.begin_wire(frame, 640)?;
+        let t = r
+            .trial
+            .as_ref()
+            .ok_or_else(|| host.frame_fail_wire(frame, ASimple::Invariant))?;
+        let p = t
+            .proofs
+            .get(step as usize)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| host.frame_fail_wire(frame, ASimple::Invariant))?;
+        let w = step_proof_wire(p);
+        if w.predecessor != Some(s.predecessor_lineage_id)
+            || !proof_valid(&w, unknowns, t.linear.terminal)
+        {
+            return Err(host.frame_fail_wire(frame, ASimple::Invariant));
+        }
+        let mut line = Line::new();
+        write!(
+            line,
+            "{{\"schema\":9,\"kind\":\"trial_proof\",\"round\":{round},\"step\":{step}"
+        )
+        .and_then(|()| proof_fields(&mut line, &w, s.lineage_id))
+        .map_err(|_| host.frame_fail_wire(frame, ASimple::OutputFormat))?;
+        host.emit_wire(frame, &line)
+    }
+    fn round_extra(line: &mut Line, x: GeneralExtra) -> fmt::Result {
+        write!(
+            line,
+            ",\"trial_proofs_flushed\":{},\"active_trial_proofs\":{}",
+            x.trial_proofs_flushed, x.active_trial_proofs
+        )
+    }
+    fn footer_extra(line: &mut Line, x: GeneralExtra) -> fmt::Result {
+        write!(
+            line,
+            ",\"initial_proof_emitted\":{},\"trial_proofs_flushed\":{}",
+            x.initial_proof_emitted, x.trial_proofs_flushed
+        )
+    }
+    fn terminal_extra(x: GeneralExtra) -> bool {
+        x.initial_proof_emitted && x.active_trial_proofs == 0
+    }
+    #[cfg(test)]
+    fn before_work(frame: GFrame, work: u128, p: AP, x: GeneralExtra) {
+        checkpoint(
+            TestPoint::NativePhysicsGeneralAdaptiveObservationBeforeOutputWork {
+                frame,
+                work,
+                progress: x.progress(p),
+            },
+        );
+    }
+    #[cfg(test)]
+    fn after_work(frame: GFrame, work: u128, p: AP, x: GeneralExtra) {
+        checkpoint(
+            TestPoint::NativePhysicsGeneralAdaptiveObservationAfterOutputWork {
+                frame,
+                work,
+                progress: x.progress(p),
+            },
+        );
+    }
+    #[cfg(test)]
+    fn before_write(frame: GFrame, bytes: u64, p: AP, x: GeneralExtra) {
+        checkpoint(
+            TestPoint::NativePhysicsGeneralAdaptiveObservationBeforeOutputWrite {
+                frame,
+                bytes,
+                progress: x.progress(p),
+            },
+        );
+    }
+    #[cfg(test)]
+    fn after_write(frame: GFrame, bytes: u64, p: AP, x: GeneralExtra) {
+        checkpoint(
+            TestPoint::NativePhysicsGeneralAdaptiveObservationAfterOutputWrite {
+                frame,
+                bytes,
+                progress: x.progress(p),
+            },
+        );
+    }
+    #[cfg(test)]
+    fn before_flush(frame: GFrame, bytes: u64, p: AP, x: GeneralExtra) {
+        checkpoint(
+            TestPoint::NativePhysicsGeneralAdaptiveObservationBeforeOutputFlush {
+                frame,
+                bytes,
+                progress: x.progress(p),
+            },
+        );
+    }
+    #[cfg(test)]
+    fn after_flush(frame: GFrame, bytes: u64, p: AP, x: GeneralExtra) {
+        checkpoint(
+            TestPoint::NativePhysicsGeneralAdaptiveObservationAfterOutputFlush {
+                frame,
+                bytes,
+                progress: x.progress(p),
+            },
+        );
+    }
+    #[cfg(test)]
+    fn before_read(ordinal: u64, index: u64, p: AP, x: GeneralExtra) {
+        checkpoint(
+            TestPoint::NativePhysicsGeneralAdaptiveObservationBeforeRead {
+                ordinal,
+                index,
+                progress: x.progress(p),
+            },
+        );
+    }
+    #[cfg(test)]
+    fn after_read(ordinal: u64, index: u64, bits: u64, p: AP, x: GeneralExtra) {
+        checkpoint(TestPoint::NativePhysicsGeneralAdaptiveObservationRead {
+            ordinal,
+            index,
+            bits,
+            progress: x.progress(p),
+        });
+    }
+}
+
+struct Host<'j, 'w, L: AdaptiveLane = Legacy> {
     format: AdaptiveInputFormat,
     job: &'j JobBudgetV1,
     options: AOptions,
@@ -164,81 +1224,71 @@ struct Host<'j, 'w> {
     writer: &'w mut dyn Write,
     cancel: &'w AtomicBool,
     progress: AP,
-    last_round: Option<RoundReceipt>,
-    failure: Option<AError>,
+    extra: L::Extra,
+    last_round: Option<L::Round>,
+    failure: Option<L::Error>,
 }
-impl Host<'_, '_> {
+impl<L: AdaptiveLane> Host<'_, '_, L> {
     #[cold]
     #[inline(never)]
-    fn fail(&mut self, stage: Stage, cause: ACause, frame: Option<Frame>) -> Stop {
+    fn fail(&mut self, stage: Stage, cause: L::Cause, frame: Option<L::Frame>) -> Stop {
         assert!(
             self.failure.is_none(),
             "adaptive host first failure already recorded"
         );
-        self.failure = Some(AError {
+        self.failure = Some(L::error(
             stage,
             cause,
             frame,
-            progress: self.progress,
-            last_round: self.last_round.take(),
-            job: self.job.snapshot().ok(),
-        });
+            self.progress,
+            self.extra,
+            self.last_round.take(),
+            self.job.snapshot().ok(),
+        ));
         Stop
     }
     #[cold]
     #[inline(never)]
     fn simple(&mut self, stage: Stage, cause: ASimple, frame: Option<Frame>) -> Stop {
-        let actual = match cause {
-            ASimple::Ledger { error } => ACause::Ledger { error },
-            ASimple::ResponseLimit { need, cap } => ACause::ResponseLimit { need, cap },
-            ASimple::OutputIo => ACause::OutputIo,
-            ASimple::OutputFormat => ACause::OutputFormat,
-            ASimple::Invariant => ACause::Invariant,
-        };
-        self.fail(stage, actual, frame)
+        self.fail(stage, L::simple(cause), frame.map(L::base))
     }
     #[cold]
     #[inline(never)]
-    fn initial_error(&mut self, error: NativeMnaDrivenAcceptanceErrorV1) -> Stop {
-        self.fail(Stage::Initial, ACause::Initial { error }, None)
+    fn initial_error(&mut self, error: L::InitialError) -> Stop {
+        self.fail(Stage::Initial, L::initial_cause(error), None)
     }
     #[cold]
     #[inline(never)]
-    fn controller_error(
-        &mut self,
-        stage: Stage,
-        error: NativeMnaAdaptiveBeControllerErrorV1,
-    ) -> Stop {
-        self.fail(stage, ACause::Controller { error }, None)
+    fn controller_error(&mut self, stage: Stage, error: L::ControllerError) -> Stop {
+        self.fail(stage, L::controller_cause(error), None)
     }
     #[cold]
     #[inline(never)]
     fn frame_fail(&mut self, frame: Frame, cause: ASimple) -> Stop {
-        self.simple(Stage::Output, cause, Some(frame))
+        self.frame_fail_wire(L::base(frame), cause)
+    }
+    fn frame_fail_wire(&mut self, frame: L::Frame, cause: ASimple) -> Stop {
+        self.fail(Stage::Output, L::simple(cause), Some(frame))
     }
     fn frame_ledger(&mut self, frame: Frame, error: E) -> Stop {
-        self.frame_fail(frame, ASimple::Ledger { error })
+        self.frame_ledger_wire(L::base(frame), error)
+    }
+    fn frame_ledger_wire(&mut self, frame: L::Frame, error: E) -> Stop {
+        self.frame_fail_wire(frame, ASimple::Ledger { error })
     }
     fn begin(&mut self, frame: Frame, work: u128) -> SmallRun<()> {
+        self.begin_wire(L::base(frame), work)
+    }
+    fn begin_wire(&mut self, frame: L::Frame, work: u128) -> SmallRun<()> {
         #[cfg(test)]
-        checkpoint(
-            TestPoint::NativePhysicsAdaptiveObservationBeforeOutputWork {
-                frame,
-                work,
-                progress: self.progress,
-            },
-        );
-        check_cancel(self.cancel).map_err(|e| self.frame_ledger(frame, e))?;
+        L::before_work(frame, work, self.progress, self.extra);
+        check_cancel(self.cancel).map_err(|e| self.frame_ledger_wire(frame, e))?;
         self.job
             .debit_work(work, self.cancel)
-            .map_err(|e| self.frame_ledger(frame, e))?;
+            .map_err(|e| self.frame_ledger_wire(frame, e))?;
         #[cfg(test)]
-        checkpoint(TestPoint::NativePhysicsAdaptiveObservationAfterOutputWork {
-            frame,
-            work,
-            progress: self.progress,
-        });
-        check_cancel(self.cancel).map_err(|e| self.frame_ledger(frame, e))
+        L::after_work(frame, work, self.progress, self.extra);
+        check_cancel(self.cancel).map_err(|e| self.frame_ledger_wire(frame, e))
     }
     fn line(
         &mut self,
@@ -246,27 +1296,38 @@ impl Host<'_, '_> {
         work: u128,
         encode: impl FnOnce(&mut Line) -> fmt::Result,
     ) -> SmallRun<()> {
-        self.begin(frame, work)?;
+        self.line_wire(L::base(frame), work, encode)
+    }
+    fn line_wire(
+        &mut self,
+        frame: L::Frame,
+        work: u128,
+        encode: impl FnOnce(&mut Line) -> fmt::Result,
+    ) -> SmallRun<()> {
+        self.begin_wire(frame, work)?;
         let mut line = Line::new();
-        encode(&mut line).map_err(|_| self.frame_fail(frame, ASimple::OutputFormat))?;
-        self.emit(frame, &line)
+        encode(&mut line).map_err(|_| self.frame_fail_wire(frame, ASimple::OutputFormat))?;
+        self.emit_wire(frame, &line)
     }
     fn emit(&mut self, frame: Frame, line: &Line) -> SmallRun<()> {
+        self.emit_wire(L::base(frame), line)
+    }
+    fn emit_wire(&mut self, frame: L::Frame, line: &Line) -> SmallRun<()> {
         let bytes = line.len as u64;
         let mut committed = self.progress;
-        // Validate all future progress before any sink action. Actual
-        // publication of these fields occurs only after complete flush.
-        frame_progress(
+        let mut extra = self.extra;
+        L::progress(
             &mut committed,
+            &mut extra,
             frame,
             self.resolved,
             self.last_round.as_ref(),
             bytes,
         )
-        .ok_or_else(|| self.frame_fail(frame, ASimple::Invariant))?;
+        .ok_or_else(|| self.frame_fail_wire(frame, ASimple::Invariant))?;
         let next = committed.response_bytes;
         if next > self.options.response_bytes {
-            return Err(self.frame_fail(
+            return Err(self.frame_fail_wire(
                 frame,
                 ASimple::ResponseLimit {
                     need: next,
@@ -276,38 +1337,40 @@ impl Host<'_, '_> {
         }
         self.job
             .debit_payload(bytes, self.cancel)
-            .map_err(|e| self.frame_ledger(frame, e))?;
+            .map_err(|e| self.frame_ledger_wire(frame, e))?;
         self.progress.response_bytes = next;
         #[cfg(test)]
-        checkpoint(
-            TestPoint::NativePhysicsAdaptiveObservationBeforeOutputWrite {
-                frame,
-                bytes,
-                progress: self.progress,
-            },
-        );
-        check_cancel(self.cancel).map_err(|e| self.frame_ledger(frame, e))?;
+        L::before_write(frame, bytes, self.progress, self.extra);
+        check_cancel(self.cancel).map_err(|e| self.frame_ledger_wire(frame, e))?;
         self.writer
             .write_all(line.bytes())
-            .and_then(|()| self.writer.flush())
-            .map_err(|_| self.frame_fail(frame, ASimple::OutputIo))?;
-        self.progress = committed;
+            .map_err(|_| self.frame_fail_wire(frame, ASimple::OutputIo))?;
         #[cfg(test)]
-        checkpoint(
-            TestPoint::NativePhysicsAdaptiveObservationAfterOutputWrite {
-                frame,
-                bytes,
-                progress: self.progress,
-            },
-        );
-        check_cancel(self.cancel).map_err(|e| self.frame_ledger(frame, e))
+        L::after_write(frame, bytes, self.progress, self.extra);
+        if L::GENERAL {
+            check_cancel(self.cancel).map_err(|e| self.frame_ledger_wire(frame, e))?;
+        }
+        #[cfg(test)]
+        L::before_flush(frame, bytes, self.progress, self.extra);
+        if L::GENERAL {
+            check_cancel(self.cancel).map_err(|e| self.frame_ledger_wire(frame, e))?;
+        }
+        self.writer
+            .flush()
+            .map_err(|_| self.frame_fail_wire(frame, ASimple::OutputIo))?;
+        self.progress = committed;
+        self.extra = extra;
+        #[cfg(test)]
+        L::after_flush(frame, bytes, self.progress, self.extra);
+        check_cancel(self.cancel).map_err(|e| self.frame_ledger_wire(frame, e))
     }
 }
-fn frame_progress(
+
+fn frame_progress<R: RoundWire>(
     p: &mut AP,
     frame: Frame,
     resolved: Resolved,
-    last_round: Option<&RoundReceipt>,
+    last_round: Option<&R>,
     bytes: u64,
 ) -> Option<()> {
     p.response_bytes = p.response_bytes.checked_add(bytes)?;
@@ -334,8 +1397,7 @@ fn frame_progress(
                 && round == p.emitted_rounds =>
         {
             let expected = last_round?
-                .trial
-                .as_ref()
+                .trial()
                 .map_or(0, |trial| trial.steps.iter().flatten().count() as u64);
             if expected != p.trial_steps_emitted {
                 return None;
@@ -715,20 +1777,22 @@ fn knot_line(line: &mut Line, k: Option<&NativeMnaDriveNextKnotReceiptV1>) -> fm
     line.write_str("}")
 }
 #[allow(clippy::too_many_arguments)]
-fn header(
+fn header<L: AdaptiveLane>(
     line: &mut Line,
     structure: &NativeMnaStructureReceiptV1,
     program: &NativeMnaDriveProgramDescriptorV1,
     time_bits: u64,
-    policy: Policy,
+    policy: L::Policy,
     opts: AOptions,
     resolved: Resolved,
     format: AdaptiveInputFormat,
 ) -> fmt::Result {
     let src = &structure.source;
+    let schema = L::SCHEMA;
+    let scope = L::SCOPE;
     write!(
         line,
-        "{{\"schema\":4,\"kind\":\"header\",\"scope\":\"{SCOPE}\",\"format\":\"{}\",\"nodes\":{},\"devices\":{},\"unknowns\":{},\"observe_start\":{},\"observe_count\":{},\"selection\":\"{}\"",
+        "{{\"schema\":{schema},\"kind\":\"header\",\"scope\":\"{scope}\",\"format\":\"{}\",\"nodes\":{},\"devices\":{},\"unknowns\":{},\"observe_start\":{},\"observe_count\":{},\"selection\":\"{}\"",
         format.label(),
         src.nodes,
         src.devices,
@@ -751,30 +1815,27 @@ fn header(
     owners(line, &program.drive_owner_ids)?;
     write!(
         line,
-        ",\"initial_time_bits\":\"{time_bits:016x}\",\"end_time_bits\":\"{:016x}\",\"policy\":{{\"minimum_h\":{:.17e},\"initial_h\":{:.17e},\"maximum_h\":{:.17e},\"absolute_v\":{:.17e},\"absolute_a\":{:.17e},\"relative\":{:.17e},\"max_total_attempts\":{},\"max_consecutive_rejections\":{},\"gmres\":{{",
-        policy.end_time.to_bits(),
-        policy.minimum_h,
-        policy.initial_h,
-        policy.maximum_h,
-        policy.tolerance.absolute_v,
-        policy.tolerance.absolute_a,
-        policy.tolerance.relative,
-        policy.max_total_attempts,
-        policy.max_consecutive_rejections
+        ",\"initial_time_bits\":\"{time_bits:016x}\",\"end_time_bits\":\"{:016x}\",\"policy\":{{\"minimum_h\":{:.17e},\"initial_h\":{:.17e},\"maximum_h\":{:.17e},\"absolute_v\":{:.17e},\"absolute_a\":{:.17e},\"relative\":{:.17e},\"max_total_attempts\":{},\"max_consecutive_rejections\":{}",
+        policy.end_time().to_bits(),
+        policy.minimum_h(),
+        policy.initial_h(),
+        policy.maximum_h(),
+        policy.tolerance().absolute_v,
+        policy.tolerance().absolute_a,
+        policy.tolerance().relative,
+        policy.max_total_attempts(),
+        policy.max_consecutive_rejections()
     )?;
-    let g = policy.gmres;
-    let n = policy.nonlinear;
+    policy.append_linear(line)?;
+    let n = policy.nonlinear();
     writeln!(
         line,
-        "\"restart\":{},\"max_iterations\":{},\"relative_tolerance\":{:.17e},\"absolute_tolerance\":{:.17e},\"orthogonality_tolerance\":{:.17e},\"breakdown_tolerance\":{:.17e},\"pivot_tolerance\":{:.17e}}},\"nonlinear\":{{\"direction_profile\":\"{}\",\"tolerance\":{{\"absolute_a\":{:.17e},\"absolute_v\":{:.17e}}},\"scales\":{{\"scale_a\":{:.17e},\"scale_v\":{:.17e}}},\"initial_damping\":{:.17e},\"minimum_damping\":{:.17e},\"max_accepted_iterations\":{},\"max_backtracks_per_direction\":{}}}}},\"lte\":false,\"verified_external\":false}}",
-        g.restart,
-        g.max_iterations,
-        g.relative_tolerance,
-        g.absolute_tolerance,
-        g.orthogonality_tolerance,
-        g.breakdown_tolerance,
-        g.pivot_tolerance,
-        direction_profile_label(n.direction_profile)?,
+        ",\"nonlinear\":{{\"direction_profile\":\"{}\",\"tolerance\":{{\"absolute_a\":{:.17e},\"absolute_v\":{:.17e}}},\"scales\":{{\"scale_a\":{:.17e},\"scale_v\":{:.17e}}},\"initial_damping\":{:.17e},\"minimum_damping\":{:.17e},\"max_accepted_iterations\":{},\"max_backtracks_per_direction\":{}}}}},\"lte\":false,\"verified_external\":false}}",
+        if L::GENERAL && n.direction_profile == NativeMnaDirectionProfileV1::Unprojected {
+            "unprojected"
+        } else {
+            direction_profile_label(n.direction_profile)?
+        },
         n.tolerance.absolute_a,
         n.tolerance.absolute_v,
         n.scales.scale_a,
@@ -785,20 +1846,21 @@ fn header(
         n.max_backtracks_per_direction
     )
 }
-fn round_begin(line: &mut Line, round: u64, r: &RoundReceipt) -> fmt::Result {
+fn round_begin<L: AdaptiveLane>(line: &mut Line, round: u64, r: &L::Round) -> fmt::Result {
+    let schema = L::SCHEMA;
     write!(
         line,
-        "{{\"schema\":4,\"kind\":\"round_begin\",\"round\":{round},\"knot\":"
+        "{{\"schema\":{schema},\"kind\":\"round_begin\",\"round\":{round},\"knot\":"
     )?;
-    knot_line(line, r.knot.as_ref())?;
+    knot_line(line, r.knot())?;
     line.write_str(",\"cap_time_bits\":")?;
-    optional_bits(line, r.cap_time_bits)?;
+    optional_bits(line, r.cap_time_bits())?;
     line.write_str(",\"nominal_target_bits\":")?;
-    optional_bits(line, r.nominal_target_bits)?;
+    optional_bits(line, r.nominal_target_bits())?;
     line.write_str(",\"plan_work\":")?;
-    optional_work(line, r.plan.as_ref())?;
+    optional_work(line, r.plan())?;
     line.write_str(",\"candidates\":[")?;
-    for (i, c) in r.candidates.iter().flatten().enumerate() {
+    for (i, c) in r.candidates().iter().flatten().enumerate() {
         if i != 0 {
             line.write_str(",")?;
         }
@@ -814,15 +1876,16 @@ fn round_begin(line: &mut Line, round: u64, r: &RoundReceipt) -> fmt::Result {
         work(line, &c.work)?;
         line.write_str("}")?;
     }
-    writeln!(line, "],\"trial_present\":{}}}", r.trial.is_some())
+    writeln!(line, "],\"trial_present\":{}}}", r.trial().is_some())
 }
-fn trial_step(
+fn trial_step<L: AdaptiveLane>(
     line: &mut Line,
     round: u64,
     step: u64,
     s: &NativeMnaAdaptiveBeStepSummaryV1,
     diodes: u64,
 ) -> fmt::Result {
+    let schema = L::SCHEMA;
     let role = match step {
         0 => "coarse",
         1 => "midpoint",
@@ -831,7 +1894,7 @@ fn trial_step(
     };
     write!(
         line,
-        "{{\"schema\":4,\"kind\":\"trial_step\",\"round\":{round},\"step\":{step},\"role\":\"{role}\",\"lineage\":{},\"predecessor\":{},\"step_index\":{},\"time_bits\":\"{:016x}\",\"h_bits\":\"{:016x}\",\"x_owner_id\":",
+        "{{\"schema\":{schema},\"kind\":\"trial_step\",\"round\":{round},\"step\":{step},\"role\":\"{role}\",\"lineage\":{},\"predecessor\":{},\"step_index\":{},\"time_bits\":\"{:016x}\",\"h_bits\":\"{:016x}\",\"x_owner_id\":",
         s.lineage_id, s.predecessor_lineage_id, s.step_index, s.time_bits, s.h_bits
     )?;
     owner(line, s.x_owner_id)?;
@@ -852,8 +1915,15 @@ fn trial_step(
     physical_object(line, &s.physical, diodes, false)?;
     line.write_str("}\n")
 }
-fn round_end(line: &mut Line, round: u64, r: &RoundReceipt, p: AP) -> fmt::Result {
-    let outcome = match r.outcome.ok_or(fmt::Error)? {
+fn round_end<L: AdaptiveLane>(
+    line: &mut Line,
+    round: u64,
+    r: &L::Round,
+    p: AP,
+    x: L::Extra,
+) -> fmt::Result {
+    let schema = L::SCHEMA;
+    let outcome = match r.outcome().ok_or(fmt::Error)? {
         ControllerOutcome::Accepted => "accepted",
         ControllerOutcome::Rejected => "rejected",
         ControllerOutcome::Stopped(_) => "stopped",
@@ -861,12 +1931,12 @@ fn round_end(line: &mut Line, round: u64, r: &RoundReceipt, p: AP) -> fmt::Resul
     };
     write!(
         line,
-        "{{\"schema\":4,\"kind\":\"round_end\",\"round\":{round},\"outcome\":\"{outcome}\""
+        "{{\"schema\":{schema},\"kind\":\"round_end\",\"round\":{round},\"outcome\":\"{outcome}\""
     )?;
-    status_fields(line, r.status)?;
+    status_fields(line, r.status())?;
     line.write_str(",\"counters\":")?;
-    counters(line, r.counters)?;
-    let t = r.trial.as_ref();
+    counters(line, r.counters())?;
+    let t = r.trial();
     line.write_str(",\"trial_grid\":")?;
     grid(line, t.and_then(|t| t.grid))?;
     write!(
@@ -898,19 +1968,22 @@ fn round_end(line: &mut Line, round: u64, r: &RoundReceipt, p: AP) -> fmt::Resul
     line.write_str(",\"publication_work\":")?;
     optional_work(line, t.and_then(|t| t.publication.as_ref()))?;
     line.write_str(",\"decision_work\":")?;
-    optional_work(line, r.decision.as_ref())?;
-    writeln!(
+    optional_work(line, r.decision())?;
+    write!(
         line,
-        ",\"accepted_prefix\":{},\"emitted_prefix\":{}}}",
+        ",\"accepted_prefix\":{},\"emitted_prefix\":{}",
         p.accepted_prefix, p.emitted_prefix
-    )
+    )?;
+    L::round_extra(line, x)?;
+    line.write_str("}\n")
 }
-fn state_begin(
+fn state_begin<L: AdaptiveLane>(
     line: &mut Line,
     round: Option<u64>,
     meta: &StateMeta,
     resolved: Resolved,
 ) -> fmt::Result {
+    let schema = L::SCHEMA;
     let d = &meta.state;
     let (phase, method) = if round.is_none() {
         ("initial", "initial")
@@ -921,7 +1994,7 @@ fn state_begin(
     };
     write!(
         line,
-        "{{\"schema\":4,\"kind\":\"state_begin\",\"ordinal\":{},\"round\":",
+        "{{\"schema\":{schema},\"kind\":\"state_begin\",\"ordinal\":{},\"round\":",
         d.step_index
     )?;
     optional(line, round)?;
@@ -960,22 +2033,25 @@ fn state_begin(
     )?;
     line.write_str("}\n")
 }
-fn end_line_adaptive(
+fn end_line_adaptive<L: AdaptiveLane>(
     line: &mut Line,
     p: AP,
     job: ResourceJobSnapshotV1,
     time_bits: u64,
+    x: L::Extra,
 ) -> fmt::Result {
+    let schema = L::SCHEMA;
+    let scope = L::SCOPE;
     write!(
         line,
-        "{{\"schema\":4,\"kind\":\"end\",\"scope\":\"{SCOPE}\""
+        "{{\"schema\":{schema},\"kind\":\"end\",\"scope\":\"{scope}\""
     )?;
     status_fields(line, p.status)?;
     line.write_str(",\"counters\":")?;
     counters(line, p.controller_counters)?;
-    writeln!(
+    write!(
         line,
-        ",\"accepted_prefix\":{},\"emitted_prefix\":{},\"emitted_macros\":{},\"completed_rounds\":{},\"emitted_rounds\":{},\"response_before_end\":{},\"flushed_before_end\":{},\"work_spent\":{},\"payload_before_end\":{},\"peak_resident_bytes\":{},\"time_bits\":\"{time_bits:016x}\",\"lte\":false,\"verified_external\":false}}",
+        ",\"accepted_prefix\":{},\"emitted_prefix\":{},\"emitted_macros\":{},\"completed_rounds\":{},\"emitted_rounds\":{},\"response_before_end\":{},\"flushed_before_end\":{},\"work_spent\":{},\"payload_before_end\":{},\"peak_resident_bytes\":{},\"time_bits\":\"{time_bits:016x}\"",
         p.accepted_prefix,
         p.emitted_prefix,
         p.emitted_macros,
@@ -986,14 +2062,17 @@ fn end_line_adaptive(
         job.work_spent,
         job.payload_spent,
         job.peak_resident_bytes
-    )
+    )?;
+    L::footer_extra(line, x)?;
+    line.write_str(",\"lte\":false,\"verified_external\":false}\n")
 }
 
-fn emit_state(
-    host: &mut Host<'_, '_>,
+fn emit_state<L: AdaptiveLane>(
+    host: &mut Host<'_, '_, L>,
     round: Option<u64>,
     token: &Token<'_>,
     meta: &StateMeta,
+    initial_proof: Option<&L::InitialProof>,
 ) -> SmallRun<()> {
     let ordinal = meta.state.step_index;
     if host.progress.active_ordinal.is_some()
@@ -1007,8 +2086,11 @@ fn emit_state(
     host.line(
         Frame::StateBegin { ordinal },
         state_work(resolved.diode_devices),
-        |line| state_begin(line, round, meta, resolved),
+        |line| state_begin::<L>(line, round, meta, resolved),
     )?;
+    if let Some(proof) = initial_proof {
+        L::emit_initial_proof(host, meta, proof)?;
+    }
     while host.progress.observations_emitted < resolved.count {
         let count = (resolved.count - host.progress.observations_emitted).min(32);
         let start = resolved
@@ -1031,7 +2113,7 @@ fn emit_state(
             .get(a..b)
             .ok_or_else(|| host.frame_fail(frame, ASimple::Invariant))?;
         let mut line = Line::new();
-        observation_prefix(&mut line, 4, ordinal, start, count)
+        observation_prefix(&mut line, L::SCHEMA, ordinal, start, count)
             .map_err(|_| host.frame_fail(frame, ASimple::OutputFormat))?;
         #[allow(clippy::needless_range_loop)] // actual scalar access follows its cancellation hook
         for i in 0..values.len() {
@@ -1041,16 +2123,12 @@ fn emit_state(
                 .checked_add(i as u64)
                 .ok_or_else(|| host.frame_fail(frame, ASimple::Invariant))?;
             #[cfg(test)]
-            checkpoint(TestPoint::NativePhysicsAdaptiveObservationBeforeRead { ordinal, index });
+            L::before_read(ordinal, index, host.progress, host.extra);
             check_cancel(host.cancel).map_err(|e| host.frame_ledger(frame, e))?;
             // Read by index after the hook, not through a copied vector.
             let value = values[i];
             #[cfg(test)]
-            checkpoint(TestPoint::NativePhysicsAdaptiveObservationRead {
-                ordinal,
-                index,
-                bits: value.to_bits(),
-            });
+            L::after_read(ordinal, index, value.to_bits(), host.progress, host.extra);
             check_cancel(host.cancel).map_err(|e| host.frame_ledger(frame, e))?;
             observation_value(&mut line, index, resolved.nodes, value, i == 0)
                 .map_err(|_| host.frame_fail(frame, ASimple::OutputFormat))?;
@@ -1062,7 +2140,8 @@ fn emit_state(
     host.line(Frame::StateEnd { ordinal }, 128, |line| {
         writeln!(
             line,
-            "{{\"schema\":4,\"kind\":\"state_end\",\"ordinal\":{ordinal},\"observe_count\":{}}}",
+            "{{\"schema\":{},\"kind\":\"state_end\",\"ordinal\":{ordinal},\"observe_count\":{}}}",
+            L::SCHEMA,
             resolved.count
         )
     })
@@ -1070,38 +2149,59 @@ fn emit_state(
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn initial_and_begin<'j>(
-    host: &mut Host<'j, '_>,
-    permit: &mut NativePhysicsAdaptiveObservationPermitV1,
+fn initial_and_project<'j, L: AdaptiveLane>(
+    host: &mut Host<'j, '_, L>,
+    permit: &mut L::Permit,
     structure: &NativeMnaStructureV1<'j>,
     program: &NativeMnaDriveProgramV1<'_, 'j>,
     guess: &PinnedF64V1<'j>,
     initial_time: f64,
-    policy: Policy,
-) -> SmallRun<(Cursor<'j>, StateMeta)> {
-    let job = host.job;
-    let (initial, evidence) = job
-        .accept_native_mna_driven_initial_v1(
-            permit.controller.adaptive_mut().driven_mut(),
-            structure,
-            guess,
-            program,
-            initial_time,
-            policy.gmres,
-            policy.nonlinear,
-            host.cancel,
-        )
-        .map_err(|error| host.initial_error(error))?;
+    policy: L::Policy,
+) -> SmallRun<(Token<'j>, StateMeta, L::InitialProof)> {
+    let (initial, evidence) = L::initial(
+        host.job,
+        permit,
+        structure,
+        program,
+        guess,
+        initial_time,
+        policy,
+        host.cancel,
+    )
+    .map_err(|error| host.initial_error(error))?;
     host.progress.accepted_prefix = 1;
-    let meta = initial_meta(&initial, &evidence)
+    let (meta, proof) = L::project_initial(&initial, &evidence, policy)
         .ok_or_else(|| host.simple(Stage::Initial, ASimple::Invariant, None))?;
     let diodes = meta.physical.diode.map_or(0, |d| d.device_count);
     if diodes > meta.state.source.devices || meta.physical.diode.is_some() != (diodes != 0) {
         return Err(host.simple(Stage::Initial, ASimple::Invariant, None));
     }
     host.resolved.diode_devices = diodes;
-    let (cursor, _start) = match job.begin_native_mna_adaptive_be_controller_v1(
-        &mut permit.controller,
+    Ok((initial, meta, proof))
+}
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn initial_and_begin<'j, L: AdaptiveLane>(
+    host: &mut Host<'j, '_, L>,
+    permit: &mut L::Permit,
+    structure: &NativeMnaStructureV1<'j>,
+    program: &NativeMnaDriveProgramV1<'_, 'j>,
+    guess: &PinnedF64V1<'j>,
+    initial_time: f64,
+    policy: L::Policy,
+) -> SmallRun<(L::Cursor<'j>, StateMeta, L::InitialProof)> {
+    let (initial, meta, proof) = initial_and_project(
+        host,
+        permit,
+        structure,
+        program,
+        guess,
+        initial_time,
+        policy,
+    )?;
+    let (cursor, _start) = match L::start(
+        host.job,
+        permit,
         structure,
         program,
         initial,
@@ -1109,28 +2209,30 @@ fn initial_and_begin<'j>(
         host.cancel,
     ) {
         Ok(v) => v,
-        Err((_original, error)) => {
-            return Err(host.controller_error(Stage::Start, error));
-        }
+        Err((_original, error)) => return Err(host.controller_error(Stage::Start, error)),
     };
-    // Full lower receipt never crosses this lifetime boundary.
-    Ok((cursor, meta))
+    Ok((cursor, meta, proof))
 }
 #[inline(never)]
-fn advance_and_emit<'j>(
-    host: &mut Host<'j, '_>,
-    permit: &mut NativePhysicsAdaptiveObservationPermitV1,
+fn advance_and_emit<'j, L: AdaptiveLane>(
+    host: &mut Host<'j, '_, L>,
+    permit: &mut L::Permit,
     structure: &NativeMnaStructureV1<'j>,
     program: &NativeMnaDriveProgramV1<'_, 'j>,
-    cursor: &mut Cursor<'j>,
+    cursor: &mut L::Cursor<'j>,
 ) -> SmallRun<()> {
-    let r = match host.job.advance_native_mna_adaptive_be_controller_v1(
-        &mut permit.controller,
-        structure,
-        program,
-        cursor,
-        host.cancel,
-    ) {
+    let (round, accepted) = advance_and_record(host, permit, structure, program, cursor)?;
+    emit_recorded_round(host, structure, program, cursor, round, accepted)
+}
+#[inline(never)]
+fn advance_and_record<'j, L: AdaptiveLane>(
+    host: &mut Host<'j, '_, L>,
+    permit: &mut L::Permit,
+    structure: &NativeMnaStructureV1<'j>,
+    program: &NativeMnaDriveProgramV1<'_, 'j>,
+    cursor: &mut L::Cursor<'j>,
+) -> SmallRun<(u64, bool)> {
+    let r = match L::advance(host.job, permit, structure, program, cursor, host.cancel) {
         Ok(r) => r,
         Err(error) => {
             host.progress.controller_counters = cursor.counters();
@@ -1140,12 +2242,13 @@ fn advance_and_emit<'j>(
     };
     host.progress.controller_counters = cursor.counters();
     host.progress.status = cursor.status();
+
     host.last_round = Some(r);
     let round = host.progress.completed_rounds;
     host.progress.completed_rounds = round
         .checked_add(1)
         .ok_or_else(|| host.simple(Stage::Advance, ASimple::Invariant, None))?;
-    let accepted = matches!(r.outcome, Some(ControllerOutcome::Accepted));
+    let accepted = matches!(r.outcome(), Some(ControllerOutcome::Accepted));
     if accepted {
         host.progress.accepted_prefix = host
             .progress
@@ -1154,13 +2257,13 @@ fn advance_and_emit<'j>(
             .ok_or_else(|| host.simple(Stage::Advance, ASimple::Invariant, None))?;
     }
     let expected = r
-        .counters
+        .counters()
         .accepted
         .checked_mul(2)
         .and_then(|v| v.checked_add(1));
     if expected != Some(host.progress.accepted_prefix)
-        || r.counters != cursor.counters()
-        || r.status != cursor.status()
+        || r.counters() != cursor.counters()
+        || r.status() != cursor.status()
         || host.progress.active_round.is_some()
         || host.progress.active_ordinal.is_some()
         || round != host.progress.emitted_rounds
@@ -1168,13 +2271,27 @@ fn advance_and_emit<'j>(
         return Err(host.simple(Stage::Advance, ASimple::Invariant, None));
     }
     host.progress.active_round = Some(round);
+    Ok((round, accepted))
+}
+#[inline(never)]
+fn emit_recorded_round<'j, L: AdaptiveLane>(
+    host: &mut Host<'j, '_, L>,
+    structure: &NativeMnaStructureV1<'j>,
+    program: &NativeMnaDriveProgramV1<'_, 'j>,
+    cursor: &L::Cursor<'j>,
+    round: u64,
+    accepted: bool,
+) -> SmallRun<()> {
+    let r = host
+        .last_round
+        .expect("adaptive host missing recorded round");
     let frame = Frame::RoundBegin { round };
     let pair = {
         host.begin(frame, 256)?;
         // The actual pair is checked under the paid round role before any
         // round output. Never create a state from a public copied summary.
         let pair = if accepted {
-            let Some(t) = r.trial.as_ref() else {
+            let Some(t) = r.trial() else {
                 return Err(host.frame_fail(frame, ASimple::Invariant));
             };
             let [Some(_), Some(m), Some(f)] = &t.steps else {
@@ -1203,12 +2320,12 @@ fn advance_and_emit<'j>(
             None
         };
         let mut line = Line::new();
-        round_begin(&mut line, round, &r)
+        round_begin::<L>(&mut line, round, &r)
             .map_err(|_| host.frame_fail(frame, ASimple::OutputFormat))?;
         host.emit(frame, &line)?;
         pair
     };
-    if let Some(t) = r.trial.as_ref() {
+    if let Some(t) = r.trial() {
         for (i, s) in t.steps.iter().enumerate() {
             let Some(s) = s.as_ref() else {
                 return Err(host.frame_fail(
@@ -1226,36 +2343,45 @@ fn advance_and_emit<'j>(
                     step: i as u64,
                 },
                 state_work(diodes),
-                |line| trial_step(line, round, i as u64, s, diodes),
+                |line| trial_step::<L>(line, round, i as u64, s, diodes),
+            )?;
+            L::emit_trial_proof(
+                host,
+                &r,
+                round,
+                i as u64,
+                s,
+                structure.receipt().source.unknowns,
             )?;
         }
     }
     let p = host.progress;
+    let x = host.extra;
     host.line(Frame::RoundEnd { round }, 256, |line| {
-        round_end(line, round, &r, p)
+        round_end::<L>(line, round, &r, p, x)
     })?;
     if let Some((mm, fm)) = pair {
         let older = cursor
             .older()
             .ok_or_else(|| host.simple(Stage::Advance, ASimple::Invariant, None))?;
-        emit_state(host, Some(round), older, &mm)?;
-        emit_state(host, Some(round), cursor.current(), &fm)?;
+        emit_state(host, Some(round), older, &mm, None)?;
+        emit_state(host, Some(round), cursor.current(), &fm, None)?;
     }
     Ok(())
 }
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn run_inner_adaptive<'j>(
-    host: &mut Host<'j, '_>,
-    permit: &mut NativePhysicsAdaptiveObservationPermitV1,
+fn run_inner_adaptive<'j, L: AdaptiveLane>(
+    host: &mut Host<'j, '_, L>,
+    permit: &mut L::Permit,
     structure: &NativeMnaStructureV1<'j>,
     program: &NativeMnaDriveProgramV1<'_, 'j>,
     guess: &PinnedF64V1<'j>,
     initial_time: f64,
-    policy: Policy,
+    policy: L::Policy,
 ) -> SmallRun<ResourceJobSnapshotV1> {
     let mut cursor = {
-        let (cursor, meta) = initial_and_begin(
+        let (cursor, meta, proof) = initial_and_begin(
             host,
             permit,
             structure,
@@ -1269,29 +2395,34 @@ fn run_inner_adaptive<'j>(
         let opts = host.options;
         let res = host.resolved;
         let format = host.format;
-        host.line(Frame::Header, header_work(res.diode_devices), |line| {
-            header(
-                line,
-                &sr,
-                &pd,
-                meta.state.time_bits,
-                policy,
-                opts,
-                res,
-                format,
-            )
-        })?;
-        emit_state(host, None, cursor.current(), &meta)?;
+        host.line(
+            Frame::Header,
+            header_work(res.diode_devices) + if L::GENERAL { 128 } else { 0 },
+            |line| {
+                header::<L>(
+                    line,
+                    &sr,
+                    &pd,
+                    meta.state.time_bits,
+                    policy,
+                    opts,
+                    res,
+                    format,
+                )
+            },
+        )?;
+        emit_state(host, None, cursor.current(), &meta, Some(&proof))?;
         cursor
     };
     while cursor.status() == ControllerStatus::Ready {
         advance_and_emit(host, permit, structure, program, &mut cursor)?;
     }
-    if host.progress.accepted_prefix != host.progress.emitted_prefix
+    if !L::terminal_extra(host.extra)
+        || host.progress.accepted_prefix != host.progress.emitted_prefix
         || host.progress.completed_rounds != host.progress.emitted_rounds
         || host.progress.emitted_macros != cursor.counters().accepted
         || (cursor.status() == ControllerStatus::Finished
-            && f64::from_bits(cursor.current().descriptor().state.time_bits) != policy.end_time)
+            && f64::from_bits(cursor.current().descriptor().state.time_bits) != policy.end_time())
     {
         return Err(host.simple(Stage::Advance, ASimple::Invariant, None));
     }
@@ -1302,11 +2433,12 @@ fn run_inner_adaptive<'j>(
         .snapshot()
         .map_err(|e| host.frame_ledger(frame, e))?;
     let mut line = Line::new();
-    end_line_adaptive(
+    end_line_adaptive::<L>(
         &mut line,
         host.progress,
         actual,
         cursor.current().descriptor().state.time_bits,
+        host.extra,
     )
     .map_err(|_| host.frame_fail(frame, ASimple::OutputFormat))?;
     host.emit(frame, &line)?;
@@ -1315,22 +2447,6 @@ fn run_inner_adaptive<'j>(
     host.job.snapshot().map_err(|e| host.frame_ledger(frame, e))
 }
 
-#[cold]
-#[inline(never)]
-fn observe_range_error(job: &JobBudgetV1, start: u64, count: u64, unknowns: u64) -> AError {
-    AError {
-        stage: Stage::Options,
-        cause: ACause::ObserveRange {
-            start,
-            count,
-            unknowns,
-        },
-        frame: None,
-        progress: AP::default(),
-        last_round: None,
-        job: job.snapshot().ok(),
-    }
-}
 #[allow(clippy::too_many_arguments)]
 pub fn run_native_physics_adaptive_observation_v1<'j>(
     job: &'j JobBudgetV1,
@@ -1372,6 +2488,90 @@ pub(super) fn run_adaptive_observation_with_format<'j>(
     cancel: &AtomicBool,
     format: AdaptiveInputFormat,
 ) -> ARun {
+    run_shared::<Legacy>(
+        job,
+        permit,
+        structure,
+        program,
+        guess,
+        initial_time,
+        policy,
+        options,
+        writer,
+        cancel,
+        format,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub fn run_native_physics_general_adaptive_observation_v1<'j>(
+    job: &'j JobBudgetV1,
+    permit: &mut NativePhysicsGeneralAdaptiveObservationPermitV1,
+    structure: &NativeMnaStructureV1<'j>,
+    program: &NativeMnaDriveProgramV1<'_, 'j>,
+    guess: &PinnedF64V1<'j>,
+    initial_time: f64,
+    policy: GPolicy,
+    options: AOptions,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+) -> GRun {
+    run_general_adaptive_observation_with_format(
+        job,
+        permit,
+        structure,
+        program,
+        guess,
+        initial_time,
+        policy,
+        options,
+        writer,
+        cancel,
+        AdaptiveInputFormat::AuthenticatedNative,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_general_adaptive_observation_with_format<'j>(
+    job: &'j JobBudgetV1,
+    permit: &mut NativePhysicsGeneralAdaptiveObservationPermitV1,
+    structure: &NativeMnaStructureV1<'j>,
+    program: &NativeMnaDriveProgramV1<'_, 'j>,
+    guess: &PinnedF64V1<'j>,
+    initial_time: f64,
+    policy: GPolicy,
+    options: AOptions,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+    format: AdaptiveInputFormat,
+) -> GRun {
+    run_shared::<General>(
+        job,
+        permit,
+        structure,
+        program,
+        guess,
+        initial_time,
+        policy,
+        options,
+        writer,
+        cancel,
+        format,
+    )
+}
+type SharedRun<L> = Result<<L as AdaptiveLane>::RunReceipt, <L as AdaptiveLane>::Error>;
+#[allow(clippy::too_many_arguments)]
+fn run_shared<'j, L: AdaptiveLane>(
+    job: &'j JobBudgetV1,
+    permit: &mut L::Permit,
+    structure: &NativeMnaStructureV1<'j>,
+    program: &NativeMnaDriveProgramV1<'_, 'j>,
+    guess: &PinnedF64V1<'j>,
+    initial_time: f64,
+    policy: L::Policy,
+    options: AOptions,
+    writer: &mut dyn Write,
+    cancel: &AtomicBool,
+    format: AdaptiveInputFormat,
+) -> SharedRun<L> {
     let src = structure.receipt().source;
     let (start, count) = match options.selection {
         NativePhysicsObservationSelectionV2::Range { start, count } => (start, count),
@@ -1382,9 +2582,17 @@ pub(super) fn run_adaptive_observation_with_format<'j>(
             .checked_add(count)
             .is_none_or(|end| end > src.unknowns || usize::try_from(end).is_err())
     {
-        return Err(observe_range_error(job, start, count, src.unknowns));
+        return Err(L::error(
+            Stage::Options,
+            L::observe_cause(start, count, src.unknowns),
+            None,
+            AP::default(),
+            L::Extra::default(),
+            None,
+            job.snapshot().ok(),
+        ));
     }
-    let mut host = Host {
+    let mut host = Host::<L> {
         format,
         job,
         options,
@@ -1397,6 +2605,7 @@ pub(super) fn run_adaptive_observation_with_format<'j>(
         writer,
         cancel,
         progress: AP::default(),
+        extra: L::Extra::default(),
         last_round: None,
         failure: None,
     };
@@ -1409,19 +2618,16 @@ pub(super) fn run_adaptive_observation_with_format<'j>(
         initial_time,
         policy,
     ) {
-        Ok(job) => Ok(NativePhysicsAdaptiveObservationRunReceiptV1 {
-            diode_devices: host.resolved.diode_devices,
-            progress: host.progress,
-            last_round: host.last_round,
+        Ok(job) => Ok(L::run_receipt(
+            host.resolved.diode_devices,
+            host.progress,
+            host.extra,
+            host.last_round,
             job,
-        }),
-        Err(Stop) => Err(host
-            .failure
-            .take()
-            .expect("adaptive host missing first failure")),
+        )),
+        Err(Stop) => Err(host.failure.expect("adaptive host missing first failure")),
     }
 }
-
 // Actual inline live roles. The host's failure slot and latest round
 // receipt are retained explicitly; nested lower roles already contain
 // ContextInner, so no second ledger/context is charged there.
@@ -1583,3 +2789,152 @@ pub(super) fn create_adaptive_observation_context_with_shell(
         )?;
     Ok((ctx, NativePhysicsAdaptiveObservationPermitV1 { controller }))
 }
+
+type GInitialResult<'j> = Result<
+    (Token<'j>, NativeMnaDrivenGeneralAcceptanceReceiptV1),
+    NativeMnaDrivenGeneralAcceptanceErrorV1,
+>;
+type GBeginResult<'j> = Result<
+    (GCursor<'j>, WorkPrepayReceiptV1),
+    (Token<'j>, NativeMnaGeneralAdaptiveBeControllerErrorV1),
+>;
+type GRoundResult = Result<GRound, NativeMnaGeneralAdaptiveBeControllerErrorV1>;
+const GH_ARGS: usize = HOST_ARGS - size_of::<Policy>() + size_of::<GPolicy>();
+const GH_OUTER: usize = GH_ARGS
+    + size_of::<Host<General>>()
+    + size_of::<NativeMnaSourceDescriptorV1>()
+    + size_of::<[u64; 2]>()
+    + size_of::<Resolved>();
+const GH_ERROR: usize = HOST_ERROR - size_of::<ACause>() - size_of::<Option<Frame>>() - size_of::<AError>()
+        + size_of::<GCause>()
+        + size_of::<Option<GFrame>>()
+        + size_of::<GError>()
+        // Actual moved mapper arguments, separate from retained Host slots.
+        + size_of::<Option<GRound>>()
+        + size_of::<AP>()
+        + size_of::<GeneralExtra>();
+const GH_FRAME: usize =
+    HOST_FRAME - size_of::<Frame>() - host_max(HOST_LEDGER, size_of::<ContextInner>() + HOST_ERROR)
+        + size_of::<GFrame>()
+        + size_of::<GeneralExtra>()
+        + host_max(HOST_LEDGER, size_of::<ContextInner>() + GH_ERROR);
+const GH_HEADER: usize = HEADER_DATA - size_of::<Policy>() + size_of::<GPolicy>();
+const GH_ROUND: usize = ROUND_DATA - size_of::<RoundReceipt>() - size_of::<&RoundReceipt>()
+    + size_of::<GRound>()
+    + size_of::<&GRound>()
+    + size_of::<GeneralExtra>()
+    + size_of::<&NativeMnaGeneralAdaptiveBeStepProofV1>()
+    + size_of::<ProofWire>();
+const GH_STATE: usize = EMIT_STATE_DATA + size_of::<Option<&InitialProof>>();
+const GH_PROJECT: usize = host_max(
+    size_of::<StateMeta>() + size_of::<InitialProof>() + size_of::<ProofWire>(),
+    size_of::<Option<(StateMeta, InitialProof)>>(),
+);
+pub const NATIVE_PHYSICS_GENERAL_ADAPTIVE_OBSERVATION_METADATA_ROLES_V1: [usize; 10] = [
+    GH_OUTER + host_roles(NATIVE_MNA_DRIVEN_GENERAL_METADATA_ROLES_V1),
+    GH_OUTER + size_of::<ContextInner>() + size_of::<GInitialResult>() + GH_PROJECT + GH_ERROR,
+    GH_OUTER
+        + size_of::<Token>()
+        + size_of::<StateMeta>()
+        + size_of::<InitialProof>()
+        + host_roles(NATIVE_MNA_GENERAL_ADAPTIVE_BE_CONTROLLER_METADATA_ROLES_V1),
+    GH_OUTER
+        + size_of::<ContextInner>()
+        + size_of::<GBeginResult>()
+        + size_of::<StateMeta>()
+        + size_of::<InitialProof>()
+        + GH_ERROR,
+    GH_OUTER
+        + size_of::<GCursor>()
+        + size_of::<StateMeta>()
+        + size_of::<InitialProof>()
+        + host_max(GH_HEADER, GH_STATE + size_of::<ProofWire>())
+        + GH_FRAME,
+    GH_OUTER
+        + size_of::<GCursor>()
+        + host_roles(NATIVE_MNA_GENERAL_ADAPTIVE_BE_CONTROLLER_METADATA_ROLES_V1),
+    GH_OUTER
+        + size_of::<GCursor>()
+        + size_of::<ContextInner>()
+        + size_of::<GRoundResult>()
+        + GH_ERROR,
+    GH_OUTER + size_of::<GCursor>() + GH_ROUND + GH_FRAME + GH_STATE,
+    GH_OUTER + size_of::<GCursor>() + size_of::<ResourceJobSnapshotV1>() + GH_FRAME,
+    GH_OUTER
+        + size_of::<GCursor>()
+        + size_of::<ContextInner>()
+        + GH_ERROR
+        + host_max(
+            size_of::<SharedRun<General>>(),
+            host_max(size_of::<GRun>(), size_of::<GRoundResult>()),
+        )
+        + size_of::<MutexGuard<'static, LedgerState>>()
+        + size_of::<PinEntry>()
+        + size_of::<OwnerEntry>()
+        + size_of::<JobEntry>()
+        + size_of::<[u64; 8]>(),
+];
+pub const NATIVE_PHYSICS_GENERAL_ADAPTIVE_OBSERVATION_METADATA_SHELL_BYTES_V1: u64 = {
+    let m = host_max(
+        NATIVE_MNA_GENERAL_ADAPTIVE_BE_CONTROLLER_METADATA_SHELL_BYTES_V1 as usize,
+        host_roles(NATIVE_PHYSICS_GENERAL_ADAPTIVE_OBSERVATION_METADATA_ROLES_V1),
+    );
+    assert!(m as u128 <= u64::MAX as u128);
+    m as u64
+};
+pub fn quote_native_physics_general_adaptive_observation_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+) -> Result<ResourceContextQuoteV1, E> {
+    quote_context_with_shell(
+        request,
+        slots,
+        NATIVE_PHYSICS_GENERAL_ADAPTIVE_OBSERVATION_METADATA_SHELL_BYTES_V1,
+    )
+}
+pub fn create_native_physics_general_adaptive_observation_context_v1(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+) -> Result<
+    (
+        ResourceContextV1,
+        NativePhysicsGeneralAdaptiveObservationPermitV1,
+    ),
+    E,
+> {
+    create_general_adaptive_observation_context_with_shell(
+        request,
+        slots,
+        cancel,
+        NATIVE_PHYSICS_GENERAL_ADAPTIVE_OBSERVATION_METADATA_SHELL_BYTES_V1,
+    )
+}
+pub(super) fn create_general_adaptive_observation_context_with_shell(
+    request: ResourceRequestV1,
+    slots: LedgerSlotsV1,
+    cancel: &AtomicBool,
+    shell: u64,
+) -> Result<
+    (
+        ResourceContextV1,
+        NativePhysicsGeneralAdaptiveObservationPermitV1,
+    ),
+    E,
+> {
+    let (ctx, controller) =
+        group_native::create_native_mna_general_adaptive_be_controller_context_with_shell_v1(
+            request,
+            slots,
+            cancel,
+            shell.max(NATIVE_PHYSICS_GENERAL_ADAPTIVE_OBSERVATION_METADATA_SHELL_BYTES_V1),
+        )?;
+    Ok((
+        ctx,
+        NativePhysicsGeneralAdaptiveObservationPermitV1 { controller },
+    ))
+}
+
+#[cfg(test)]
+#[path = "n6b3_general_host_roles_r.rs"]
+mod n6b3_general_host_roles_r;

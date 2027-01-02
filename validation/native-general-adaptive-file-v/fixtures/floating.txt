@@ -1,0 +1,14 @@
+NVMNATEXT7 1 1 1 1 2 1
+[topology]
+G 0 gnd
+[parameters]
+0 1 S
+[driven]
+0
+[knots]
+0 s 0.5 s
+[amplitudes]
+1 S 0 S
+[guess]
+0 V
+[end]

@@ -794,6 +794,23 @@ jobs:
             cargo test --release --locked --offline --lib "$legacy" -- --nocapture --test-threads=1 2>&1 | tee "$out/controller-legacy-${legacy}.log"
           done
           cargo test --release --locked --offline --test native_mna_general_adaptive_be_controller_public_v actual_general_controller_100001_finished -- --ignored --nocapture --test-threads=1 2>&1 | tee "$out/controller-scale-finished-100001.log"
+      - name: Verify real general adaptive SI file and schema9 CLI
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+        run: |
+          set -euo pipefail
+          out="$PWD/target/general-adaptive-ci-proof"
+          python -B validation/native-general-adaptive-file-v/reference.py > "$out/file-reference.json"
+          python -c "import json,sys; assert json.load(open(sys.argv[1],encoding='utf-8'))==json.load(open(sys.argv[2],encoding='utf-8'))" "$out/file-reference.json" validation/native-general-adaptive-file-v/reference.json
+          cargo test --locked --offline --test native_physics_general_adaptive_resource_public_r -- --nocapture --test-threads=1 2>&1 | tee "$out/file-public-debug.log"
+          cargo test --locked --offline --lib n6b3_r_ -- --nocapture --test-threads=1 2>&1 | tee "$out/file-private-debug.log"
+          cargo test --release --locked --offline --test native_physics_general_adaptive_resource_public_r -- --nocapture --test-threads=1 2>&1 | tee "$out/file-public-release.log"
+          cargo test --release --locked --offline --lib n6b3_r_ -- --nocapture --test-threads=1 2>&1 | tee "$out/file-private-release.log"
+          cargo build --release --locked --offline --bin ruat
+          bin=target/release/ruat
+          if [ "$RUNNER_OS" = Windows ]; then bin="$bin.exe"; fi
+          python -B validation/native-general-adaptive-file-v/score.py "$bin" "$out/schema9-actual" --scale 2>&1 | tee "$out/file-cli-oracle.log"
       - name: Upload actual adaptive trial evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

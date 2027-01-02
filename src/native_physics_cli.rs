@@ -498,7 +498,6 @@ fn adaptive_controller_fields(s: &mut String, e: &NativeMnaAdaptiveBeControllerE
 }
 fn adaptive_host_diagnostic(e: &NativePhysicsAdaptiveObservationRunErrorV1) -> String {
     use NativePhysicsAdaptiveObservationCauseV1 as C;
-    use NativePhysicsAdaptiveObservationFrameV1 as F;
     let p = e.progress;
     let name = match &e.cause {
         C::ObserveRange { .. } => "ObserveRange",
@@ -560,7 +559,12 @@ fn adaptive_host_diagnostic(e: &NativePhysicsAdaptiveObservationRunErrorV1) -> S
         " state_begin_emitted={} observations_emitted={}",
         p.state_begin_emitted, p.observations_emitted
     );
-    match e.frame {
+    adaptive_frame_fields(&mut s, e.frame);
+    s
+}
+fn adaptive_frame_fields(s: &mut String, frame: Option<NativePhysicsAdaptiveObservationFrameV1>) {
+    use NativePhysicsAdaptiveObservationFrameV1 as F;
+    match frame {
         None => s.push_str(" frame=none"),
         Some(F::Header) => s.push_str(" frame=header"),
         Some(F::RoundBegin { round }) => {
@@ -590,7 +594,6 @@ fn adaptive_host_diagnostic(e: &NativePhysicsAdaptiveObservationRunErrorV1) -> S
         }
         Some(F::End) => s.push_str(" frame=end"),
     }
-    s
 }
 fn adaptive_file_diagnostic(error: &NativePhysicsAdaptiveFileRunErrorV1) -> String {
     match error {
@@ -645,6 +648,7 @@ fn finite_decimal(raw: &str) -> Option<f64> {
 enum Mode {
     Native,
     Adaptive,
+    GeneralAdaptive,
     EventPlan,
     TimedPlan,
     OpenTimedPlan,
@@ -660,6 +664,7 @@ impl Mode {
         match self {
             Self::Native => "native-physics",
             Self::Adaptive => "native-physics-adaptive",
+            Self::GeneralAdaptive => "native-physics-general-adaptive",
             Self::EventPlan => "native-physics-event-plan",
             Self::TimedPlan => "native-physics-timed-plan",
             Self::OpenTimedPlan => "native-physics-open-timed-plan",
@@ -672,6 +677,7 @@ impl Mode {
 #[derive(Clone, Copy)]
 enum ParsedOptions {
     Adaptive(NativePhysicsAdaptiveFileOptionsV1),
+    GeneralAdaptive(NativePhysicsTextGeneralAdaptiveFileOptionsV1),
     EventPlan(NativePhysicsTextEventPlanObservationOptionsV1),
     TimedPlan(NativePhysicsTextTimedPlanObservationOptionsV1),
     OpenTimedPlan(NativePhysicsTextTimedPlanObservationOptionsV1),
@@ -690,8 +696,8 @@ enum ParsedOptions {
 }
 fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     let series_mode = mode.is_series();
-    let adaptive_mode = matches!(mode, Mode::Adaptive);
-    let general_mode = matches!(mode, Mode::GeneralTimedPlan);
+    let adaptive_mode = matches!(mode, Mode::Adaptive | Mode::GeneralAdaptive);
+    let general_mode = matches!(mode, Mode::GeneralTimedPlan | Mode::GeneralAdaptive);
     let event_mode = matches!(
         mode,
         Mode::EventPlan | Mode::TimedPlan | Mode::OpenTimedPlan | Mode::GeneralTimedPlan
@@ -700,7 +706,7 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
         return None;
     }
     let (start, text) = if args.get(1).is_some_and(|s| s == "--format") {
-        if event_mode {
+        if event_mode || matches!(mode, Mode::GeneralAdaptive) {
             return None;
         }
         (
@@ -949,6 +955,26 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
     };
     let input_bytes = u64v(7)?;
     let response_bytes = u64v(8)?;
+    let linear_policy = || {
+        Some(NativeMnaGeneralLinearPolicyV1 {
+            correction: NativeCscLuPolicyV1 {
+                backend: NativeCscLuBackendV1::NativeRowPivotV1,
+                profile: correction_profile?,
+                scaling: correction_scaling?,
+                fill_slots: correction_fill?,
+            },
+            solve: NativeCscLuSolvePolicyV1 {
+                audit: solve_audit?,
+                relative_tolerance_bits: solve_tolerance?,
+            },
+            terminal: NativeCscLuPolicyV1 {
+                backend: NativeCscLuBackendV1::NativeRowPivotV1,
+                profile: NativeCscLuProfileV1::CertifiedPivots,
+                scaling: terminal_scaling?,
+                fill_slots: terminal_fill?,
+            },
+        })
+    };
     if matches!(
         mode,
         Mode::TimedPlan | Mode::OpenTimedPlan | Mode::GeneralTimedPlan
@@ -965,24 +991,7 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
                 ParsedOptions::GeneralTimedPlan(
                     NativePhysicsTextGeneralTimedPlanObservationOptionsV1 {
                         observation: timed,
-                        linear: NativeMnaGeneralLinearPolicyV1 {
-                            correction: NativeCscLuPolicyV1 {
-                                backend: NativeCscLuBackendV1::NativeRowPivotV1,
-                                profile: correction_profile?,
-                                scaling: correction_scaling?,
-                                fill_slots: correction_fill?,
-                            },
-                            solve: NativeCscLuSolvePolicyV1 {
-                                audit: solve_audit?,
-                                relative_tolerance_bits: solve_tolerance?,
-                            },
-                            terminal: NativeCscLuPolicyV1 {
-                                backend: NativeCscLuBackendV1::NativeRowPivotV1,
-                                profile: NativeCscLuProfileV1::CertifiedPivots,
-                                scaling: terminal_scaling?,
-                                fill_slots: terminal_fill?,
-                            },
-                        },
+                        linear: linear_policy()?,
                     },
                 )
             } else if matches!(mode, Mode::OpenTimedPlan) {
@@ -1006,28 +1015,36 @@ fn parse(args: &[OsString], mode: Mode) -> Option<(ParsedOptions, bool)> {
         ));
     }
     if adaptive_mode {
-        return Some((
-            ParsedOptions::Adaptive(NativePhysicsAdaptiveFileOptionsV1 {
-                limits,
-                slots,
-                input_bytes,
-                response_bytes,
-                selection: selection?,
-                initial_time: adaptive_floats[0]?,
-                policy: NativePhysicsAdaptiveFilePolicyV1 {
-                    end_time: adaptive_floats[1]?,
-                    minimum_h: adaptive_floats[2]?,
-                    initial_h: adaptive_floats[3]?,
-                    maximum_h: adaptive_floats[4]?,
-                    tolerance: NativeMnaAdaptiveBeToleranceV1 {
-                        absolute_v: adaptive_floats[5]?,
-                        absolute_a: adaptive_floats[6]?,
-                        relative: adaptive_floats[7]?,
-                    },
-                    max_total_attempts: adaptive_counts[0]?,
-                    max_consecutive_rejections: adaptive_counts[1]?,
+        let file = NativePhysicsAdaptiveFileOptionsV1 {
+            limits,
+            slots,
+            input_bytes,
+            response_bytes,
+            selection: selection?,
+            initial_time: adaptive_floats[0]?,
+            policy: NativePhysicsAdaptiveFilePolicyV1 {
+                end_time: adaptive_floats[1]?,
+                minimum_h: adaptive_floats[2]?,
+                initial_h: adaptive_floats[3]?,
+                maximum_h: adaptive_floats[4]?,
+                tolerance: NativeMnaAdaptiveBeToleranceV1 {
+                    absolute_v: adaptive_floats[5]?,
+                    absolute_a: adaptive_floats[6]?,
+                    relative: adaptive_floats[7]?,
                 },
-            }),
+                max_total_attempts: adaptive_counts[0]?,
+                max_consecutive_rejections: adaptive_counts[1]?,
+            },
+        };
+        return Some((
+            if matches!(mode, Mode::GeneralAdaptive) {
+                ParsedOptions::GeneralAdaptive(NativePhysicsTextGeneralAdaptiveFileOptionsV1 {
+                    file,
+                    linear: linear_policy()?,
+                })
+            } else {
+                ParsedOptions::Adaptive(file)
+            },
             text,
         ));
     }
@@ -1089,6 +1106,9 @@ pub(crate) fn execute_open_timed_plan(args: &[OsString]) -> u8 {
 }
 pub(crate) fn execute_timed_plan(args: &[OsString]) -> u8 {
     execute_mode(args, Mode::TimedPlan)
+}
+pub(crate) fn execute_general_adaptive(args: &[OsString]) -> u8 {
+    execute_mode(args, Mode::GeneralAdaptive)
 }
 pub(crate) fn execute_adaptive(args: &[OsString]) -> u8 {
     execute_mode(args, Mode::Adaptive)
@@ -1183,6 +1203,9 @@ fn execute_native(path: &Path, options: ParsedOptions, text: bool) -> u8 {
         }
         ParsedOptions::OpenTimedPlan(options) => {
             execute_open_timed_plan_file(path, options, &mut writer, &cancel)
+        }
+        ParsedOptions::GeneralAdaptive(options) => {
+            execute_general_adaptive_file(path, options, &mut writer, &cancel)
         }
         ParsedOptions::Adaptive(options) => {
             let result = if text {
@@ -1952,6 +1975,329 @@ fn execute_general_timed_plan_file(
                     p,
                 );
             }
+            2
+        }
+    }
+}
+
+fn append_general_detail(s: &mut String, d: &GeneralDiagnostic) {
+    let _ = write!(
+        s,
+        " reason={} detail_class={} code={} row={} column={} slot={} index={} need={} cap={}",
+        d.code.as_deref().unwrap_or("none"),
+        d.class,
+        d.code.as_deref().unwrap_or("none"),
+        n_or_none(d.row),
+        n_or_none(d.column),
+        n_or_none(d.slot),
+        n_or_none(d.index),
+        n_or_none(d.need),
+        n_or_none(d.cap)
+    );
+}
+fn append_active_work(s: &mut String, label: &str, w: Option<&WorkPrepayReceiptV1>) {
+    if let Some(w) = w {
+        let _ = write!(
+            s,
+            " {label}_prepaid={} {label}_authorized={}",
+            w.prepaid, w.authorized
+        );
+    }
+}
+fn append_driven_detail(s: &mut String, e: &NativeMnaDrivenAcceptanceErrorV1) {
+    let _ = write!(s, " lower_stage={:?}", e.stage());
+    match e {
+        NativeMnaDrivenAcceptanceErrorV1::Acceptance { error, .. } => {
+            append_active_work(s, "lower_active", error.active_work.as_ref());
+            if let NativeMnaInitialAcceptanceCauseV1::Input {
+                raw_bits: Some(b), ..
+            } = &error.cause
+            {
+                let _ = write!(s, " raw_bits={b:016x}");
+            }
+        }
+        NativeMnaDrivenAcceptanceErrorV1::Program { error } => {
+            let _ = write!(s, " drive_stage={:?}", error.stage);
+            append_active_work(s, "drive_active", error.active_work.as_ref());
+            if let NativeMnaDriveCauseV1::Input {
+                index, raw_word, ..
+            } = &error.cause
+            {
+                if let Some(i) = index {
+                    let _ = write!(s, " raw_index={i}");
+                }
+                if let Some(b) = raw_word {
+                    let _ = write!(s, " raw_bits={b:016x}");
+                }
+            }
+        }
+        NativeMnaDrivenAcceptanceErrorV1::Sample {
+            time_validation, ..
+        } => append_active_work(s, "sample_time", Some(time_validation)),
+    }
+}
+fn append_lu_detail(s: &mut String, e: &NativeCscLuErrorV1) {
+    let _ = write!(s, " linear_stage={:?}", e.stage);
+    append_active_work(s, "linear_active", Some(&e.work));
+    match &e.cause {
+        NativeCscLuCauseV1::Input {
+            raw_word: Some(b), ..
+        }
+        | NativeCscLuCauseV1::Numeric {
+            raw_word: Some(b), ..
+        } => {
+            let _ = write!(s, " raw_bits={b:016x}");
+        }
+        NativeCscLuCauseV1::Residual { tolerance_bits, .. } => {
+            let _ = write!(s, " tolerance_bits={tolerance_bits:016x}");
+        }
+        _ => {}
+    }
+}
+fn append_general_acceptance_detail(s: &mut String, e: &NativeMnaDrivenGeneralAcceptanceErrorV1) {
+    use NativeMnaDrivenGeneralAcceptanceCauseV1 as C;
+    use NativeMnaGeneralDiagnosticCauseV1 as G;
+    use NativeMnaGeneralDirectionCauseV1 as D;
+    append_general_detail(s, &GeneralDiagnostic::acceptance(e));
+    let _ = write!(
+        s,
+        " factor_prepaid={} solve_prepaid={} gauge_complete={} canonical_complete={} terminal_factor_complete={}",
+        e.directions.factor_prepaid,
+        e.directions.solve_prepaid,
+        e.gauge.is_some(),
+        e.canonical.is_some(),
+        e.terminal_factor.is_some()
+    );
+    match &e.cause {
+        C::Lower(error) => append_driven_detail(s, error),
+        C::Policy { error, .. } => {
+            append_active_work(s, "policy", Some(&error.work));
+            if let Some(b) = error.raw_word {
+                let _ = write!(s, " raw_bits={b:016x}");
+            }
+        }
+        C::Direction { progress, .. } => match &progress.cause {
+            D::Factor(error) | D::Solve(error) => append_lu_detail(s, error),
+            _ => {}
+        },
+        C::Diagnostic { cause, .. } => {
+            if let G::Factor(error) = cause {
+                append_lu_detail(s, error);
+            }
+        }
+    }
+}
+fn general_adaptive_controller_fields(
+    s: &mut String,
+    e: &NativeMnaGeneralAdaptiveBeControllerErrorV1,
+) {
+    use NativeMnaGeneralAdaptiveBeCauseV1 as T;
+    use NativeMnaGeneralAdaptiveBeControllerCauseV1 as C;
+    let _ = write!(s, " controller_stage={:?}", e.stage);
+    append_active_work(s, "controller_active", e.active_work.as_ref());
+    match &e.cause {
+        C::Input { code, raw_bits } => {
+            append_general_detail(s, &GeneralDiagnostic::code("controller_input", *code));
+            if let Some(b) = raw_bits {
+                let _ = write!(s, " raw_bits={b:016x}");
+            }
+        }
+        C::Ledger { error } => {
+            append_general_detail(s, &GeneralDiagnostic::ledger("controller_ledger", error))
+        }
+        C::Drive { error } => {
+            append_general_detail(
+                s,
+                &GeneralDiagnostic::reason("drive", adaptive_pwl_reason(error)),
+            );
+            if let NativeMnaDrivePwlErrorV1::Drive(error) = error {
+                let _ = write!(s, " drive_stage={:?}", error.stage);
+                append_active_work(s, "drive_active", error.active_work.as_ref());
+                if let NativeMnaDriveCauseV1::Input {
+                    index, raw_word, ..
+                } = &error.cause
+                {
+                    if let Some(i) = index {
+                        let _ = write!(s, " raw_index={i}");
+                    }
+                    if let Some(b) = raw_word {
+                        let _ = write!(s, " raw_bits={b:016x}");
+                    }
+                }
+            }
+        }
+        C::Trial { error } => {
+            let pairs = error.completed.proofs.iter().flatten().count();
+            let _ = write!(
+                s,
+                " trial_stage={:?} completed_pairs={pairs} checked_coordinates={}",
+                error.stage, error.completed.common.checked_coordinates
+            );
+            append_active_work(s, "trial_active", error.active_work.as_ref());
+            match &error.cause {
+                T::Input {
+                    code,
+                    index,
+                    raw_bits,
+                } => {
+                    let d = GeneralDiagnostic {
+                        index: *index,
+                        ..GeneralDiagnostic::code("trial_input", *code)
+                    };
+                    append_general_detail(s, &d);
+                    if let Some(b) = raw_bits {
+                        let _ = write!(s, " raw_bits={b:016x}");
+                    }
+                }
+                T::Ledger { error } => {
+                    append_general_detail(s, &GeneralDiagnostic::ledger("trial_ledger", error))
+                }
+                T::Bind { error } => {
+                    append_general_detail(
+                        s,
+                        &GeneralDiagnostic::reason("trial_bind", acceptance_reason(error)),
+                    );
+                    append_driven_detail(s, error);
+                }
+                T::Lower { error } => append_general_acceptance_detail(s, error),
+            }
+        }
+    }
+}
+fn general_adaptive_host_diagnostic(
+    e: &NativePhysicsGeneralAdaptiveObservationRunErrorV1,
+) -> String {
+    use NativePhysicsGeneralAdaptiveObservationCauseV1 as C;
+    use NativePhysicsGeneralAdaptiveObservationFrameV1 as F;
+    let p = e.progress.common;
+    let c = p.controller_counters;
+    let x = e.progress;
+    let name = match &e.cause {
+        C::ObserveRange { .. } => "ObserveRange",
+        C::Ledger { .. } => "Ledger",
+        C::Initial { .. } => "Initial",
+        C::Controller { .. } => "Controller",
+        C::ResponseLimit { .. } => "ResponseLimit",
+        C::OutputIo => "OutputIo",
+        C::OutputFormat => "OutputFormat",
+        C::Invariant => "Invariant",
+    };
+    let mut s = format!(
+        "native-physics-general-adaptive stage={:?} cause={name} accepted_prefix={} emitted_prefix={} response_bytes={} flushed_bytes={} completed_rounds={} emitted_rounds={} issued={} completed={} accepted={} rejected={} consecutive_rejections={} status={:?} initial_proof_emitted={} trial_proofs_flushed={} active_trial_proofs={}",
+        e.stage,
+        p.accepted_prefix,
+        p.emitted_prefix,
+        p.response_bytes,
+        p.flushed_bytes,
+        p.completed_rounds,
+        p.emitted_rounds,
+        c.issued,
+        c.completed,
+        c.accepted,
+        c.rejected,
+        c.consecutive_rejections,
+        p.status,
+        x.initial_proof_emitted,
+        x.trial_proofs_flushed,
+        x.active_trial_proofs
+    );
+    match &e.cause {
+        C::ObserveRange {
+            start,
+            count,
+            unknowns,
+        } => {
+            let _ = write!(s, " start={start} count={count} unknowns={unknowns}");
+        }
+        C::Ledger { error } => {
+            append_general_detail(&mut s, &GeneralDiagnostic::ledger("host_ledger", error))
+        }
+        C::Initial { error } => append_general_acceptance_detail(&mut s, error),
+        C::Controller { error } => general_adaptive_controller_fields(&mut s, error),
+        C::ResponseLimit { need, cap } => {
+            let _ = write!(s, " need={need} cap={cap}");
+        }
+        _ => {}
+    }
+    s.push_str(" active_round=");
+    optional_stderr(&mut s, p.active_round);
+    let _ = write!(
+        s,
+        " round_begin_emitted={} trial_steps_emitted={} active_ordinal=",
+        p.round_begin_emitted, p.trial_steps_emitted
+    );
+    optional_stderr(&mut s, p.active_ordinal);
+    let _ = write!(
+        s,
+        " state_begin_emitted={} observations_emitted={} footer_emitted={}",
+        p.state_begin_emitted, p.observations_emitted, p.footer_emitted
+    );
+    match e.frame {
+        None => adaptive_frame_fields(&mut s, None),
+        Some(F::Base { frame }) => adaptive_frame_fields(&mut s, Some(frame)),
+        Some(F::InitialProof) => s.push_str(" frame=initial_proof frame_ordinal=0"),
+        Some(F::TrialProof { round, step }) => {
+            let _ = write!(
+                s,
+                " frame=trial_proof frame_round={round} frame_step={step}"
+            );
+        }
+    }
+    s
+}
+fn execute_general_adaptive_file(
+    path: &Path,
+    options: NativePhysicsTextGeneralAdaptiveFileOptionsV1,
+    writer: &mut dyn std::io::Write,
+    cancel: &AtomicBool,
+) -> u8 {
+    match run_native_physics_text_general_adaptive_file_v1(path, options, writer, cancel) {
+        Ok(r) => {
+            let x = r.progress;
+            let p = x.common;
+            if !p.footer_emitted
+                || !x.initial_proof_emitted
+                || x.active_trial_proofs != 0
+                || p.accepted_prefix != p.emitted_prefix
+                || p.completed_rounds != p.emitted_rounds
+            {
+                eprintln!(
+                    "native-physics-general-adaptive stage=Output cause=Invariant accepted_prefix={} emitted_prefix={} response_bytes={}",
+                    p.accepted_prefix, p.emitted_prefix, p.response_bytes
+                );
+                return 2;
+            }
+            match p.status {
+                NativeMnaAdaptiveBeControllerStatusV1::Finished => 0,
+                NativeMnaAdaptiveBeControllerStatusV1::Stopped(code) => {
+                    eprintln!(
+                        "native-physics-general-adaptive status=Stopped reason={code:?} accepted_prefix={} emitted_prefix={} response_bytes={} flushed_bytes={}",
+                        p.accepted_prefix, p.emitted_prefix, p.response_bytes, p.flushed_bytes
+                    );
+                    3
+                }
+                NativeMnaAdaptiveBeControllerStatusV1::Ready => {
+                    eprintln!(
+                        "native-physics-general-adaptive stage=Output cause=Invariant accepted_prefix={} emitted_prefix={} response_bytes={}",
+                        p.accepted_prefix, p.emitted_prefix, p.response_bytes
+                    );
+                    2
+                }
+            }
+        }
+        Err(NativePhysicsTextGeneralAdaptiveFileRunErrorV1::Ingress { stage, cause, .. }) => {
+            eprintln!(
+                "{}",
+                diagnostic_native(stage, &cause, 0, 0, 0).replacen(
+                    "native-physics",
+                    "native-physics-general-adaptive",
+                    1
+                )
+            );
+            2
+        }
+        Err(NativePhysicsTextGeneralAdaptiveFileRunErrorV1::Host { error }) => {
+            eprintln!("{}", general_adaptive_host_diagnostic(&error));
             2
         }
     }

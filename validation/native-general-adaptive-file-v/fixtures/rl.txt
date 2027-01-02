@@ -1,0 +1,34 @@
+NVMNATEXT7 3 9 10 1 4 5
+[topology]
+G 0 gnd
+G 1 gnd
+VCCS 0 gnd 1 gnd
+VCCS 1 gnd 0 gnd
+VCCS 0 gnd 2 gnd
+VCCS 1 gnd 2 gnd
+V 2 gnd
+R 2 gnd
+L 2 gnd
+[parameters]
+0 1 S
+1 1 S
+2 2 S
+3 1 S
+4 -3 S
+5 -2 S
+6 1 V
+7 1 ohm
+8 1 H 1 A
+[driven]
+6
+[knots]
+0 s 0.5 s 1 s 2 s
+[amplitudes]
+1 V 5 V 1 V 1 V
+[guess]
+1 V
+1 V
+1 V
+-2 A
+1 A
+[end]
